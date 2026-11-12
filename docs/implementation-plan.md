@@ -115,20 +115,16 @@ The first row is the [open decision](directions.md#open-decisions) of the design
 | Decision | Needed by | Recommended option |
 | --- | --- | --- |
 | Connection between mobile and desktop | iOS client | Pairing by a code that the desktop displays, a certificate that the service creates and the phone verifies during pairing, and a web core served by the service. A served web core also keeps the document package of client and service at one version, so both compose a patch layer identically. The three points are evaluated together when the iOS client begins. |
-| An Apple Developer ID | M0 | A prerequisite. Signing and notarization need it, and M0 tests the bundled runtime in a notarized application. |
+| An Apple Developer ID | M12 | A prerequisite of the release. Development builds are signed for running on the developer's own Mac, which needs no paid membership. Signing for distribution and notarization need a Developer ID, which has to exist when M12 begins. |
 | Mechanism of the code sandbox on macOS | M9 | The reader's installed toolchains run under a macOS sandbox profile, described under [M9](#m9-standing-rewrite-rules). M0 tests it. |
 | Languages that are compiled and run for verification | M9 | JavaScript and TypeScript with the bundled Node.js runtime and a bundled TypeScript compiler, and Python, Rust, and Go where the reader has them installed. Every other language receives a syntax check only. |
 | Display of a rewritten listing that cannot be verified | M9 | A third state beside verified and failed: the rewrite is shown without a check mark and labeled as unverified. A listing that depends on packages which the sandbox cannot download is the common case. |
 | Model providers and credential types offered first | M5 | API keys for the providers pi supports. Sign-in with a personal subscription stays out until M0 has checked the provider terms. |
 | Whether stage 1 prepares explanations in advance | M5 | Stage 1 streams every explanation. [Preparing explanations for likely difficulties](interaction-patterns.md#latency-class) needs a prediction of what the reader will find difficult, which rests on the reading-behavior signals of stage 3. |
 | Web search and web fetch as agent tools | The milestone that adds them | Neither is among the [agent tools](architecture.md#agent-tools), and the patterns that need them come after stage 3. Stage 1 builds the gate and applies it to outside addresses in agent output. A search provider is chosen when the tools are added. |
-| What the low-budget mode does with the import scan | M6 | Undetermined. The design says only that the mode decides whether the scan runs. |
+| Which budget mode a new installation starts in | M6 | The high-budget mode, because the [product decisions](directions.md#product-decisions) put features and the reading experience ahead of model cost. |
 | How a source is known to be fiction | M5 | A property the reader sets on the source, with a suggestion from the importer. Context assembly needs it to keep answers within the part already read. |
 | Whether profile entries that the agent infers need the reader's confirmation | M8 | Inferred entries are shown as inferred in the settings and can be removed there. |
-| Interface languages | M3 | Undetermined. Copy is kept in message catalogs from the first screen, so that a language can be added without touching components. |
-| Thresholds for the four assumptions | M12 | Undetermined. The measurements exist from M12 on, and a threshold turns each into a result. |
-| What the product tells the reader about content sent to the model provider | M12 | Undetermined. It is one of the [topics the concept leaves undefined](directions.md#topics-the-concept-leaves-undefined). |
-| How a directly distributed application is updated | M12 | Undetermined. |
 
 ## Milestones
 
@@ -136,7 +132,7 @@ Stage 1 consists of thirteen milestones. Each one ends in behavior that can be o
 
 | Milestone | Depends on |
 | --- | --- |
-| M0. Workspace and verification | An Apple Developer ID |
+| M0. Workspace and verification | Nothing |
 | M1. Document model | M0 |
 | M2. Import | The block types of M1 |
 | M3. Reading without the agent | M1 and M2 |
@@ -148,7 +144,7 @@ Stage 1 consists of thirteen milestones. Each one ends in behavior that can be o
 | M9. Standing rewrite rules | M6 and M8 |
 | M10. Paginated view | M4 |
 | M11. Source versions and re-anchoring | M4 |
-| M12. Stage 1 release | All others |
+| M12. Stage 1 release | All others, and an Apple Developer ID |
 
 M7 and M8 are independent of each other, and M10 and M11 can proceed while M5 to M9 are built.
 
@@ -168,7 +164,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 - Paginator on WebKit. Build a prototype inside a WKWebView that divides a block at a line boundary by clipping, reads line boundaries from the browser's layout, supports a selection across a page boundary, and handles large text sizes.
 - Latency. Measure the time to the first streamed word of a short operation on a book of about 150,000 tokens with prompt caching.
 - Text measurement. Compare Pretext's predicted heights with WebKit's layout for the candidate font families, including Chinese text, and record the error.
-- Shell and service. Start a bundled Node.js program as a child of a signed and notarized Swift application, including the entitlement that lets the runtime compile code at run time, report the port, pass the secret, and load a page with a WebSocket connection from it.
+- Shell and service. Start a bundled Node.js program as a child of a Swift application in a development build signed for local running, report the port, pass the secret, and load a page with a WebSocket connection from it. The build switches on the hardened runtime with the entitlement that lets the Node.js runtime compile code at run time, so that the configuration a notarized release requires is in use from the start.
 - Sandbox. Run a compiler and a program under a macOS sandbox profile and confirm that network connections and reads of the home directory and the library folder fail while the toolchain works.
 
 **Done when.**
@@ -230,6 +226,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 - The lock, held by the service: a lock file in the library folder that is named for the computer and holds the process ID. A lock whose process no longer exists is replaced, and a lock file of another computer is ignored.
 - Web core: the connection, the block renderer with the product's typography in named font families and its range of text sizes, the scrolling view with predicted heights for blocks that are off screen, the table of contents, and the library with import.
 - The control that marks a source or a folder as the reader's own writing.
+- Interface copy in message catalogs for English and Simplified Chinese, the setting that chooses the language, and a check among the lint commands that fails when a message exists in one language and not in the other. Every later milestone adds its copy in both languages.
 - Shell: start and supervision of the service, the secret, the web view, and file and folder selection.
 - No remote loading: a content security policy that permits only the service's own origin, and a rule in the web view that blocks every other request. A link in the source to an outside address opens in the reader's browser.
 - The service log, which contains no credentials and no document text.
@@ -242,6 +239,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 - When the service process is ended from outside, the shell restarts it and the view returns to the same passage.
 - Opening a document imported from a web page with tracking images sends no request to any host other than the loopback address.
 - A second service started on the same library on the same computer refuses to run and says why. After the first service is ended without a clean shutdown, the next start succeeds.
+- Every screen and message of the application appears in English and in Simplified Chinese, according to the language the reader has chosen.
 
 ### M4. Patches in the view
 
@@ -272,6 +270,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - Credentials: a native window of the shell in which the reader adds and removes them, storage in the Keychain, and handover to the running service. The settings in the web core show which providers have a credential and open that window.
+- The [notice about content sent to the model provider](interaction-patterns.md#notice-about-content-sent-to-the-model-provider) in that window, in both interface languages, the record of the providers the reader has agreed to, and the same text in the settings.
 - The runtime interface with pi as its adapter, and the stage 1 reading tools. These are the perception tools and five modification tools: insert after a block, rewrite a passage, add a margin note, highlight, and show a temporary popover. A tool reports an anchor that fails to resolve back to the model, which corrects its quotation.
 - Context assembly: the full text as a cached prefix, the blocks around the viewport, and the table of contents with search for content beyond the context window. For a source marked as fiction, answers to the reader's questions and selections draw on a prefix that ends at the last chapter boundary before the reading position, followed by the part of the current chapter already read, so the cached prefix changes only when the reader finishes a chapter. Standing rewrite rules process the text ahead, as the architecture describes.
 - Short operations as single model calls, the selection bar with the default action and the further actions for each kind of selection, streaming into a placeholder, the temporary popover, and pinning.
@@ -287,6 +286,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 - A pinned popover is an annotation patch after a restart, and a dismissed one leaves nothing.
 - Every model call has a usage record with its tokens, its cost, its operation, and its document.
 - No credential value appears in any request, event, or script of the web view.
+- The first credential for a provider is stored only after the reader has agreed to the notice that names the provider, and cancelling stores nothing. The service makes no model call before that.
 - A missing credential, a provider error, and a cancelled operation each produce a message that states what happened and what the reader can do, and none leaves a partial patch.
 - With a pi configuration planted in the home directory as in M0, a session started by the service shows no effect of it.
 
@@ -300,7 +300,8 @@ Three kinds of change are examined by an independent reviewer before their miles
 - The policy module as program code: it allows an address that appears verbatim in the reader's messages or in a trusted source, and denies an address that carries material from the conversation, the reader's memory, the reader's notes, or other documents, in plain form and in common encodings.
 - The reviewer as a model call without tools that receives only the proposed action and the reader's request.
 - The first two kinds of gated action, which apply when the agent's context contains untrusted content: displaying a link to an outside address in agent output, and fetching an outside image for agent output, which the service does so that the view loads nothing remote. Both pass the gate when the patch is committed.
-- The display of a blocked action with the option to allow it, the setting per kind of action with its stated consequence, and the budget mode setting.
+- The display of a blocked action with the option to allow it, and the setting per kind of action with its stated consequence.
+- The budget mode setting, with one switch in the low-budget mode for each kind of call the product makes on its own initiative. Stage 1 has two such kinds: the import scan, and the application of rules further ahead, whose switch takes effect with M9. Both are switched off by default in the low-budget mode. The switch for the scan states that a source imported while it is off is not checked for instructions aimed at the agent.
 
 **Done when.**
 
@@ -310,6 +311,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 - A denied link or image is shown as blocked and appears after the reader allows it.
 - With the checks switched off for one kind of action, that kind runs unchecked and the other stays gated.
 - A passage flagged by the scan is marked in the view.
+- Importing an untrusted source runs the scan in the high-budget mode and in the low-budget mode with the scan switched on. In the low-budget mode with the scan switched off, the import makes no model call.
 
 ### M7. Conversations and location links
 
@@ -369,6 +371,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 - On a test document whose matching blocks are known, a promoted substitution rule and a promoted code translation rule modify each matching block in scope and no other block, and the number on each pill equals the number of modified blocks in the chapter.
 - A paused rule modifies no further block, and a rule restricted to a chapter modifies no block outside it.
+- In the low-budget mode with application further ahead switched off, a rule is applied to the screens next to the reading position and to no block beyond them.
 - Deleting a rule reverts all of its patches with one action and leaves the reader's notes on those blocks available.
 - A term receives the same gloss or translation in blocks that were rewritten independently.
 - A listing that fails verification, and one that cannot be verified, never displays a check mark.
@@ -413,18 +416,21 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - Packaging of the web core, the service, and the Node.js runtime into the application, signing, and notarization.
-- The first-run flow: adding a credential, and the notice about content sent to the model provider.
-- Measurement, kept in local files that contain counts and identifiers and no document text. One quantity belongs to each assumption:
-  1. Willingness: the number of operations and rules the reader starts per reading session, and the share of agent patches that the reader has not reverted or switched off.
-  2. Reuse: the share of persisted patches that are displayed again in a later session, and the share of those that the reader opens or acts on.
-  3. Accuracy: the number of peeks and comparisons per rewritten block displayed.
+- Publication of the release as a GitHub Release, and the update check in the shell: it asks GitHub for the latest release, compares it with the version of the application, and shows a message with a link to the download when a newer one exists. A setting switches the check off.
+- The first-run flow, which leads the reader to add a credential and to import a first document.
+- Measurement, kept in local files that contain counts and identifiers and no document text. The quantities are the ones the [thresholds of the four assumptions](directions.md#assumptions-to-validate) are stated in:
+  1. Willingness: the length of each reading session, the number of operations and rules the reader starts in it, and the share of agent patches that the reader has neither reverted nor switched off.
+  2. Reuse: the share of persisted patches that are displayed again in a later session, and the share of the margin notes, glosses, and conversations among them that the reader opens or acts on.
+  3. Accuracy: the share of displayed rewritten blocks that the reader peeks at or compares, and the share of rewritten code listings in each verification state.
   4. Pace: the readiness of rule results from M9.
+- A report that the reader can export as a file, so that the measurements of several readers can be brought together.
 - The usage summary by operation and by document.
 
 **Done when.**
 
 - On a Mac without Node.js or developer tools, the downloaded application starts, imports a document, completes an operation on a selection, applies a rule, and shows the same state after a restart.
-- A report shows the four quantities over a chosen period.
+- A report shows the four quantities over a chosen period, each beside its threshold, and can be exported as a file that contains no document text.
+- When a release newer than the running application is published, the application shows the message with the link. With the check switched off, the application sends no request to GitHub.
 - The changelog describes the release, and the tag, the manifest version, and the changelog heading agree.
 
 ## After stage 1
@@ -433,6 +439,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 | --- | --- | --- |
 | DRM-free AZW3 and MOBI | The import entry point and the shared converter of M2 | A reader for the two containers. foliate-js parses both in JavaScript, is written for browsers, is not published as a package, and declares its interface unstable, so it is evaluated against a reader written for the product. |
 | iOS client | The service interface, which the desktop client already uses exclusively, and the touch forms of the controls | The settled connection decisions, mobile access in the service, the menu bar mode of the desktop application with its start-at-login and keep-awake settings, pairing and revocation, the iOS shell, and the adaptation of the view to small screens. |
+| Automatic updates inside the application | The GitHub Releases and the update check of M12 | An established update framework for directly distributed macOS applications, which downloads a release, verifies its signature, and replaces the application. The framework is chosen when this work begins. |
 | Several desktop computers on one library | The on-disk format, in which each installation writes only its own files, and the merge at loading that M4 builds | Observation of the logs of other writers while a document is open, so that a change made on another computer appears without reopening the document, and a check of the format in folders synchronized by iCloud Drive and by the other supported sync tools. |
 | Stage 2 | The patch layer, anchoring, rules, and reader memory | Arrangement patches with the tools that collapse, expand, and reorder sections, reorganization around a reading goal, the three-state detail control, exercises with spaced repetition, restatement checks, export of notes, and reading lenses as files in the library. |
 | Stage 3 | Reading-behavior signals recorded in the reading history | Charts, diagrams, and runnable code as interactive components, proactive intervention at the level the budget mode allows, explanations prepared in advance, and fading aids. |
@@ -463,5 +470,6 @@ Checks are placed at the interface that owns the behavior, and each kind of beha
 | The macOS sandbox mechanism is withdrawn or proves too weak. | Compilation and runs lose their isolation. | The sandbox sits behind a narrow interface, and the service reports the capability, so verification is limited to syntax checks on a platform without a sandbox. |
 | Most rewritten listings depend on packages the sandbox cannot download. | Few translated listings reach the verified state. | The unverified state keeps such rewrites usable, and the evaluation set reports the share of listings in each state. |
 | A full book as context slows short operations. | Definitions and short explanations miss the near-instant latency class. | The measurement in M0, and context limited to the surrounding chapter for the operations that need no more. |
+| Notarization is first exercised in M12. | A problem with the bundled Node.js runtime under notarization appears at the end of stage 1. | Development builds use the hardened runtime and the release entitlements from M0 on, and the first notarized build is made as soon as the Developer ID exists. |
 | A file sync tool handles append-only logs badly. | Records arrive late, or a log is copied in part. | Tolerance for an incomplete last line, compaction that bounds the size of a log, and a check with iCloud Drive before two desktop computers on one library are supported. |
 | The on-disk format changes after readers have libraries. | Existing libraries need migration. | The format version in `library.toml`, migrations that preserve every patch and note, and independent review of each format change. |

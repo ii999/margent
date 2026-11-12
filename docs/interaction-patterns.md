@@ -79,7 +79,7 @@ Interactive versions improve the understanding of technical content and demonstr
 
 The agent acts on signals from reading behavior: a long dwell time, repeated re-reading, a selection with no action, and fast skipping. It intervenes at one of two levels: a small marker in the margin, or an explanation generated in advance and shown on a click.
 
-This is the one pattern in which the reader has not addressed the agent, so the agent makes no unprompted change to the text itself. The level follows the reader's [budget mode](#budget-mode). In the high-budget mode the agent goes as far as prepared explanations, in the low-budget mode it places margin markers only, and the reader can switch proactive intervention off. Misjudged interventions lead readers to switch the feature off, so this pattern follows the earlier ones once they are stable.
+This is the one pattern in which the reader has not addressed the agent, so the agent makes no unprompted change to the text itself. The level follows the reader's [budget mode](#budget-mode). In the high-budget mode the agent goes as far as prepared explanations. In the low-budget mode it places margin markers only by default, and the switches of that mode let the reader add prepared explanations or drop the markers. The reader can also switch proactive intervention off altogether. Misjudged interventions lead readers to switch the feature off, so this pattern follows the earlier ones once they are stable.
 
 ### 8. Testing and output
 
@@ -142,7 +142,49 @@ Answers, notes on where a concept was introduced, and global chat replies all po
 
 The reader chooses between a high-budget mode and a low-budget mode. The mode governs only how much the product spends on model calls that it makes on its own initiative. An operation the reader starts, such as a question, an action on a selection, or a standing rewrite rule applied to the content being read, is never limited by it.
 
-The calls the product makes on its own initiative are the analysis behind [proactive intervention](#7-proactive-intervention), explanations prepared in advance for likely difficulties, the application of rules further ahead than the next screens, and the [scan of imported sources](architecture.md#import-scan). The mode sets how much of each is done, and the low-budget mode does the least.
+The calls the product makes on its own initiative are the analysis behind [proactive intervention](#7-proactive-intervention), explanations prepared in advance for likely difficulties, the application of rules further ahead than the next screens, and the [scan of imported sources](architecture.md#import-scan). In the high-budget mode the product makes all four. In the low-budget mode each of the four has its own switch in the settings, so the reader decides what that mode does. By default, the low-budget mode keeps only the analysis that places margin markers, and it switches off prepared explanations, the application of rules further ahead, and the scan of imported sources.
+
+### Notice about content sent to the model provider
+
+The library stays on the reader's disk, but the text of a document goes to the model provider that the reader has chosen. The product says so before any content can be sent.
+
+- **When.** The notice appears in the window where the reader adds a credential, the first time a credential is added for a provider. The product makes no model call without a credential, so nothing reaches a provider before the reader has agreed to the notice for it. A provider added later brings the notice again with that provider's name.
+- **Agreement.** The credential is stored only when the reader agrees. Cancelling closes the window and stores nothing.
+- **Afterwards.** The settings show the same text under a privacy heading, together with the providers the reader has agreed to.
+
+The notice reads as follows in the two interface languages. `{provider}` stands for the name of the provider.
+
+> **What Interleaf sends to {provider}**
+>
+> Interleaf keeps your library on this computer. To answer your questions and to change the text you are reading, it sends content to {provider}, using the credential you enter here.
+>
+> What is sent:
+>
+> - The text of the document you are reading, which can be the whole book
+> - The passages you select, and the questions and instructions you type
+> - The parts of your notes, your reader profile, and your reading history that bear on the answer
+>
+> {provider} handles this content under its own terms and privacy policy, which apply to your account with it. Interleaf has no server of its own and receives none of this content.
+>
+> You are responsible for having the right to use the documents you import in this way.
+>
+> Buttons: **Cancel** and **Agree and add credential**
+
+> **Interleaf 会向 {provider} 发送哪些内容**
+>
+> Interleaf 把你的书库保存在这台电脑上。为了回答你的问题并修改你正在阅读的文本，它会使用你在这里填写的凭据，把内容发送给 {provider}。
+>
+> 发送的内容包括：
+>
+> - 你正在阅读的文档的文本，可能是整本书
+> - 你选中的段落，以及你输入的问题和指令
+> - 你的笔记、读者档案和阅读历史中与回答有关的部分
+>
+> {provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Interleaf 没有自己的服务器，不会收到这些内容。
+>
+> 你需要自行确保有权以这种方式使用所导入的文档。
+>
+> 按钮：**取消** 和 **同意并添加凭据**
 
 ### Latency class
 

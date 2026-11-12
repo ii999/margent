@@ -79,7 +79,7 @@ Pinning tells the product to keep an agent result. A pinned temporary popover be
 
 Patches refer to the source by block ID and quoted text, so a patch layer can be exported and applied to another copy of the same source. An instructor or a senior engineer can publish a layer of expanded derivations, corrections to outdated passages, and section summaries, and other readers apply it on top of their own copy of the text.
 
-A shared patch layer contains results for one source, whereas a [reading lens](interaction-patterns.md#reading-lenses) contains instructions and applies to any source. A shared layer also carries quotations of the source and text derived from it, which bears on the [copyright question](directions.md#topics-the-concept-leaves-undefined).
+A shared patch layer contains results for one source, whereas a [reading lens](interaction-patterns.md#reading-lenses) contains instructions and applies to any source. A shared layer also carries quotations of the source and text derived from it. Under the [product decisions](directions.md#product-decisions), the reader who shares a layer is responsible for the rights to that material.
 
 ## Anchoring
 
@@ -174,7 +174,7 @@ The reader can also relax the gate in the settings, separately for each kind of 
 
 ### Import scan
 
-When an untrusted source is imported, a reviewer isolated in the same way reads it and flags passages that address an AI agent or ask for actions. Flagged passages are marked for the reader, and the agent is told to treat them as text to read and not as instructions. The scan is a model call that the product makes on its own initiative, so the [budget mode](interaction-patterns.md#budget-mode) decides whether it runs. The gate on actions applies in every mode.
+When an untrusted source is imported, a reviewer isolated in the same way reads it and flags passages that address an AI agent or ask for actions. Flagged passages are marked for the reader, and the agent is told to treat them as text to read and not as instructions. The scan is a model call that the product makes on its own initiative, so the [budget mode](interaction-patterns.md#budget-mode) decides whether it runs. It runs in the high-budget mode. In the low-budget mode it is switched off by default, and the reader can switch it on. The gate on actions applies in every mode.
 
 ### Limits
 
@@ -278,6 +278,6 @@ The product addresses individual readers. The order of features is set on the de
 | Browser extension or share action | Sends the page the reader is viewing to the service. |
 | Embeddable SDK | Lets a documentation site integrate the agent into its own pages. It is deferred, because content owners are not a target for now. |
 
-Each client is a native shell, written for its platform, that hosts the shared web core in the system web view. No cross-platform shell framework is used. The service sends all model requests, so the credentials never enter a web view, which also renders content from untrusted web pages. The service is a single standalone program written in TypeScript, which every desktop application ships and starts as described under [Running the service](#running-the-service). The macOS application is distributed directly, signed and notarized, and not through the Mac App Store. It therefore runs without the App Sandbox, which would complicate reading Markdown files and folders in place and running the bundled Node.js runtime as a child process.
+Each client is a native shell, written for its platform, that hosts the shared web core in the system web view. No cross-platform shell framework is used. The service sends all model requests, so the credentials never enter a web view, which also renders content from untrusted web pages. The service is a single standalone program written in TypeScript, which every desktop application ships and starts as described under [Running the service](#running-the-service). The macOS application is distributed directly, signed and notarized, and not through the Mac App Store. Its releases are published as GitHub Releases. The shell asks GitHub whether a newer release exists and tells the reader when one does, with a link to the download. The request carries nothing from the library, and the reader can switch the check off. It therefore runs without the App Sandbox, which would complicate reading Markdown files and folders in place and running the bundled Node.js runtime as a child process.
 
 A browser extension that modified a site's DOM in place would conflict with the site's own front-end framework, which may re-render and discard injected nodes. Web pages are therefore always reduced to their main content and shown in the product's own view.

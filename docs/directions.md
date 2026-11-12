@@ -16,11 +16,14 @@ The decisions in this section are binding product decisions. Propose a change to
 | Application technology | Each platform has its own native shell, which hosts a web view. Tauri is not used. The service is one standalone program written in TypeScript. Every desktop application ships it together with the Node.js runtime it needs. |
 | Typography and document model | The product uses a normalized document model with its own typography in place of the publisher's styling. The model is built for the product and does not rest on an editor framework. |
 | Views | A paginated view is required in addition to the scrolling view. |
+| Interface languages | The interface is available in English and Simplified Chinese first. Further languages are added later. |
 | Agent | pi is the preferred agent runtime. |
 | Model access | The reader supplies their own model credentials. |
-| Budget mode and proactive intervention | The reader chooses a budget mode, high or low. The mode governs only how much the product spends on model calls that it makes on its own initiative. Operations the reader starts are never limited by it. In the high-budget mode, proactive intervention goes as far as explanations prepared in advance. In the low-budget mode it goes as far as margin markers. The reader can switch it off. |
+| Budget mode and proactive intervention | The reader chooses a budget mode, high or low. The mode governs only how much the product spends on model calls that it makes on its own initiative. Operations the reader starts are never limited by it. In the high-budget mode, the product makes every kind of such call, and proactive intervention goes as far as explanations prepared in advance. In the low-budget mode, the reader switches each kind of call on or off separately. By default, proactive intervention then goes as far as margin markers, and every other kind of call is switched off, including the scan of imported sources. The reader can switch proactive intervention off in either mode. |
 | External resources | Agent output may not reference external resources freely while the agent works on content from an untrusted source. The reader can relax the restrictions on untrusted content in the settings, for example to allow web search. |
-| Distribution | The macOS application is distributed directly and not through the Mac App Store. |
+| Distribution | The macOS application is distributed directly and not through the Mac App Store. Releases are published as GitHub Releases. The application checks whether a newer release exists and tells the reader, with a link to the download. Automatic updating inside the application, with an established update framework, replaces this later. |
+| Notice to the reader | Before the product stores a credential for a model provider, it shows the reader what it sends to that provider and that the reader is responsible for the rights to the documents they import, and the reader agrees once for each provider. The [notice](interaction-patterns.md#notice-about-content-sent-to-the-model-provider) stays available in the settings. |
+| Copyright | The reader is responsible for the rights to the content they import and for what they do with the results, including a patch layer they share. The product sends the full text of a work to the model provider the reader has chosen and displays rewritten versions of it, and it does not check whether the reader holds the rights to do so. |
 | Cost | Features and the reading experience are optimized first, and model cost is not limited. Cost data is collected during development and informs later decisions on cost and pricing. |
 | Storage and sync | Content is stored on the disk of the reader's desktop computer wherever possible and is not copied to mobile devices. Synchronization between several desktop computers relies on file synchronization that the reader sets up, through a file sync tool or a cloud folder such as iCloud Drive, OneDrive, or Google Drive. Built-in synchronization is considered later. |
 
@@ -117,7 +120,7 @@ Each pattern is built together with its controls and with the shared rules it re
 - [Storage on disk](architecture.md#storage), because every later stage adds to the same files.
 - The [protections against untrusted content](architecture.md#security), because web pages are imported from the first stage on.
 
-Critical reading and cross-document connections come after stage 3, because they depend on web search with citations and on an accumulated reading history. Shared patch layers also come later, because they depend on the answer to the copyright question below.
+Critical reading and cross-document connections come after stage 3, because they depend on web search with citations and on an accumulated reading history. Shared patch layers also come later, because they serve curators, who are a deferred group.
 
 ## Assumptions to validate
 
@@ -129,6 +132,17 @@ Stage 1 exists to test these assumptions:
 4. Lazy application of a standing rewrite rule stays ahead of the reader's pace.
 
 Model cost is measured during this stage and is not a criterion for it.
+
+Each assumption has a threshold that counts as confirmation. The thresholds are initial values, chosen before any reader has used the product, and they are revised once the first period of measurement shows what ordinary use looks like. A threshold is judged on the measurements of at least five readers who have each read with the product for four weeks. A reading session lasts from opening a document to closing it.
+
+| Assumption | Confirmed when |
+| --- | --- |
+| 1. Willingness | The reader starts at least one operation or rule in at least half of the reading sessions that last ten minutes or longer, and at least 80% of agent patches are neither reverted nor switched off. |
+| 2. Reuse | At least 30% of persisted patches are displayed again in a later session, and the reader opens or acts on at least 20% of the margin notes, glosses, and conversations among them. |
+| 3. Accuracy | The reader peeks at or compares at most 15% of the rewritten blocks that are displayed. |
+| 4. Pace | The rule result is ready for at least 95% of the blocks that enter the view while a rule applies to them. |
+
+A low rate of inspection also results when readers trust rewrites that are wrong. The accuracy threshold is therefore read together with the share of rewritten code listings that pass verification.
 
 ## Open decisions
 
@@ -153,15 +167,12 @@ A hosted service needs new parts around the service: accounts and sign-in in pla
 - An agent that the reader uses on their own machine with a personal login cannot be assumed on a hosted instance. The hosted service needs API credentials or a hosted agent.
 - Verification of rewritten code uses a sandbox that the product provides, where the desktop can use the reader's installed tools.
 - The reader's model credentials, or model access provided by the product, are held on the product's servers.
-- Content no longer stays on the reader's disk for readers who choose this option. The product then stores readers' books and notes, which makes the copyright and privacy topics below weightier.
+- Content no longer stays on the reader's disk for readers who choose this option. The product then stores readers' books and notes, so the [copyright decision](#product-decisions) has to be reconsidered for this option, and the notice to the reader has to state that the product itself then holds the content.
 
 The three rules listed under [Service and clients](architecture.md#service-and-clients) keep this direction open at little cost.
 
 ## Topics the concept leaves undefined
 
-A product requirements document needs to settle the following topics, which these documents do not address:
+A product requirements document needs to settle one topic that these documents do not address:
 
-- **Success criteria.** The four assumptions above have no thresholds that would count as confirmation.
-- **Privacy of content sent to the model.** Content stays on the reader's disk, but the text of a document is sent to the model provider that the reader has chosen. What the product tells the reader about this is undefined.
-- **Copyright.** The product sends the full text of a work to a model and displays rewritten versions of it. A shared patch layer additionally distributes quotations of the source and text derived from it to other readers.
 - **Name clearance.** Interleaf was also the name of a document publishing software company, which BroadVision acquired in 2000. Whether the name can be registered as a trademark in the target markets, and whether a matching domain and App Store name are available, is undetermined.
