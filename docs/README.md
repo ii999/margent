@@ -4,7 +4,7 @@ Interleaf is a product concept: a reading application in which an AI agent talks
 
 The product is built for individual readers first, on macOS and iOS before other platforms. It reads web pages, DRM-free e-books, Markdown files, and plain text, uses model credentials that the reader supplies, and keeps its data as files on the reader's desktop computer. The desktop application holds the library and runs the agent, and the mobile applications are clients that connect to it over the network. [Scope and open decisions](directions.md#product-decisions) lists the product decisions in full.
 
-These documents describe the concept, the technical background it rests on, the proposed architecture, the interaction patterns worth building, the reading scenarios that combine them, and the decisions that remain open.
+These documents describe the concept, the technical background it rests on, the proposed architecture, the interaction patterns worth building, the reading scenarios that combine them, the decisions that remain open, and the order in which the product is built.
 
 ## Core idea
 
@@ -40,6 +40,7 @@ The documents are listed in a suggested reading order.
 | [Interaction patterns](interaction-patterns.md) | The interaction patterns with their controls and risks, reading lenses, and the rules all patterns share: landing form, direct manipulation, inspecting the original, location links, and latency. |
 | [Reading scenarios](scenarios.md) | Four reading scenarios and the way the patterns combine in each: task-driven documentation, deep study, cross-language reading, and analytical reading. |
 | [Scope and open decisions](directions.md) | The product decisions already made, the target users, the priority scenarios, the staged scope, the assumptions to validate, the decisions that are still open, and the topics the concept leaves undefined. |
+| [Implementation plan](implementation-plan.md) | The repository layout, the modules and what each owns, the structural choices left to implementation, the decisions each milestone depends on, the milestones of stage 1 with their completion conditions, the work after stage 1, the verification approach, and the risks. |
 
 ## Terms
 

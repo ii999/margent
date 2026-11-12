@@ -227,9 +227,45 @@ The service is a Node.js program. Each desktop application carries the Node.js r
 
 Content is stored as files on the disk of the reader's desktop computer wherever possible: imported sources, patch layers, reading lenses, the reader profile, and the reading history. Mobile devices hold no copy of the library. The product has no synchronization service of its own. A reader with several desktop computers keeps the library folder in a location that a file sync tool or a cloud folder, such as iCloud Drive, OneDrive, or Google Drive, synchronizes.
 
-Two properties follow. In the common case one service writes to the library, so conflicting changes arise only when a reader runs the service on several desktops over a synchronized folder, and the files have to tolerate that case. And because reader memory consists of ordinary files, the reader can inspect and delete it directly. The [on-disk format](directions.md#on-disk-format) is an open decision.
+Two properties follow. In the common case one service writes to the library, so conflicting changes arise only when a reader runs the service on several desktops over a synchronized folder, and the files have to tolerate that case. And because reader memory consists of ordinary files, the reader can inspect and delete it directly. [On-disk format](#on-disk-format) describes the files.
 
 Model credentials are the exception to file storage. They are kept in the secure credential store of the desktop platform and never in the library folder, which may be synchronized to a cloud service. They never leave the desktop: a mobile client holds only the credential it received when it was paired with the service.
+
+### On-disk format
+
+The library is a folder of human-readable files in which no two writers ever change the same file. A writer is one installation of the service on one desktop computer. It creates its ID when it first starts and keeps the ID outside the library folder, so that a copied or restored library does not carry it to another computer.
+
+```
+library/
+  library.toml                         Format version and library ID
+  sources/<source>/
+    versions/<version>/
+      version.toml                     Title, origin, kind of input, time of import
+      document.json                    Block tree
+      assets/                          Local copies of images
+      original/                        The imported file or the fetched page
+    records/<writer>.jsonl             Patch operations, rules, glossary entries, trust changes
+    conversations/<conversation>/<writer>.jsonl
+    positions/<writer>.toml            Reading positions of the devices this writer serves
+  reader/
+    profile/<writer>.jsonl
+    history/<writer>.jsonl
+  usage/<writer>.jsonl
+```
+
+A source version is immutable, so its files are written once and cannot conflict. Everything that changes is a file that belongs to one writer: an append-only log of records, or the small file of reading positions. A file sync tool that carries the folder between two desktop computers therefore never sees two changed versions of one file. Reading lenses get their place in this layout under the same rule when they are built.
+
+- **Order.** Every record carries a timestamp from a hybrid logical clock together with the writer's ID. This gives all records one total order that depends neither on the clocks of two computers agreeing nor on the order in which their logs arrive. The state of a patch, a rule, a profile entry, or a trust level is its latest record in that order.
+- **Loading.** The service reads the logs of all writers when it opens a document. Records that arrive through file synchronization while the document is open take effect when it is next opened. An incomplete last line, which appears when a sync tool copies a log during an append, is ignored.
+- **Changes from two writers.** A transaction is atomic within one writer's log and not across writers. Two desktop computers can therefore produce a combination that neither produced alone, such as an annotation on a transform patch that the other computer deleted. Such a patch is shown as detached, in the same way as a patch on an outdated source version.
+- **Deletion.** Content that the reader deletes leaves the disk at once. The writer rewrites its own log without the deleted records and replaces the file in one step. For a record in another writer's log, it appends a deletion record, and the other writer removes the original the next time it reads that record.
+- **Compaction.** A writer also rewrites its own log to drop superseded records and evicted rule results.
+- **Settings.** Settings that describe one installation are kept outside the library folder in a TOML file: the budget mode, the checks of the gate, the folders marked as the reader's own writing, and the location of the library.
+- **Index.** An index for search and fast loading is kept in SQLite outside the library folder. It records how far it has read each log and is rebuilt from the files when it is missing.
+
+The files are made for the reader to read and to delete. Editing them by hand is not supported.
+
+Three alternatives were rejected. One file per patch merges equally well but produces thousands of small files for one book under a standing rewrite rule, which slows both synchronization and loading. One file per document yields conflict copies whenever two desktop computers are used on the same day. A database inside the library folder is prone to corruption when a sync tool copies it while it is open.
 
 ## Product forms and platforms
 
