@@ -13,6 +13,7 @@ The repository holds the design documents. It contains no application code, so i
 | [docs/README.md](docs/README.md) | The concept, the design principles, the terms, and the list of design documents in reading order. |
 | [package.json](package.json) | The project version and the required Node.js version. |
 | [CHANGELOG.md](CHANGELOG.md) | The user-visible changes of each release. |
+| [LICENSE](LICENSE) | The full text of the Apache License 2.0. |
 
 ## Requirements
 
@@ -21,3 +22,7 @@ The service that runs the agent is a TypeScript program for Node.js 22.19 or new
 ## Versioning
 
 The project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). `package.json` holds the version, and `CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
+
+## License
+
+Interleaf is licensed under the [Apache License 2.0](LICENSE).
