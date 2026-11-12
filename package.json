@@ -1,0 +1,11 @@
+{
+  "name": "interleaf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A reading application in which an AI agent changes the displayed content of e-books, web pages, and documents.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

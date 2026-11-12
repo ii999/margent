@@ -1,0 +1,45 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Node.js and TypeScript
+node_modules/
+*.tsbuildinfo
+.pnpm-store/
+
+# Xcode and Swift
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+*.xcuserstate
+
+# Build outputs and caches
+build/
+dist/
+out/
+.cache/
+coverage/
+
+# Logs
+*.log
+logs/
+
+# Agent orchestration artifacts
+.development/
+.dev/
+.claude/
+.codex/
+.copilot/
