@@ -1,0 +1,153 @@
+# Interaction Patterns
+
+This document describes the interaction patterns for Interleaf: why each is valuable, how the reader operates it, and what can go wrong. It then describes reading lenses, which bundle patterns for reuse, and the rules that all patterns share. [Reading scenarios](scenarios.md) shows how the patterns combine for particular kinds of reading.
+
+A pattern is worth building when modifying the document is clearly better than answering in a chat panel. The [conditions for that](README.md#core-idea) are an answer whose value depends on its position, a change that applies to many places, a result that should persist, and a document that serves as its own evidence. The three patterns that satisfy them most strongly are standing rewrite rules, reorganization around a reading goal, and in-place operations on a selection.
+
+## Patterns
+
+### 1. In-place operations on a selection
+
+The reader selects content and expresses an intent with very little input. The result appears next to the selection. This is expected to be the most frequently used pattern, and it is the entry point to the others.
+
+Selecting a span of text opens a compact bar. The bar contains a default action chosen from the type of selection and two or three further actions matched to it. Selected code offers a line-by-line walkthrough, translation into another language, and failure analysis. A selected paragraph of dense prose offers a paraphrase, background, and a concrete example.
+
+| Selection | Default action |
+| --- | --- |
+| A word | Its meaning in this context |
+| A sentence or paragraph | A paraphrase |
+| A formula | The derivation, step by step |
+| Code | A line-by-line walkthrough |
+| A character's name in fiction | What is known about the character up to the current reading position |
+
+A selection inside a rewritten block works the same way. Its result anchors to the [transform patch](architecture.md#patch-kinds-and-stacking) that produced the rewritten text.
+
+Explaining a selection is common in AI reading tools. This product adds accumulation to it: a term that has been explained carries a light marker when it appears again, and the agent remembers what the reader did not know and adjusts the depth of later explanations.
+
+### 2. Standing rewrite rules
+
+The reader defines a transformation once, and it applies to every matching block. Examples are "show every code example in Rust", "add a gloss the first time a technical term appears", "follow each English paragraph with a Chinese translation", and "replace the project names and configuration values in examples with mine".
+
+One instruction produces hundreds or thousands of modifications, which a chat panel cannot do. This is the pattern that most clearly distinguishes the product.
+
+The first phrasing of an instruction rarely anticipates every case in a long document, so a rule passes through three steps:
+
+1. **Preview on one block.** The reader triggers or refines a rewrite on the paragraph or code listing in view. The agent changes that single block, and the reader inspects its tone, formatting, and accuracy.
+2. **Promotion.** When the result is satisfactory, a control on the patched block offers to apply the same transformation to the matching blocks of the chapter or the document. A rule saved in a [reading lens](#reading-lenses) also applies to later documents.
+3. **Rule bar.** Promoted rules appear as compact pills in a bar at the top of the document view. Each pill shows the rule's name and the number of blocks it has modified in the current chapter. From the pill, the reader pauses the rule, restricts its scope, or deletes it and reverts all of its patches at once.
+
+A promoted rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
+
+- **Consistency.** Blocks rewritten independently may translate the same term differently. A glossary and a record of earlier decisions are shared across the whole document.
+- **Accuracy.** Errors accumulate over a full-document rewrite, so the original is always [one action away](#inspecting-the-original). Rewritten code is verified in the background by a syntax check, a compiler pass, or a sandbox run. A verified listing displays a check mark. A listing that fails either falls back to the source or shows the diagnostic beside the rewrite. This verification is an advantage of technical documentation as a content type.
+
+#### Fading aids
+
+Permanent glosses and full translation make a difficult text readable at once, but they also let the reader depend on the aid and never learn the source terminology. A rule that adds aids can therefore withdraw them as the reader learns, using the [reading history](architecture.md#context-and-memory):
+
+- On the early occurrences of an unfamiliar term or a dense sentence structure, the agent inserts a brief inline gloss or unpacks the sentence in a margin note.
+- As the term recurs and the reader passes it without dwelling on it or opening the note, the gloss shrinks to a faint marker and eventually stops appearing.
+- Passages whose vocabulary and structure fall within the reader's demonstrated level stay untouched.
+
+Fading relies on the same reading-behavior signals as [proactive intervention](#7-proactive-intervention).
+
+### 3. Reorganization around a reading goal
+
+The reader arrives with a question, such as "I only need to know how to configure single sign-on" or "does the argument in this article hold up". The agent inserts a short answer at the top of the document, links each claim in the answer to its location in the source, highlights the relevant passages, collapses unrelated sections to a one-line summary each, and suggests a reading order when one helps.
+
+The answer and its evidence share one view, and the reader verifies the answer by reading the highlighted source. The links in the answer behave as [location links](#location-links). The main risk is collapsing content the reader needed. Collapsed sections therefore stay visible as summaries and expand with one action.
+
+### 4. Adjustable level of detail
+
+Each section or paragraph switches between a summary, the original, and an expanded version. The expanded version adds background, examples, and intermediate derivation steps, which suits textbooks and papers. The summary suits long-winded business books and blog posts. The original is always the middle level. The other levels are cached after generation and marked as agent-generated.
+
+Hovering or tapping in the gutter beside a paragraph or a section heading reveals a three-state control: `Summary`, `Original`, `Expanded`. The reader switches states with it, and the block or section updates in place without opening a conversation.
+
+### 5. Conversations anchored to a location
+
+Follow-up questions about a passage stay attached to that passage and are visible when the reader returns to it. The reader's own margin notes and the agent's share the margin and are visually distinct.
+
+A global chat remains for questions that span chapters. Its answers contain [location links](#location-links) to the passages they rely on.
+
+### 6. Static content made interactive
+
+A table becomes sortable or turns into a chart, a formula becomes a plot with sliders, a code example becomes runnable, a process described in prose becomes a diagram, and installation steps become a checklist. The agent supplies a declarative specification for each, and a [fixed component](architecture.md#agent-tools) renders it.
+
+Interactive versions improve the understanding of technical content and demonstrate the product well, but the quality of generated specifications varies widely. The first interactive types to build are therefore a few controlled ones: charts, diagrams, and runnable code.
+
+### 7. Proactive intervention
+
+The agent acts on signals from reading behavior: a long dwell time, repeated re-reading, a selection with no action, and fast skipping. It intervenes at one of two levels: a small marker in the margin, or an explanation generated in advance and shown on a click.
+
+This is the one pattern in which the reader has not addressed the agent, so the agent makes no unprompted change to the text itself. The level follows the reader's [budget mode](#budget-mode). In the high-budget mode the agent goes as far as prepared explanations, in the low-budget mode it places margin markers only, and the reader can switch proactive intervention off. Misjudged interventions lead readers to switch the feature off, so this pattern follows the earlier ones once they are stable.
+
+### 8. Testing and output
+
+Active recall is one part of this pattern. The agent generates exercises from what the reader has read and from the places where the reader asked for help, and schedules them for spaced repetition. The reader can also restate a passage in their own words, and the agent points out where the restatement departs from the source.
+
+The other part is export. The material accumulated during reading is compiled into a set of notes. The reader's own notes and the agent results the reader has [pinned](architecture.md#provenance) form the main output. Unpinned rewrites are left out unless the reader chooses to include them. Recall gives learning-oriented readers a reason to return, and export gives every reader something to keep after finishing.
+
+### Later patterns
+
+Two further patterns depend on capabilities that the earlier ones do not need.
+
+- **Critical reading** checks a document against outside sources: it verifies citations and figures, flags outdated or disputed claims, and adds opposing views. It depends on web search with reliable citations. Examining an argument using the document alone needs no search and is described under [analytical reading](scenarios.md#analytical-reading-of-papers-rfcs-and-reports).
+- **Cross-document connections** point out, for example, that a concept was defined differently in something the reader read earlier. This depends on an accumulated reading history.
+
+## Reading lenses
+
+A reading lens is a reusable combination of standing rewrite rules, a reading goal, and a [reader profile](architecture.md#context-and-memory). Applying a lens to a source produces a tailored view of it without copying or altering the source. A lens holds instructions and no results, so it carries over to any document.
+
+- An **environment lens** adapts a technical guide to the reader's operating system, package manager, runtime version, and directory layout.
+- A **role or goal lens** reorganizes a design document around operational risk, security boundaries, or migration steps.
+- A **guided study lens** sets rules for a textbook or paper: expand derivations, recall prerequisites, and add glosses calibrated to the learner's background.
+
+The patches a lens produces for one document belong to that document's patch layer. [Shared patch layers](architecture.md#shared-patch-layers) explains how an exported layer differs from a lens.
+
+## Shared rules
+
+### Landing form
+
+Modifications range from least to most intrusive:
+
+1. Highlight or marker
+2. Temporary popover
+3. Margin note
+4. Block inserted between paragraphs
+5. In-place replacement
+6. Structural reorganization
+
+The agent chooses the form that fits the task. An explanation is inserted next to the passage it explains, a simplification replaces the passage in place, and a reading goal reorganizes the document. The more intrusive a form is, the more it relies on the transition and the visible mark described under [Changing content in view](architecture.md#changing-content-in-view) and on the controls for [inspecting the original](#inspecting-the-original). A temporary popover disappears when dismissed unless the reader [pins](architecture.md#provenance) it.
+
+### Direct manipulation
+
+Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule bar of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+
+### Inspecting the original
+
+A rewritten paragraph shown as a word-by-word diff with strikethroughs and insertions is hard to read continuously. A rewritten paragraph shown alone makes it hard to check whether the agent altered a subtle claim. In-place replacements therefore separate reading from inspection:
+
+- **Reading.** The rewritten block renders as clean prose or code, with a distinct left border and an origin badge that show a patch is active.
+- **Peek.** Pressing and holding the origin badge, or holding a keyboard modifier while hovering over the block, cross-fades the block to the exact source text in place. Releasing returns to the rewrite.
+- **Comparison.** Clicking the badge switches the block to a side-by-side or stacked comparison that stays until dismissed. The same control switches the patch off.
+
+### Location links
+
+Answers, notes on where a concept was introduced, and global chat replies all point to other places in the document. A link that scrolls the viewport to another chapter makes the reader lose their place, so a location link opens a preview card by default.
+
+- Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context.
+- An action inside the card jumps the main view to the target. The previous reading position is pushed onto a return stack, and one click brings the reader back.
+
+### Budget mode
+
+The reader chooses between a high-budget mode and a low-budget mode. The mode governs only how much the product spends on model calls that it makes on its own initiative. An operation the reader starts, such as a question, an action on a selection, or a standing rewrite rule applied to the content being read, is never limited by it.
+
+The calls the product makes on its own initiative are the analysis behind [proactive intervention](#7-proactive-intervention), explanations prepared in advance for likely difficulties, the application of rules further ahead than the next screens, and the [scan of imported sources](architecture.md#import-scan). The mode sets how much of each is done, and the low-budget mode does the least.
+
+### Latency class
+
+| Class | Applies to | Approach |
+| --- | --- | --- |
+| Near-instant | Definitions and short explanations of a selection | Generate in advance for likely difficulties in the content ahead of the reading position. A request that was not predicted is streamed, so its first words appear as soon as the model responds. |
+| Ready before the reader arrives | Results of standing rewrite rules | Process the screens ahead of the reading position. |
+| A few seconds | Reorganization around a reading goal, interactive content | Show a placeholder and progress first, then stream the content in. |

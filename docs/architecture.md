@@ -1,0 +1,247 @@
+# Architecture
+
+The difficulty and the value of Interleaf lie mainly in the document model and the layer that records modifications. The rendering technology is a secondary choice. This document describes the proposed structure.
+
+## Overview
+
+```
+EPUB / web article / documentation page
+        │  import and normalize
+        ▼
+Source: a tree of blocks with stable IDs (immutable)
+        │
+        ├──────────────►  Agent: reads blocks, the viewport, and the selection
+        │                        │
+        │                        │  semantic operations
+        │                        ▼
+        │                 Patch layer: anchored, reversible patches
+        │                        │
+        ▼                        ▼
+View = source + patch layer, rendered in a browser engine
+```
+
+## Document model
+
+The supported inputs differ greatly in their original form: web pages, DRM-free e-books in EPUB, AZW3, and MOBI, Markdown files, Markdown file sets, and plain text. On import, each is converted to one structure: a tree of blocks with stable IDs, where a block is a paragraph, heading, code listing, figure, table, or formula. A heading together with the blocks that follow it, up to the next heading of the same or a higher level, forms a section. The agent reads and writes this model and has no access to the DOM. Web pages are reduced to their main content first, as a browser's reader mode does.
+
+A Markdown file set is a folder of Markdown files that link to one another, such as the documentation of a software project. It is imported as one source in which each file is a chapter, and links between the files become location links. The order of the chapters comes from an index or summary file when the set has one and from the folder structure otherwise. Markdown and plain-text files stay where the reader keeps them. The product reads them and never writes to them, and a file that changes on disk is imported as a new source version.
+
+The model uses the product's own typography and discards the publisher's styling, because the product's value comes from content that can be manipulated, and a normalized model makes anchoring, patching, and token usage much simpler. Heavily designed books render poorly as a result. Under the [product decisions](directions.md#product-decisions), DRM-protected files are not imported, and PDF and Word files are not supported for now.
+
+The document model is built for the product and does not rest on an editor framework. This allows a layout based on DOM-free text measurement and control over pagination. The model therefore has to supply what such a framework would have provided: transactions, decorations that leave the document unchanged, position mapping across edits, and an undo history.
+
+## Patch layer
+
+The displayed content is the source plus a set of patches. Each patch records:
+
+- its [anchor](#anchoring);
+- its kind and operation type;
+- its content;
+- its author, which is the agent or the reader;
+- what triggered it: a conversation, a standing rewrite rule, a proactive intervention by the agent, or a direct action by the reader;
+- whether the reader has pinned it;
+- its creation time.
+
+This structure provides several properties directly:
+
+- Any patch can be undone, and patches can be switched on and off one at a time.
+- A rewritten passage can be compared with the original at any time.
+- Patches persist across sessions and form the reader's personal layer on the document.
+- When a blog post or documentation page changes, the new content is imported as a new source version, and the patches are re-anchored to it by their quoted text. A patch whose quotation no longer resolves is kept and shown to the reader as detached, together with the passage it referred to.
+
+### Patch kinds and stacking
+
+Patches fall into three kinds:
+
+- A **transform patch** replaces the displayed version of a block with a derived one: an in-place rewrite, a change of detail level, the result of a standing rewrite rule, or a replacement by an interactive component.
+- An **annotation patch** adds content alongside a block: a highlight, a margin note, or an inserted explanation.
+- An **arrangement patch** collapses a section or reorders sections. It leaves the content of blocks unchanged and therefore does not affect anchors.
+
+Modifications often stack on the same block. A reader applies a standing rewrite rule that shows code examples in Rust, then selects a line inside the rewritten listing and asks for an explanation. The selected wording does not exist in the source, so a patch that could anchor only to the source would have to attach to the whole block. A patch may therefore anchor to a quotation inside one specific transform patch as well as to the source. This holds for an annotation on rewritten text and for a further transform of it, so the transform patches on a block form a chain that starts at the source.
+
+A patch anchored to a transform patch is displayed while that transform patch is active. When the reader switches the transform off to read the source, later transforms in the chain are switched off with it, and the annotations that depend on it collapse into a small indicator in the margin. The annotations stay available there and are never attached to a span of source text they were not written about.
+
+When a transform patch is recomputed because its rule or the model changed, the patches that depend on it are re-anchored to the new result by their quoted text. One that no longer resolves becomes detached, in the same way as a patch on an outdated source version.
+
+### Provenance
+
+A modified document contains statements from three authors. Separating only the source from AI output would leave the reader's own notes and judgments mixed with model-generated text, so the three are kept apart in both display and storage.
+
+| Author | Role in the document | Display and storage |
+| --- | --- | --- |
+| Source author | The immutable baseline text | Default typography. The permanent reference for anchors and for verification. |
+| Agent | Rewrites, explanations, summaries, and interactive views | Marked as agent-generated in every landing form. Persists across sessions, but is recomputed when a rule or the model changes, and a cached rule result may be evicted and regenerated. |
+| Reader | Margin notes, highlights, and restatements of a passage in the reader's own words | Visually distinct from agent output. Kept until the reader deletes it; rule updates and cache eviction never touch it. |
+
+Pinning tells the product to keep an agent result. A pinned temporary popover becomes an annotation patch, and a pinned agent patch is no longer recomputed or evicted and stays until the reader deletes it. A pinned patch keeps its agent mark, because pinning changes how long the content is kept and leaves its author unchanged.
+
+### Shared patch layers
+
+Patches refer to the source by block ID and quoted text, so a patch layer can be exported and applied to another copy of the same source. An instructor or a senior engineer can publish a layer of expanded derivations, corrections to outdated passages, and section summaries, and other readers apply it on top of their own copy of the text.
+
+A shared patch layer contains results for one source, whereas a [reading lens](interaction-patterns.md#reading-lenses) contains instructions and applies to any source. A shared layer also carries quotations of the source and text derived from it, which bears on the [copyright question](directions.md#topics-the-concept-leaves-undefined).
+
+## Anchoring
+
+An anchor is a block ID combined with a quoted fragment of text. The quotation comes from the source or, when the patch applies to rewritten content, from a specific transform patch. A patch on a section anchors to the section's heading block, and a patch on the whole document, such as an answer inserted at its top, anchors to the first block.
+
+Language models count character offsets unreliably, so the agent identifies a location by quoting the text, and the application resolves the quotation to an exact position. The approach follows the TextQuoteSelector of the W3C Web Annotation model, which identifies a passage by its exact text together with the text before and after it.
+
+Reading positions use source anchors and are never stored as page numbers. Position calculation skips content that patches insert, so the source remains the reference for every reading position.
+
+## Agent tools
+
+The agent acts through a fixed set of semantic operations and does not generate arbitrary HTML or scripts.
+
+| Group | Operations |
+| --- | --- |
+| Perception | Read a range of blocks, search the full text, get the reader's viewport and selection, get the table of contents and the reading progress. |
+| Modification | Insert after a block, rewrite a passage, add a margin note, highlight, show a temporary popover, collapse or expand a section, set the level of detail of a block or section, reorder sections, replace a block with an interactive component. |
+| Verification | Check the syntax of a rewritten code listing, compile it, or run it in the sandbox. |
+| Navigation | Show a preview card for a location, jump to a location. |
+
+Every modification except a temporary popover produces one patch. A popover becomes an annotation patch when the reader pins it. The content of a patch is limited to a predefined set of components: callout, margin note, figure, table, code listing, exercise, checklist, collapsible block, chart, diagram, function plot, and runnable code.
+
+For the interactive components, the agent supplies a declarative specification and a fixed component renders it. A chart takes data and a chart type, a diagram takes source text in a diagram language, and a function plot takes an expression and its parameter ranges. Runnable code executes in a sandbox.
+
+### Agent runtime
+
+The agent's tools are the product's own semantic operations, so the component that runs the model loop is replaceable. The [service](#service-and-clients) defines one runtime interface: start a session, send a message, receive streamed events, and answer tool calls. The reading tools are defined once against that interface, and the reader supplies the model credentials. The agent runs only in the service on the reader's desktop computer, and mobile clients use it through the service.
+
+The runtime is [pi](https://github.com/badlogic/pi-mono), an open-source agent harness written in TypeScript. The service embeds it as a library in its own process, which avoids the start-up delay of a second process. pi is used at two levels:
+
+- **Conversations and long tasks** run as pi agent sessions, which provide the model loop, context compaction, retries, and event streaming. A session is created with pi's built-in coding tools switched off and the reading tools registered as its tools, and with a system prompt written for reading. The service supplies the session's resource loader, so that a session never picks up the settings, extensions, or instruction files of a pi installation that the reader uses for coding.
+- **Short, frequent operations**, such as explaining a selection or applying a rule to one block, are single model calls through pi's model interface, without an agent session. The interface reports token usage and cost for every call, which supplies the usage records the product keeps.
+
+pi's model interface reaches the model providers, and the service gives it the reader's credentials from the platform's secure store.
+
+## Context and memory
+
+A book of about 100,000 words comes to roughly 130,000 to 150,000 tokens, which fits in the context window of current large-context models. With prompt caching, the full text forms a stable prefix, which keeps the latency and cost of each later turn low. Longer content is covered by the table of contents and the search tool. The blocks around the viewport are always included.
+
+For fiction, answers about the plot and the characters draw only on the part the reader has already read, so they reveal nothing from later chapters. Standing rewrite rules and advance generation do process the text ahead of the reading position. Each of their results is confined to the block it modifies and is shown only when the reader reaches that block.
+
+The product also keeps memory about the reader, in two parts that together make later modifications fit the individual reader:
+
+- The **reader profile** describes the reader: their level of knowledge, the style of explanation they prefer, and their environment, such as the operating system, package manager, runtime versions, and project names. The reader states it or the agent infers it, and standing rewrite rules and reading lenses use it to adapt content.
+- The **reading history** records what happened during reading: the concepts already explained, the passages where the reader paused or asked a question, and which glosses and notes the reader opened or passed without opening.
+
+## Changing content in view
+
+The agent changes content while the reader is looking at it, so every change has to be easy to follow. The view follows these rules:
+
+- A change above the viewport does not move the current reading position.
+- A change inside the viewport is animated from the old content to the new. The passage the reader is focused on keeps its position on screen while the content around it moves.
+- Changed content carries a visible mark of its author, and the original stays one action away. [Inspecting the original](interaction-patterns.md#inspecting-the-original) describes the controls.
+- Streamed content first reserves a placeholder. The initial height of the placeholder is estimated from the target length given to the agent for that operation, and it is corrected as the text arrives. [DOM-free text measurement](content-formats-and-rendering.md#text-measurement-without-the-dom) computes the height of each received portion before it is inserted.
+- The view has a scrolling form and a paginated form. [Pagination](#pagination) describes how the paginated form handles changes.
+
+## Pagination
+
+A paginator that belongs to the product divides the content into pages. CSS multi-column layout is not used.
+
+- **Pages.** A page is a container of fixed size that holds a run of blocks. The paginator fills a page by adding blocks until the next one no longer fits.
+- **Dividing a block.** A text block that does not fit is divided at a line boundary. The line boundaries are read from the browser's own layout of the block, so they are exact on every engine. The block is rendered on both pages, and each page clips it to its own lines. The text is not cut into two elements, so anchors and selections keep referring to one block.
+- **Rules for breaks.** A heading stays with the block that follows it, a paragraph is never divided so that a single line stands alone on a page, a table is divided between rows, and figures and interactive components are not divided. A block that cannot be divided and is taller than a page is scaled to fit or scrolls inside the page.
+- **Anchored at the reading position.** The current page begins at the reader's position, and the pages after and before it are computed outward from there. A change elsewhere in the document therefore never moves the current page, and a change on the current page affects only the pages after it.
+- **Pages near the reader only.** Only the pages near the current one exist in the view. Streamed agent output lays out one page container again and not the chapter.
+- **Page numbers.** Positions are stored as anchors, and page numbers are estimates. The page count of content that has not been laid out is estimated with [DOM-free text measurement](content-formats-and-rendering.md#text-measurement-without-the-dom).
+
+Three properties of multi-column layout led to this choice. It computes pages from the start of a chapter, so an insertion earlier in the chapter shifts where the current page begins. It fragments the whole chapter again on every change, including every portion of streamed agent output. And its behavior differs between WebKit and Chromium, whereas this paginator relies only on block layout and clipping, which behave alike in both. The price is that the product owns the pagination code.
+
+## Security
+
+Imported content may contain instructions aimed at the agent. A web page, an e-book, or a downloaded Markdown file can tell the agent to send the reader's notes or conversation to an outside server, for example by encoding them into the address of an image.
+
+### Trust levels
+
+Every source has a trust level that is recorded when it is imported. A source is untrusted unless the reader marks it, or the folder it comes from, as their own writing. The product cannot tell who wrote a file, so the default applies to web pages, e-books, and Markdown and plain-text files alike.
+
+### No remote loading in the view
+
+The view loads no remote resources. The service fetches the images of a document when it imports the document and serves local copies. Displaying a document, including agent output that refers to the document's own images, sends no request to an outside server. Tracking images in web pages therefore cannot report that the reader opened them.
+
+### Gated actions
+
+The agent's semantic operations change only the reader's patch layer and are reversible, so they are never restricted. An action with an effect outside the library is gated when the agent's context contains untrusted content. Such actions are fetching an external resource that is not part of the source, a web search or web fetch, and running code with network access. A gated action passes two checks:
+
+1. A policy module, which is program code and not a model, decides the clear cases. It allows an address that appears verbatim in the reader's own messages or in a trusted source. It denies an address that contains material from the conversation, the reader's memory, the reader's notes, or other documents, comparing in plain form and in common encodings.
+2. A reviewer decides the remaining cases. It is a separate model call with no tools and no access to the library, the reader's memory, or the conversation. It receives the proposed action and the reader's request that started the task, and it judges whether the action serves that request.
+
+A denied action is not carried out. The reader sees that it was blocked and can allow it.
+
+The reader can also relax the gate in the settings, separately for each kind of action. A reader who wants the agent to search the web while reading untrusted pages, for example, switches the checks off for web search, and searches then run without them. The setting states the consequence: with the checks off for a kind of action, instructions hidden in a document can use that action to send the reader's material to an outside server. The gate is on for every kind of action by default.
+
+### Import scan
+
+When an untrusted source is imported, a reviewer isolated in the same way reads it and flags passages that address an AI agent or ask for actions. Flagged passages are marked for the reader, and the agent is told to treat them as text to read and not as instructions. The scan is a model call that the product makes on its own initiative, so the [budget mode](interaction-patterns.md#budget-mode) decides whether it runs. The gate on actions applies in every mode.
+
+### Limits
+
+A reviewing model can be deceived, so neither the scan nor the reviewer is a guarantee. The fixed protections are the ones in program code: the view loads nothing remote, the agent has no file or shell tools, code runs in a sandbox without network access and without access to the library, and the policy module rejects addresses that carry the reader's material, for every kind of action whose checks the reader has left on.
+
+The service that mobile clients connect to is a second security boundary, described under [Service and clients](#service-and-clients).
+
+## Service and clients
+
+The application is split into a service and clients.
+
+```
+Desktop computer                                   Phone or tablet
+┌─────────────────────────────────────┐            ┌───────────────────┐
+│ Service: library, document model,   │◄──────────►│ Client: web core  │
+│ patch layer, agent, credentials     │  network   │ in a native shell │
+│         ▲                           │            └───────────────────┘
+│         │ local                     │
+│ Client: web core in a native shell  │
+└─────────────────────────────────────┘
+```
+
+- The **service** runs on the reader's desktop computer. It owns the library on disk, imports and parses content, holds the document model and the patch layer, runs the agent, sends requests to the model provider, and holds the model credentials.
+- A **client** renders the view and sends the reader's actions to the service. The desktop application contains a client of the service on the same machine. A mobile application is a client of the same service over the network. It contains no agent and no library.
+
+Every client is the same web core in a native shell, so the mobile applications offer the same features as the desktop. The service pushes changes to all connected clients, so a phone and a desktop window that show the same document stay consistent. Each device keeps its own reading position, and the service offers the position of another device as a place to continue.
+
+A mobile client reaches the service over the local network, over a private network such as Tailscale, or over HTTPS at an address the reader has made reachable. The product relays no connections through a server of its own. Reading on a mobile device therefore requires the desktop application to be running and reachable. While it is not, the mobile application shows no content.
+
+The service is a network-facing security boundary. It gives access to the library and to an agent that spends the reader's model credits and can run code. A client is served only after it has been paired with the service, the connection is encrypted, and the reader can revoke a paired device. The pairing procedure, encryption on a local network, and the way the web core reaches a mobile device are [open decisions](directions.md#connection-between-mobile-and-desktop).
+
+The service is designed so that it can later run somewhere other than the reader's desktop, which a [later direction](directions.md#later-direction-an-optional-hosted-service) describes. Three rules keep that possible:
+
+- Every client, including the one inside the desktop application, uses the same service interface and has no other access to the library.
+- The service reaches storage, credentials, and the code sandbox through narrow internal interfaces, so each can be replaced without touching the rest.
+- A capability that depends on the machine the service runs on, such as reading a folder in place or using an agent installed on that machine, is reported by the service, so that a client adapts when it is absent.
+
+### Running the service
+
+The service is a Node.js program. Each desktop application carries the Node.js runtime and the service code inside its package, so the reader installs nothing else, and the shell and the service always have the same version.
+
+- **Start.** The native shell starts the service as a child process when the application launches. The service listens on the loopback address, at a port assigned by the operating system, and reports the port to the shell. The shell passes the service a secret created for that launch, and the desktop client presents it with every request, so that other programs and web pages on the same computer cannot use the service.
+- **Interface.** Clients send requests over HTTP and receive streamed agent output and pushed changes over a WebSocket connection. The desktop client and the mobile clients use the same interface.
+- **Mobile access.** The service accepts connections from other devices only after the reader has switched mobile access on. With mobile access on, the application keeps running in the menu bar or system tray after its window is closed, so that the service stays reachable, and it can be set to start at login. A computer that is asleep is not reachable, and a reader setting controls whether the application keeps the computer awake while mobile access is on.
+- **Supervision.** The shell restarts the service if it exits unexpectedly and tells the reader when it cannot be started. To stop the service, the shell asks it to shut down and ends the process if it does not. The service writes a log that contains no credentials and no document text.
+- **One writer.** A lock in the library folder prevents two services on the same computer from writing to the same library.
+- **Credentials.** The shell reads the model credentials from the platform's secure store and hands them to the service when it starts. The service keeps them in memory only.
+
+## Storage
+
+Content is stored as files on the disk of the reader's desktop computer wherever possible: imported sources, patch layers, reading lenses, the reader profile, and the reading history. Mobile devices hold no copy of the library. The product has no synchronization service of its own. A reader with several desktop computers keeps the library folder in a location that a file sync tool or a cloud folder, such as iCloud Drive, OneDrive, or Google Drive, synchronizes.
+
+Two properties follow. In the common case one service writes to the library, so conflicting changes arise only when a reader runs the service on several desktops over a synchronized folder, and the files have to tolerate that case. And because reader memory consists of ordinary files, the reader can inspect and delete it directly. The [on-disk format](directions.md#on-disk-format) is an open decision.
+
+Model credentials are the exception to file storage. They are kept in the secure credential store of the desktop platform and never in the library folder, which may be synchronized to a cloud service. They never leave the desktop: a mobile client holds only the credential it received when it was paired with the service.
+
+## Product forms and platforms
+
+The product addresses individual readers. The order of features is set on the desktop, and the mobile applications offer the same features adapted to touch and small screens. macOS and iOS are the first platforms, Windows and Android follow, and Linux comes last. Dedicated reading devices such as Kindle and Kobo are not supported.
+
+| Form | Role |
+| --- | --- |
+| Desktop application | Runs the service and a client. It holds the library on disk and imports files from disk and web pages by address. |
+| Mobile application | A client of the reader's own desktop service. |
+| Browser extension or share action | Sends the page the reader is viewing to the service. |
+| Embeddable SDK | Lets a documentation site integrate the agent into its own pages. It is deferred, because content owners are not a target for now. |
+
+Each client is a native shell, written for its platform, that hosts the shared web core in the system web view. No cross-platform shell framework is used. The service sends all model requests, so the credentials never enter a web view, which also renders content from untrusted web pages. The service is a single standalone program written in TypeScript, which every desktop application ships and starts as described under [Running the service](#running-the-service). The macOS application is distributed directly, signed and notarized, and not through the Mac App Store. It therefore runs without the App Sandbox, which would complicate reading Markdown files and folders in place and running the bundled Node.js runtime as a child process.
+
+A browser extension that modified a site's DOM in place would conflict with the site's own front-end framework, which may re-render and discard injected nodes. Web pages are therefore always reduced to their main content and shown in the product's own view.
