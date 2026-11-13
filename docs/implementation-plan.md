@@ -79,7 +79,7 @@ Storage, credentials, and the sandbox sit behind narrow interfaces because the a
 | --- | --- |
 | Connection | A client of the service interface. It keeps a copy of each open document in memory, consisting of the source blocks and the patch layer, applies the transactions the service broadcasts, and composes the view with the document package. |
 | Document surface | Renders blocks and the predefined components in the product's typography, marks each author, animates changes, keeps the focused passage in place, and reserves placeholders for streamed content. It provides the scrolling view and the paginated view. |
-| Controls | The selection bar, the origin badge with peek and comparison, the promotion control, the rule bar, margin notes and conversations anchored to a location, location links with their preview card and return stack, the chat panel, the library, and the settings. Each control has a pointer form and a touch form. |
+| Controls | The selection bar, the origin badge with peek and comparison, the promotion control, the rule list, margin notes and conversations anchored to a location, location links with their preview card and return stack, the chat panel, the library, and the settings. Each control has a pointer form and a touch form. |
 | Estimation | Predicts heights with Pretext for placeholders, for blocks that are not laid out, and for page counts. |
 
 ### macOS shell
@@ -224,7 +224,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 - Service: transport with validation, authentication by the launch secret as described under [Structural choices](#structural-choices), the storage adapter for the [on-disk format](architecture.md#on-disk-format), the library, opening a document, and reading positions stored as anchors.
 - The lock, held by the service: a lock file in the library folder that is named for the computer and holds the process ID. A lock whose process no longer exists is replaced, and a lock file of another computer is ignored.
-- Web core: the connection, the block renderer with the product's typography in named font families and its range of text sizes, the scrolling view with predicted heights for blocks that are off screen, the table of contents, and the library with import.
+- Web core: the connection, the block renderer with the product's typography in named font families and its range of text sizes, the scrolling view with predicted heights for blocks that are off screen, the table of contents, and the library with import and the entry to the settings.
 - The control that marks a source or a folder as the reader's own writing.
 - Interface copy in message catalogs for English and Simplified Chinese, the setting that chooses the language, and a check among the lint commands that fails when a message exists in one language and not in the other. Every later milestone adds its copy in both languages.
 - Shell: start and supervision of the service, the secret, the web view, and file and folder selection.
@@ -248,7 +248,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - The reader's highlights and margin notes as transactions through the service, persisted and broadcast.
-- Display of the three authors in the landing forms of stage 1: highlight or marker, temporary popover, margin note, inserted block, and in-place replacement. The agent's forms are developed against patch layers prepared for the tests.
+- Display of the three authors in the landing forms of stage 1: highlight or marker, temporary popover, margin note, inserted block, and in-place replacement. The agent's forms are developed against patch layers prepared for the tests. Inserted blocks and margin notes each have the three styles that the [landing forms](interaction-patterns.md#landing-form) describe, chosen in the appearance settings.
 - The origin badge with peek and comparison, switching a patch off and on, undo and redo, the margin with its collapsed indicator, and the display of detached patches.
 - The rules for [changing content in view](architecture.md#changing-content-in-view): transitions, the focused passage held in place, and no movement from changes above the viewport.
 - The parts of the [on-disk format](architecture.md#on-disk-format) that the first changing records need: the order of records, loading the logs of all writers when a document is opened, and removal of deleted content from the log at once.
@@ -354,12 +354,12 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 ### M9. Standing rewrite rules
 
-**Outcome.** The four predefined rule kinds of stage 1 pass through preview, promotion, and the rule bar, and rewritten code is verified.
+**Outcome.** The four predefined rule kinds of stage 1 pass through preview, promotion, and the rule list, and rewritten code is verified.
 
 **Work.**
 
 - The rule kinds: substitution of the reader's values into examples, translation of code listings, glosses of terms, people, and works on their first occurrence, and a paraphrase or translation shown alongside a paragraph. A gloss of a person, a work, or an event states that it comes from outside the document.
-- Preview on one block, the promotion control with chapter and document scope, and the rule bar with pause, restriction of scope, and deletion with all of the rule's patches.
+- Preview on one block, the promotion control with chapter and document scope, and the rule list, opened from its toolbar button, with pause, restriction of scope, deletion with all of the rule's patches, and creation of a rule of a predefined kind without a preview.
 - The scheduler that processes the screens ahead of the reading position, nearest first, and further ahead as far as the budget mode allows. The cache per block, keyed by the block, the rule in its current wording, and the model.
 - The glossary and the record of earlier decisions that keep independently rewritten blocks consistent.
 - The history of glosses that the reader opened or passed without opening.
@@ -369,7 +369,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 **Done when.**
 
-- On a test document whose matching blocks are known, a promoted substitution rule and a promoted code translation rule modify each matching block in scope and no other block, and the number on each pill equals the number of modified blocks in the chapter.
+- On a test document whose matching blocks are known, a promoted substitution rule and a promoted code translation rule modify each matching block in scope and no other block, and the number on each entry of the rule list equals the number of modified blocks in the chapter.
 - A paused rule modifies no further block, and a rule restricted to a chapter modifies no block outside it.
 - In the low-budget mode with application further ahead switched off, a rule is applied to the screens next to the reading position and to no block beyond them.
 - Deleting a rule reverts all of its patches with one action and leaves the reader's notes on those blocks available.
@@ -416,7 +416,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - Packaging of the web core, the service, and the Node.js runtime into the application, signing, and notarization.
-- Publication of the release as a GitHub Release, and the update check in the shell: it asks GitHub for the latest release, compares it with the version of the application, and shows a message with a link to the download when a newer one exists. A setting switches the check off.
+- Publication of the release as a GitHub Release, and the update check in the shell: it asks GitHub for the latest release, compares it with the version of the application, and shows the [notice of a newer release](interaction-patterns.md#notice-of-a-newer-release) when a newer one exists. A setting switches the check off.
 - The first-run flow, which leads the reader to add a credential and to import a first document.
 - Measurement, kept in local files that contain counts and identifiers and no document text. The quantities are the ones the [thresholds of the four assumptions](directions.md#assumptions-to-validate) are stated in:
   1. Willingness: the length of each reading session, the number of operations and rules the reader starts in it, and the share of agent patches that the reader has neither reverted nor switched off.

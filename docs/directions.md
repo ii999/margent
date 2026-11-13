@@ -112,7 +112,7 @@ The predefined rule kinds of stage 1 follow from the priority scenarios. For tec
 | Task-driven technical documentation | Parameterized and verified examples, explanations of a selection | Goal-directed pruning, the environment lens |
 | Deep study of books | Explanations of a selection, concept lineage notes, context notes, glosses, paraphrases alongside the original | The outline of a chapter's argument, adjustable level of detail, exercises and exported notes, the guided study lens |
 
-Each pattern is built together with its controls and with the shared rules it relies on. Stage 1 therefore includes the selection bar, the preview and promotion steps of a rule, the rule bar, the controls for inspecting the original, and location links. It also includes these parts of the [architecture](architecture.md):
+Each pattern is built together with its controls and with the shared rules it relies on. Stage 1 therefore includes the selection bar, the preview and promotion steps of a rule, the rule list, the controls for inspecting the original, and location links. It also includes these parts of the [architecture](architecture.md):
 
 - [Patch kinds and stacking](architecture.md#patch-kinds-and-stacking), because a selection inside a rewritten block occurs as soon as rules and selections exist together.
 - The [reader profile and the reading history](architecture.md#context-and-memory), because parameterized examples need the reader's environment and accumulated explanations need a record of what was explained.

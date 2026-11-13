@@ -34,9 +34,11 @@ The first phrasing of an instruction rarely anticipates every case in a long doc
 
 1. **Preview on one block.** The reader triggers or refines a rewrite on the paragraph or code listing in view. The agent changes that single block, and the reader inspects its tone, formatting, and accuracy.
 2. **Promotion.** When the result is satisfactory, a control on the patched block offers to apply the same transformation to the matching blocks of the chapter or the document. A rule saved in a [reading lens](#reading-lenses) also applies to later documents.
-3. **Rule bar.** Promoted rules appear as compact pills in a bar at the top of the document view. Each pill shows the rule's name and the number of blocks it has modified in the current chapter. From the pill, the reader pauses the rule, restricts its scope, or deletes it and reverts all of its patches at once.
+3. **Rule list.** A button in the toolbar of the document view shows how many rules the document has and opens a list of them. Each entry shows the rule's name and the number of blocks it has modified in the current chapter. From the entry, the reader pauses the rule, restricts its scope, or deletes it and reverts all of its patches at once. The list is closed while the reader reads, so promoted rules take no space in the document view.
 
-A promoted rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
+A reader who already knows which rule they want creates it in the rule list, by choosing one of the kinds available for the document and its scope. Such a rule skips the preview and takes effect at once. Deleting it reverts all of its patches, as for a promoted rule.
+
+A rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
 
 - **Consistency.** Blocks rewritten independently may translate the same term differently. A glossary and a record of earlier decisions are shared across the whole document.
 - **Accuracy.** Errors accumulate over a full-document rewrite, so the original is always [one action away](#inspecting-the-original). Rewritten code is verified in the background by a syntax check, a compiler pass, or a sandbox run. A verified listing displays a check mark. A listing that fails either falls back to the source or shows the diagnostic beside the rewrite. This verification is an advantage of technical documentation as a content type.
@@ -119,9 +121,11 @@ Modifications range from least to most intrusive:
 
 The agent chooses the form that fits the task. An explanation is inserted next to the passage it explains, a simplification replaces the passage in place, and a reading goal reorganizes the document. The more intrusive a form is, the more it relies on the transition and the visible mark described under [Changing content in view](architecture.md#changing-content-in-view) and on the controls for [inspecting the original](#inspecting-the-original). A temporary popover disappears when dismissed unless the reader [pins](architecture.md#provenance) it.
 
+The reader chooses in the appearance settings how inserted blocks and margin notes are drawn. An inserted block has a thin rule beside it, lies on a sheet with a paper surface, or is indented text in the agent's color. A margin note has a thin rule beside it, lies on a card, or is unframed text in the color of its author. The styles differ in how much the added content stands out from the source. All of them keep the typeface and the color that identify the author.
+
 ### Direct manipulation
 
-Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule bar of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule list of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
 
 ### Inspecting the original
 
@@ -135,8 +139,33 @@ A rewritten paragraph shown as a word-by-word diff with strikethroughs and inser
 
 Answers, notes on where a concept was introduced, and global chat replies all point to other places in the document. A link that scrolls the viewport to another chapter makes the reader lose their place, so a location link opens a preview card by default.
 
-- Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context.
+- Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context. A link in a global chat reply opens its card below that reply, inside the chat panel, so the text the reader left stays as it is.
 - An action inside the card jumps the main view to the target. The previous reading position is pushed onto a return stack, and one click brings the reader back.
+
+### Scrolling and paginated views
+
+The reader chooses between a scrolling view and a paginated view in the appearance settings, which also hold the theme, the text size, and the styles of inserted blocks and margin notes. Switching keeps the passage at the top of the view in place.
+
+The paginated view shows one page with the margin beside it. It does not place two pages side by side, because the margin carries the notes and conversations. The reader turns pages from the left and right edges of the view, with the controls at its foot, with the arrow keys, or by swiping on a touch screen. The margin shows the notes anchored on the current page. Where the view is too narrow for a margin, notes fold into marks beside their paragraph in both views, and opening one unfolds it below the paragraph. The foot of the page gives the page number out of an estimated count, for the reason [Pagination](architecture.md#pagination) explains.
+
+### Detached patches
+
+When a new [source version](architecture.md#patch-layer) is imported, the patches are re-anchored to it by their quoted text, and a patch whose quotation no longer occurs becomes detached. A detached patch has no position in the new version, so it appears neither in the text nor in the margin. The product keeps it and shows it as follows:
+
+- **Notice.** After the update, a notice above the document states how many patches are detached and that the others were re-anchored. The notice can be dismissed.
+- **List.** A toolbar button carries the number of detached patches and appears only while there are any. It opens a list in which each entry shows the patch in the typeface and color of its author, together with the passage it quoted.
+- **Re-anchoring.** The reader chooses to re-anchor an entry and then selects a passage. While the product waits for that selection, a bar at the top of the view says what to do and offers to cancel, and the selection bar offers only anchoring to the selected passage. The patch then appears at its new anchor like any other.
+- **Deletion.** Deleting an entry removes the patch, and a message offers to undo it.
+
+### Blocked actions and flagged passages
+
+An action that the [gate on untrusted content](architecture.md#gated-actions) denies is shown where its result would have appeared. A blocked link to an outside address is a dashed chip with a lock and the words "Outside link · blocked" in place of the link. Opening the chip shows why the link was blocked and the full address, and offers to display the link anyway, after which it appears as an ordinary link. It also leads to the setting that switches the check off for that kind of action. A blocked outside image is shown in the same way in place of the image.
+
+A passage that the [import scan](architecture.md#import-scan) flagged keeps its text and has a tinted background with a warning mark beside it. Opening the mark explains that the passage addresses an AI agent and asks it to act, and that the agent treats it as text to read and does not follow it.
+
+### Notice of a newer release
+
+When the [update check](directions.md#product-decisions) finds a release newer than the running application, the library shows a notice at its top with the new version, the running version, and a link that opens the download page in the browser. The notice can be dismissed. A setting under the heading for updates switches the check off, after which the application makes no request to GitHub.
 
 ### Budget mode
 
