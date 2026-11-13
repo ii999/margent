@@ -146,27 +146,40 @@ Voice interaction is off by default. The settings have two switches, one for voi
 - **Timing and interruption.** Speech starts with the first complete sentence of a streamed answer. Starting to speak, pressing the key for voice input, or dismissing the result stops it.
 - **Voice and speed.** The reader chooses the two voices and the speaking rate in the settings.
 
-**Where speech is processed.** Recognition and synthesis run on the device by default. The reader's voice then never leaves the device, and only the transcript goes to the service and to the model provider, in the same way as a typed request. The reader can choose a model provider for recognition, for synthesis, or for both, among the providers they have a credential for that offer speech models. A provider usually recognizes mixed-language speech and technical vocabulary better and has more natural voices. With a provider chosen for recognition, recordings of the reader's voice go to that provider through the service.
+**Where speech is processed.** Recognition and synthesis run on the device by default. The reader's voice then never leaves the device, and only the transcript goes to the service and to the model provider, in the same way as a typed request. The reader can choose a speech provider for recognition, for synthesis, or for both. A speech provider is either a model provider whose credential the reader has already added and that offers speech models, or a provider that offers only speech, whose credential the reader adds for speech alone. A provider usually recognizes mixed-language speech and technical vocabulary better than the device and has more natural voices.
+
+- **Recognition** by a provider streams the transcript while the reader speaks and accepts the same vocabulary as on-device recognition. Recordings of the reader's voice then go to that provider through the service.
+- **Synthesis** by a provider speaks exactly the text it is given. A spoken answer has to match the written one, and quotations from the source have to keep their own voice, so a model that may reword the text it speaks, such as a conversational voice model, is not offered for synthesis. The text of the answers read aloud then goes to that provider.
 
 Speech that serves a request belongs to that request, so the [budget mode](#budget-mode) does not limit it. The product records the usage of every speech call made to a provider, as it does for model calls.
 
-The first time the reader chooses a provider for recognition, the product shows the notice below and switches only when the reader agrees. Synthesis by a provider needs no further notice: it sends the text of the agent's answers, which the [notice for that provider's credential](#notice-about-content-sent-to-the-model-provider) already covers.
+Before any content goes to a provider for speech, the product shows the notice below and goes ahead only when the reader agrees. For a provider that offers only speech, the notice appears in the window where the reader adds its credential, in place of the [notice for model providers](#notice-about-content-sent-to-the-model-provider), and cancelling stores nothing. For a model provider, it appears the first time the reader chooses that provider for recognition or synthesis, and cancelling leaves speech on the device. The settings show the same text under the privacy heading.
 
-> **Interleaf sends your voice to {provider}**
+> **What Interleaf sends to {provider} for speech**
 >
-> With {provider} chosen for speech recognition, Interleaf sends it a recording of what you say while voice input is listening. {provider} turns the recording into text and handles it under its own terms and privacy policy. Interleaf does not store the recording. It stores the text of your request, as it does for requests you type.
+> With {provider} chosen for speech, Interleaf sends it:
 >
-> On-device recognition keeps your voice on this device. You can switch back to it in the settings at any time.
+> - For speech recognition, a recording of what you say while voice input is listening
+> - For spoken answers, the text of the answers it reads aloud to you, which can quote the document you are reading
 >
-> Buttons: **Cancel** and **Send my voice to {provider}**
+> {provider} handles this content under its own terms and privacy policy. Interleaf does not store the recordings. It stores the text of your requests, as it does for requests you type.
+>
+> With on-device speech, neither is sent to {provider}. You can switch back to it in the settings at any time.
+>
+> Buttons: **Cancel** and **Use {provider} for speech**
 
-> **Interleaf 会把你的语音发送给 {provider}**
+> **Interleaf 为语音功能向 {provider} 发送哪些内容**
 >
-> 选择由 {provider} 识别语音后，你在语音输入收听期间说的话会以录音形式发送给 {provider}。{provider} 把录音转成文字，并按照它自己的服务条款和隐私政策处理录音。Interleaf 不保存录音，只像保存你输入的请求一样保存请求的文字。
+> 选择由 {provider} 处理语音后，Interleaf 会向它发送：
 >
-> 设备端识别会让你的语音留在这台设备上。你可以随时在设置中切换回设备端识别。
+> - 用于语音识别：你在语音输入收听期间说的话的录音
+> - 用于朗读回答：朗读给你听的回答文字，其中可能引用你正在阅读的文档
 >
-> 按钮：**取消** 和 **把语音发送给 {provider}**
+> {provider} 按照它自己的服务条款和隐私政策处理这些内容。Interleaf 不保存录音，只像保存你输入的请求一样保存请求的文字。
+>
+> 使用设备端语音时，这两项都不会发送给 {provider}。你可以随时在设置中切换回设备端语音。
+>
+> 按钮：**取消** 和 **由 {provider} 处理语音**
 
 [Voice](architecture.md#voice) in the architecture describes how the shells, the web core, and the service divide this work.
 
