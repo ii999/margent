@@ -121,7 +121,54 @@ The agent chooses the form that fits the task. An explanation is inserted next t
 
 ### Direct manipulation
 
-Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule bar of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule bar of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules, and the reader can also speak them, as [voice interaction](#voice-interaction) describes. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+
+### Voice interaction
+
+The reader can speak requests to the agent and hear its answers. Voice adds a way to address the agent and to receive its replies, and no operation of its own: everything the reader can say they can also type, and the agent acts on a spoken request with the same tools and the same patches as on a typed one. The document itself is not read aloud.
+
+Voice interaction is off by default. The settings have two switches, one for voice input and one for spoken answers, and the reader turns each on separately. Both switches belong to a device, because the microphone and the speaker do, so a reader can talk to the agent on a phone while the desktop stays silent. The product asks the operating system for access to the microphone and to speech recognition when the reader first switches voice input on, and with both switches off it uses neither. A control in the view and a keyboard shortcut silence spoken answers without opening the settings.
+
+**Voice input.**
+
+- **Listening.** By default the reader holds a key, or the microphone control on a touch screen, while speaking, and releasing it sends the request. A continuous mode keeps listening until the reader switches it off and ends each request at a pause. It suits reading away from the keyboard, but it also picks up speech that is not addressed to the agent, such as a video playing nearby.
+- **Where speech goes.** Spoken input is accepted wherever text input is: the global chat, a conversation anchored to a location, the free-text field of the selection bar, and the definition of a new rule. The controls that act without the agent, such as undo, pinning, peek, and switching a patch off, stay direct controls.
+- **Pointing.** A spoken request carries the selection and the viewport, as a typed one does. "Explain this" therefore refers to the selection or, without one, to the passage in focus, and the reader can select or tap a passage while speaking.
+- **Transcript.** The recognized words appear in the input while the reader speaks, and the request is sent as text when it is complete. The transcript stays in the conversation as the reader's message, where the reader can edit it and send it again. A spoken request that changes the document needs no confirmation, because its result is a reversible patch like any other.
+- **Recognition errors.** The recognizer receives the terms of the open document as vocabulary: its glossary, its headings, the names it contains, and the selected text. The agent is told that a message was spoken, so that it reads a word that does not fit the context against the terms of the document, as a misheard name or technical term usually is.
+- **Language.** The spoken language is set separately from the interface language. A language that the device cannot recognize on its own is reported in the settings, together with the option of a model provider for it.
+
+**Spoken answers.**
+
+- **Which answers.** The answer to a spoken request is spoken. A setting extends this to typed requests.
+- **What is spoken.** Speech accompanies an answer and does not replace it: the result still lands in the document or the chat in its usual [landing form](#landing-form), and the sentence being spoken is marked there. A popover, a margin note, an inserted block, or a chat reply is spoken as its text. A change to many blocks, such as a promoted rule, is spoken as the agent's summary of what it changed and where. Code listings, tables, formulas, and figures are not read aloud; the speech names them and says where they are. A location link is spoken as the name of the section it points to.
+- **Who wrote it.** The agent's words are spoken in one voice and quotations from the source in a second, so that a listener who is not looking at the screen can tell the author's words from the agent's. A quotation from the reader's own notes is introduced as theirs.
+- **Timing and interruption.** Speech starts with the first complete sentence of a streamed answer. Starting to speak, pressing the key for voice input, or dismissing the result stops it.
+- **Voice and speed.** The reader chooses the two voices and the speaking rate in the settings.
+
+**Where speech is processed.** Recognition and synthesis run on the device by default. The reader's voice then never leaves the device, and only the transcript goes to the service and to the model provider, in the same way as a typed request. The reader can choose a model provider for recognition, for synthesis, or for both, among the providers they have a credential for that offer speech models. A provider usually recognizes mixed-language speech and technical vocabulary better and has more natural voices. With a provider chosen for recognition, recordings of the reader's voice go to that provider through the service.
+
+Speech that serves a request belongs to that request, so the [budget mode](#budget-mode) does not limit it. The product records the usage of every speech call made to a provider, as it does for model calls.
+
+The first time the reader chooses a provider for recognition, the product shows the notice below and switches only when the reader agrees. Synthesis by a provider needs no further notice: it sends the text of the agent's answers, which the [notice for that provider's credential](#notice-about-content-sent-to-the-model-provider) already covers.
+
+> **Interleaf sends your voice to {provider}**
+>
+> With {provider} chosen for speech recognition, Interleaf sends it a recording of what you say while voice input is listening. {provider} turns the recording into text and handles it under its own terms and privacy policy. Interleaf does not store the recording. It stores the text of your request, as it does for requests you type.
+>
+> On-device recognition keeps your voice on this device. You can switch back to it in the settings at any time.
+>
+> Buttons: **Cancel** and **Send my voice to {provider}**
+
+> **Interleaf 会把你的语音发送给 {provider}**
+>
+> 选择由 {provider} 识别语音后，你在语音输入收听期间说的话会以录音形式发送给 {provider}。{provider} 把录音转成文字，并按照它自己的服务条款和隐私政策处理录音。Interleaf 不保存录音，只像保存你输入的请求一样保存请求的文字。
+>
+> 设备端识别会让你的语音留在这台设备上。你可以随时在设置中切换回设备端识别。
+>
+> 按钮：**取消** 和 **把语音发送给 {provider}**
+
+[Voice](architecture.md#voice) in the architecture describes how the shells, the web core, and the service divide this work.
 
 ### Inspecting the original
 
@@ -161,7 +208,7 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > What is sent:
 >
 > - The text of the document you are reading, which can be the whole book
-> - The passages you select, and the questions and instructions you type
+> - The passages you select, and the questions and instructions you type or speak
 > - The parts of your notes, your reader profile, and your reading history that bear on the answer
 >
 > {provider} handles this content under its own terms and privacy policy, which apply to your account with it. Interleaf has no server of its own and receives none of this content.
@@ -177,7 +224,7 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > 发送的内容包括：
 >
 > - 你正在阅读的文档的文本，可能是整本书
-> - 你选中的段落，以及你输入的问题和指令
+> - 你选中的段落，以及你输入或说出的问题和指令
 > - 你的笔记、读者档案和阅读历史中与回答有关的部分
 >
 > {provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Interleaf 没有自己的服务器，不会收到这些内容。

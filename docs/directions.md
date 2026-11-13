@@ -25,6 +25,7 @@ The decisions in this section are binding product decisions. Propose a change to
 | Notice to the reader | Before the product stores a credential for a model provider, it shows the reader what it sends to that provider and that the reader is responsible for the rights to the documents they import, and the reader agrees once for each provider. The [notice](interaction-patterns.md#notice-about-content-sent-to-the-model-provider) stays available in the settings. |
 | Copyright | The reader is responsible for the rights to the content they import and for what they do with the results, including a patch layer they share. The product sends the full text of a work to the model provider the reader has chosen and displays rewritten versions of it, and it does not check whether the reader holds the rights to do so. |
 | Cost | Features and the reading experience are optimized first, and model cost is not limited. Cost data is collected during development and informs later decisions on cost and pricing. |
+| Voice interaction | The reader can speak requests to the agent and hear its answers. Voice is off by default, and voice input and spoken answers are switched on separately on each device. Recognition and synthesis run on the device by default, so the reader's voice stays there, and the reader can choose a model provider for either instead. The document itself is not read aloud. |
 | Storage and sync | Content is stored on the disk of the reader's desktop computer wherever possible and is not copied to mobile devices. Synchronization between several desktop computers relies on file synchronization that the reader sets up, through a file sync tool or a cloud folder such as iCloud Drive, OneDrive, or Google Drive. Built-in synchronization is considered later. |
 
 These decisions have several consequences for the rest of the design:
@@ -37,6 +38,7 @@ These decisions have several consequences for the rest of the design:
 - Heavily designed books render poorly under the normalized model. A model built for the product has to supply what an editor framework would have provided, which [Document model](architecture.md#document-model) lists.
 - pi requires Node.js 22.19 or newer according to its README, which sets the minimum version of the bundled runtime.
 - Model credentials stay on the desktop, in the secure credential store of the platform.
+- Recordings of the reader's voice leave the device only when the reader chooses a model provider for speech recognition, and they then pass through the service to that provider.
 - In the common case one service writes to the library, so conflicting changes from file synchronization arise only for a reader who runs the service on several desktop computers.
 - The product records model usage per operation and per document, so that cost data exists when cost and pricing are decided.
 
@@ -114,7 +116,7 @@ In the study of books, the wording of the original matters, so the agent mostly 
 | Stage | Scope | Rationale |
 | --- | --- | --- |
 | 1 | In-place operations on a selection, conversations anchored to a location, and standing rewrite rules limited to a few predefined kinds chosen for the priority scenarios | Low to medium difficulty, and together they test the central assumptions. |
-| 2 | Reorganization around a reading goal, adjustable level of detail, testing and output, reading lenses | Medium difficulty. They build on the patch layer and the anchoring that stage 1 establishes. |
+| 2 | Reorganization around a reading goal, adjustable level of detail, testing and output, reading lenses, voice interaction | Medium difficulty. They build on the patch layer, the anchoring, the operations on a selection, and the conversations that stage 1 establishes. |
 | 3 | Static content made interactive, proactive intervention, fading aids | High difficulty. The quality of generated interactive content varies, and both proactive behavior and fading depend on reading-behavior signals and on judging when to stay quiet. |
 
 The stages order features on the desktop. The desktop view is the first client of the service, so the interface between service and client exists from stage 1. A mobile application adds pairing, the network connection, and the adaptation of the view to touch. Within stage 1, the scrolling view is built first and the paginated view follows. Stage 1 imports web pages, DRM-free EPUB files, Markdown files, Markdown file sets, and plain text. DRM-free AZW3 and MOBI files follow once the first working version with EPUB is complete.
