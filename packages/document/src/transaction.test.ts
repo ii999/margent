@@ -164,4 +164,24 @@ describe("applyTransaction", () => {
     const layer = apply(emptyLayer, { type: "add", patch: t1 }, { type: "add", patch: h });
     expect(apply(layer, { type: "remove", patchId: "t1" }).patches).toEqual([h]);
   });
+
+  it("judges a transaction by the layer it produces, so its inverse is accepted", () => {
+    const t1 = rewrite("t1", { blockId: "b", quote: "x" }, "y");
+    const note = highlight("h", { blockId: "b", transformId: "t1", quote: "y" });
+    const layer = apply(emptyLayer, { type: "add", patch: t1 }, { type: "add", patch: note });
+    const applied = applyTransaction(layer, {
+      operations: [
+        { type: "remove", patchId: "t1" },
+        { type: "replace", patch: highlight("h", { blockId: "b", quote: "x" }) },
+      ],
+    });
+    if (!applied.ok) throw new Error(`Rejected: ${applied.error.reason.kind}`);
+    const restored = applyTransaction(applied.value.layer, applied.value.inverse);
+    expect(restored.ok && restored.value.layer).toEqual(layer);
+
+    const dangling = highlight("d", { blockId: "b", transformId: "missing", quote: "y" });
+    expect(applyTransaction(layer, { operations: [{ type: "add", patch: dangling }] }).ok).toBe(
+      true,
+    );
+  });
 });

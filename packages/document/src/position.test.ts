@@ -69,6 +69,24 @@ describe("position mapping", () => {
     );
   });
 
+  it("maps through a later rewrite that overlaps an earlier one's text consistently", () => {
+    // "gamma": t0 rewrites "a" to "alpha", and t1 rewrites "ga" of that text, which takes the "g"
+    // from the source and the first letter of t0's replacement.
+    const source = sourceOf(["b", "gamma"]);
+    const view = compose(
+      source,
+      layerOf(
+        rewrite("t0", { blockId: "b", quote: "a", prefix: "g", suffix: "mma" }, "alpha"),
+        rewrite("t1", { blockId: "b", transformId: "t0", quote: "ga", suffix: "lphamma" }, "alpha"),
+      ),
+    );
+    for (const position of displayPositions(view)) {
+      const location = sourcePosition(view, position);
+      const inView = toDisplayPosition(view, location);
+      expect(inView.ok && sourcePosition(view, inView.value)).toEqual(location);
+    }
+  });
+
   it("skips inserted content and maps rewritten text to the start of the passage it replaced", () => {
     const source = sourceOf(["p1", "One two three four."], ["p2", "Next."]);
     const view = compose(

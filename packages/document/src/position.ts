@@ -7,11 +7,16 @@
  * of the passage it replaced. Content that patches add is skipped: a position in inserted blocks
  * maps to the end of the block they follow, and a position in a margin note or popover maps to
  * the start of the passage it annotates.
+ *
+ * A later rewrite in a chain may replace text that lies partly in an earlier rewrite's replacement
+ * and partly in the source. Mapping through the rewrites one at a time would then map a source
+ * location and its displayed position to different places, so the rewrites of a block are first
+ * merged into edits of the source text that do not overlap, and positions map through those.
  */
 
 import { createAnchorIn, type SelectionError } from "./anchor.js";
 import { analyzeLayer, resolveInStructure, type AnchorError } from "./chain.js";
-import type { BlockMapping, ComposedDocument } from "./compose.js";
+import type { BlockMapping, ComposedDocument, TextEdit } from "./compose.js";
 import type { SourceVersion } from "./model.js";
 import { emptyLayer, type Anchor } from "./patch.js";
 import { CONTEXT_LENGTH, trimRange } from "./quote.js";
@@ -44,6 +49,62 @@ function mappingOf(
   return mapping === undefined ? err({ kind: "blockNotFound", blockId }) : ok(mapping);
 }
 
+/** A replacement of the source text `[sourceStart, sourceEnd)` by displayed text. */
+interface NetEdit {
+  sourceStart: number;
+  sourceEnd: number;
+  displayStart: number;
+  length: number;
+}
+
+/**
+ * Merges edits in chain order, each relative to the text the previous one produced, into edits of
+ * the source text that do not overlap. They are returned in the same form, ordered by position, so
+ * that each one is relative to the text the earlier ones produced.
+ */
+function netEdits(edits: readonly TextEdit[]): { start: number; end: number; length: number }[] {
+  let net: NetEdit[] = [];
+  for (const edit of edits) {
+    const overlapping = net.filter(
+      (other) => other.displayStart < edit.end && edit.start < other.displayStart + other.length,
+    );
+    const displayStart = Math.min(edit.start, ...overlapping.map((other) => other.displayStart));
+    const displayEnd = Math.max(
+      edit.end,
+      ...overlapping.map((other) => other.displayStart + other.length),
+    );
+    const before = net.filter(
+      (other) => !overlapping.includes(other) && other.displayStart + other.length <= displayStart,
+    );
+    const sourceStart = before.reduce(
+      (offset, other) => offset - other.length + (other.sourceEnd - other.sourceStart),
+      displayStart,
+    );
+    const sourceEnd = overlapping.reduce(
+      (offset, other) => offset - other.length + (other.sourceEnd - other.sourceStart),
+      sourceStart + (displayEnd - displayStart),
+    );
+    const shift = edit.length - (edit.end - edit.start);
+    net = [
+      ...net
+        .filter((other) => !overlapping.includes(other))
+        .map((other) =>
+          other.displayStart >= displayEnd
+            ? { ...other, displayStart: other.displayStart + shift }
+            : other,
+        ),
+      { sourceStart, sourceEnd, displayStart, length: displayEnd - displayStart + shift },
+    ];
+  }
+  return net
+    .sort((a, b) => a.sourceStart - b.sourceStart)
+    .map((edit) => ({
+      start: edit.displayStart,
+      end: edit.displayStart + (edit.sourceEnd - edit.sourceStart),
+      length: edit.length,
+    }));
+}
+
 /** Maps a position in a composed document to its source location. */
 export function toSourcePosition(
   composed: ComposedDocument,
@@ -72,7 +133,7 @@ export function toSourcePosition(
     return err({ kind: "offsetOutOfRange" });
   }
   let offset = position.offset;
-  for (const edit of [...mapping.value.edits].reverse()) {
+  for (const edit of netEdits(mapping.value.edits).reverse()) {
     if (offset <= edit.start) continue;
     if (offset >= edit.start + edit.length) offset += edit.end - edit.start - edit.length;
     else offset = edit.start;
@@ -91,7 +152,7 @@ export function toDisplayPosition(
     return err({ kind: "offsetOutOfRange" });
   }
   let offset = position.offset;
-  for (const edit of mapping.value.edits) {
+  for (const edit of netEdits(mapping.value.edits)) {
     if (offset <= edit.start) continue;
     if (offset >= edit.end) offset += edit.length - (edit.end - edit.start);
     else offset = edit.start;
