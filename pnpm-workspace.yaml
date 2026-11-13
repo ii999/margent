@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - prototypes/*
+allowBuilds:
+  "@google/genai": false
+  esbuild: true
+  koffi: false
+  protobufjs: false
+minimumReleaseAgeExclude:
+  - prettier@3.10.1

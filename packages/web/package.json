@@ -1,0 +1,17 @@
+{
+  "name": "@interleaf/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@interleaf/document": "workspace:*",
+    "@interleaf/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  }
+}

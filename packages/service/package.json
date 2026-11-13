@@ -1,0 +1,19 @@
+{
+  "name": "@interleaf/service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\""
+  },
+  "dependencies": {
+    "@interleaf/document": "workspace:*",
+    "@interleaf/protocol": "workspace:*",
+    "ws": "8.22.2"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2"
+  }
+}
