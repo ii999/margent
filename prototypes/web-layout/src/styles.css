@@ -1,0 +1,131 @@
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: #e8e4dc;
+}
+
+/*
+ * Reader typography. The galley and the pages share these rules, so a block lays
+ * out with the same line breaks in both. `overflow-wrap: break-word` keeps a long
+ * word inside a narrow page.
+ */
+.reader {
+  font-family: "Iowan Old Style", "PingFang SC";
+  font-size: var(--font-size, 18px);
+  color: #1f1d1a;
+}
+
+.block {
+  margin: 0;
+  overflow-wrap: break-word;
+}
+
+.block-paragraph {
+  line-height: 1.55;
+  margin-bottom: 0.6em;
+}
+
+.block-heading1 {
+  font-size: 1.6em;
+  line-height: 1.25;
+  font-weight: 600;
+  margin-bottom: 0.8em;
+}
+
+.block-heading2 {
+  font-size: 1.25em;
+  line-height: 1.3;
+  font-weight: 600;
+  margin-top: 1.2em;
+  margin-bottom: 0.5em;
+}
+
+.block code {
+  font-family: Menlo;
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.galley {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--content-width);
+  visibility: hidden;
+}
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  padding: 24px;
+}
+
+.pages.spread {
+  flex-wrap: nowrap;
+  gap: 48px;
+}
+
+.page {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--page-width);
+  height: var(--page-height);
+  padding: var(--page-padding);
+  background: #fffdf7;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+}
+
+.page-content {
+  display: flow-root;
+  height: var(--content-height);
+}
+
+/*
+ * Only a divided block is clipped. A whole block stays unclipped because a line
+ * height below the font's ascent plus descent, as in headings, lets glyphs extend
+ * past the block's box. `overflow: clip` clips without creating a scroll
+ * container, so neither a selection drag nor a script can scroll a fragment and
+ * expose its hidden lines.
+ */
+.fragment.divided {
+  overflow: clip;
+}
+
+/* A block formatting context keeps the block's negative top margin inside the fragment. */
+.fragment {
+  display: flow-root;
+}
+
+.fragment > .block {
+  margin: 0;
+}
+
+.folio {
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+  left: 0;
+  font: 11px "Helvetica Neue";
+  color: #8a857c;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.measure-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+}
+
+.measure-case {
+  overflow-wrap: break-word;
+  white-space: normal;
+  word-break: normal;
+}

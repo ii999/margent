@@ -1,0 +1,18 @@
+{
+  "name": "@interleaf/prototype-web-layout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p .",
+    "harness": "swift run --package-path harness -c release layout-harness"
+  },
+  "dependencies": {
+    "@chenglou/pretext": "1.0.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  }
+}
