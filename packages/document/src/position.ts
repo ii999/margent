@@ -1,0 +1,160 @@
+/**
+ * Positions in the displayed document and their source locations.
+ *
+ * The source is the reference for reading positions. A position in the displayed text of a block
+ * maps through the block's displayed rewrites: text outside every rewritten passage maps to the
+ * same character of the source, and a position inside a rewrite's replacement maps to the start
+ * of the passage it replaced. Content that patches add is skipped: a position in inserted blocks
+ * maps to the end of the block they follow, and a position in a margin note or popover maps to
+ * the start of the passage it annotates.
+ */
+
+import { createAnchorIn, type SelectionError } from "./anchor.js";
+import { analyzeLayer, resolveInStructure, type AnchorError } from "./chain.js";
+import type { BlockMapping, ComposedDocument } from "./compose.js";
+import type { SourceVersion } from "./model.js";
+import { emptyLayer, type Anchor } from "./patch.js";
+import { CONTEXT_LENGTH, trimRange } from "./quote.js";
+import { err, ok, type Result } from "./result.js";
+
+/** A position in the source text of a leaf block. */
+export interface SourcePosition {
+  readonly blockId: string;
+  readonly offset: number;
+}
+
+/** A position in a composed document. */
+export type DisplayPosition =
+  /** A position in the displayed text of a leaf block of the source. */
+  | { readonly kind: "text"; readonly blockId: string; readonly offset: number }
+  /** A position in content that the patch `patchId` added: inserted blocks, a note, a popover. */
+  | { readonly kind: "patchContent"; readonly patchId: string };
+
+export type PositionError =
+  | { readonly kind: "blockNotFound"; readonly blockId: string }
+  | { readonly kind: "offsetOutOfRange" }
+  /** The patch has no content in the composed document. */
+  | { readonly kind: "patchNotDisplayed"; readonly patchId: string };
+
+function mappingOf(
+  composed: ComposedDocument,
+  blockId: string,
+): Result<BlockMapping, PositionError> {
+  const mapping = composed.mappings.get(blockId);
+  return mapping === undefined ? err({ kind: "blockNotFound", blockId }) : ok(mapping);
+}
+
+/** Maps a position in a composed document to its source location. */
+export function toSourcePosition(
+  composed: ComposedDocument,
+  position: DisplayPosition,
+): Result<SourcePosition, PositionError> {
+  if (position.kind === "patchContent") {
+    const { patchId } = position;
+    const state = composed.patches.get(patchId);
+    if (state?.status !== "attached") return err({ kind: "patchNotDisplayed", patchId });
+    const isDecoration = composed.decorations.some((decoration) => decoration.patchId === patchId);
+    if (isDecoration) {
+      return toSourcePosition(composed, {
+        kind: "text",
+        blockId: state.blockId,
+        offset: state.range.start,
+      });
+    }
+    const mapping = mappingOf(composed, state.blockId);
+    return mapping.ok
+      ? ok({ blockId: state.blockId, offset: mapping.value.sourceLength })
+      : mapping;
+  }
+  const mapping = mappingOf(composed, position.blockId);
+  if (!mapping.ok) return mapping;
+  if (position.offset < 0 || position.offset > mapping.value.displayedLength) {
+    return err({ kind: "offsetOutOfRange" });
+  }
+  let offset = position.offset;
+  for (const edit of [...mapping.value.edits].reverse()) {
+    if (offset <= edit.start) continue;
+    if (offset >= edit.start + edit.length) offset += edit.end - edit.start - edit.length;
+    else offset = edit.start;
+  }
+  return ok({ blockId: position.blockId, offset });
+}
+
+/** Maps a source location to the displayed text of its block in a composed document. */
+export function toDisplayPosition(
+  composed: ComposedDocument,
+  position: SourcePosition,
+): Result<DisplayPosition & { readonly kind: "text" }, PositionError> {
+  const mapping = mappingOf(composed, position.blockId);
+  if (!mapping.ok) return mapping;
+  if (position.offset < 0 || position.offset > mapping.value.sourceLength) {
+    return err({ kind: "offsetOutOfRange" });
+  }
+  let offset = position.offset;
+  for (const edit of mapping.value.edits) {
+    if (offset <= edit.start) continue;
+    if (offset >= edit.end) offset += edit.length - (edit.end - edit.start);
+    else offset = edit.start;
+  }
+  return ok({ kind: "text", blockId: position.blockId, offset });
+}
+
+/**
+ * A source location expressed as an anchor, so that it can be stored and moved to another source
+ * version. `edge` says whether the location is the start or the end of the quoted range.
+ */
+export interface PositionAnchor {
+  readonly anchor: Anchor;
+  readonly edge: "start" | "end";
+}
+
+export type PositionAnchorError =
+  | SelectionError
+  /** The block has no text other than whitespace, so no quotation can identify a position. */
+  | { readonly kind: "noText" };
+
+/**
+ * Creates an anchor for a source location. The anchor quotes up to `CONTEXT_LENGTH` characters
+ * that start at the location, or that end at it when only whitespace follows. A location in
+ * whitespace therefore resolves to the start of the next word, or to the end of the last word of
+ * the block.
+ */
+export function anchorPosition(
+  source: SourceVersion,
+  position: SourcePosition,
+): Result<PositionAnchor, PositionAnchorError> {
+  const structure = analyzeLayer(source, emptyLayer);
+  const text = structure.blocks.get(position.blockId)?.text;
+  if (text === undefined) return err({ kind: "blockNotFound", blockId: position.blockId });
+  if (position.offset < 0 || position.offset > text.length)
+    return err({ kind: "rangeOutOfBounds" });
+  const start = trimRange(text, { start: position.offset, end: text.length }).start;
+  if (start < text.length) {
+    const end = Math.min(text.length, start + CONTEXT_LENGTH);
+    const created = createAnchorIn(structure, { blockId: position.blockId, start, end });
+    return created.ok ? ok({ anchor: created.value.anchor, edge: "start" }) : created;
+  }
+  const before = trimRange(text, { start: 0, end: position.offset });
+  if (before.start === before.end) return err({ kind: "noText" });
+  const { end } = before;
+  const created = createAnchorIn(structure, {
+    blockId: position.blockId,
+    start: Math.max(0, end - CONTEXT_LENGTH),
+    end,
+  });
+  return created.ok ? ok({ anchor: created.value.anchor, edge: "end" }) : created;
+}
+
+/** Resolves a position anchor to a source location. */
+export function resolvePosition(
+  source: SourceVersion,
+  position: PositionAnchor,
+): Result<SourcePosition, AnchorError> {
+  const resolved = resolveInStructure(analyzeLayer(source, emptyLayer), position.anchor);
+  if (!resolved.ok) return resolved;
+  const { range } = resolved.value;
+  return ok({
+    blockId: position.anchor.blockId,
+    offset: position.edge === "start" ? range.start : range.end,
+  });
+}
