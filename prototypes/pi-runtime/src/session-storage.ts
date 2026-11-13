@@ -10,11 +10,16 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SessionManager, type SessionEntry } from "@mariozechner/pi-coding-agent";
-import type { AgentMessage } from "@mariozechner/pi-agent-core";
+import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { added, childEnv, listTree } from "./fs-snapshot.ts";
-import { createReadBlockTool, createReadingSession, type BookBlock } from "./reading-session.ts";
-import { registerScriptedModel } from "./scripted-model.ts";
+import {
+  createReadBlockTool,
+  createReadingSession,
+  createServiceModelRuntime,
+  type BookBlock,
+} from "./reading-session.ts";
+import { createScriptedModel } from "./scripted-model.ts";
 
 type Case = "default" | "library" | "memory";
 
@@ -24,11 +29,15 @@ const blocks = new Map<string, BookBlock>([
 ]);
 
 async function runCase(kind: Case, bookDir: string, libraryDir: string): Promise<unknown> {
-  const scripted = registerScriptedModel({});
+  const scripted = createScriptedModel({});
+  const modelRuntime = await createServiceModelRuntime({
+    providers: [scripted.provider],
+    apiKeys: { [scripted.model.provider]: scripted.apiKey },
+  });
   const tools = [createReadBlockTool(blocks, [])];
   const base = {
+    modelRuntime,
     model: scripted.model,
-    apiKey: scripted.apiKey,
     systemPrompt: "You help a reader. Session marker: storage",
     tools,
     cwd: bookDir,

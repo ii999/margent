@@ -3,20 +3,25 @@
 // input that pi would otherwise discover on disk (resources, settings,
 // credentials, custom models) supplied by the service.
 
-import type { Api, Model } from "@mariozechner/pi-ai";
 import {
-  AuthStorage,
+  InMemoryCredentialStore,
+  InMemoryModelsStore,
+  type Api,
+  type Model,
+  type Provider,
+} from "@earendil-works/pi-ai";
+import {
   createAgentSession,
   createExtensionRuntime,
   defineTool,
-  ModelRegistry,
+  ModelRuntime,
   SettingsManager,
   type AgentSession,
   type LoadExtensionsResult,
   type ResourceLoader,
   type SessionManager,
   type ToolDefinition,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 /**
@@ -61,7 +66,15 @@ export class ReadingResourceLoader implements ResourceLoader {
     return this.#systemPrompt;
   }
 
+  getSystemPromptSource(): undefined {
+    return undefined;
+  }
+
   getAppendSystemPrompt(): string[] {
+    return [];
+  }
+
+  getAppendSystemPromptSources(): { path: string }[] {
     return [];
   }
 
@@ -122,26 +135,51 @@ export function createReadBlockTool(
   });
 }
 
+export interface ServiceModelRuntimeOptions {
+  /** Providers the service registers in addition to pi's built-in ones. */
+  providers?: Provider[];
+  /** API keys by provider id, as the service reads them from the platform's secure store. */
+  apiKeys: Record<string, string>;
+}
+
+/**
+ * The model runtime the service creates once and shares between sessions:
+ * credentials and model catalogs held in memory, no `models.json`, and the
+ * reader's keys set explicitly.
+ */
+export async function createServiceModelRuntime(
+  options: ServiceModelRuntimeOptions,
+): Promise<ModelRuntime> {
+  const runtime = await ModelRuntime.create({
+    credentials: new InMemoryCredentialStore(),
+    modelsPath: null,
+    modelsStore: new InMemoryModelsStore(),
+  });
+  for (const provider of options.providers ?? []) {
+    runtime.registerNativeProvider(provider);
+  }
+  for (const [providerId, apiKey] of Object.entries(options.apiKeys)) {
+    await runtime.setRuntimeApiKey(providerId, apiKey);
+  }
+  return runtime;
+}
+
 export interface ReadingSessionOptions {
+  modelRuntime: ModelRuntime;
   model: Model<Api>;
   systemPrompt: string;
   sessionManager: SessionManager;
   tools: ToolDefinition[];
   /** Directory reported to the model as the working directory. */
   cwd: string;
-  /** API key for the model's provider, as the service reads it from the platform's secure store. */
-  apiKey: string;
 }
 
 export async function createReadingSession(options: ReadingSessionOptions): Promise<AgentSession> {
-  const authStorage = AuthStorage.inMemory();
-  authStorage.setRuntimeApiKey(options.model.provider, options.apiKey);
   const { session } = await createAgentSession({
     cwd: options.cwd,
     model: options.model,
     thinkingLevel: "off",
-    authStorage,
-    modelRegistry: ModelRegistry.inMemory(authStorage),
+    modelRuntime: options.modelRuntime,
     settingsManager: SettingsManager.inMemory(),
     resourceLoader: new ReadingResourceLoader(options.systemPrompt),
     sessionManager: options.sessionManager,
