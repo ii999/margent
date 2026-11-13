@@ -1,5 +1,5 @@
 // A scripted model built on pi-ai's faux provider. It streams through pi's
-// normal provider path (api registry, event stream, token deltas) without a
+// normal provider path (model runtime, event stream, token deltas) without a
 // network call, which is enough to exercise pi's runtime.
 //
 // Script: when the last message is from the user, the model calls
@@ -9,13 +9,16 @@
 
 import {
   fauxAssistantMessage,
+  fauxProvider,
   fauxText,
   fauxToolCall,
-  registerFauxProvider,
+  getCurrentSystemPrompt,
+  getCurrentTools,
   type Api,
-  type Context,
   type Model,
-} from "@mariozechner/pi-ai";
+  type Provider,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 
 export interface ObservedRequest {
   systemPrompt: string;
@@ -24,40 +27,42 @@ export interface ObservedRequest {
 }
 
 export interface ScriptedModel {
+  /** The provider to register in a model runtime. */
+  provider: Provider;
   model: Model<Api>;
   /** Every request the model received, in arrival order. */
   requests: ObservedRequest[];
-  /** pi requires a key for every provider; the faux provider ignores it. */
+  /** A key the service sets as it would for a real provider; the faux provider ignores it. */
   apiKey: string;
-  unregister(): void;
 }
 
-function textOf(content: Context["messages"][number]["content"]): string {
+function textOf(content: TranscriptContext["messages"][number]["content"]): string {
   if (typeof content === "string") {
     return content;
   }
   return content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
-export function registerScriptedModel(options: {
+export function createScriptedModel(options: {
   tokensPerSecond?: number;
   maxCalls?: number;
 }): ScriptedModel {
   const requests: ObservedRequest[] = [];
-  const provider = registerFauxProvider({
+  const faux = fauxProvider({
     provider: "scripted",
     models: [{ id: "scripted-reader", contextWindow: 200_000, maxTokens: 4096 }],
     ...(options.tokensPerSecond === undefined ? {} : { tokensPerSecond: options.tokensPerSecond }),
   });
 
-  const respond = (context: Context) => {
-    const systemPrompt = context.systemPrompt ?? "";
+  const respond = (context: TranscriptContext) => {
+    const systemPrompt = getCurrentSystemPrompt(context.messages);
+    const conversation = context.messages.filter((message) => message.role !== "system");
     requests.push({
       systemPrompt,
-      toolNames: (context.tools ?? []).map((tool) => tool.name),
-      messageCount: context.messages.length,
+      toolNames: getCurrentTools(context.messages).map((tool) => tool.name),
+      messageCount: conversation.length,
     });
-    const last = context.messages.at(-1);
+    const last = conversation.at(-1);
     if (last === undefined) {
       throw new Error("Scripted model received an empty context");
     }
@@ -77,11 +82,11 @@ export function registerScriptedModel(options: {
     throw new Error(`Scripted model cannot answer a ${last.role} message`);
   };
 
-  provider.setResponses(Array.from({ length: options.maxCalls ?? 64 }, () => respond));
+  faux.setResponses(Array.from({ length: options.maxCalls ?? 64 }, () => respond));
   return {
-    model: provider.getModel(),
+    provider: faux.provider,
+    model: faux.getModel(),
     requests,
     apiKey: "scripted-model-key",
-    unregister: provider.unregister,
   };
 }

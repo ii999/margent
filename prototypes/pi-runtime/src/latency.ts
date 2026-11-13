@@ -17,13 +17,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import {
-  getModel,
-  streamSimple,
-  type Api,
-  type AssistantMessage,
-  type Model,
-} from "@mariozechner/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import { createServiceModelRuntime } from "./reading-session.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -83,11 +78,21 @@ function loadBook(path: string, maxChars: number): string {
   return body.slice(0, cut > 0 ? cut : maxChars);
 }
 
+// The service's model runtime, with the OpenAI key set explicitly. In a dry
+// run no key is needed.
+const apiKey = process.env["OPENAI_API_KEY"];
+if (apiKey === undefined && !values["dry-run"]) {
+  throw new Error("OPENAI_API_KEY is not set");
+}
+const modelRuntime = await createServiceModelRuntime({
+  apiKeys: apiKey === undefined ? {} : { openai: apiKey },
+});
+
 function resolveModel(route: string, modelId: string | undefined): Model<Api> {
   if (route === "openai") {
     const id = modelId ?? "gpt-4.1-mini";
-    const model = getModel("openai", id as "gpt-4.1-mini");
-    if ((model as Model<Api> | undefined) === undefined) {
+    const model = modelRuntime.getModel("openai", id);
+    if (model === undefined) {
       throw new Error(`pi has no OpenAI model ${id}`);
     }
     return model;
@@ -139,7 +144,7 @@ async function explain(label: string, sentence: string): Promise<CallResult> {
   const started = performance.now();
   let responseMs = Number.NaN;
   let firstTokenMs = Number.NaN;
-  const stream = streamSimple(
+  const stream = modelRuntime.streamSimple(
     model,
     {
       systemPrompt,

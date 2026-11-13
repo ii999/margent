@@ -5,14 +5,15 @@
 // Run: node prototypes/pi-runtime/src/concurrency.ts [sessionCount]
 
 import { tmpdir } from "node:os";
-import { SessionManager, type AgentSession } from "@mariozechner/pi-coding-agent";
+import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import {
   createReadBlockTool,
   createReadingSession,
+  createServiceModelRuntime,
   type BookBlock,
   type ReadBlockCall,
 } from "./reading-session.ts";
-import { registerScriptedModel } from "./scripted-model.ts";
+import { createScriptedModel } from "./scripted-model.ts";
 
 const sessionCount = Number(process.argv[2] ?? "4");
 // Slow enough that one session's answer takes about half a second to stream.
@@ -41,7 +42,12 @@ for (let index = 0; index < sessionCount; index++) {
   });
 }
 
-const scripted = registerScriptedModel({ tokensPerSecond });
+const scripted = createScriptedModel({ tokensPerSecond });
+// One model runtime for the process, shared by every session, as in the service.
+const modelRuntime = await createServiceModelRuntime({
+  providers: [scripted.provider],
+  apiKeys: { [scripted.model.provider]: scripted.apiKey },
+});
 const toolCalls: ReadBlockCall[] = [];
 const readBlock = createReadBlockTool(blocks, toolCalls, toolDelayMs);
 
@@ -53,12 +59,12 @@ const now = (): number => performance.now() - origin;
 const traces: SessionTrace[] = [];
 for (let index = 0; index < sessionCount; index++) {
   const session = await createReadingSession({
+    modelRuntime,
     model: scripted.model,
     systemPrompt: `You help a reader understand a book. Session marker: S${String(index)}`,
     sessionManager: SessionManager.inMemory(tmpdir()),
     tools: [readBlock],
     cwd: tmpdir(),
-    apiKey: scripted.apiKey,
   });
   const trace: SessionTrace = {
     index,
@@ -206,5 +212,4 @@ console.log(
 for (const trace of traces) {
   trace.session.dispose();
 }
-scripted.unregister();
 process.exitCode = concurrent && ok ? 0 : 1;
