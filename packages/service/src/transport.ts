@@ -1,20 +1,41 @@
 // HTTP and WebSocket endpoints of the service on the loopback address.
 //
-// Every request and every WebSocket handshake passes the access policy before
-// anything else looks at it. A refused request receives a bare 403 so that a
-// caller learns nothing about which check failed; the reason goes to the log.
+// Every request and every WebSocket handshake passes the access policy before anything else looks
+// at it. A refused request receives a bare 403 so that a caller learns nothing about which check
+// failed; the reason goes to the log. Requests to the service interface are then validated against
+// the route's schemas once, here, and the handlers behind the transport rely on the validated types.
+//
+// The log records route names, status codes, and errors. It never records parameters, bodies, or
+// responses, so that no document text reaches it.
 
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
+import {
+  ASSET_PATH,
+  AssetName,
+  ClientMessage,
+  EVENTS_PATH,
+  Id,
+  routes,
+  type ErrorResponse,
+  type RouteName,
+  type ServerMessage,
+} from "@interleaf/protocol";
+import { Type, type TSchema } from "typebox";
+import { Compile } from "typebox/compile";
+import type { Validator } from "typebox/compile";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { AccessPolicy } from "./access.js";
+import type { Handlers, HandlerResult } from "./api.js";
 import { StaticFiles } from "./static-files.js";
+import { describeError } from "./diagnostics.js";
 
-export const EVENTS_PATH = "/events";
+export { EVENTS_PATH };
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
+const MAX_BODY_BYTES = 1024 * 1024;
 
 export type Log = (message: string) => void;
 
@@ -24,6 +45,14 @@ export interface TransportOptions {
   readonly log: Log;
   /** Defaults to 0, which lets the operating system choose a free port. */
   readonly port?: number;
+  /** Creates the route handlers once the transport can broadcast events. */
+  readonly handlers: (broadcast: (message: ServerMessage) => void) => Handlers;
+  /** Reads an asset of a source version, or returns undefined when there is none. */
+  readonly asset: (
+    sourceId: string,
+    versionId: string,
+    name: string,
+  ) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>;
 }
 
 export interface Transport {
@@ -31,26 +60,49 @@ export interface Transport {
   close(): Promise<void>;
 }
 
-/** Messages the service sends over the events connection. */
-type ServerMessage =
-  | { readonly type: "hello"; readonly service: "interleaf" }
-  | { readonly type: "pong"; readonly id: string };
+interface CompiledRoute {
+  readonly name: RouteName;
+  readonly method: string;
+  readonly pattern: readonly string[];
+  readonly params: Validator;
+  readonly body: Validator;
+}
+
+const compiledRoutes: readonly CompiledRoute[] = Object.entries(routes).map(([name, route]) => ({
+  name: name as RouteName,
+  method: route.method,
+  pattern: route.path.split("/"),
+  params: Compile(route.params as TSchema),
+  body: Compile(route.body as TSchema),
+}));
+
+const AssetParams = Compile(Type.Object({ sourceId: Id, versionId: Id, name: AssetName }));
+const assetPattern = ASSET_PATH.split("/");
+const clientMessage = Compile(ClientMessage);
 
 export async function startTransport(options: TransportOptions): Promise<Transport> {
   const { log } = options;
-  // Node.js would answer a request without a Host header with 400 by itself;
-  // leaving the decision to the access policy gives every refusal the same 403.
+  // Node.js would answer a request without a Host header with 400 by itself; leaving the decision
+  // to the access policy gives every refusal the same 403.
   const server = createServer({ requireHostHeader: false });
   server.listen(options.port ?? 0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
 
-  // The handlers are attached only once the port is known, because the access
-  // policy compares Host and Origin with it. No connection can be dispatched
-  // before this point: the event loop has not polled for I/O since listening.
+  // The handlers are attached only once the port is known, because the access policy compares
+  // Host and Origin with it. No connection can be dispatched before this point: the event loop
+  // has not polled for I/O since listening.
   const policy = new AccessPolicy(options.secret, port);
   const files = new StaticFiles(options.webRoot);
   const events = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  const broadcast = (message: ServerMessage): void => {
+    const text = JSON.stringify(message);
+    for (const client of events.clients) {
+      client.send(text);
+    }
+  };
+  const handlers = options.handlers(broadcast);
+  const securityHeaders = headersFor(port);
 
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
     const decision = policy.decide(request.headers);
@@ -59,15 +111,107 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       response.writeHead(403, { "Content-Length": 0, Connection: "close" }).end();
       return;
     }
-    files.serve(request, response).catch((error: unknown) => {
-      log(`failed to serve a file: ${describe(error)}`);
+    for (const [name, value] of Object.entries(securityHeaders)) {
+      response.setHeader(name, value);
+    }
+    serve(request, response).catch((error: unknown) => {
+      log(`request failed: ${describeError(error)}`);
       if (!response.headersSent) {
-        response.writeHead(500).end();
+        sendJson(response, 500, { error: "internal" } satisfies ErrorResponse);
       } else {
         response.destroy();
       }
     });
   });
+
+  async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const path = pathOf(request);
+    if (path === undefined) {
+      sendJson(response, 400, { error: "badRequest" } satisfies ErrorResponse);
+      return;
+    }
+    if (path !== "/api" && !path.startsWith("/api/")) {
+      await files.serve(request, response);
+      return;
+    }
+    const segments = path.split("/");
+    const assetParams = match(assetPattern, segments);
+    if (assetParams !== undefined) {
+      await serveAsset(request, response, assetParams);
+      return;
+    }
+    let methodMismatch = false;
+    for (const route of compiledRoutes) {
+      const params = match(route.pattern, segments);
+      if (params === undefined) {
+        continue;
+      }
+      if (route.method !== request.method) {
+        methodMismatch = true;
+        continue;
+      }
+      await dispatch(route, params, request, response);
+      return;
+    }
+    sendJson(response, methodMismatch ? 405 : 404, {
+      error: methodMismatch ? "badRequest" : "notFound",
+    } satisfies ErrorResponse);
+  }
+
+  async function dispatch(
+    route: CompiledRoute,
+    params: Record<string, string>,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const body = await readJsonBody(request);
+    if (body === INVALID || !route.params.Check(params) || !route.body.Check(body)) {
+      log(`${route.name}: 400 (request does not match the schema)`);
+      sendJson(response, 400, { error: "badRequest" } satisfies ErrorResponse);
+      return;
+    }
+    const handler = handlers[route.name] as (
+      params: unknown,
+      body: unknown,
+    ) => Promise<HandlerResult<RouteName>>;
+    const result = await handler(params, body);
+    log(`${route.name}: ${String(result.status)}`);
+    if (result.status === 204) {
+      response.writeHead(204).end();
+    } else {
+      sendJson(response, result.status, result.body);
+    }
+  }
+
+  async function serveAsset(
+    request: IncomingMessage,
+    response: ServerResponse,
+    params: Record<string, string>,
+  ): Promise<void> {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      sendJson(response, 405, { error: "badRequest" } satisfies ErrorResponse);
+      return;
+    }
+    if (!AssetParams.Check(params)) {
+      sendJson(response, 404, { error: "notFound" } satisfies ErrorResponse);
+      return;
+    }
+    const asset = await options.asset(params.sourceId, params.versionId, params.name);
+    if (asset === undefined) {
+      sendJson(response, 404, { error: "notFound" } satisfies ErrorResponse);
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": asset.mediaType,
+      "Content-Length": asset.bytes.byteLength,
+      // Assets are named by their content, so a name always refers to the same bytes.
+      "Cache-Control": "private, max-age=31536000, immutable",
+      // An image opened as a document, which an SVG file can be, runs nothing and loads nothing.
+      "Content-Security-Policy":
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    });
+    response.end(request.method === "HEAD" ? undefined : asset.bytes);
+  }
 
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const decision = policy.decide(request.headers);
@@ -100,17 +244,108 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   };
 }
 
+/**
+ * Headers on every authorized response. The content security policy lets the web core load
+ * scripts, styles, images, and fonts only from the service, and connect only to the service, so
+ * that displaying a document sends no request to any other host.
+ */
+function headersFor(port: number): Record<string, string> {
+  const origin = `http://127.0.0.1:${String(port)}`;
+  return {
+    "Content-Security-Policy": [
+      "default-src 'none'",
+      `script-src ${origin}`,
+      // KaTeX positions the parts of a formula with style attributes.
+      `style-src ${origin} 'unsafe-inline'`,
+      `img-src ${origin}`,
+      `font-src ${origin}`,
+      `connect-src ${origin} ws://127.0.0.1:${String(port)}`,
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  };
+}
+
+const INVALID = Symbol("invalid body");
+
+/** Reads a JSON body, null for a request without one, or INVALID. */
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      return INVALID;
+    }
+    chunks.push(chunk);
+  }
+  if (size === 0) {
+    return null;
+  }
+  const type = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    return INVALID;
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return INVALID;
+  }
+}
+
+function match(
+  pattern: readonly string[],
+  segments: readonly string[],
+): Record<string, string> | undefined {
+  if (pattern.length !== segments.length) {
+    return undefined;
+  }
+  const params: Record<string, string> = {};
+  for (let index = 0; index < pattern.length; index += 1) {
+    const expected = pattern[index] ?? "";
+    const actual = segments[index] ?? "";
+    if (expected.startsWith(":")) {
+      if (actual === "") {
+        return undefined;
+      }
+      try {
+        params[expected.slice(1)] = decodeURIComponent(actual);
+      } catch {
+        return undefined;
+      }
+    } else if (expected !== actual) {
+      return undefined;
+    }
+  }
+  return params;
+}
+
+function sendJson(response: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(text),
+    "Cache-Control": "no-store",
+  });
+  response.end(text);
+}
+
 function acceptEventsConnection(connection: WebSocket, log: Log): void {
   log("events connection opened");
   send(connection, { type: "hello", service: "interleaf" });
 
   connection.on("message", (data: RawData, isBinary: boolean) => {
-    const id = isBinary ? undefined : pingId(textOf(data));
-    if (id === undefined) {
+    const message = isBinary ? undefined : parseClientMessage(textOf(data));
+    if (message === undefined) {
       connection.close(1003, "unsupported message");
       return;
     }
-    send(connection, { type: "pong", id });
+    send(connection, { type: "pong", id: message.id });
   });
   connection.on("close", (code: number) => {
     log(`events connection closed (${String(code)})`);
@@ -120,19 +355,13 @@ function acceptEventsConnection(connection: WebSocket, log: Log): void {
   });
 }
 
-/** Returns the id of a `{"type":"ping","id":"…"}` message, or undefined for anything else. */
-function pingId(text: string): string | undefined {
-  let message: unknown;
+function parseClientMessage(text: string): ClientMessage | undefined {
   try {
-    message = JSON.parse(text);
+    const message: unknown = JSON.parse(text);
+    return clientMessage.Check(message) ? message : undefined;
   } catch {
     return undefined;
   }
-  if (typeof message !== "object" || message === null) {
-    return undefined;
-  }
-  const { type, id } = message as Record<string, unknown>;
-  return type === "ping" && typeof id === "string" ? id : undefined;
 }
 
 function textOf(data: RawData): string {
@@ -158,8 +387,4 @@ function rejectUpgrade(socket: Duplex, status: number, statusText: string): void
   socket.end(
     `HTTP/1.1 ${String(status)} ${statusText}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
   );
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

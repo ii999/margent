@@ -43,6 +43,27 @@ const refuseNetwork: typeof globalThis.fetch = (input) => {
   return Promise.reject(new Error(`Unrecorded network request for ${url}.`));
 };
 
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
+};
+
+/** Replaces character and predefined entity references, as an XML parser reads them. */
+function decodeXmlReferences(text: string): string {
+  return text.replace(
+    /&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/giu,
+    (reference, hex, decimal, name) =>
+      typeof hex === "string"
+        ? String.fromCodePoint(Number.parseInt(hex, 16))
+        : typeof decimal === "string"
+          ? String.fromCodePoint(Number.parseInt(decimal, 10))
+          : (XML_ENTITIES[String(name)] ?? reference),
+  );
+}
+
 async function filesUnder(target: string): Promise<string[]> {
   const info = await stat(target);
   if (!info.isDirectory()) {
@@ -231,7 +252,7 @@ describe("import corpus", () => {
       for (const asset of source.assets) {
         expect(asset.name).toMatch(/^[0-9a-f]{32}\.(png|jpg|gif|webp|avif|svg)$/u);
         if (asset.mediaType === "image/svg+xml") {
-          const text = new TextDecoder().decode(asset.bytes);
+          const text = decodeXmlReferences(new TextDecoder().decode(asset.bytes));
           expect(text).not.toMatch(
             /<script|<foreignObject|\son[a-z]+\s*=|(?:href|src)\s*=\s*["'](?!#|data:image\/)|@import/iu,
           );

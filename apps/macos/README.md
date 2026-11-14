@@ -39,6 +39,13 @@ The application writes its log, including the lines the service logs, to the uni
 log stream --style compact --predicate 'subsystem == "app.interleaf.Interleaf"'
 ```
 
+## What the shell does
+
+- **Service.** The shell starts the service with a new launch secret, passes the secret, the location of the web core, and the data folder `~/Library/Application Support/Interleaf` over standard input, and restarts the service when it exits unexpectedly. When the service refuses to run because another service of this installation holds the library, the shell shows the reason.
+- **Web view.** The web view loads the web core from the service. A content rule list blocks every request whose address is not the service's own origin, over HTTP and WebSocket, and a link to an outside address opens in the reader's browser. After a restart of the service, the web view loads the web core at the new address with the same fragment, so the same document opens. Before the application quits, the shell asks the web core to store its reading position.
+- **Services to the web core.** The web core sends messages to the script message handler `interleaf`: `chooseFiles` and `chooseFolder` open the system's file panel, `getPreferences` and `setPreferences` read and store the device's interface language, theme, and text size in the shell's user defaults, and `openExternal` opens an http, https, or mailto address. The shell answers only messages from the main frame of the service's origin.
+- **Interface copy.** The menus, file panels, and alerts are in `Interleaf/Localizable.xcstrings` in English and Simplified Chinese, and follow the language the reader chose in the web core. `pnpm lint` fails when a string lacks one of the two translations.
+
 ## What the build does
 
 The Xcode project has one target, `Interleaf`. Its Swift sources are the files in `Interleaf/`, which the project includes as a synchronized folder, and its build settings are in `BuildSupport/Interleaf.xcconfig`. After compiling the sources, the target runs `BuildSupport/bundle-service.sh`, which:
@@ -79,21 +86,21 @@ When the application launches, it:
 3. Writes one JSON line to the child's standard input and keeps the pipe open:
 
    ```json
-   {"secret":"<64 hexadecimal digits>","webRoot":"<absolute path of Contents/Resources/web>"}
+   {"secret":"<64 hexadecimal digits>","webRoot":"<absolute path of Contents/Resources/web>","dataFolder":"<absolute path of ~/Library/Application Support/Interleaf>"}
    ```
 
-   The secret therefore never appears in the child's arguments or environment, where `ps` would show it to other programs.
+   The secret therefore never appears in the child's arguments or environment, where `ps` would show it to other programs. The data folder holds the installation's settings and writer ID, and by default the library.
 4. Reads the child's standard output until the service reports its port in one JSON line:
 
    ```json
    {"event":"listening","port":53124}
    ```
 
-   The service listens on `127.0.0.1` at a port the operating system assigns. Standard output carries only these event lines; the service writes its log to standard error, and the shell forwards each line to the unified log. If no port arrives within 15 seconds, or the child exits first, the start fails.
+   The service listens on `127.0.0.1` at a port the operating system assigns. When another service of this installation holds the library, the service writes `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` instead and exits, and the shell shows that reason. Standard output carries only these event lines; the service writes its log to standard error, and the shell forwards each line to the unified log. If no port arrives within 15 seconds, or the child exits first, the start fails.
 5. Places the secret in the web view's cookie store (`WKHTTPCookieStore`) as the cookie `interleaf_secret` for the domain `127.0.0.1`, marked `HttpOnly` and `SameSite=Strict`. The web view uses a non-persistent data store, so the cookie is never written to disk, and `HttpOnly` keeps it out of reach of scripts in the page.
 6. Loads `http://127.0.0.1:<port>/` in the web view. The cookie store attaches the secret to the page request and to the WebSocket handshake alike. The web view cancels any navigation to another address.
 
-The service accepts an HTTP request or a WebSocket handshake only when the `interleaf_secret` cookie matches the secret, compared in constant time, when `Host` is exactly `127.0.0.1:<port>`, and when `Origin`, if present, is exactly `http://127.0.0.1:<port>`. It answers every other request with an empty `403 Forbidden` and records only the kind of refusal in its log. The web core opens a WebSocket connection to `/events`, receives a `hello` event, sends a `ping`, and shows that it is connected when the `pong` arrives.
+The service accepts an HTTP request or a WebSocket handshake only when the `interleaf_secret` cookie matches the secret, compared in constant time, when `Host` is exactly `127.0.0.1:<port>`, and when `Origin`, if present, is exactly `http://127.0.0.1:<port>`. It answers every other request with an empty `403 Forbidden` and records only the kind of refusal in its log. The web core opens a WebSocket connection to `/events`, over which the service announces changes to the library and the settings.
 
 ### Supervision and shutdown
 
@@ -103,12 +110,12 @@ When the application quits, the shell closes the service's standard input, which
 
 ## Running the service without the application
 
-The service can be started on its own for testing. It stops when its standard input closes, so the input must stay open; here `sleep` holds it open for ten minutes:
+The service can be started on its own for testing. It stops when its standard input closes, so the input must stay open; here `sleep` holds it open for ten minutes. The data folder `.dev/dev-data`, which Git ignores, receives the settings, the writer ID, and the library, so the test leaves the application's own library alone:
 
 ```sh
 pnpm --filter @interleaf/service --filter @interleaf/web build
 secret=$(openssl rand -hex 32)
-{ printf '{"secret":"%s","webRoot":"%s"}\n' "$secret" "$PWD/packages/web/dist"; sleep 600; } \
+{ printf '{"secret":"%s","webRoot":"%s","dataFolder":"%s"}\n' "$secret" "$PWD/packages/web/dist" "$PWD/.dev/dev-data"; sleep 600; } \
   | node packages/service/dist/service.mjs
 ```
 
@@ -128,7 +135,10 @@ curl -H "Cookie: interleaf_secret=$secret" http://127.0.0.1:<port>/
 | `Interleaf/ServiceSupervisor.swift` | Starting, restarting, and stopping the service. |
 | `Interleaf/ServiceProcess.swift` | One run of the service as a child process: the handshake over standard input and output, the forwarded log, and shutdown. |
 | `Interleaf/LaunchSecret.swift` | Creating the launch secret. |
-| `Interleaf/WebCoreView.swift` | The web view, the secret cookie, and the navigation rule. |
+| `Interleaf/WebCoreView.swift` | The web view, the secret cookie, the content rule list, navigation and links, and the messages the web core sends to the shell. |
+| `Interleaf/DevicePreferences.swift` | The device's interface language, theme, and text size in the user defaults. |
+| `Interleaf/Localized.swift` | Looking up interface copy in the language the reader chose. |
+| `Interleaf/Localizable.xcstrings` | The shell's interface copy in English and Simplified Chinese. |
 | `Interleaf/PipeLines.swift` | Reading a pipe line by line as data arrives. |
 | `BuildSupport/Interleaf.xcconfig` | Build settings, including signing. |
 | `BuildSupport/bundle-service.sh` | The build phase that bundles the service, the web core, and Node.js. |

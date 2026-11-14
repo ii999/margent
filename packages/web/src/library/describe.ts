@@ -1,0 +1,90 @@
+/**
+ * Reader-facing descriptions of sources, import errors, and import warnings.
+ */
+
+import type { ImportError, ImportWarning, InputKind, SourceSummary } from "@interleaf/protocol";
+import type { Translator } from "../i18n/i18n.js";
+
+export function kindLabel(t: Translator, kind: InputKind): string {
+  switch (kind) {
+    case "epub":
+      return t("kind.epub");
+    case "markdown":
+      return t("kind.markdown");
+    case "markdownSet":
+      return t("kind.markdownSet");
+    case "plainText":
+      return t("kind.plainText");
+    case "webPage":
+      return t("kind.webPage");
+  }
+}
+
+/** Where a source came from: the file's name, or the host of the page. */
+export function originLabel(source: SourceSummary): string {
+  if (source.origin.kind === "address") {
+    try {
+      return new URL(source.origin.finalUrl).host;
+    } catch {
+      return source.origin.finalUrl;
+    }
+  }
+  return source.origin.path.split("/").filter(Boolean).at(-1) ?? source.origin.path;
+}
+
+export function describeImportError(t: Translator, error: ImportError): string {
+  switch (error.kind) {
+    case "notFound":
+      return t("importError.notFound", { path: error.path });
+    case "unreadable":
+      return t("importError.unreadable", { path: error.path, reason: error.reason });
+    case "unsupportedInput":
+      return t("importError.unsupportedInput", { path: error.path });
+    case "invalidAddress":
+      return t("importError.invalidAddress", { url: error.url });
+    case "drmProtected":
+      return t("importError.drmProtected", { path: error.path, scheme: error.scheme });
+    case "malformedEpub":
+      return t("importError.malformedEpub", { path: error.path, reason: error.reason });
+    case "emptyFolder":
+      return t("importError.emptyFolder", { path: error.path });
+    case "fetchFailed":
+      return t("importError.fetchFailed", { url: error.url, reason: error.reason });
+    case "notWebPage":
+      return t("importError.notWebPage", { url: error.url, contentType: error.contentType });
+    case "noMainContent":
+      return t("importError.noMainContent", { url: error.url });
+    case "tooLarge":
+      return t("importError.tooLarge", {
+        location: error.location,
+        size: `${String(Math.round(error.limitBytes / 1024 / 1024))} MB`,
+      });
+  }
+}
+
+export function describeWarning(t: Translator, warning: ImportWarning): string {
+  switch (warning.kind) {
+    case "imageUnavailable":
+      return t("importWarning.imageUnavailable", { src: warning.src, document: warning.document });
+    case "imageInTable":
+      return t("importWarning.imageInTable", { src: warning.src, document: warning.document });
+    case "unresolvedLink":
+      return t("importWarning.unresolvedLink", { href: warning.href, document: warning.document });
+    case "unresolvedFootnote":
+      return t("importWarning.unresolvedFootnote", {
+        href: warning.href,
+        document: warning.document,
+      });
+    case "unsupportedContent":
+      return t("importWarning.unsupportedContent", {
+        element: warning.element,
+        document: warning.document,
+      });
+    case "malformedXhtml":
+      return t("importWarning.malformedXhtml", { document: warning.document });
+    case "emptyChapter":
+      return t("importWarning.emptyChapter", { document: warning.document });
+    case "unlistedFile":
+      return t("importWarning.unlistedFile", { document: warning.document });
+  }
+}

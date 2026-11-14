@@ -1,0 +1,91 @@
+/**
+ * The events connection to the service. It reconnects after a delay when the connection drops,
+ * and tells listeners about the connection state and every message.
+ */
+
+import { EVENTS_PATH, type ServerMessage } from "@interleaf/protocol";
+
+export type ConnectionState = "connecting" | "connected" | "disconnected";
+
+type Listener = (message: ServerMessage) => void;
+type StateListener = (state: ConnectionState) => void;
+
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000];
+
+export class Connection {
+  #state: ConnectionState = "connecting";
+  #attempt = 0;
+  readonly #listeners = new Set<Listener>();
+  readonly #stateListeners = new Set<StateListener>();
+
+  constructor() {
+    this.#open();
+  }
+
+  get state(): ConnectionState {
+    return this.#state;
+  }
+
+  onMessage(listener: Listener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  onState(listener: StateListener): () => void {
+    this.#stateListeners.add(listener);
+    return () => this.#stateListeners.delete(listener);
+  }
+
+  #open(): void {
+    const url = new URL(EVENTS_PATH, window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(url);
+    socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+      const message = parse(event.data);
+      if (message === undefined) {
+        return;
+      }
+      if (message.type === "hello") {
+        this.#attempt = 0;
+        this.#setState("connected");
+      }
+      for (const listener of this.#listeners) {
+        listener(message);
+      }
+    });
+    socket.addEventListener("close", () => {
+      this.#setState("disconnected");
+      const delay =
+        RECONNECT_DELAYS_MS[Math.min(this.#attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 5000;
+      this.#attempt += 1;
+      window.setTimeout(() => {
+        this.#setState("connecting");
+        this.#open();
+      }, delay);
+    });
+  }
+
+  #setState(state: ConnectionState): void {
+    if (state === this.#state) {
+      return;
+    }
+    this.#state = state;
+    for (const listener of this.#stateListeners) {
+      listener(state);
+    }
+  }
+}
+
+function parse(data: unknown): ServerMessage | undefined {
+  if (typeof data !== "string") {
+    return undefined;
+  }
+  try {
+    const value: unknown = JSON.parse(data);
+    return typeof value === "object" && value !== null && "type" in value
+      ? (value as ServerMessage)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}

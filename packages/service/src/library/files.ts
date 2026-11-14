@@ -1,0 +1,82 @@
+// File operations that the library's files need.
+
+import { randomBytes } from "node:crypto";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+/**
+ * Replaces the file at `path` in one step: the data goes to a temporary file in the same folder,
+ * which is then renamed over the target, so a reader of the file sees either the old or the new
+ * content and never part of either.
+ */
+export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
+  const folder = dirname(path);
+  await mkdir(folder, { recursive: true });
+  const temporary = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    await writeFile(temporary, data);
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Creates the file at `path` with `data` unless a file exists there. The data goes to a temporary
+ * file first, which is then linked into place, so the file never exists half written. Returns
+ * whether this call created it.
+ */
+export async function createFileExclusively(
+  path: string,
+  data: string | Uint8Array,
+): Promise<boolean> {
+  const folder = dirname(path);
+  await mkdir(folder, { recursive: true });
+  const temporary = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  await writeFile(temporary, data);
+  try {
+    await link(temporary, path);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") {
+      return false;
+    }
+    throw error;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/**
+ * Where a parser failed, without the parser's message: TOML and JSON parsers quote the text
+ * around the error, which may be document text, and descriptions of errors reach the log.
+ */
+export function parseFailure(error: unknown): string {
+  if (error instanceof Error && "line" in error && "column" in error) {
+    return `line ${String(error.line)}, column ${String(error.column)}`;
+  }
+  return "the content is malformed";
+}
+
+/** Reads a UTF-8 file, or returns undefined when it does not exist. */
+export async function readTextIfExists(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+export function isNotFound(error: unknown): boolean {
+  return errorCode(error) === "ENOENT";
+}
+
+export function errorCode(error: unknown): string | undefined {
+  return error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+}

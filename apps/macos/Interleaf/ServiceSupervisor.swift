@@ -44,12 +44,13 @@ final class ServiceSupervisor {
         do {
             let bundle = try ServiceBundle.locate()
             let secret = try LaunchSecret.generate()
+            let dataFolder = try Self.dataFolder()
             let process = ServiceProcess(bundle: bundle)
             process.onUnexpectedExit = { [weak self] status in
                 self?.serviceExited(status: status)
             }
             current = process
-            let endpoint = try await process.start(secret: secret)
+            let endpoint = try await process.start(secret: secret, dataFolder: dataFolder)
             onEvent(.ready(endpoint, secret))
         } catch {
             current = nil
@@ -57,6 +58,14 @@ final class ServiceSupervisor {
             logger.error("The service could not be started: \(error.localizedDescription, privacy: .public)")
             onEvent(.failed(error))
         }
+    }
+
+    /// The installation's data folder, `~/Library/Application Support/Interleaf`, created if
+    /// it is missing.
+    private static func dataFolder() throws -> URL {
+        let folder = URL.applicationSupportDirectory.appending(path: "Interleaf", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
     }
 
     private func serviceExited(status: Int32) {
@@ -78,7 +87,7 @@ enum ServiceSupervisorError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .keepsExiting(let status):
-            "The service stopped repeatedly shortly after starting (last exit status \(status))."
+            Localized.string("error.keepsExiting", Int(status))
         }
     }
 }

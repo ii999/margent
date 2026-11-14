@@ -1,0 +1,70 @@
+// Fails when the interface copy of one language lacks a message that the other has.
+//
+// It compares the web core's message catalogs, which must have the same keys and the same
+// placeholders in each message, and checks that every string of the macOS shell's string catalog
+// has an English and a Simplified Chinese translation.
+
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const WEB_CATALOGS = {
+    en: "packages/web/src/i18n/messages/en.json",
+    "zh-Hans": "packages/web/src/i18n/messages/zh-Hans.json",
+};
+const SHELL_CATALOG = "apps/macos/Interleaf/Localizable.xcstrings";
+const LANGUAGES = Object.keys(WEB_CATALOGS);
+
+const problems = [];
+
+async function readJson(path) {
+    return JSON.parse(await readFile(new URL(path, `file://${root}`), "utf8"));
+}
+
+function placeholders(message) {
+    return [...message.matchAll(/\{(\w+)\}/gu)]
+        .map((match) => match[1])
+        .sort()
+        .join(",");
+}
+
+const catalogs = Object.fromEntries(
+    await Promise.all(
+        LANGUAGES.map(async (language) => [language, await readJson(WEB_CATALOGS[language])]),
+    ),
+);
+const allKeys = new Set(LANGUAGES.flatMap((language) => Object.keys(catalogs[language])));
+for (const key of [...allKeys].sort()) {
+    const present = LANGUAGES.filter((language) => typeof catalogs[language][key] === "string");
+    for (const language of LANGUAGES.filter((language) => !present.includes(language))) {
+        problems.push(`${WEB_CATALOGS[language]}: no message "${key}"`);
+    }
+    if (present.length === LANGUAGES.length) {
+        const [first, ...rest] = present.map((language) => placeholders(catalogs[language][key]));
+        if (rest.some((other) => other !== first)) {
+            problems.push(`"${key}": the languages use different placeholders`);
+        }
+    }
+    const base = /^(.*)\.(one|other)$/u.exec(key)?.[1];
+    if (base !== undefined && !(allKeys.has(`${base}.one`) && allKeys.has(`${base}.other`))) {
+        problems.push(`"${base}": a counted message needs both .one and .other`);
+    }
+}
+
+const shell = await readJson(SHELL_CATALOG);
+for (const [key, entry] of Object.entries(shell.strings ?? {})) {
+    if (entry.shouldTranslate === false) {
+        continue;
+    }
+    for (const language of LANGUAGES) {
+        const unit = entry.localizations?.[language]?.stringUnit;
+        if (typeof unit?.value !== "string" || unit.value === "") {
+            problems.push(`${SHELL_CATALOG}: "${key}" has no ${language} translation`);
+        }
+    }
+}
+
+if (problems.length > 0) {
+    console.error(problems.join("\n"));
+    process.exit(1);
+}

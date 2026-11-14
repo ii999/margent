@@ -11,12 +11,20 @@
 
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { DiagnosticError } from "./diagnostics.js";
 
 export interface LaunchConfig {
   /** The secret for this launch: 32 random bytes as 64 lowercase hex digits. */
   readonly secret: string;
   /** Absolute path of the directory that holds the built web core. */
   readonly webRoot: string;
+  /**
+   * Absolute path of the installation's data folder, outside the library, which holds the writer
+   * ID and the settings, and by default the library.
+   */
+  readonly dataFolder: string;
+  /** A fixed port, for development. The shell leaves it out, and the system assigns a free one. */
+  readonly port?: number;
 }
 
 /** The first line the service writes to standard output once it accepts connections. */
@@ -25,10 +33,24 @@ export interface ListeningEvent {
   readonly port: number;
 }
 
+/**
+ * The line the service writes instead when it refuses to run, before it exits with status 3.
+ * `libraryInUse`: another service of this installation, with process ID `pid`, holds the library.
+ */
+export interface RefusedEvent {
+  readonly event: "refused";
+  readonly reason: "libraryInUse";
+  readonly pid: number;
+  readonly library: string;
+}
+
+/** The exit status of a service that refused to run. */
+export const REFUSED_EXIT_STATUS = 3;
+
 const SECRET_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_CONFIG_LINE_LENGTH = 64 * 1024;
 
-export class LaunchConfigError extends Error {
+export class LaunchConfigError extends DiagnosticError {
   override readonly name = "LaunchConfigError";
 }
 
@@ -93,7 +115,7 @@ export function parseLaunchConfig(line: string): LaunchConfig {
   if (typeof value !== "object" || value === null) {
     throw new LaunchConfigError("The launch configuration is not a JSON object.");
   }
-  const { secret, webRoot } = value as Record<string, unknown>;
+  const { secret, webRoot, dataFolder, port } = value as Record<string, unknown>;
   if (typeof secret !== "string" || !SECRET_PATTERN.test(secret)) {
     throw new LaunchConfigError(
       "The launch configuration needs `secret`: 64 lowercase hexadecimal digits.",
@@ -102,10 +124,20 @@ export function parseLaunchConfig(line: string): LaunchConfig {
   if (typeof webRoot !== "string" || !isAbsolute(webRoot)) {
     throw new LaunchConfigError("The launch configuration needs `webRoot`: an absolute path.");
   }
-  return { secret, webRoot };
+  if (typeof dataFolder !== "string" || !isAbsolute(dataFolder)) {
+    throw new LaunchConfigError("The launch configuration needs `dataFolder`: an absolute path.");
+  }
+  if (
+    port !== undefined &&
+    (typeof port !== "number" || !Number.isInteger(port) || port < 1024 || port > 65535)
+  ) {
+    throw new LaunchConfigError(
+      "The launch configuration's `port`, when given, must be from 1024 to 65535.",
+    );
+  }
+  return { secret, webRoot, dataFolder, ...(port === undefined ? {} : { port }) };
 }
 
-export function announceListening(output: Writable, port: number): void {
-  const event: ListeningEvent = { event: "listening", port };
+export function announce(output: Writable, event: ListeningEvent | RefusedEvent): void {
   output.write(`${JSON.stringify(event)}\n`);
 }

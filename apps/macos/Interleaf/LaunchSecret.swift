@@ -26,6 +26,6 @@ struct LaunchSecretError: Error, LocalizedError {
     let status: OSStatus
 
     var errorDescription: String? {
-        "The system could not produce random bytes for the launch secret (OSStatus \(status))."
+        Localized.string("error.randomBytes", Int(status))
     }
 }

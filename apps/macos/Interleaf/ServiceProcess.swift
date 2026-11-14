@@ -39,19 +39,23 @@ enum ServiceStartError: Error, LocalizedError {
     case exitedBeforeReady(status: Int32)
     case unexpectedOutput
     case timedOut
+    /// Another service of this installation, with process ID `pid`, holds the library.
+    case libraryInUse(pid: Int, library: String)
 
     var errorDescription: String? {
         switch self {
         case .missingBundledFile(let path):
-            "The application is missing a file it needs to run the service: \(path)."
+            Localized.string("error.missingBundledFile", path)
         case .launchFailed(let cause):
-            "The service could not be started: \(cause)"
+            Localized.string("error.launchFailed", cause)
         case .exitedBeforeReady(let status):
-            "The service stopped while starting (exit status \(status))."
+            Localized.string("error.exitedBeforeReady", Int(status))
         case .unexpectedOutput:
-            "The service did not report the port it listens on."
+            Localized.string("error.unexpectedOutput")
         case .timedOut:
-            "The service did not report the port it listens on in time."
+            Localized.string("error.timedOut")
+        case .libraryInUse(let pid, let library):
+            Localized.string("error.libraryInUse", String(pid), library)
         }
     }
 }
@@ -89,8 +93,9 @@ final class ServiceProcess {
 
     var processIdentifier: Int32 { process.processIdentifier }
 
-    /// Starts the child and returns once it reports the port it listens on.
-    func start(secret: LaunchSecret) async throws -> ServiceEndpoint {
+    /// Starts the child and returns once it reports the port it listens on. `dataFolder`
+    /// holds the installation's settings and writer ID, and by default the library.
+    func start(secret: LaunchSecret, dataFolder: URL) async throws -> ServiceEndpoint {
         process.executableURL = bundle.node
         process.arguments = [bundle.program.path(percentEncoded: false)]
         process.environment = Self.childEnvironment()
@@ -112,7 +117,8 @@ final class ServiceProcess {
 
         let configuration = LaunchConfiguration(
             secret: secret.value,
-            webRoot: bundle.webRoot.path(percentEncoded: false)
+            webRoot: bundle.webRoot.path(percentEncoded: false),
+            dataFolder: dataFolder.path(percentEncoded: false)
         )
         do {
             var line = try JSONEncoder().encode(configuration)
@@ -192,19 +198,23 @@ final class ServiceProcess {
             logger.notice("Service output: \(line, privacy: .public)")
             return
         }
-        guard
-            let event = try? JSONDecoder().decode(ListeningEvent.self, from: Data(line.utf8)),
-            event.event == "listening",
-            (1...65535).contains(event.port)
-        else {
+        guard let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)) else {
+            failReadiness(.unexpectedOutput)
+            return
+        }
+        if event.event == "refused", event.reason == "libraryInUse", let pid = event.pid, let library = event.library {
+            failReadiness(.libraryInUse(pid: pid, library: library))
+            return
+        }
+        guard event.event == "listening", let port = event.port, (1...65535).contains(port) else {
             failReadiness(.unexpectedOutput)
             return
         }
         readiness = nil
         readinessTimer?.cancel()
         isReady = true
-        logger.notice("The service is listening on port \(event.port, privacy: .public)")
-        continuation.resume(returning: ServiceEndpoint(port: event.port))
+        logger.notice("The service is listening on port \(port, privacy: .public)")
+        continuation.resume(returning: ServiceEndpoint(port: port))
     }
 
     private func failReadiness(_ error: ServiceStartError) {
@@ -239,10 +249,15 @@ final class ServiceProcess {
 private struct LaunchConfiguration: Encodable {
     let secret: String
     let webRoot: String
+    let dataFolder: String
 }
 
-/// The line the service writes to standard output once it accepts connections.
-private struct ListeningEvent: Decodable {
+/// The line the service writes to standard output: `listening` with its port once it accepts
+/// connections, or `refused` with the reason when it will not run.
+private struct ServiceEvent: Decodable {
     let event: String
-    let port: Int
+    let port: Int?
+    let reason: String?
+    let pid: Int?
+    let library: String?
 }

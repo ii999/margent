@@ -2,6 +2,32 @@
 
 The service is the Node.js program that runs on the reader's desktop computer. It holds the library, imports content, and serves the web core and the service interface to clients. [Service and clients](../../docs/architecture.md#service-and-clients) describes its role, and [Implementation plan](../../docs/implementation-plan.md#service) lists its parts.
 
+## Running
+
+The native shell starts the service as a child process and writes one JSON line to its standard input: the launch `secret`, the `webRoot` folder of the built web core, and the installation's `dataFolder`. The service then answers with one line on standard output, `{"event":"listening","port":…}` once it accepts connections on the loopback address, or `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` before it exits with status 3 when another of its services holds the library. It shuts down when its standard input closes. Its log goes to standard error and records route names, status codes, and errors, never request bodies, document text, or the secret. An error that the service did not compose itself, such as one from a parser, which may quote its input, is logged by its name, code, and the place it was thrown, without its message.
+
+## Service interface
+
+`@interleaf/protocol` defines the routes and events; the transport validates every request against them. All routes are under `/api`, and every request needs the launch secret in the cookie `interleaf_secret` and the service's own address in `Host` and, when present, `Origin`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/library` | The sources, the most recently imported first, each with its title, authors, kind, origin, and trust level. |
+| `POST /api/library/import` | Imports a file, a folder, or a web page by address. The answer carries the new source and its import warnings, or the import error. |
+| `PUT /api/sources/:sourceId/trust` | Marks a source as the reader's own writing, as not, or removes the mark. |
+| `GET /api/sources/:sourceId` | The outline of the source's latest version, with chapter titles and headings, and the device's reading position. |
+| `GET /api/sources/:sourceId/chapters/:chapterId` | The blocks of one chapter. |
+| `GET /api/sources/:sourceId/blocks/:blockId` | The chapter that holds a block, for following a link. |
+| `PUT /api/sources/:sourceId/position` | Stores the passage at the top of the view, which the service keeps as an anchor. |
+| `GET /api/sources/:sourceId/versions/:versionId/assets/:name` | An image of a version. |
+| `GET /api/settings`, `PUT /api/settings/own-writing` | The library location and the folders marked as the reader's own writing. |
+
+The events connection at `/events` sends `libraryChanged` and `settingsChanged`, so that every open window shows the current library.
+
+## Library
+
+`src/library` stores the library in the [on-disk format](../../docs/architecture.md#on-disk-format) through the narrow `LibraryStorage` interface, whose one adapter, `FileStorage`, writes files. The installation's data folder holds `writer.toml` and `settings.toml`; the library lies in its `Library` folder unless `settings.toml` names another with `library`. Before it opens the library, the service takes the writer's lock in `locks/`.
+
 ## Import
 
 The import module, in `src/import`, converts an input into a source version of the [document model](../document/README.md). It reads files and fetches web pages and images, and writes nothing: storing the result is the task of the library.
@@ -57,7 +83,7 @@ A link to an outside address is kept as an external link. A link to another plac
 - **EPUB.** The reading order of the package document gives the chapters, and the navigation document or the NCX gives their titles. A file is refused as DRM-protected when it contains Adobe Adept rights, Apple FairPlay information, or an encryption declaration with an algorithm other than font obfuscation; the error names the scheme.
 - **Markdown file.** One chapter. The title comes from front matter or the first level-1 heading.
 - **Markdown file set.** Each file is a chapter. The order comes from the set's index: an mdBook or GitBook `SUMMARY.md`, a docsify `_sidebar.md`, or the `nav` of an MkDocs `mkdocs.yml`. An index entry that names a folder stands for the folder's index page, then the pages that page links to, then the folder's other files. Without an index the order follows the folder structure: each folder's `README.md` or `index.md` first, then its other files, then its subfolders, in natural order. The set's own `README.md` or `index.md` opens the set. Files the index does not list follow the listed ones. A path that begins with `/` refers to the set's folder, or to its `public` or `static` folder.
-- **Plain text.** One chapter, divided into paragraphs at blank lines; the lines of a paragraph are joined with a space. The text is decoded as UTF-8 when it is valid UTF-8 and as Windows-1252 otherwise. The title and author come from a Project Gutenberg header when the file has one.
+- **Plain text.** One chapter, divided into paragraphs at blank lines; the lines of a paragraph are joined with a space. A byte-order mark decides the encoding when the file begins with one (UTF-8, UTF-16LE, or UTF-16BE); otherwise the text is decoded as UTF-8 when it is valid UTF-8 and as Windows-1252 when it is not. The title and author come from a Project Gutenberg header when the file has one.
 - **Web page.** The page is fetched, decoded with the character set it declares, reduced to its main content, and converted. Its images are fetched at import, so that displaying it later sends no request to the site.
 
 Markdown and plain-text files are only read. Responses are limited to 50 MB, an EPUB file to 2 GB uncompressed, and every request to 60 seconds.

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "typebox": "1.4.6"
+    "@interleaf/document": "workspace:*",
+    "typebox": "1.4.7"
   }
 }

@@ -47,7 +47,10 @@ async function canonical(file: string): Promise<string | undefined> {
 }
 
 /** A file or folder is the reader's own writing if it is, or lies inside, a marked path. */
-async function trustOf(file: string, ownWriting: readonly string[]): Promise<TrustLevel> {
+export async function trustOfPath(
+  file: string,
+  ownWriting: readonly string[],
+): Promise<TrustLevel> {
   const target = await canonical(file);
   if (target === undefined) {
     return "untrusted";
@@ -142,7 +145,7 @@ export async function importSource(
     }
     output = read.value;
     origin = { kind: "path", path: file };
-    trust = await trustOf(file, options.ownWriting);
+    trust = await trustOfPath(file, options.ownWriting);
   }
   return {
     ok: true,

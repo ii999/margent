@@ -30,6 +30,8 @@
     "micromark-extension-gfm": "3.0.0",
     "micromark-extension-math": "3.1.0",
     "property-information": "7.2.0",
+    "smol-toml": "1.9.1",
+    "typebox": "1.4.7",
     "ws": "8.22.2",
     "xast-util-from-xml": "4.0.0",
     "xast-util-to-xml": "4.0.0",

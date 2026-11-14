@@ -12,7 +12,7 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/check-messages.mjs",
     "typecheck": "tsc --noEmit -p . && pnpm --recursive typecheck",
     "test": "vitest run",
     "build": "pnpm --recursive build"

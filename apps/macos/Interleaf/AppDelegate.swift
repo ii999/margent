@@ -13,6 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
         window = makeWindow()
         window?.makeKeyAndOrderFront(nil)
+        webCore.onTitleChange = { [weak self] title in
+            self?.window?.title = title.isEmpty ? "Interleaf" : title
+        }
+        webCore.onLanguageChange = {
+            NSApp.mainMenu = MainMenu.make()
+        }
         supervisor.start()
     }
 
@@ -22,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
+            await webCore.prepareToClose()
             await supervisor.stop()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -31,7 +38,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handle(_ event: ServiceSupervisor.Event) {
         switch event {
         case .ready(let endpoint, let secret):
-            Task { await webCore.load(from: endpoint, secret: secret) }
+            Task {
+                do {
+                    try await webCore.load(from: endpoint, secret: secret)
+                } catch {
+                    logger.error("The web core could not be loaded: \(error.localizedDescription, privacy: .public)")
+                    showStartFailure(error)
+                }
+            }
         case .failed(let error):
             showStartFailure(error)
         }
@@ -39,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -56,14 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showStartFailure(_ error: any Error) {
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = "Interleaf could not start its service."
-        alert.informativeText = """
-            \(error.localizedDescription)
-
-            Quit Interleaf and open it again. If the problem continues, the system log \
-            for \(Logging.subsystem) has details.
-            """
-        alert.addButton(withTitle: "Quit")
+        alert.messageText = Localized.string("alert.startFailed.title")
+        alert.informativeText = Localized.string(
+            "alert.startFailed.body",
+            error.localizedDescription,
+            Logging.subsystem
+        )
+        alert.addButton(withTitle: Localized.string("alert.quit"))
         if let window {
             alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
         } else {
