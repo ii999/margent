@@ -5,7 +5,7 @@
  * maps through the block's displayed rewrites: text outside every rewritten passage maps to the
  * same character of the source, and a position inside a rewrite's replacement maps to the start
  * of the passage it replaced. Content that patches add is skipped: a position in inserted blocks
- * maps to the end of the block they follow, and a position in a margin note or popover maps to
+ * maps where the displayed end of the block they follow maps, and a position in a margin note or popover maps to
  * the start of the passage it annotates.
  *
  * A later rewrite in a chain may replace text that lies partly in an earlier rewrite's replacement
@@ -122,10 +122,15 @@ export function toSourcePosition(
         offset: state.range.start,
       });
     }
+    // Inserted blocks follow the displayed end of their block and map where that end maps, which
+    // is the start of a rewritten passage when a rewrite ends the block.
     const mapping = mappingOf(composed, state.blockId);
-    return mapping.ok
-      ? ok({ blockId: state.blockId, offset: mapping.value.sourceLength })
-      : mapping;
+    if (!mapping.ok) return mapping;
+    return toSourcePosition(composed, {
+      kind: "text",
+      blockId: state.blockId,
+      offset: mapping.value.displayedLength,
+    });
   }
   const mapping = mappingOf(composed, position.blockId);
   if (!mapping.ok) return mapping;

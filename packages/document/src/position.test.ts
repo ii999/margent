@@ -87,6 +87,23 @@ describe("position mapping", () => {
     }
   });
 
+  it("maps blocks inserted after a block that a rewrite ends to where the block's end maps", () => {
+    // The rewrite replaces the end of the block with no text, so the end of the source text has
+    // no displayed position of its own; the inserted blocks map to the start of the passage.
+    const source = sourceOf(["p", "One two three."]);
+    const view = compose(
+      source,
+      layerOf(
+        { ...rewrite("t", { blockId: "p", quote: "three." }, ""), replacement: [] },
+        insertBlocks("i", { blockId: "p", quote: "One" }, "Inserted."),
+      ),
+    );
+    const location = sourcePosition(view, { kind: "patchContent", patchId: "i" });
+    expect(location).toEqual({ blockId: "p", offset: 8 });
+    const inView = toDisplayPosition(view, location);
+    expect(inView.ok && sourcePosition(view, inView.value)).toEqual(location);
+  });
+
   it("skips inserted content and maps rewritten text to the start of the passage it replaced", () => {
     const source = sourceOf(["p1", "One two three four."], ["p2", "Next."]);
     const view = compose(

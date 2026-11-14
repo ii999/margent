@@ -143,7 +143,7 @@ The source is the reference for reading positions. `toSourcePosition(composed, p
 
 - Text outside every displayed rewrite maps to the same character of the source.
 - A position inside the replacement of a rewrite maps to the start of the source passage the rewrite replaced. The rewrites of a chain are first merged into edits of the source text that do not overlap, so a later rewrite that takes part of an earlier one's text and part of the source counts as one rewrite of the whole source passage they cover. A source location therefore maps to the view and back to itself whenever it is a location that some displayed position maps to.
-- Content that patches add is skipped. A position in inserted blocks maps to the end of the block they follow, and a position in a margin note or popover maps to the start of the passage it annotates.
+- Content that patches add is skipped. A position in inserted blocks maps where the displayed end of the block they follow maps, which is the end of the block's source text unless a rewrite ends the block, and a position in a margin note or popover maps to the start of the passage it annotates.
 
 `anchorPosition(source, sourcePosition)` expresses a source position as an anchor that quotes up to 32 characters starting at the position, or ending at it when only whitespace follows, so that a reading position can be stored and moved to another version; `resolvePosition` returns the position. A position inside whitespace resolves to the start of the next word, or to the end of the last word of the block.
 
