@@ -3,3 +3,4 @@ dist/
 coverage/
 apps/
 *.md
+packages/service/corpus/

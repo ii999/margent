@@ -1,0 +1,193 @@
+{
+  "entries": [
+    {
+      "name": "mill-on-liberty",
+      "kind": "epub",
+      "path": "epub/mill-on-liberty.epub",
+      "source": "https://standardebooks.org/ebooks/john-stuart-mill/on-liberty",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "machiavelli-the-prince",
+      "kind": "epub",
+      "path": "epub/machiavelli-the-prince.epub",
+      "source": "https://standardebooks.org/ebooks/niccolo-machiavelli/the-prince/w-k-marriott",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "paine-the-rights-of-man",
+      "kind": "epub",
+      "path": "epub/paine-the-rights-of-man.epub",
+      "source": "https://standardebooks.org/ebooks/thomas-paine/the-rights-of-man",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "hume-enquiry",
+      "kind": "epub",
+      "path": "epub/hume-enquiry.epub",
+      "source": "https://www.gutenberg.org/ebooks/9662",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "ricardo-principles",
+      "kind": "epub",
+      "path": "epub/ricardo-principles.epub",
+      "source": "https://www.gutenberg.org/ebooks/33310",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "marx-engels-communist-manifesto",
+      "kind": "plainText",
+      "path": "text/marx-engels-communist-manifesto.txt",
+      "source": "https://www.gutenberg.org/ebooks/61",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "russell-problems-of-philosophy",
+      "kind": "plainText",
+      "path": "text/russell-problems-of-philosophy.txt",
+      "source": "https://www.gutenberg.org/ebooks/5827",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "locke-second-treatise",
+      "kind": "plainText",
+      "path": "text/locke-second-treatise.txt",
+      "source": "https://www.gutenberg.org/ebooks/7370",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "mill-utilitarianism",
+      "kind": "plainText",
+      "path": "text/mill-utilitarianism.txt",
+      "source": "https://www.gutenberg.org/ebooks/11224",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "keynes-economic-consequences",
+      "kind": "plainText",
+      "path": "text/keynes-economic-consequences.txt",
+      "source": "https://www.gutenberg.org/ebooks/15776",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "ripgrep-guide",
+      "kind": "markdown",
+      "path": "markdown/ripgrep-guide.md",
+      "source": "https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md",
+      "license": "MIT (licenses/ripgrep-MIT.txt) or the Unlicense"
+    },
+    {
+      "name": "rust-rfc-2094-nll",
+      "kind": "markdown",
+      "path": "markdown/rust-rfc-2094-nll.md",
+      "source": "https://github.com/rust-lang/rfcs/blob/master/text/2094-nll.md",
+      "license": "MIT (licenses/rust-rfcs-MIT.txt) or Apache-2.0"
+    },
+    {
+      "name": "eip-1108",
+      "kind": "markdown",
+      "path": "markdown/eips/EIPS/eip-1108.md",
+      "source": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-1108.md",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "eip-2982",
+      "kind": "markdown",
+      "path": "markdown/eips/EIPS/eip-2982.md",
+      "source": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-2982.md",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "eip-4844",
+      "kind": "markdown",
+      "path": "markdown/eips/EIPS/eip-4844.md",
+      "source": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-4844.md",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "eip-7503",
+      "kind": "markdown",
+      "path": "markdown/eips/EIPS/eip-7503.md",
+      "source": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7503.md",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "eip-7915",
+      "kind": "markdown",
+      "path": "markdown/eips/EIPS/eip-7915.md",
+      "source": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7915.md",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "mdbook-guide",
+      "kind": "markdownSet",
+      "path": "markdown-sets/mdbook-guide",
+      "source": "https://github.com/rust-lang/mdBook/tree/1acf8fddf820d802270286f160f570a771c621c8/guide",
+      "license": "MPL-2.0 (licenses/mdbook-MPL-2.0.txt)"
+    },
+    {
+      "name": "mkdocs-docs",
+      "kind": "markdownSet",
+      "path": "markdown-sets/mkdocs-docs",
+      "source": "https://github.com/mkdocs/mkdocs/tree/2862536793b3c67d9d83c33e0dd6d50a791928f8 (mkdocs.yml and docs/)",
+      "license": "BSD-2-Clause (licenses/mkdocs-BSD-2-Clause.txt)"
+    },
+    {
+      "name": "docsify-docs",
+      "kind": "markdownSet",
+      "path": "markdown-sets/docsify-docs",
+      "source": "https://github.com/docsifyjs/docsify/tree/ca6012fb0aa5d973b40e1cf8e1d88bdd0e0c7d6b/docs",
+      "license": "MIT (licenses/docsify-MIT.txt)"
+    },
+    {
+      "name": "vite-docs",
+      "kind": "markdownSet",
+      "path": "markdown-sets/vite-docs",
+      "source": "https://github.com/vitejs/vite/tree/f898888222297aa56d6fc281c585d4d4e4d51f58/docs (Markdown pages without the blog, and the referenced images under 300 KB)",
+      "license": "MIT (licenses/vite-MIT.txt)"
+    },
+    {
+      "name": "prettier-docs",
+      "kind": "markdownSet",
+      "path": "markdown-sets/prettier-docs",
+      "source": "https://github.com/prettier/prettier/tree/f391bf3e7ee219bcfeb61b06555ee1ac8e9c0680/docs",
+      "license": "MIT (licenses/prettier-MIT.txt)"
+    },
+    {
+      "name": "wikipedia-comparative-advantage",
+      "kind": "webPage",
+      "url": "https://en.wikipedia.org/wiki/Comparative_advantage",
+      "source": "https://en.wikipedia.org/wiki/Comparative_advantage",
+      "license": "CC BY-SA 4.0, by the contributors of the article; images under their own licenses as stated on Wikimedia Commons"
+    },
+    {
+      "name": "wikipedia-cobb-douglas",
+      "kind": "webPage",
+      "url": "https://en.wikipedia.org/wiki/Cobb%E2%80%93Douglas_production_function",
+      "source": "https://en.wikipedia.org/wiki/Cobb%E2%80%93Douglas_production_function",
+      "license": "CC BY-SA 4.0, by the contributors of the article; images under their own licenses as stated on Wikimedia Commons"
+    },
+    {
+      "name": "mdn-closures",
+      "kind": "webPage",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures",
+      "source": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures",
+      "license": "CC BY-SA 2.5, by Mozilla Contributors"
+    },
+    {
+      "name": "rust-blog-1-80",
+      "kind": "webPage",
+      "url": "https://blog.rust-lang.org/2024/07/25/Rust-1.80.0/",
+      "source": "https://blog.rust-lang.org/2024/07/25/Rust-1.80.0/",
+      "license": "MIT (licenses/rust-blog-MIT.txt) or Apache-2.0"
+    },
+    {
+      "name": "python-sorting-howto",
+      "kind": "webPage",
+      "url": "https://docs.python.org/3/howto/sorting.html",
+      "source": "https://docs.python.org/3/howto/sorting.html",
+      "license": "PSF License Agreement for Python (licenses/python-docs-PSF-2.0.txt)"
+    }
+  ]
+}

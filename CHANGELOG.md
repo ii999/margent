@@ -7,3 +7,4 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - The project is licensed under the Apache License 2.0.
+- The service imports EPUB files, Markdown files, folders of Markdown files, plain-text files, and web pages by address into source versions with local copies of their images, and refuses DRM-protected EPUB files.

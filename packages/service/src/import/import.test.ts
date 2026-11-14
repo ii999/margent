@@ -1,0 +1,226 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { strToU8, zipSync } from "fflate";
+import { describe, expect, test } from "vitest";
+import { importSource, type ImportOptions } from "./index.js";
+
+const options: ImportOptions = {
+  versionId: "v",
+  importedAt: 0,
+  ownWriting: [],
+  fetch: () => Promise.reject(new Error("no network in this test")),
+};
+
+const CONTAINER = `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+
+const PACKAGE = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">test</dc:identifier><dc:title>A Test Book</dc:title><dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="f1" href="font.otf" media-type="font/otf"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`;
+
+const CHAPTER = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head>
+<body><h1>One</h1><p>The text of the book.</p></body></html>`;
+
+function encryption(algorithm: string, uri: string): string {
+  return `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="${algorithm}"/>
+    <enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>`;
+}
+
+async function writeEpub(extra: Record<string, string>): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), "interleaf-epub-"));
+  const file = path.join(folder, "book.epub");
+  const entries: Record<string, Uint8Array> = {
+    mimetype: strToU8("application/epub+zip"),
+    "META-INF/container.xml": strToU8(CONTAINER),
+    "OEBPS/content.opf": strToU8(PACKAGE),
+    "OEBPS/chapter.xhtml": strToU8(CHAPTER),
+    "OEBPS/font.otf": new Uint8Array([0, 1, 2, 3]),
+  };
+  for (const [name, content] of Object.entries(extra)) {
+    entries[name] = strToU8(content);
+  }
+  await writeFile(file, zipSync(entries));
+  return file;
+}
+
+describe("EPUB protection", () => {
+  test("a file whose content is encrypted is refused, naming the reason", async () => {
+    const file = await writeEpub({
+      "META-INF/encryption.xml": encryption(
+        "http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+        "OEBPS/chapter.xhtml",
+      ),
+    });
+    const result = await importSource({ kind: "path", path: file }, options);
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: "drmProtected",
+        path: file,
+        scheme: "encryption (http://www.w3.org/2001/04/xmlenc#aes128-cbc)",
+      },
+    });
+  });
+
+  test("Adobe Adept and Readium LCP are named", async () => {
+    const adept = await writeEpub({
+      "META-INF/rights.xml": '<adept:rights xmlns:adept="http://ns.adobe.com/adept"/>',
+    });
+    const lcp = await writeEpub({
+      "META-INF/encryption.xml": encryption(
+        "http://www.w3.org/2001/04/xmlenc#aes256-cbc",
+        "OEBPS/chapter.xhtml",
+      ),
+      "META-INF/license.lcpl": "{}",
+    });
+    const adeptResult = await importSource({ kind: "path", path: adept }, options);
+    const lcpResult = await importSource({ kind: "path", path: lcp }, options);
+    expect(!adeptResult.ok && adeptResult.error).toMatchObject({
+      kind: "drmProtected",
+      scheme: "Adobe Adept",
+    });
+    expect(!lcpResult.ok && lcpResult.error).toMatchObject({
+      kind: "drmProtected",
+      scheme: "Readium LCP",
+    });
+  });
+
+  test("font obfuscation alone does not count as encryption", async () => {
+    const file = await writeEpub({
+      "META-INF/encryption.xml": encryption("http://www.idpf.org/2008/embedding", "OEBPS/font.otf"),
+    });
+    const result = await importSource({ kind: "path", path: file }, options);
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value.metadata.title).toBe("A Test Book");
+  });
+});
+
+describe("trust level", () => {
+  test("a source is untrusted unless it or its folder is marked as the reader's own writing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "interleaf-trust-"));
+    const own = path.join(root, "notes");
+    const other = path.join(root, "downloads");
+    await mkdir(own);
+    await mkdir(other);
+    const ownFile = path.join(own, "essay.md");
+    const otherFile = path.join(other, "article.md");
+    await writeFile(ownFile, "# Essay\n\nMy own text.\n");
+    await writeFile(otherFile, "# Article\n\nSomeone else's text.\n");
+
+    const marked = { ...options, ownWriting: [own] };
+    const inside = await importSource({ kind: "path", path: ownFile }, marked);
+    const outside = await importSource({ kind: "path", path: otherFile }, marked);
+    const folder = await importSource({ kind: "path", path: own }, marked);
+    const fileMarked = await importSource(
+      { kind: "path", path: otherFile },
+      { ...options, ownWriting: [otherFile] },
+    );
+    expect(inside.ok && inside.value.trust).toBe("ownWriting");
+    expect(folder.ok && folder.value.trust).toBe("ownWriting");
+    expect(fileMarked.ok && fileMarked.value.trust).toBe("ownWriting");
+    expect(outside.ok && outside.value.trust).toBe("untrusted");
+  });
+
+  test("a web page is untrusted", async () => {
+    const page =
+      "<html><head><title>Page</title></head><body><article><h1>Page</h1>" +
+      "<p>A paragraph long enough for the reader mode to accept this page as an article. ".repeat(
+        8,
+      ) +
+      "</p></article></body></html>";
+    const result = await importSource(
+      { kind: "address", url: "https://example.org/page" },
+      {
+        ...options,
+        fetch: () =>
+          Promise.resolve(new Response(page, { headers: { "content-type": "text/html" } })),
+      },
+    );
+    expect(result.ok && result.value.trust).toBe("untrusted");
+  });
+});
+
+describe("image assets", () => {
+  test("an SVG image keeps no script, embedded HTML, or reference to another resource", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-svg-"));
+    const svg = [
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="track()">',
+      "<style>@import url(https://example.org/a.css); rect { fill: url(https://example.org/p.svg#p) }</style>",
+      "<script>track()</script>",
+      '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">HTML</div></foreignObject>',
+      '<defs><linearGradient id="g"/></defs>',
+      '<rect fill="url(https://example.org/paint.svg#paint)" width="1" height="1"/>',
+      '<rect style="fill: url(#g); stroke: url(https://example.org/s.svg#s)" width="1" height="1"/>',
+      '<rect fill="\\75 rl(https://example.org/escaped.svg#e)" width="1" height="1"/>',
+      '<circle fill="url(#g)" r="1"/>',
+      '<circle fill=\'url("#g")\' r="2"/>',
+      '<circle fill="url( #g )" r="3"/>',
+      '<circle fill="url(\'data:image/png;base64,AAAA\')" r="4"/>',
+      '<image xlink:href="https://example.org/pixel.png" width="1" height="1"/>',
+      "</svg>",
+    ].join("");
+    await writeFile(path.join(folder, "figure.svg"), svg);
+    const file = path.join(folder, "note.md");
+    await writeFile(file, "# Note\n\n![A figure](figure.svg)\n");
+    const result = await importSource({ kind: "path", path: file }, options);
+    if (!result.ok) {
+      expect.fail(JSON.stringify(result.error));
+    }
+    const text = new TextDecoder().decode(result.value.assets[0]?.bytes);
+    expect(text).not.toMatch(/script|track|foreignObject|HTML|example\.org/u);
+    for (const fill of [
+      "url(#g)",
+      "url(&#x22;#g&#x22;)",
+      "url( #g )",
+      "url('data:image/png;base64,AAAA')",
+    ]) {
+      expect(text).toContain(fill);
+    }
+  });
+});
+
+describe("inputs that are not imported", () => {
+  test("an unsupported file names the supported inputs", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-input-"));
+    const file = path.join(folder, "report.pdf");
+    await writeFile(file, "%PDF-1.7");
+    const result = await importSource({ kind: "path", path: file }, options);
+    expect(!result.ok && result.error.kind).toBe("unsupportedInput");
+  });
+
+  test("an address that serves something other than a web page is refused", async () => {
+    const result = await importSource(
+      { kind: "address", url: "https://example.org/file.zip" },
+      {
+        ...options,
+        fetch: () =>
+          Promise.resolve(new Response("PK", { headers: { "content-type": "application/zip" } })),
+      },
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: "notWebPage",
+        url: "https://example.org/file.zip",
+        contentType: "application/zip",
+      },
+    });
+  });
+});
