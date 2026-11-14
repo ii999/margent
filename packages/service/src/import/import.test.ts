@@ -194,6 +194,27 @@ describe("image assets", () => {
       expect(text).toContain(fill);
     }
   });
+
+  test("an image that cannot be loaded leaves its alternative text in the paragraph", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-image-"));
+    const file = path.join(folder, "note.md");
+    await writeFile(file, "Before ![the essential caption](not-present.png) after.\n");
+    const result = await importSource({ kind: "path", path: file }, options);
+    if (!result.ok) {
+      expect.fail(JSON.stringify(result.error));
+    }
+    const blocks = result.value.version.chapters[0]?.blocks ?? [];
+    expect(blocks).toEqual([
+      {
+        type: "paragraph",
+        id: expect.any(String) as unknown,
+        content: [{ type: "text", text: "Before the essential caption after." }],
+      },
+    ]);
+    expect(result.value.warnings).toContainEqual(
+      expect.objectContaining({ kind: "imageUnavailable", src: "not-present.png" }),
+    );
+  });
 });
 
 describe("inputs that are not imported", () => {

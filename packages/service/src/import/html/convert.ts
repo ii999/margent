@@ -1488,12 +1488,16 @@ class DocumentConverter {
     return [...blocks, { type: "paragraph", id: this.allocate(), content: caption }];
   }
 
-  private image(src: string, alt: string): Breakout {
+  /**
+   * A figure that breaks out of the surrounding inline content, or the image's alternative text in
+   * its place when the image cannot be shown there.
+   */
+  private image(src: string, alt: string): InlineItem[] {
     const outcome = this.document.image(src);
     const altText: Inline[] = alt.trim() === "" ? [] : [{ type: "text", text: alt }];
     if (this.inTable > 0) {
       this.warn({ kind: "imageInTable", document: this.document.key, src });
-      return { type: "breakout", make: () => undefined, inline: altText };
+      return altText;
     }
     if (!outcome.ok) {
       this.warn({
@@ -1502,9 +1506,9 @@ class DocumentConverter {
         src,
         reason: outcome.reason,
       });
-      return { type: "breakout", make: () => undefined, inline: altText };
+      return altText;
     }
-    return {
+    const figure: Breakout = {
       type: "breakout",
       make: (): Figure => ({
         type: "figure",
@@ -1515,6 +1519,7 @@ class DocumentConverter {
       }),
       inline: altText,
     };
+    return [figure];
   }
 
   /** Converts inline content. Blocks inside it, such as images, are returned as breakouts. */
@@ -1600,7 +1605,7 @@ class DocumentConverter {
         case "img": {
           const src = imageSource(node);
           if (src !== undefined) {
-            out.push(this.image(src, attr(node, "alt") ?? ""));
+            out.push(...this.image(src, attr(node, "alt") ?? ""));
           }
           break;
         }
@@ -1609,7 +1614,7 @@ class DocumentConverter {
           if (src === undefined) {
             this.warn({ kind: "unsupportedContent", document: this.document.key, element: "svg" });
           } else {
-            out.push(this.image(src, attr(node, "aria-label") ?? ""));
+            out.push(...this.image(src, attr(node, "aria-label") ?? ""));
           }
           break;
         }
