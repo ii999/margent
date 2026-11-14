@@ -144,7 +144,9 @@ export class DocumentSurface {
     place();
     block.style.contentVisibility = "";
     this.#captureAnchor();
-    this.#lastReported = position;
+    // A jump moves the passage at the top without the reader scrolling, so it is reported here;
+    // the scroll events it causes then find the position already reported.
+    this.#report(position);
     if (options.flash === true) {
       // Restarting the animation needs a style recalculation between removing and adding the class.
       element.classList.remove("flash");
@@ -270,16 +272,22 @@ export class DocumentSurface {
     this.#frame = requestAnimationFrame(() => {
       this.#frame = 0;
       const position = this.topPosition();
-      if (
-        position !== undefined &&
-        (position.blockId !== this.#lastReported?.blockId ||
-          position.offset !== this.#lastReported.offset)
-      ) {
-        this.#lastReported = position;
-        this.#options.onPosition(position);
+      if (position !== undefined) {
+        this.#report(position);
       }
     });
   };
+
+  /** Reports the passage at the top of the view unless it is the one reported last. */
+  #report(position: ViewPosition): void {
+    if (
+      position.blockId !== this.#lastReported?.blockId ||
+      position.offset !== this.#lastReported.offset
+    ) {
+      this.#lastReported = position;
+      this.#options.onPosition(position);
+    }
+  }
 
   readonly #onClick = (event: MouseEvent): void => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
