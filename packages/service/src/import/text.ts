@@ -50,25 +50,88 @@ export function decodeText(bytes: Uint8Array, declared?: string): DecodedText {
 
 /**
  * Divides plain text into paragraphs at blank lines. The lines of a paragraph are joined with a
- * space, because plain-text files wrap their lines at a fixed width.
+ * space, because plain-text files wrap their lines at a fixed width. Regions that Project
+ * Gutenberg marks as not to be rewrapped become block quotes or keep their line breaks.
  */
 export function plainTextBlocks(text: string, ids: IdAllocator): Block[] {
+  return textBlocks(text.replace(/\r\n?/gu, "\n").split("\n"), ids);
+}
+
+// Project Gutenberg marks text that must not be rewrapped. Lines between /# and #/ are a
+// quotation, which becomes a block quote; lines between /* and */ keep their line breaks, as
+// verse, letters, and tables need. A marker counts only when its closing line exists, and text
+// after an opening marker on the same line is kept as the first line of the region.
+const OPENING_MARKER = /^[ \t]*\/([#*])(.*)$/u;
+
+function textBlocks(lines: readonly string[], ids: IdAllocator): Block[] {
   const blocks: Block[] = [];
-  for (const part of text.replace(/\r\n?/gu, "\n").split(/\n[ \t\f\v]*\n/u)) {
-    const paragraph = part
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "")
-      .join(" ");
-    if (paragraph !== "") {
-      blocks.push({
-        type: "paragraph",
-        id: ids.allocate(),
-        content: [{ type: "text", text: paragraph }],
-      });
+  let prose: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const opening = OPENING_MARKER.exec(line);
+    const kind = opening?.[1];
+    const closing = kind === "#" ? "#/" : "*/";
+    const end =
+      kind === undefined
+        ? -1
+        : lines.findIndex((candidate, at) => at > index && candidate.trim() === closing);
+    if (end === -1) {
+      prose.push(line);
+      continue;
+    }
+    blocks.push(...proseBlocks(prose, ids));
+    prose = [];
+    const region = [opening?.[2] ?? "", ...lines.slice(index + 1, end)];
+    if (kind === "#") {
+      const quoted = textBlocks(region, ids);
+      if (quoted.length > 0) {
+        blocks.push({ type: "blockQuote", id: ids.allocate(), blocks: quoted });
+      }
+    } else {
+      blocks.push(...preformattedBlocks(region, ids));
+    }
+    index = end;
+  }
+  blocks.push(...proseBlocks(prose, ids));
+  return blocks;
+}
+
+/** Paragraphs at blank lines, with the lines of each joined by a space. */
+function proseBlocks(lines: readonly string[], ids: IdAllocator): Block[] {
+  return stanzas(lines).map((stanza) => ({
+    type: "paragraph",
+    id: ids.allocate(),
+    content: [{ type: "text", text: stanza.join(" ") }],
+  }));
+}
+
+/** Paragraphs at blank lines, with a line break between the lines of each. */
+function preformattedBlocks(lines: readonly string[], ids: IdAllocator): Block[] {
+  return stanzas(lines).map((stanza) => ({
+    type: "paragraph",
+    id: ids.allocate(),
+    content: stanza.flatMap((line, at) => [
+      ...(at === 0 ? [] : [{ type: "lineBreak" as const }]),
+      { type: "text" as const, text: line },
+    ]),
+  }));
+}
+
+/** Groups of trimmed, non-empty lines separated by blank lines. */
+function stanzas(lines: readonly string[]): string[][] {
+  const groups: string[][] = [];
+  let group: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === "") {
+      if (group.length > 0) groups.push(group);
+      group = [];
+    } else {
+      group.push(trimmed);
     }
   }
-  return blocks;
+  if (group.length > 0) groups.push(group);
+  return groups;
 }
 
 /**

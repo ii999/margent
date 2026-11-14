@@ -224,3 +224,67 @@ describe("inputs that are not imported", () => {
     });
   });
 });
+
+describe("plain text", () => {
+  test("Project Gutenberg's quotation and verse markers become a block quote and kept lines", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-text-"));
+    const file = path.join(folder, "book.txt");
+    await writeFile(
+      file,
+      [
+        "His words are,",
+        "",
+        "/#",
+        "     The like natural inducement hath brought men",
+        "     to know their duty.",
+        "#/",
+        "",
+        "/*[4]",
+        "  Pulsatus rogat,",
+        "  et pugnis concisus, adorat.",
+        "*/",
+        "",
+        "/# A marker without its closing line",
+        "stays prose.",
+      ].join("\n"),
+    );
+    const result = await importSource({ kind: "path", path: file }, options);
+    if (!result.ok) expect.fail(JSON.stringify(result.error));
+    const blocks = result.value.version.chapters[0]?.blocks ?? [];
+    expect(
+      JSON.parse(
+        JSON.stringify(blocks, (key, value: unknown) => (key === "id" ? undefined : value)),
+      ),
+    ).toEqual([
+      { type: "paragraph", content: [{ type: "text", text: "His words are," }] },
+      {
+        type: "blockQuote",
+        blocks: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "The like natural inducement hath brought men to know their duty.",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "[4]" },
+          { type: "lineBreak" },
+          { type: "text", text: "Pulsatus rogat," },
+          { type: "lineBreak" },
+          { type: "text", text: "et pugnis concisus, adorat." },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "/# A marker without its closing line stays prose." }],
+      },
+    ]);
+  });
+});
