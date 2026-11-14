@@ -78,6 +78,20 @@ describe("library", () => {
     expect(new Set(installations.map((installation) => installation.writerId)).size).toBe(1);
   });
 
+  it("stores the last of several own-writing changes made together", async () => {
+    const installation = await Installation.open(data);
+    const mine = join(documents, "mine");
+    for (let round = 0; round < 20; round += 1) {
+      const responses = await Promise.all([
+        installation.setOwnWriting([mine]),
+        installation.setOwnWriting([]),
+      ]);
+      expect(responses.map((settings) => settings.ownWriting)).toEqual([[mine], []]);
+      expect(installation.settings.ownWriting).toEqual([]);
+      expect((await Installation.open(data)).settings.ownWriting).toEqual([]);
+    }
+  });
+
   it("keeps a mark made after an interrupted append of this writer", async () => {
     const { library, root } = await openLibrary();
     const installation = await Installation.open(data);

@@ -35,6 +35,8 @@ export class Installation {
   readonly writerId: string;
   readonly #dataFolder: string;
   #settings: Settings;
+  /** The last queued settings write. Writes run one at a time so the file ends with the last. */
+  #writes: Promise<unknown> = Promise.resolve();
 
   private constructor(dataFolder: string, writerId: string, settings: Settings) {
     this.#dataFolder = dataFolder;
@@ -60,12 +62,18 @@ export class Installation {
         throw new InstallationError(`A path marked as own writing must be absolute: ${path}`);
       }
     }
-    this.#settings = { ...this.#settings, ownWriting: unique };
-    await writeFileAtomic(
-      join(this.#dataFolder, SETTINGS_FILE),
-      stringify({ library: this.#settings.library, ownWriting: unique }),
-    );
-    return this.#settings;
+    const write = this.#writes.then(async () => {
+      const settings = { ...this.#settings, ownWriting: unique };
+      await writeFileAtomic(
+        join(this.#dataFolder, SETTINGS_FILE),
+        stringify({ library: settings.library, ownWriting: unique }),
+      );
+      this.#settings = settings;
+      return settings;
+    });
+    // A failed write is reported to its own caller; the writes queued after it still run.
+    this.#writes = write.catch(() => undefined);
+    return write;
   }
 }
 

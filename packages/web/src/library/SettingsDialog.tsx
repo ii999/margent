@@ -1,6 +1,6 @@
 import type { Settings } from "@interleaf/protocol";
 import { FolderPlusIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
@@ -27,12 +27,23 @@ export function SettingsDialog({
   const t = useT();
   const [settings, setSettings] = useState<Settings | undefined>();
   const [typedPath, setTypedPath] = useState("");
+  // The settings as last shown, which each change to the own-writing list starts from, and the
+  // saves of that list, which are sent one at a time so the service stores the last of them.
+  const shown = useRef<Settings | undefined>(undefined);
+  const saves = useRef({ pending: 0, queue: Promise.resolve() });
 
+  const show = useCallback((value: Settings | undefined) => {
+    shown.current = value;
+    setSettings(value);
+  }, []);
   const load = useCallback(() => {
     void call("settings", {}, null).then((value) => {
-      setSettings(value ?? undefined);
+      // While saves are pending, the service may report a list that a later save replaces.
+      if (saves.current.pending === 0) {
+        show(value ?? undefined);
+      }
     });
-  }, []);
+  }, [show]);
 
   useEffect(() => {
     if (open) {
@@ -49,22 +60,43 @@ export function SettingsDialog({
     [app.connection, load],
   );
 
-  const saveOwnWriting = (ownWriting: string[]): void => {
-    void call("setOwnWriting", {}, { ownWriting }).then((value) => {
-      setSettings(value ?? undefined);
+  /** Shows the changed list at once and saves it after the saves before it. */
+  const changeOwnWriting = (change: (current: readonly string[]) => string[]): void => {
+    const current = shown.current;
+    if (current === undefined) {
+      return;
+    }
+    const ownWriting = change(current.ownWriting);
+    show({ ...current, ownWriting });
+    const state = saves.current;
+    state.pending += 1;
+    state.queue = state.queue.then(async () => {
+      const saved = await call("setOwnWriting", {}, { ownWriting }).then(
+        (value) => value ?? undefined,
+        () => undefined,
+      );
+      state.pending -= 1;
+      if (state.pending === 0) {
+        // After a failed save, the list shown is the one the service kept.
+        if (saved === undefined) {
+          load();
+        } else {
+          show(saved);
+        }
+      }
     });
   };
   const addFolders = async (): Promise<void> => {
     const paths = await shell.chooseFolder();
-    if (settings !== undefined && paths.length > 0) {
-      saveOwnWriting([...settings.ownWriting, ...paths]);
+    if (paths.length > 0) {
+      changeOwnWriting((current) => [...current, ...paths]);
     }
   };
   const addTyped = (event: SyntheticEvent): void => {
     event.preventDefault();
     const path = typedPath.trim();
-    if (settings !== undefined && path.startsWith("/")) {
-      saveOwnWriting([...settings.ownWriting, path]);
+    if (shown.current !== undefined && path.startsWith("/")) {
+      changeOwnWriting((current) => [...current, path]);
       setTypedPath("");
     }
   };
@@ -125,7 +157,7 @@ export function SettingsDialog({
                   className="size-6"
                   aria-label={t("settings.ownWriting.remove", { path })}
                   onClick={() => {
-                    saveOwnWriting(settings.ownWriting.filter((entry) => entry !== path));
+                    changeOwnWriting((current) => current.filter((entry) => entry !== path));
                   }}
                 >
                   <XIcon />
