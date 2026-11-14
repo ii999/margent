@@ -62,7 +62,23 @@ function sniff(bytes: Uint8Array): ImageFormat | undefined {
   return undefined;
 }
 
-const SVG_REMOVED_ELEMENTS = new Set(["script", "foreignobject", "iframe", "use"]);
+const SVG_REMOVED_ELEMENTS = new Set(["script", "foreignobject", "iframe"]);
+
+function isReferenceAttribute(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === "href" || lower.endsWith(":href") || lower === "src";
+}
+
+/**
+ * Whether a `use` element refers only to an element of the same image. One that refers to another
+ * file, or to embedded data, would show content this sanitizer has not seen.
+ */
+function usesOwnElement(node: XastElement): boolean {
+  return Object.entries(node.attributes).every(
+    ([name, value]) =>
+      !isReferenceAttribute(name) || (typeof value === "string" && value.trim().startsWith("#")),
+  );
+}
 
 function isLocalReference(value: string): boolean {
   const trimmed = value.trim();
@@ -115,10 +131,7 @@ function sanitizeSvgNode(node: XastElement): XastElement {
     if (lower.startsWith("on")) {
       continue;
     }
-    if (
-      (lower === "href" || lower.endsWith(":href") || lower === "src") &&
-      !isLocalReference(value)
-    ) {
+    if (isReferenceAttribute(name) && !isLocalReference(value)) {
       continue;
     }
     // Presentation attributes such as `fill` and `filter` and the `style` attribute can load
@@ -132,7 +145,7 @@ function sanitizeSvgNode(node: XastElement): XastElement {
   for (const child of node.children) {
     if (child.type === "element") {
       const local = child.name.slice(child.name.indexOf(":") + 1).toLowerCase();
-      if (SVG_REMOVED_ELEMENTS.has(local)) {
+      if (SVG_REMOVED_ELEMENTS.has(local) || (local === "use" && !usesOwnElement(child))) {
         continue;
       }
       if (local === "style") {

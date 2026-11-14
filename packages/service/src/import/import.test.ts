@@ -195,6 +195,30 @@ describe("image assets", () => {
     }
   });
 
+  test("an SVG image keeps a use element that refers to an element of the same image", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-svg-"));
+    const svg = [
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">',
+      '<defs><circle id="dot" r="40"/></defs>',
+      '<use href="#dot"/>',
+      '<use xlink:href="#dot" x="10"/>',
+      '<use href="other.svg#dot" x="20"/>',
+      '<use href="data:image/svg+xml,%3Csvg%2F%3E#dot" x="30"/>',
+      "</svg>",
+    ].join("");
+    await writeFile(path.join(folder, "figure.svg"), svg);
+    const file = path.join(folder, "note.md");
+    await writeFile(file, "# Note\n\n![A figure](figure.svg)\n");
+    const result = await importSource({ kind: "path", path: file }, options);
+    if (!result.ok) {
+      expect.fail(JSON.stringify(result.error));
+    }
+    const text = new TextDecoder().decode(result.value.assets[0]?.bytes);
+    expect(text).toContain('<use href="#dot"');
+    expect(text).toContain('<use xlink:href="#dot" x="10"');
+    expect(text).not.toMatch(/other\.svg|data:|x="20"|x="30"/u);
+  });
+
   test("an image that cannot be loaded leaves its alternative text in the paragraph", async () => {
     const folder = await mkdtemp(path.join(tmpdir(), "interleaf-image-"));
     const file = path.join(folder, "note.md");
