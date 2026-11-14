@@ -39,7 +39,8 @@ final class ServiceSupervisor {
     private func launch() async {
         guard !isStopping else { return }
         let now = ContinuousClock.now
-        recentStarts = recentStarts.filter { now - $0 < Self.restartWindow } + [now]
+        forgetStarts(before: now)
+        recentStarts.append(now)
 
         do {
             let bundle = try ServiceBundle.locate()
@@ -60,6 +61,11 @@ final class ServiceSupervisor {
         }
     }
 
+    /// Drops the starts that lie outside the restart window ending at `now`.
+    private func forgetStarts(before now: ContinuousClock.Instant) {
+        recentStarts.removeAll { now - $0 >= Self.restartWindow }
+    }
+
     /// The installation's data folder, `~/Library/Application Support/Interleaf`, created if
     /// it is missing.
     private static func dataFolder() throws -> URL {
@@ -71,6 +77,7 @@ final class ServiceSupervisor {
     private func serviceExited(status: Int32) {
         current = nil
         guard !isStopping else { return }
+        forgetStarts(before: .now)
         if recentStarts.count >= Self.maximumRecentStarts {
             logger.error("The service exited with status \(status, privacy: .public) and has exited too often to restart")
             onEvent(.failed(ServiceSupervisorError.keepsExiting(status: status)))
