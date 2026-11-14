@@ -128,12 +128,16 @@ function rewriteTable(
   range: TextRange,
   replacement: readonly ComposedInline[],
 ): Result<readonly (readonly TableCell<Composed>[])[], RewriteError> {
+  // Offsets follow `blockText`: a row separator between adjacent rows, empty ones included, and a
+  // cell separator between adjacent cells of a row.
   let position = 0;
   for (const [rowIndex, row] of rows.entries()) {
+    if (rowIndex > 0) position += TABLE_ROW_SEPARATOR.length;
     for (const [cellIndex, cell] of row.entries()) {
+      if (cellIndex > 0) position += TABLE_CELL_SEPARATOR.length;
       const start = position;
       const end = start + inlineText(cell.content).length;
-      position = end + TABLE_CELL_SEPARATOR.length;
+      position = end;
       if (start <= range.start && range.end <= end) {
         const content = spliceInlines(
           cell.content,
@@ -147,7 +151,6 @@ function rewriteTable(
         return ok(rows.map((other, index) => (index === rowIndex ? newRow : other)));
       }
     }
-    position += TABLE_ROW_SEPARATOR.length - TABLE_CELL_SEPARATOR.length;
   }
   return err({ kind: "rangeSpansCells" });
 }

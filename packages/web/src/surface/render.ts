@@ -147,14 +147,19 @@ class Renderer {
         const element = document.createElement("div");
         element.className = "table-wrap";
         const table = document.createElement("table");
+        // The projection separates cells with a tab and rows with a newline. An empty row has no
+        // cell to carry its newline, so separators wait for the next cell.
+        let separators = 0;
         block.rows.forEach((row, rowIndex) => {
           const tr = document.createElement("tr");
+          if (rowIndex > 0) separators += 1;
           row.forEach((cell, cellIndex) => {
             const td = document.createElement(rowIndex < block.headerRows ? "th" : "td");
             this.#inlines(td, cell.content);
-            // The projection separates cells with a tab and rows with a newline.
-            if (cellIndex > 0 || rowIndex > 0) {
-              td.prepend(separator(1));
+            if (cellIndex > 0) separators += 1;
+            if (separators > 0) {
+              td.prepend(separator(separators));
+              separators = 0;
             }
             tr.append(td);
           });

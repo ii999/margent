@@ -334,4 +334,27 @@ describe("compose", () => {
       reason: { kind: "chainConflict" },
     });
   });
+
+  it("rewrites the quoted text of a table that has an empty row", () => {
+    const source = {
+      id: "v1",
+      chapters: [
+        {
+          id: "c",
+          title: "C",
+          blocks: [
+            {
+              type: "table" as const,
+              id: "t",
+              headerRows: 0,
+              rows: [[], [{ content: [{ type: "text" as const, text: "ABC" }] }]],
+            },
+          ],
+        },
+      ],
+    };
+    const composed = compose(source, layerOf(rewrite("r", { blockId: "t", quote: "B" }, "X")));
+    expect(composed.patches.get("r")).toEqual({ status: "active", blockId: "t" });
+    expect(blockText(displayedBlock(composed, "t"))).toBe("\nAXC");
+  });
 });
