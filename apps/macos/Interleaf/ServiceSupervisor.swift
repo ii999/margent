@@ -1,0 +1,104 @@
+import Foundation
+import os
+
+/// Starts the service, restarts it when it exits unexpectedly, and stops it on request.
+///
+/// Every start uses a new launch secret, and the operating system assigns a new port,
+/// so each `ready` event carries what the web view needs to reach that run.
+final class ServiceSupervisor {
+    enum Event {
+        case ready(ServiceEndpoint, LaunchSecret)
+        case failed(any Error)
+    }
+
+    /// Restarts are allowed while fewer than `maximumRecentStarts` starts happened
+    /// within `restartWindow`; a service that keeps exiting is reported as failed.
+    private static let maximumRecentStarts = 4
+    private static let restartWindow: Duration = .seconds(60)
+
+    private let onEvent: (Event) -> Void
+    private let logger = Logger(subsystem: Logging.subsystem, category: "supervisor")
+    private var current: ServiceProcess?
+    private var recentStarts: [ContinuousClock.Instant] = []
+    private var isStopping = false
+
+    init(onEvent: @escaping (Event) -> Void) {
+        self.onEvent = onEvent
+    }
+
+    func start() {
+        Task { await launch() }
+    }
+
+    func stop() async {
+        isStopping = true
+        await current?.stop()
+        current = nil
+    }
+
+    private func launch() async {
+        guard !isStopping else { return }
+        let now = ContinuousClock.now
+        forgetStarts(before: now)
+        recentStarts.append(now)
+
+        do {
+            let bundle = try ServiceBundle.locate()
+            let secret = try LaunchSecret.generate()
+            let dataFolder = try Self.dataFolder()
+            let process = ServiceProcess(bundle: bundle)
+            process.onUnexpectedExit = { [weak self] status in
+                self?.serviceExited(status: status)
+            }
+            current = process
+            let endpoint = try await process.start(secret: secret, dataFolder: dataFolder)
+            onEvent(.ready(endpoint, secret))
+        } catch {
+            current = nil
+            guard !isStopping else { return }
+            logger.error("The service could not be started: \(error.localizedDescription, privacy: .public)")
+            onEvent(.failed(error))
+        }
+    }
+
+    /// Drops the starts that lie outside the restart window ending at `now`.
+    private func forgetStarts(before now: ContinuousClock.Instant) {
+        recentStarts.removeAll { now - $0 >= Self.restartWindow }
+    }
+
+    /// The installation's data folder, `~/Library/Application Support/Interleaf`, created if
+    /// it is missing.
+    private static func dataFolder() throws -> URL {
+        let folder = URL.applicationSupportDirectory.appending(path: "Interleaf", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func serviceExited(status: Int32) {
+        current = nil
+        guard !isStopping else { return }
+        forgetStarts(before: .now)
+        if recentStarts.count >= Self.maximumRecentStarts {
+            logger.error("The service exited with status \(status, privacy: .public) and has exited too often to restart")
+            onEvent(.failed(ServiceSupervisorError.keepsExiting(status: status)))
+            return
+        }
+        logger.notice("The service exited with status \(status, privacy: .public); restarting it")
+        start()
+    }
+}
+
+enum ServiceSupervisorError: Error, LocalizedError {
+    case keepsExiting(status: Int32)
+
+    var errorDescription: String? {
+        switch self {
+        case .keepsExiting(let status):
+            Localized.string("error.keepsExiting", Int(status))
+        }
+    }
+}
+
+enum Logging {
+    static let subsystem = Bundle.main.bundleIdentifier ?? "app.interleaf.Interleaf"
+}

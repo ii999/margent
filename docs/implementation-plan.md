@@ -79,7 +79,7 @@ Storage, credentials, and the sandbox sit behind narrow interfaces because the a
 | --- | --- |
 | Connection | A client of the service interface. It keeps a copy of each open document in memory, consisting of the source blocks and the patch layer, applies the transactions the service broadcasts, and composes the view with the document package. |
 | Document surface | Renders blocks and the predefined components in the product's typography, marks each author, animates changes, keeps the focused passage in place, and reserves placeholders for streamed content. It provides the scrolling view and the paginated view. |
-| Controls | The selection bar, the origin badge with peek and comparison, the promotion control, the rule bar, margin notes and conversations anchored to a location, location links with their preview card and return stack, the chat panel, the library, and the settings. Each control has a pointer form and a touch form. |
+| Controls | The selection bar, the origin badge with peek and comparison, the promotion control, the rule list, margin notes and conversations anchored to a location, location links with their preview card and return stack, the chat panel, the library, and the settings. Each control has a pointer form and a touch form. |
 | Estimation | Predicts heights with Pretext for placeholders, for blocks that are not laid out, and for page counts. |
 
 ### macOS shell
@@ -116,15 +116,17 @@ The first row is the [open decision](directions.md#open-decisions) of the design
 | --- | --- | --- |
 | Connection between mobile and desktop | iOS client | Pairing by a code that the desktop displays, a certificate that the service creates and the phone verifies during pairing, and a web core served by the service. A served web core also keeps the document package of client and service at one version, so both compose a patch layer identically. The three points are evaluated together when the iOS client begins. |
 | An Apple Developer ID | M12 | A prerequisite of the release. Development builds are signed for running on the developer's own Mac, which needs no paid membership. Signing for distribution and notarization need a Developer ID, which has to exist when M12 begins. |
-| Mechanism of the code sandbox on macOS | M9 | The reader's installed toolchains run under a macOS sandbox profile, described under [M9](#m9-standing-rewrite-rules). M0 tests it. |
+| Mechanism of the code sandbox on macOS | M9 | Settled by M0: `sandbox-exec` with a profile that the service generates, with the limits recorded under [Verification of the technical decisions](directions.md#verification-of-the-technical-decisions). |
 | Languages that are compiled and run for verification | M9 | JavaScript and TypeScript with the bundled Node.js runtime and a bundled TypeScript compiler, and Python, Rust, and Go where the reader has them installed. Every other language receives a syntax check only. |
 | Display of a rewritten listing that cannot be verified | M9 | A third state beside verified and failed: the rewrite is shown without a check mark and labeled as unverified. A listing that depends on packages which the sandbox cannot download is the common case. |
-| Model providers and credential types offered first | M5 | API keys for the providers pi supports. Sign-in with a personal subscription stays out until M0 has checked the provider terms. |
+| Model providers and credential types offered first | M5 | Settled by M0: API keys for the providers pi supports. pi's built-in sign-in with a personal subscription is not offered, for the reasons recorded under [Verification of the technical decisions](directions.md#verification-of-the-technical-decisions). |
 | Whether stage 1 prepares explanations in advance | M5 | Stage 1 streams every explanation. [Preparing explanations for likely difficulties](interaction-patterns.md#latency-class) needs a prediction of what the reader will find difficult, which rests on the reading-behavior signals of stage 3. |
 | Web search and web fetch as agent tools | The milestone that adds them | Neither is among the [agent tools](architecture.md#agent-tools), and the patterns that need them come after stage 3. Stage 1 builds the gate and applies it to outside addresses in agent output. A search provider is chosen when the tools are added. |
 | Which budget mode a new installation starts in | M6 | The high-budget mode, because the [product decisions](directions.md#product-decisions) put features and the reading experience ahead of model cost. |
 | How a source is known to be fiction | M5 | A property the reader sets on the source, with a suggestion from the importer. Context assembly needs it to keep answers within the part already read. |
 | Whether profile entries that the agent infers need the reader's confirmation | M8 | Inferred entries are shown as inferred in the settings and can be removed there. |
+| Speech recognition interface on macOS and iOS | Voice interaction in stage 2 | `SpeechAnalyzer` on macOS 26 and iOS 26 or newer, and `SFSpeechRecognizer` with on-device recognition required on older systems, because the macOS application supports macOS 15. The languages each one recognizes on the device, and how well each handles Chinese speech that contains English terms, are measured before the choice is final. |
+| Speech providers offered first | Voice interaction in stage 2 | For recognition, OpenAI's `gpt-transcribe`, which streams transcripts through Realtime transcription sessions and accepts keyword hints and several language hints, and ElevenLabs Scribe v2 Realtime. For synthesis, Gemini TTS, which recites the given text and streams, and ElevenLabs. OpenAI is not offered for synthesis: its speech generation models are withdrawn on 6 January 2027, and the replacement it names is a Realtime conversational model with no mode that speaks a given text exactly. ElevenLabs offers only speech, so its credential is added for speech alone. Before the choice is final, each candidate is measured on Chinese speech that contains English terms and on the Chinese voices it offers. |
 
 ## Milestones
 
@@ -224,7 +226,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 - Service: transport with validation, authentication by the launch secret as described under [Structural choices](#structural-choices), the storage adapter for the [on-disk format](architecture.md#on-disk-format), the library, opening a document, and reading positions stored as anchors.
 - The lock, held by the service: a lock file in the library folder that is named for the computer and holds the process ID. A lock whose process no longer exists is replaced, and a lock file of another computer is ignored.
-- Web core: the connection, the block renderer with the product's typography in named font families and its range of text sizes, the scrolling view with predicted heights for blocks that are off screen, the table of contents, and the library with import.
+- Web core: the connection, the block renderer with the product's typography in named font families and its range of text sizes, the scrolling view with predicted heights for blocks that are off screen, the table of contents, and the library with import and the entry to the settings.
 - The control that marks a source or a folder as the reader's own writing.
 - Interface copy in message catalogs for English and Simplified Chinese, the setting that chooses the language, and a check among the lint commands that fails when a message exists in one language and not in the other. Every later milestone adds its copy in both languages.
 - Shell: start and supervision of the service, the secret, the web view, and file and folder selection.
@@ -248,7 +250,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - The reader's highlights and margin notes as transactions through the service, persisted and broadcast.
-- Display of the three authors in the landing forms of stage 1: highlight or marker, temporary popover, margin note, inserted block, and in-place replacement. The agent's forms are developed against patch layers prepared for the tests.
+- Display of the three authors in the landing forms of stage 1: highlight or marker, temporary popover, margin note, inserted block, and in-place replacement. The agent's forms are developed against patch layers prepared for the tests. Inserted blocks and margin notes each have the three styles that the [landing forms](interaction-patterns.md#landing-form) describe, chosen in the appearance settings.
 - The origin badge with peek and comparison, switching a patch off and on, undo and redo, the margin with its collapsed indicator, and the display of detached patches.
 - The rules for [changing content in view](architecture.md#changing-content-in-view): transitions, the focused passage held in place, and no movement from changes above the viewport.
 - The parts of the [on-disk format](architecture.md#on-disk-format) that the first changing records need: the order of records, loading the logs of all writers when a document is opened, and removal of deleted content from the log at once.
@@ -354,12 +356,12 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 ### M9. Standing rewrite rules
 
-**Outcome.** The four predefined rule kinds of stage 1 pass through preview, promotion, and the rule bar, and rewritten code is verified.
+**Outcome.** The four predefined rule kinds of stage 1 pass through preview, promotion, and the rule list, and rewritten code is verified.
 
 **Work.**
 
 - The rule kinds: substitution of the reader's values into examples, translation of code listings, glosses of terms, people, and works on their first occurrence, and a paraphrase or translation shown alongside a paragraph. A gloss of a person, a work, or an event states that it comes from outside the document.
-- Preview on one block, the promotion control with chapter and document scope, and the rule bar with pause, restriction of scope, and deletion with all of the rule's patches.
+- Preview on one block, the promotion control with chapter and document scope, and the rule list, opened from its toolbar button, with pause, restriction of scope, deletion with all of the rule's patches, and creation of a rule of a predefined kind without a preview.
 - The scheduler that processes the screens ahead of the reading position, nearest first, and further ahead as far as the budget mode allows. The cache per block, keyed by the block, the rule in its current wording, and the model.
 - The glossary and the record of earlier decisions that keep independently rewritten blocks consistent.
 - The history of glosses that the reader opened or passed without opening.
@@ -369,7 +371,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 **Done when.**
 
-- On a test document whose matching blocks are known, a promoted substitution rule and a promoted code translation rule modify each matching block in scope and no other block, and the number on each pill equals the number of modified blocks in the chapter.
+- On a test document whose matching blocks are known, a promoted substitution rule and a promoted code translation rule modify each matching block in scope and no other block, and the number on each entry of the rule list equals the number of modified blocks in the chapter.
 - A paused rule modifies no further block, and a rule restricted to a chapter modifies no block outside it.
 - In the low-budget mode with application further ahead switched off, a rule is applied to the screens next to the reading position and to no block beyond them.
 - Deleting a rule reverts all of its patches with one action and leaves the reader's notes on those blocks available.
@@ -416,7 +418,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 **Work.**
 
 - Packaging of the web core, the service, and the Node.js runtime into the application, signing, and notarization.
-- Publication of the release as a GitHub Release, and the update check in the shell: it asks GitHub for the latest release, compares it with the version of the application, and shows a message with a link to the download when a newer one exists. A setting switches the check off.
+- Publication of the release as a GitHub Release, and the update check in the shell: it asks GitHub for the latest release, compares it with the version of the application, and shows the [notice of a newer release](interaction-patterns.md#notice-of-a-newer-release) when a newer one exists. A setting switches the check off.
 - The first-run flow, which leads the reader to add a credential and to import a first document.
 - Measurement, kept in local files that contain counts and identifiers and no document text. The quantities are the ones the [thresholds of the four assumptions](directions.md#assumptions-to-validate) are stated in:
   1. Willingness: the length of each reading session, the number of operations and rules the reader starts in it, and the share of agent patches that the reader has neither reverted nor switched off.
@@ -441,7 +443,7 @@ Three kinds of change are examined by an independent reviewer before their miles
 | iOS client | The service interface, which the desktop client already uses exclusively, and the touch forms of the controls | The settled connection decisions, mobile access in the service, the menu bar mode of the desktop application with its start-at-login and keep-awake settings, pairing and revocation, the iOS shell, and the adaptation of the view to small screens. |
 | Automatic updates inside the application | The GitHub Releases and the update check of M12 | An established update framework for directly distributed macOS applications, which downloads a release, verifies its signature, and replaces the application. The framework is chosen when this work begins. |
 | Several desktop computers on one library | The on-disk format, in which each installation writes only its own files, and the merge at loading that M4 builds | Observation of the logs of other writers while a document is open, so that a change made on another computer appears without reopening the document, and a check of the format in folders synchronized by iCloud Drive and by the other supported sync tools. |
-| Stage 2 | The patch layer, anchoring, rules, and reader memory | Arrangement patches with the tools that collapse, expand, and reorder sections, reorganization around a reading goal, the three-state detail control, exercises with spaced repetition, restatement checks, export of notes, and reading lenses as files in the library. |
+| Stage 2 | The patch layer, anchoring, rules, reader memory, and the selection bar, conversations, and chat of stage 1 | Arrangement patches with the tools that collapse, expand, and reorder sections, reorganization around a reading goal, the three-state detail control, exercises with spaced repetition, restatement checks, export of notes, and reading lenses as files in the library. Voice interaction adds on-device recognition and synthesis in each shell, voice input and spoken answers in the web core, audio in the service interface, a speech interface in the service with adapters for providers, credentials for providers that offer only speech, and the notice for speech by a provider. |
 | Stage 3 | Reading-behavior signals recorded in the reading history | Charts, diagrams, and runnable code as interactive components, proactive intervention at the level the budget mode allows, explanations prepared in advance, and fading aids. |
 | Browser extension or share action | The import entry point | A way to send the page the reader is viewing to the service. Its message format is consumed outside the repository and is versioned from its first release. |
 | Windows and Android | The service, the web core, and the layout tests | Native shells, the secure credential store and the sandbox of each platform, and the layout checks on a Chromium-based web view. |
@@ -472,4 +474,6 @@ Checks are placed at the interface that owns the behavior, and each kind of beha
 | A full book as context slows short operations. | Definitions and short explanations miss the near-instant latency class. | The measurement in M0, and context limited to the surrounding chapter for the operations that need no more. |
 | Notarization is first exercised in M12. | A problem with the bundled Node.js runtime under notarization appears at the end of stage 1. | Development builds use the hardened runtime and the release entitlements from M0 on, and the first notarized build is made as soon as the Developer ID exists. |
 | A file sync tool handles append-only logs badly. | Records arrive late, or a log is copied in part. | Tolerance for an incomplete last line, compaction that bounds the size of a log, and a check with iCloud Drive before two desktop computers on one library are supported. |
+| On-device recognition mishears technical terms, names, and Chinese speech that contains English terms. | Spoken requests reach the agent with wrong words. | The document's terms as the recognizer's vocabulary, a transcript the reader sees and can correct, the agent told that a message was spoken, and a model provider for recognition as an alternative. |
+| A provider withdraws or replaces its speech models. | Spoken requests or answers through that provider stop working. | One adapter per provider behind the speech interface, on-device speech as the default, and a message in the settings that names the affected provider and offers the device or another provider. |
 | The on-disk format changes after readers have libraries. | Existing libraries need migration. | The format version in `library.toml`, migrations that preserve every patch and note, and independent review of each format change. |

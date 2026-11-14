@@ -1,0 +1,141 @@
+/**
+ * The HTTP endpoints of the service interface.
+ *
+ * Each route names its method, its path with `:name` parameters, the schema of its parameters and
+ * request body, and the type of its response. The service validates parameters and body against
+ * the schemas before a handler runs; a request that fails validation receives status 400.
+ */
+
+import { Type, type Static, type TSchema } from "typebox";
+import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
+import {
+  Id,
+  ImportRequest,
+  ImportResponse,
+  LibraryResponse,
+  SourceTrustRequest,
+  SourceTrustResponse,
+} from "./library.js";
+import { OwnWritingRequest, Settings } from "./settings.js";
+
+export interface Route<
+  Method extends "GET" | "POST" | "PUT",
+  Params extends TSchema,
+  Body extends TSchema,
+  Response,
+> {
+  readonly method: Method;
+  readonly path: string;
+  readonly params: Params;
+  readonly body: Body;
+  /** Only carries the response type. */
+  readonly response?: Response;
+}
+
+function route<
+  Method extends "GET" | "POST" | "PUT",
+  Params extends TSchema,
+  Body extends TSchema,
+  Response,
+>(method: Method, path: string, params: Params, body: Body): Route<Method, Params, Body, Response> {
+  return { method, path, params, body };
+}
+
+const NoParams = Type.Object({});
+const NoBody = Type.Null();
+const SourceParams = Type.Object({ sourceId: Id });
+const ChapterParams = Type.Object({ sourceId: Id, chapterId: Type.String({ minLength: 1 }) });
+const BlockParams = Type.Object({ sourceId: Id, blockId: Type.String({ minLength: 1 }) });
+
+export const routes = {
+  library: route<"GET", typeof NoParams, typeof NoBody, LibraryResponse>(
+    "GET",
+    "/api/library",
+    NoParams,
+    NoBody,
+  ),
+  importSource: route<"POST", typeof NoParams, typeof ImportRequest, ImportResponse>(
+    "POST",
+    "/api/library/import",
+    NoParams,
+    ImportRequest,
+  ),
+  setSourceTrust: route<"PUT", typeof SourceParams, typeof SourceTrustRequest, SourceTrustResponse>(
+    "PUT",
+    "/api/sources/:sourceId/trust",
+    SourceParams,
+    SourceTrustRequest,
+  ),
+  document: route<"GET", typeof SourceParams, typeof NoBody, DocumentResponse>(
+    "GET",
+    "/api/sources/:sourceId",
+    SourceParams,
+    NoBody,
+  ),
+  chapter: route<"GET", typeof ChapterParams, typeof NoBody, ChapterResponse>(
+    "GET",
+    "/api/sources/:sourceId/chapters/:chapterId",
+    ChapterParams,
+    NoBody,
+  ),
+  locate: route<"GET", typeof BlockParams, typeof NoBody, LocateResponse>(
+    "GET",
+    "/api/sources/:sourceId/blocks/:blockId",
+    BlockParams,
+    NoBody,
+  ),
+  setPosition: route<"PUT", typeof SourceParams, typeof PositionRequest, null>(
+    "PUT",
+    "/api/sources/:sourceId/position",
+    SourceParams,
+    PositionRequest,
+  ),
+  settings: route<"GET", typeof NoParams, typeof NoBody, Settings>(
+    "GET",
+    "/api/settings",
+    NoParams,
+    NoBody,
+  ),
+  setOwnWriting: route<"PUT", typeof NoParams, typeof OwnWritingRequest, Settings>(
+    "PUT",
+    "/api/settings/own-writing",
+    NoParams,
+    OwnWritingRequest,
+  ),
+} as const;
+
+export type Routes = typeof routes;
+export type RouteName = keyof Routes;
+export type RouteParams<Name extends RouteName> = Static<Routes[Name]["params"]>;
+export type RouteBody<Name extends RouteName> = Static<Routes[Name]["body"]>;
+export type RouteResponse<Name extends RouteName> = NonNullable<Routes[Name]["response"]> | null;
+
+/** The address of an asset of a source version. Asset names are content hashes. */
+export const ASSET_PATH = "/api/sources/:sourceId/versions/:versionId/assets/:name";
+export const AssetName = Type.String({ pattern: "^[0-9a-f]{32}\\.(png|jpg|gif|webp|avif|svg)$" });
+
+export function assetPath(sourceId: string, versionId: string, name: string): string {
+  return `/api/sources/${sourceId}/versions/${versionId}/assets/${name}`;
+}
+
+/** Replaces the `:name` parameters of a route path. */
+export function pathOf(path: string, params: Readonly<Record<string, string>>): string {
+  return path.replace(/:([a-zA-Z]+)/gu, (_, name: string) => {
+    const value = params[name];
+    if (value === undefined) {
+      throw new Error(`The path ${path} needs the parameter ${name}.`);
+    }
+    return encodeURIComponent(value);
+  });
+}
+
+/** The body of a response with status 4xx or 5xx. */
+export const ErrorResponse = Type.Object({
+  error: Type.Union([
+    Type.Literal("badRequest"),
+    Type.Literal("notFound"),
+    Type.Literal("positionUnresolved"),
+    Type.Literal("internal"),
+  ]),
+});
+export type ErrorResponse = Static<typeof ErrorResponse>;

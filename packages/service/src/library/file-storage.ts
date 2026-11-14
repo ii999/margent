@@ -1,0 +1,430 @@
+// The storage adapter that writes the library as a folder of files.
+//
+//   library.toml                                  Format version and library ID
+//   sources/<source>/versions/<version>/
+//     version.toml                                Title, authors, origin, kind of input, time of import
+//     document.json                               The block tree
+//     assets/<name>                               Local copies of images
+//     original/<path>                             The files the content was read from
+//   sources/<source>/records/<writer>.jsonl       Records of changes, one JSON object per line
+//   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
+//
+// A version is written into a hidden folder and renamed into place when it is complete. Every file
+// that changes belongs to one writer, so no two writers ever change the same file.
+
+import {
+  appendFile,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { SourceVersion } from "@interleaf/document";
+import { InputKind, SourceOrigin } from "@interleaf/protocol";
+import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
+import { Type } from "typebox";
+import { Compile } from "typebox/compile";
+import { isNotFound, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
+import { ID_PATTERN, newId } from "./ids.js";
+import type {
+  LibraryStorage,
+  NewVersion,
+  SourceRecord,
+  StoredFile,
+  StoredPosition,
+  StoredSource,
+  StoredVersion,
+  VersionMetadata,
+} from "./storage.js";
+import { DiagnosticError } from "../diagnostics.js";
+
+/** The version of the on-disk format that this service writes and reads. */
+export const LIBRARY_FORMAT = 1;
+
+export class LibraryFormatError extends DiagnosticError {
+  override readonly name = "LibraryFormatError";
+}
+
+const LibraryFile = Compile(
+  Type.Object({ format: Type.Integer(), id: Type.String({ minLength: 1 }) }),
+);
+
+const VersionFile = Compile(
+  Type.Object({
+    kind: InputKind,
+    title: Type.String(),
+    authors: Type.Array(Type.String()),
+    language: Type.Optional(Type.String()),
+    origin: SourceOrigin,
+    importedAt: Type.Number(),
+  }),
+);
+
+const RecordLine = Compile(
+  Type.Object({
+    time: Type.Number(),
+    counter: Type.Integer({ minimum: 0 }),
+    writer: Type.String({ pattern: ID_PATTERN.source }),
+    kind: Type.Literal("trust"),
+    trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
+  }),
+);
+
+const PositionEntry = Compile(
+  Type.Object({
+    versionId: Type.String({ pattern: ID_PATTERN.source }),
+    chapterId: Type.String({ minLength: 1 }),
+    blockId: Type.String({ minLength: 1 }),
+    quote: Type.String({ minLength: 1 }),
+    prefix: Type.Optional(Type.String()),
+    suffix: Type.Optional(Type.String()),
+    edge: Type.Union([Type.Literal("start"), Type.Literal("end")]),
+    updatedAt: Type.Number(),
+  }),
+);
+
+export class FileStorage implements LibraryStorage {
+  readonly #root: string;
+  readonly #writer: string;
+  /** The latest change to each file of this writer, which the next change waits for. */
+  readonly #writes = new Map<string, Promise<void>>();
+
+  constructor(root: string, writerId: string) {
+    this.#root = root;
+    this.#writer = writerId;
+  }
+
+  async initialize(): Promise<void> {
+    await mkdir(join(this.#root, "sources"), { recursive: true });
+    const file = join(this.#root, "library.toml");
+    const text = await readTextIfExists(file);
+    if (text === undefined) {
+      await writeFileAtomic(file, stringify({ format: LIBRARY_FORMAT, id: newId() }));
+    } else {
+      const value = parseToml(text, file);
+      if (!LibraryFile.Check(value)) {
+        throw new LibraryFormatError(`${file} does not name a format version and a library ID.`);
+      }
+      if (value.format > LIBRARY_FORMAT) {
+        throw new LibraryFormatError(
+          `The library at ${this.#root} has format ${String(value.format)}, which needs a newer version of Interleaf.`,
+        );
+      }
+    }
+    await this.#removeOwnPartialVersions();
+  }
+
+  async listSources(): Promise<StoredSource[]> {
+    const sources: StoredSource[] = [];
+    for (const id of await listFolder(join(this.#root, "sources"))) {
+      if (!ID_PATTERN.test(id)) {
+        continue;
+      }
+      const source = await this.readSource(id);
+      if (source !== undefined) {
+        sources.push(source);
+      }
+    }
+    return sources;
+  }
+
+  async readSource(sourceId: string): Promise<StoredSource | undefined> {
+    const folder = join(this.#sourceFolder(sourceId), "versions");
+    const versions: StoredVersion[] = [];
+    for (const id of await listFolder(folder)) {
+      if (!ID_PATTERN.test(id)) {
+        continue;
+      }
+      const metadata = await readVersionMetadata(join(folder, id, "version.toml"));
+      if (metadata !== undefined) {
+        versions.push({ id, metadata });
+      }
+    }
+    if (versions.length === 0) {
+      return undefined;
+    }
+    versions.sort((a, b) => a.metadata.importedAt - b.metadata.importedAt);
+    return { id: sourceId, versions };
+  }
+
+  async writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void> {
+    const versions = join(this.#sourceFolder(sourceId), "versions");
+    const partial = join(versions, `.${versionId}.${this.#writer}.partial`);
+    await rm(partial, { recursive: true, force: true });
+    try {
+      await mkdir(partial, { recursive: true });
+      await writeFile(join(partial, "version.toml"), versionToml(version.metadata));
+      await writeFile(join(partial, "document.json"), JSON.stringify(version.document));
+      await writeFiles(join(partial, "assets"), version.assets);
+      await writeFiles(join(partial, "original"), version.originals);
+      await rename(partial, join(versions, versionId));
+    } catch (error) {
+      await rm(partial, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async readDocument(sourceId: string, versionId: string): Promise<SourceVersion> {
+    const file = join(this.#versionFolder(sourceId, versionId), "document.json");
+    let value: unknown;
+    try {
+      value = JSON.parse(await readFile(file, "utf8"));
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new LibraryFormatError(`${file} is not valid JSON.`);
+      }
+      throw error;
+    }
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !("chapters" in value) ||
+      !Array.isArray(value.chapters)
+    ) {
+      throw new LibraryFormatError(`${file} does not hold a block tree.`);
+    }
+    return value as SourceVersion;
+  }
+
+  async readAsset(
+    sourceId: string,
+    versionId: string,
+    name: string,
+  ): Promise<Uint8Array | undefined> {
+    try {
+      return await readFile(join(this.#versionFolder(sourceId, versionId), "assets", name));
+    } catch (error) {
+      if (isNotFound(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
+    const file = join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
+    await this.#serialized(file, async () => {
+      await mkdir(dirname(file), { recursive: true });
+      // An append that was interrupted, or a copy by a synchronization tool, can leave the last
+      // line without its newline. Ending that line first keeps the new record on a line of its
+      // own; the incomplete line stays unreadable, as it was.
+      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+      await appendFile(file, `${prefix}${JSON.stringify(record)}\n`);
+    });
+  }
+
+  async readRecords(sourceId: string): Promise<SourceRecord[]> {
+    const folder = join(this.#sourceFolder(sourceId), "records");
+    const records: SourceRecord[] = [];
+    for (const name of await listFolder(folder)) {
+      if (!name.endsWith(".jsonl")) {
+        continue;
+      }
+      const text = await readFile(join(folder, name), "utf8");
+      // A file synchronization tool may copy a log in the middle of an append. The last line is
+      // complete only when a newline follows it.
+      const lines = text.split("\n").slice(0, -1);
+      for (const line of lines) {
+        const record = parseRecord(line);
+        if (record !== undefined) {
+          records.push(record);
+        }
+      }
+    }
+    return records;
+  }
+
+  async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {
+    const file = this.#positionsFile(sourceId);
+    const text = await readTextIfExists(file);
+    const positions = new Map<string, StoredPosition>();
+    if (text === undefined) {
+      return positions;
+    }
+    const value = parseToml(text, file);
+    const devices = value["devices"];
+    if (typeof devices !== "object" || devices === null || Array.isArray(devices)) {
+      return positions;
+    }
+    for (const [device, entry] of Object.entries(devices)) {
+      const position = toPosition(entry);
+      if (position !== undefined) {
+        positions.set(device, position);
+      }
+    }
+    return positions;
+  }
+
+  async writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void> {
+    const file = this.#positionsFile(sourceId);
+    await this.#serialized(file, async () => {
+      const positions = new Map(await this.readPositions(sourceId));
+      positions.set(device, position);
+      const devices: Record<string, Record<string, TomlValue>> = {};
+      for (const [name, entry] of [...positions].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        devices[name] = positionToml(entry);
+      }
+      await writeFileAtomic(file, stringify({ devices }));
+    });
+  }
+
+  /** Runs the changes to one file of this writer one after another. */
+  async #serialized(file: string, change: () => Promise<void>): Promise<void> {
+    const next = (this.#writes.get(file) ?? Promise.resolve()).then(change);
+    this.#writes.set(
+      file,
+      next.catch(() => undefined),
+    );
+    await next;
+  }
+
+  #sourceFolder(sourceId: string): string {
+    return join(this.#root, "sources", sourceId);
+  }
+
+  #versionFolder(sourceId: string, versionId: string): string {
+    return join(this.#sourceFolder(sourceId), "versions", versionId);
+  }
+
+  #positionsFile(sourceId: string): string {
+    return join(this.#sourceFolder(sourceId), "positions", `${this.#writer}.toml`);
+  }
+
+  /** Removes versions that this writer began and did not finish, such as before a crash. */
+  async #removeOwnPartialVersions(): Promise<void> {
+    const suffix = `.${this.#writer}.partial`;
+    for (const source of await listFolder(join(this.#root, "sources"))) {
+      const versions = join(this.#sourceFolder(source), "versions");
+      for (const name of await listFolder(versions)) {
+        if (name.startsWith(".") && name.endsWith(suffix)) {
+          await rm(join(versions, name), { recursive: true, force: true });
+        }
+      }
+    }
+  }
+}
+
+/** Whether the file exists, is not empty, and does not end with a newline. */
+async function endsWithoutNewline(file: string): Promise<boolean> {
+  let handle;
+  try {
+    handle = await open(file, "r");
+  } catch (error) {
+    if (isNotFound(error)) {
+      return false;
+    }
+    throw error;
+  }
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) {
+      return false;
+    }
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function listFolder(folder: string): Promise<string[]> {
+  try {
+    return (await readdir(folder)).sort();
+  } catch (error) {
+    if (isNotFound(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function writeFiles(folder: string, files: readonly StoredFile[]): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  for (const file of files) {
+    const segments = file.path.split("/");
+    if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+      throw new LibraryFormatError(`A stored file has an invalid relative path: ${file.path}`);
+    }
+    const target = join(folder, ...segments);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.bytes);
+  }
+}
+
+function versionToml(metadata: VersionMetadata): string {
+  return stringify({
+    kind: metadata.kind,
+    title: metadata.title,
+    authors: [...metadata.authors],
+    ...(metadata.language === undefined ? {} : { language: metadata.language }),
+    importedAt: new TomlDate(new Date(metadata.importedAt)),
+    origin: { ...metadata.origin },
+  });
+}
+
+async function readVersionMetadata(file: string): Promise<VersionMetadata | undefined> {
+  const text = await readTextIfExists(file);
+  if (text === undefined) {
+    return undefined;
+  }
+  const value = parseToml(text, file);
+  const importedAt = value["importedAt"];
+  const normalized = {
+    ...value,
+    importedAt: importedAt instanceof Date ? importedAt.getTime() : importedAt,
+  };
+  if (!VersionFile.Check(normalized)) {
+    throw new LibraryFormatError(`${file} does not describe a source version.`);
+  }
+  return normalized;
+}
+
+function parseRecord(line: string): SourceRecord | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  // Records of a kind that this version does not know, written by a newer version on another
+  // computer, are left in place and do not take effect here.
+  return RecordLine.Check(value) ? value : undefined;
+}
+
+function positionToml(position: StoredPosition): Record<string, TomlValue> {
+  return {
+    versionId: position.versionId,
+    chapterId: position.chapterId,
+    blockId: position.blockId,
+    quote: position.quote,
+    ...(position.prefix === undefined ? {} : { prefix: position.prefix }),
+    ...(position.suffix === undefined ? {} : { suffix: position.suffix }),
+    edge: position.edge,
+    updatedAt: new TomlDate(new Date(position.updatedAt)),
+  };
+}
+
+function toPosition(entry: unknown): StoredPosition | undefined {
+  if (typeof entry !== "object" || entry === null) {
+    return undefined;
+  }
+  const updatedAt = (entry as Record<string, unknown>)["updatedAt"];
+  const normalized = {
+    ...entry,
+    updatedAt: updatedAt instanceof Date ? updatedAt.getTime() : updatedAt,
+  };
+  return PositionEntry.Check(normalized) ? normalized : undefined;
+}
+
+function parseToml(text: string, file: string): Record<string, unknown> {
+  try {
+    return parse(text);
+  } catch (error) {
+    throw new LibraryFormatError(`${file} is not valid TOML (${parseFailure(error)}).`);
+  }
+}

@@ -1,0 +1,92 @@
+/**
+ * The web core's root: the device's preferences, the events connection, and the two screens,
+ * the library and the reader. The screen follows the address fragment, so that the shell can
+ * reload the web core at a new address after a restart of the service and return to the same
+ * document.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Connection, type ConnectionState } from "./connection.js";
+import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
+import { LibraryScreen } from "./library/LibraryScreen.js";
+import { ReaderScreen } from "./reader/ReaderScreen.js";
+import { shell, type Preferences } from "./shell.js";
+
+export const DEFAULT_TEXT_SIZE = 18;
+export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
+export const MIN_TEXT_SIZE = 14;
+export const MAX_TEXT_SIZE = 32;
+
+type Route =
+  { readonly screen: "library" } | { readonly screen: "reader"; readonly sourceId: string };
+
+function routeOf(hash: string): Route {
+  const match = /^#\/read\/([a-z0-9]{10})$/u.exec(hash);
+  return match?.[1] === undefined
+    ? { screen: "library" }
+    : { screen: "reader", sourceId: match[1] };
+}
+
+export function navigate(route: Route): void {
+  window.location.hash = route.screen === "library" ? "#/" : `#/read/${route.sourceId}`;
+}
+
+export interface AppContext {
+  readonly connection: Connection;
+  readonly connectionState: ConnectionState;
+  readonly preferences: Preferences;
+  readonly setPreferences: (preferences: Preferences) => void;
+}
+
+export function App() {
+  const connection = useMemo(() => new Connection(), []);
+  const [connectionState, setConnectionState] = useState<ConnectionState>(connection.state);
+  const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
+  const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
+
+  useEffect(() => connection.onState(setConnectionState), [connection]);
+
+  useEffect(() => {
+    const update = (): void => {
+      setRoute(routeOf(window.location.hash));
+    };
+    window.addEventListener("hashchange", update);
+    return () => {
+      window.removeEventListener("hashchange", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    shell.preferences().then(setPreferenceState, () => {
+      setPreferenceState({});
+    });
+  }, []);
+
+  const setPreferences = useCallback((changed: Preferences) => {
+    setPreferenceState((current) => ({ ...current, ...changed }));
+    void shell.setPreferences(changed);
+  }, []);
+
+  const chosen = preferences?.language;
+  const language = chosen === undefined || chosen === "system" ? defaultLanguage() : chosen;
+  const t = useMemo(() => translator(language), [language]);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dataset["theme"] = preferences?.theme ?? "light";
+  }, [language, preferences?.theme]);
+
+  if (preferences === undefined) {
+    return null;
+  }
+  const context: AppContext = { connection, connectionState, preferences, setPreferences };
+  return (
+    <TranslatorProvider value={t}>
+      {route.screen === "library" ? (
+        <LibraryScreen app={context} />
+      ) : (
+        <ReaderScreen key={route.sourceId} app={context} sourceId={route.sourceId} />
+      )}
+    </TranslatorProvider>
+  );
+}

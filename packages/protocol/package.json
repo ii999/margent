@@ -1,0 +1,16 @@
+{
+  "name": "@interleaf/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@interleaf/document": "workspace:*",
+    "typebox": "1.4.7"
+  }
+}

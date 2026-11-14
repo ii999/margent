@@ -6,18 +6,38 @@ The product consists of a desktop application, which holds the library and runs 
 
 ## Repository contents
 
-The repository holds the design documents. It contains no application code, so it has no setup, format, lint, typecheck, test, or build commands.
+The repository is a pnpm workspace. [Implementation plan](docs/implementation-plan.md#repository-layout) describes what each package owns.
 
 | Path | Contents |
 | --- | --- |
-| [docs/README.md](docs/README.md) | The concept, the design principles, the terms, and the list of design documents in reading order. |
-| [package.json](package.json) | The project version and the required Node.js version. |
-| [CHANGELOG.md](CHANGELOG.md) | The user-visible changes of each release. |
-| [LICENSE](LICENSE) | The full text of the Apache License 2.0. |
+| [docs/](docs/README.md) | The concept, the design principles, the terms, and the design documents in reading order. |
+| [packages/document](packages/document) | The document model, anchors, the patch layer, and view composition. It performs no I/O. |
+| [packages/protocol](packages/protocol) | The schemas of the service interface. It performs no I/O. |
+| [packages/service](packages/service) | The Node.js service that holds the library and runs the agent. |
+| [packages/web](packages/web) | The web core that every client hosts. |
+| [apps/](apps) | The native shells, built with Xcode. |
+| [prototypes/](prototypes) | Programs that test technical questions the design depends on. Each one has a README that states the question and how to run it. |
 
 ## Requirements
 
-The service that runs the agent is a TypeScript program for Node.js 22.19 or newer, and the project uses pnpm as its package manager. `package.json` records both.
+The service is a TypeScript program for Node.js 22.19 or newer, and the project uses pnpm as its package manager. `package.json` records both. The macOS shell needs Xcode.
+
+## Commands
+
+Run every command from the repository root.
+
+| Purpose | Command |
+| --- | --- |
+| Setup | `pnpm install` |
+| Format | `pnpm format`, or `pnpm format:check` to check without writing |
+| Lint | `pnpm lint`, which also fails when a message of the interface exists in English or Simplified Chinese and not in the other |
+| Typecheck | `pnpm typecheck` |
+| Test | `pnpm test` |
+| Build | `pnpm build` |
+
+Prettier formats code and configuration. Markdown files are written by hand and are not formatted by it.
+
+To open the web core in a browser without the macOS application, build with `pnpm build` and run `node scripts/dev-service.mjs`. It starts the service at `http://127.0.0.1:4317` with a library under `.dev/dev-data`, or under the folder that `INTERLEAF_DEV_DATA` names. The service admits only requests that carry the launch secret in the cookie `interleaf_secret`; the script uses 64 zeros as the secret, so open the address, set that cookie for it in the browser, and reload. In a browser the web core cannot open the system's file panel, so it asks for the path of a file or folder to import instead.
 
 ## Versioning
 

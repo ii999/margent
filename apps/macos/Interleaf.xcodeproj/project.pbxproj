@@ -1,0 +1,238 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		1F0A00000000000000000001 /* Interleaf.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Interleaf.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F0A00000000000000000002 /* Interleaf.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Interleaf.xcconfig; sourceTree = "<group>"; };
+		1F0A00000000000000000003 /* bundle-service.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "bundle-service.sh"; sourceTree = "<group>"; };
+		1F0A00000000000000000004 /* node.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = node.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		1F0A00000000000000000010 /* Interleaf */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Interleaf; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1F0A00000000000000000020 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1F0A00000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXGroup section */
+		1F0A00000000000000000030 = {
+			isa = PBXGroup;
+			children = (
+				1F0A00000000000000000010 /* Interleaf */,
+				1F0A00000000000000000031 /* BuildSupport */,
+				1F0A00000000000000000032 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		1F0A00000000000000000031 /* BuildSupport */ = {
+			isa = PBXGroup;
+			children = (
+				1F0A00000000000000000002 /* Interleaf.xcconfig */,
+				1F0A00000000000000000003 /* bundle-service.sh */,
+				1F0A00000000000000000004 /* node.entitlements */,
+			);
+			path = BuildSupport;
+			sourceTree = "<group>";
+		};
+		1F0A00000000000000000032 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1F0A00000000000000000001 /* Interleaf.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1F0A00000000000000000040 /* Interleaf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F0A00000000000000000060 /* Build configuration list for PBXNativeTarget "Interleaf" */;
+			buildPhases = (
+				1F0A00000000000000000021 /* Sources */,
+				1F0A00000000000000000020 /* Frameworks */,
+				1F0A00000000000000000023 /* Resources */,
+				1F0A00000000000000000022 /* Bundle Service, Web Core, and Node.js */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1F0A00000000000000000010 /* Interleaf */,
+			);
+			name = Interleaf;
+			packageProductDependencies = (
+			);
+			productName = Interleaf;
+			productReference = 1F0A00000000000000000001 /* Interleaf.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1F0A00000000000000000050 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					1F0A00000000000000000040 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = 1F0A00000000000000000061 /* Build configuration list for PBXProject "Interleaf" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 1F0A00000000000000000030;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1F0A00000000000000000032 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1F0A00000000000000000040 /* Interleaf */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		1F0A00000000000000000022 /* Bundle Service, Web Core, and Node.js */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Service, Web Core, and Node.js";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/BuildSupport/bundle-service.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1F0A00000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1F0A00000000000000000070 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		1F0A00000000000000000071 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		1F0A00000000000000000072 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F0A00000000000000000002 /* Interleaf.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F0A00000000000000000073 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F0A00000000000000000002 /* Interleaf.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1F0A00000000000000000060 /* Build configuration list for PBXNativeTarget "Interleaf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F0A00000000000000000072 /* Debug */,
+				1F0A00000000000000000073 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F0A00000000000000000061 /* Build configuration list for PBXProject "Interleaf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F0A00000000000000000070 /* Debug */,
+				1F0A00000000000000000071 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1F0A00000000000000000050 /* Project object */;
+}

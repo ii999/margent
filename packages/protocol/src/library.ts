@@ -1,0 +1,155 @@
+/**
+ * Sources in the library and their import.
+ */
+
+import { Type, type Static } from "typebox";
+
+/** The ID of a source or a source version: ten lowercase letters and digits. */
+export const Id = Type.String({ pattern: "^[a-z0-9]{10}$" });
+
+/** The kinds of input that stage 1 imports. */
+export const InputKind = Type.Union([
+  Type.Literal("epub"),
+  Type.Literal("markdown"),
+  Type.Literal("markdownSet"),
+  Type.Literal("plainText"),
+  Type.Literal("webPage"),
+]);
+export type InputKind = Static<typeof InputKind>;
+
+/** What the reader asked to import: a file or folder on disk, or the address of a web page. */
+export const ImportInput = Type.Union([
+  Type.Object({ kind: Type.Literal("path"), path: Type.String({ minLength: 1 }) }),
+  Type.Object({ kind: Type.Literal("address"), url: Type.String({ minLength: 1 }) }),
+]);
+export type ImportInput = Static<typeof ImportInput>;
+
+/**
+ * The trust level of a source. A source is untrusted unless the reader has marked it, or the
+ * folder it comes from, as their own writing.
+ */
+export const TrustLevel = Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted")]);
+export type TrustLevel = Static<typeof TrustLevel>;
+
+/**
+ * Why a source has its trust level: the reader marked the source itself, a folder marked as the
+ * reader's own writing contains its file, or nothing marks it.
+ */
+export const TrustBasis = Type.Union([
+  Type.Literal("source"),
+  Type.Literal("folder"),
+  Type.Literal("default"),
+]);
+export type TrustBasis = Static<typeof TrustBasis>;
+
+export const SourceOrigin = Type.Union([
+  Type.Object({ kind: Type.Literal("path"), path: Type.String() }),
+  Type.Object({ kind: Type.Literal("address"), url: Type.String(), finalUrl: Type.String() }),
+]);
+export type SourceOrigin = Static<typeof SourceOrigin>;
+
+/** A source as the library lists it, described by its latest version. */
+export const SourceSummary = Type.Object({
+  id: Id,
+  versionId: Id,
+  kind: InputKind,
+  title: Type.String(),
+  authors: Type.Array(Type.String()),
+  language: Type.Optional(Type.String()),
+  origin: SourceOrigin,
+  /** Milliseconds since the Unix epoch. */
+  importedAt: Type.Number(),
+  trust: TrustLevel,
+  trustBasis: TrustBasis,
+});
+export type SourceSummary = Static<typeof SourceSummary>;
+
+/**
+ * Something the importer could not carry over. None of them prevents the import. `document` names
+ * the file or page of the input that contained it.
+ */
+export const ImportWarning = Type.Union([
+  Type.Object({
+    kind: Type.Literal("imageUnavailable"),
+    document: Type.String(),
+    src: Type.String(),
+    reason: Type.String(),
+  }),
+  Type.Object({ kind: Type.Literal("imageInTable"), document: Type.String(), src: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("unresolvedLink"),
+    document: Type.String(),
+    href: Type.String(),
+  }),
+  Type.Object({
+    kind: Type.Literal("unresolvedFootnote"),
+    document: Type.String(),
+    href: Type.String(),
+  }),
+  Type.Object({
+    kind: Type.Literal("unsupportedContent"),
+    document: Type.String(),
+    element: Type.String(),
+  }),
+  Type.Object({
+    kind: Type.Literal("malformedXhtml"),
+    document: Type.String(),
+    reason: Type.String(),
+  }),
+  Type.Object({ kind: Type.Literal("emptyChapter"), document: Type.String() }),
+  Type.Object({ kind: Type.Literal("unlistedFile"), document: Type.String() }),
+]);
+export type ImportWarning = Static<typeof ImportWarning>;
+
+/** Why an input was not imported. Each error carries what the reader needs to act on it. */
+export const ImportError = Type.Union([
+  Type.Object({ kind: Type.Literal("notFound"), path: Type.String() }),
+  Type.Object({ kind: Type.Literal("unreadable"), path: Type.String(), reason: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("unsupportedInput"),
+    path: Type.String(),
+    supported: Type.Array(Type.String()),
+  }),
+  Type.Object({ kind: Type.Literal("invalidAddress"), url: Type.String() }),
+  Type.Object({ kind: Type.Literal("drmProtected"), path: Type.String(), scheme: Type.String() }),
+  Type.Object({ kind: Type.Literal("malformedEpub"), path: Type.String(), reason: Type.String() }),
+  Type.Object({ kind: Type.Literal("emptyFolder"), path: Type.String() }),
+  Type.Object({ kind: Type.Literal("fetchFailed"), url: Type.String(), reason: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("notWebPage"),
+    url: Type.String(),
+    contentType: Type.String(),
+  }),
+  Type.Object({ kind: Type.Literal("noMainContent"), url: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("tooLarge"),
+    location: Type.String(),
+    limitBytes: Type.Number(),
+  }),
+]);
+export type ImportError = Static<typeof ImportError>;
+
+export const LibraryResponse = Type.Object({ sources: Type.Array(SourceSummary) });
+export type LibraryResponse = Static<typeof LibraryResponse>;
+
+export const ImportRequest = Type.Object({ input: ImportInput });
+export type ImportRequest = Static<typeof ImportRequest>;
+
+export const ImportResponse = Type.Union([
+  Type.Object({
+    ok: Type.Literal(true),
+    source: SourceSummary,
+    warnings: Type.Array(ImportWarning),
+  }),
+  Type.Object({ ok: Type.Literal(false), error: ImportError }),
+]);
+export type ImportResponse = Static<typeof ImportResponse>;
+
+/** Marks a source as the reader's own writing, or removes the mark with `null`. */
+export const SourceTrustRequest = Type.Object({
+  trust: Type.Union([TrustLevel, Type.Null()]),
+});
+export type SourceTrustRequest = Static<typeof SourceTrustRequest>;
+
+export const SourceTrustResponse = Type.Object({ source: SourceSummary });
+export type SourceTrustResponse = Static<typeof SourceTrustResponse>;

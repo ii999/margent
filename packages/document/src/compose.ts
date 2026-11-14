@@ -1,0 +1,255 @@
+import { analyzeLayer, resolveInStructure, type DetachReason } from "./chain.js";
+import { isLeafBlock, type Block, type LeafBlock, type SourceVersion } from "./model.js";
+import { blocksWithOrigin } from "./origin.js";
+import {
+  patchOrigin,
+  SOURCE_ORIGIN,
+  type Composed,
+  type InsertBlocksPatch,
+  type Origin,
+  type Patch,
+  type PatchLayer,
+} from "./patch.js";
+import type { TextRange } from "./quote.js";
+
+export interface ComposeOptions {
+  /**
+   * Local overrides of whether patches are switched on, by patch ID. Peek and comparison use them
+   * to show a view that differs from the shared layer without changing it.
+   */
+  readonly enabled?: ReadonlyMap<string, boolean>;
+}
+
+/** How a patch takes part in the composed document. */
+export type PatchState =
+  /** A transform whose result is displayed, alone or under later transforms of its chain. */
+  | { readonly status: "active"; readonly blockId: string }
+  /** An annotation displayed at `range` of the displayed text of its block. */
+  | { readonly status: "attached"; readonly blockId: string; readonly range: TextRange }
+  /** A patch that is switched off. */
+  | { readonly status: "off" }
+  /** A transform that is switched on but follows the switched-off transform `switchedOff`. */
+  | { readonly status: "inactive"; readonly blockId: string; readonly switchedOff: string }
+  /**
+   * An annotation that is switched on but not displayed, because the transform text it quotes is
+   * not displayed (`transformOff`), or because the transform `transformId` rewrote the passage it
+   * quotes (`rewritten`). It is shown as an indicator in the margin of its block.
+   */
+  | {
+      readonly status: "collapsed";
+      readonly blockId: string;
+      readonly reason: "transformOff" | "rewritten";
+      readonly transformId: string;
+    }
+  /** A patch whose anchor or dependency does not resolve. It stays in the layer. */
+  | { readonly status: "detached"; readonly reason: DetachReason };
+
+/** An annotation displayed on a range of the displayed text of a block. */
+export type Decoration = {
+  readonly patchId: string;
+  readonly origin: Origin;
+  readonly blockId: string;
+  readonly range: TextRange;
+} & (
+  | { readonly type: "highlight" }
+  | { readonly type: "marginNote"; readonly note: readonly Block<Composed>[] }
+  | { readonly type: "popover"; readonly body: readonly Block<Composed>[] }
+);
+
+/** A rewrite of `[start, end)` of one version of a block into a text of `length` characters. */
+export interface TextEdit {
+  readonly patchId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly length: number;
+}
+
+/** How the displayed text of a leaf block derives from its source text. */
+export interface BlockMapping {
+  readonly sourceLength: number;
+  readonly displayedLength: number;
+  /** The displayed rewrites in chain order, each relative to the text the previous one produced. */
+  readonly edits: readonly TextEdit[];
+}
+
+export interface ComposedChapter {
+  readonly id: string;
+  readonly title: string;
+  readonly origin: Origin;
+  readonly blocks: readonly Block<Composed>[];
+}
+
+export interface ComposedDocument {
+  readonly sourceId: string;
+  readonly chapters: readonly ComposedChapter[];
+  /** Highlights, margin notes, and popovers, in layer order. */
+  readonly decorations: readonly Decoration[];
+  /** The state of every patch of the layer, in layer order. */
+  readonly patches: ReadonlyMap<string, PatchState>;
+  /** The mapping of every leaf block of the source, by block ID. */
+  readonly mappings: ReadonlyMap<string, BlockMapping>;
+}
+
+/**
+ * Composes the displayed document from a source version and a patch layer. The function is pure
+ * and deterministic, so the service and every client compose the same document from the same
+ * inputs.
+ *
+ * A leaf block is displayed in the version produced by the longest prefix of its transform chain
+ * whose transforms are all switched on. Annotations are displayed after or on their block when
+ * the text they quote is displayed unchanged; inserted blocks follow their block in layer order.
+ */
+export function compose(
+  source: SourceVersion,
+  layer: PatchLayer,
+  options: ComposeOptions = {},
+): ComposedDocument {
+  const structure = analyzeLayer(source, layer);
+  const isOn = (patch: Patch): boolean => options.enabled?.get(patch.id) ?? patch.enabled;
+  const states = new Map<string, PatchState>(
+    [...structure.detachedTransforms].map(([id, reason]) => [id, { status: "detached", reason }]),
+  );
+  const displayedIndex = new Map<string, number>();
+  const displayedBlocks = new Map<string, LeafBlock<Composed>>();
+  const mappings = new Map<string, BlockMapping>();
+
+  for (const [blockId, indexed] of structure.blocks) {
+    const chain = structure.chain(blockId);
+    if (chain === undefined) continue;
+    const { links } = chain;
+    const firstOffIndex = links.findIndex((link) => !isOn(link.patch));
+    const displayed = firstOffIndex === -1 ? links.length : firstOffIndex;
+    for (const [index, link] of links.entries()) {
+      const firstOff = links[displayed];
+      if (index < displayed) states.set(link.patch.id, { status: "active", blockId });
+      else if (!isOn(link.patch) || firstOff === undefined)
+        states.set(link.patch.id, { status: "off" });
+      else
+        states.set(link.patch.id, { status: "inactive", blockId, switchedOff: firstOff.patch.id });
+    }
+    const shown = links.slice(0, displayed);
+    displayedIndex.set(blockId, displayed);
+    displayedBlocks.set(blockId, shown.at(-1)?.block ?? chain.source);
+    mappings.set(blockId, {
+      sourceLength: indexed.text.length,
+      displayedLength: shown.at(-1)?.text.length ?? indexed.text.length,
+      edits: shown.map((link) => ({ patchId: link.patch.id, ...link.range, length: link.length })),
+    });
+  }
+
+  const insertions = new Map<string, InsertBlocksPatch[]>();
+  const decorations: Decoration[] = [];
+  for (const patch of layer.patches) {
+    if (patch.kind !== "annotation") continue;
+    const resolved = resolveInStructure(structure, patch.anchor);
+    if (!resolved.ok) {
+      states.set(patch.id, {
+        status: "detached",
+        reason: { kind: "unresolved", error: resolved.error },
+      });
+      continue;
+    }
+    if (!isOn(patch)) {
+      states.set(patch.id, { status: "off" });
+      continue;
+    }
+    const { blockId, transformId } = patch.anchor;
+    const links = structure.chain(blockId)?.links ?? [];
+    const displayed = displayedIndex.get(blockId) ?? 0;
+    const { version } = resolved.value;
+    if (version > displayed && transformId !== undefined) {
+      states.set(patch.id, { status: "collapsed", blockId, reason: "transformOff", transformId });
+      continue;
+    }
+    let range: TextRange | undefined = resolved.value.range;
+    for (const link of links.slice(version, displayed)) {
+      if (range.end <= link.range.start) continue;
+      if (range.start >= link.range.end) {
+        const shift = link.length - (link.range.end - link.range.start);
+        range = { start: range.start + shift, end: range.end + shift };
+        continue;
+      }
+      states.set(patch.id, {
+        status: "collapsed",
+        blockId,
+        reason: "rewritten",
+        transformId: link.patch.id,
+      });
+      range = undefined;
+      break;
+    }
+    if (range === undefined) continue;
+    states.set(patch.id, { status: "attached", blockId, range });
+    const origin = patchOrigin(patch);
+    const placement = { patchId: patch.id, origin, blockId, range };
+    switch (patch.operation) {
+      case "insertBlocks": {
+        const list = insertions.get(blockId);
+        if (list === undefined) insertions.set(blockId, [patch]);
+        else list.push(patch);
+        break;
+      }
+      case "highlight":
+        decorations.push({ ...placement, type: "highlight" });
+        break;
+      case "marginNote":
+        decorations.push({
+          ...placement,
+          type: "marginNote",
+          note: blocksWithOrigin(patch.note, origin),
+        });
+        break;
+      case "popover":
+        decorations.push({
+          ...placement,
+          type: "popover",
+          body: blocksWithOrigin(patch.body, origin),
+        });
+        break;
+    }
+  }
+
+  const composeBlocks = (blocks: readonly Block[]): Block<Composed>[] =>
+    blocks.flatMap((block): Block<Composed>[] => {
+      if (isLeafBlock(block)) {
+        const displayed = displayedBlocks.get(block.id);
+        const inserted = (insertions.get(block.id) ?? []).flatMap((patch) =>
+          blocksWithOrigin(patch.blocks, patchOrigin(patch)),
+        );
+        return displayed === undefined ? inserted : [displayed, ...inserted];
+      }
+      if (block.type === "list") {
+        return [
+          {
+            ...block,
+            origin: SOURCE_ORIGIN,
+            items: block.items.map((item) => ({
+              ...item,
+              origin: SOURCE_ORIGIN,
+              blocks: composeBlocks(item.blocks),
+            })),
+          },
+        ];
+      }
+      return [{ ...block, origin: SOURCE_ORIGIN, blocks: composeBlocks(block.blocks) }];
+    });
+
+  return {
+    sourceId: source.id,
+    chapters: source.chapters.map((chapter) => ({
+      ...chapter,
+      origin: SOURCE_ORIGIN,
+      blocks: composeBlocks(chapter.blocks),
+    })),
+    decorations,
+    patches: new Map(
+      layer.patches.map((patch): [string, PatchState] => {
+        const state = states.get(patch.id);
+        // Every transform is a chain link or detached, and every annotation is classified above.
+        if (state === undefined) throw new Error(`Patch ${patch.id} received no state.`);
+        return [patch.id, state];
+      }),
+    ),
+    mappings,
+  };
+}

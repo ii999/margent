@@ -1,0 +1,23 @@
+[
+  {
+    "url": "https://en.wikipedia.org/wiki/Cobb%E2%80%93Douglas_production_function",
+    "status": 200,
+    "contentType": "text/html; charset=UTF-8",
+    "finalUrl": "https://en.wikipedia.org/wiki/Cobb%E2%80%93Douglas_production_function",
+    "file": "d1679a8747ad86bf.html"
+  },
+  {
+    "url": "https://upload.wikimedia.org/wikipedia/commons/c/c6/Cobb_douglas.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "status": 200,
+    "contentType": "image/png",
+    "finalUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c6/Cobb_douglas.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "file": "aed886994d08b865.png"
+  },
+  {
+    "url": "https://upload.wikimedia.org/wikipedia/commons/e/e5/Cobbdouglas.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "finalUrl": "https://upload.wikimedia.org/wikipedia/commons/e/e5/Cobbdouglas.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "file": "ce312f08e1fdc9be.jpg"
+  }
+]

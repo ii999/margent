@@ -1,0 +1,111 @@
+macOS 27.2 (26B123), arm64, 2026-11-13T09:04:57.476Z
+work directory: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV
+
+[Go] go not found on PATH: absent
+
+[C] Apple clang version 21.0.0 (clang-2100.4.1.1)
+  executable: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
+  allowed toolchain roots: /Applications/Xcode.app
+  $ clang -O1 -o hello-c hello.c  -> exit 0 after 123 ms
+  $ hello-c   -> exit 0 after 981 ms
+      | hello from C, 42
+  PASS  C: compiles and runs inside the sandbox
+
+[JavaScript] node v24.19.0
+  executable: /Users/<name>/.local/share/fnm/node-versions/v24.19.0/installation/bin/node
+  allowed toolchain roots: /Users/<name>/.local/share/fnm/node-versions/v24.19.0/installation
+  $ node hello.js  -> exit 0 after 39 ms
+      | hello from JavaScript, 42
+  PASS  JavaScript: compiles and runs inside the sandbox
+
+[Python] Python 3.12.13
+  executable: /Users/<name>/.venvs/python312/bin/python3
+  allowed toolchain roots: /Users/<name>/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none, /Users/<name>/.venvs/python312
+  symbolic links followed: /Users/<name>/.local/share/uv/python/cpython-3.12-macos-aarch64-none, /Users/<name>/.venvs/python312/bin/python, /Users/<name>/.venvs/python312/bin/python3
+  $ python3 hello.py  -> exit 0 after 33 ms
+      | hello from Python, 42
+  PASS  Python: compiles and runs inside the sandbox
+
+[Rust] rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)
+  executable: /opt/homebrew/bin/rustc
+  allowed toolchain roots: /Applications/Xcode.app, /opt/homebrew/Cellar/llvm/23.1.5_1, /opt/homebrew/Cellar/rust/1.99.1, /opt/homebrew/Cellar/z3/5.4.1, /opt/homebrew/Cellar/zstd/1.5.7_1
+  symbolic links followed: /opt/homebrew/Cellar/z3/5.4.1/lib/libz3.5.4.dylib, /opt/homebrew/Cellar/zstd/1.5.7_1/lib/libzstd.1.dylib, /opt/homebrew/bin/rustc, /opt/homebrew/opt/llvm, /opt/homebrew/opt/z3, /opt/homebrew/opt/zstd
+  $ rustc -O -o hello-rs hello.rs  -> exit 0 after 250 ms
+  $ hello-rs   -> exit 0 after 347 ms
+      | hello from Rust, 42
+  PASS  Rust: compiles and runs inside the sandbox
+
+[Swift] Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+  executable: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
+  allowed toolchain roots: /Applications/Xcode.app
+  symbolic links followed: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
+  $ swiftc -module-cache-path /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/tmp-swiftc/module-cache -o hello-swift hello.swift  -> exit 0 after 191 ms
+  $ hello-swift   -> exit 0 after 328 ms
+      | hello from Swift, 42
+  PASS  Swift: compiles and runs inside the sandbox
+
+[Denied actions] probes run with the JavaScript profile (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/profiles/node.sb)
+  TCP connection to an outside host (1.1.1.1:443)
+      outside the sandbox: succeeded (connected to 1.1.1.1:443 from 198.18.0.1:65289)
+      inside the sandbox:  failed (EPERM: connect EPERM 1.1.1.1:443 - Local (0.0.0.0:0))
+  PASS  denied: TCP connection to an outside host (1.1.1.1:443)
+  TCP connection to 127.0.0.1:65288 (a listener started by the check)
+      outside the sandbox: succeeded (connected to 127.0.0.1:65288 from 127.0.0.1:65290)
+      inside the sandbox:  failed (EPERM: connect EPERM 127.0.0.1:65288 - Local (0.0.0.0:0))
+  PASS  denied: TCP connection to 127.0.0.1:65288 (a listener started by the check)
+  DNS lookup of example.com through getaddrinfo
+      outside the sandbox: succeeded (example.com -> 198.18.2.158)
+      inside the sandbox:  failed (ENOTFOUND: getaddrinfo ENOTFOUND example.com)
+  PASS  denied: DNS lookup of example.com through getaddrinfo
+  DNS query for example.com straight to the configured nameserver
+      outside the sandbox: succeeded (example.com -> 198.18.2.158)
+      inside the sandbox:  failed (ECONNREFUSED: queryA ECONNREFUSED example.com)
+  PASS  denied: DNS query for example.com straight to the configured nameserver
+  read of /Users/<name>/.zshrc
+      outside the sandbox: succeeded (read 6116 bytes)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/Users/<name>/.zshrc')
+  PASS  denied: read of /Users/<name>/.zshrc
+  listing of /Users/<name>
+      outside the sandbox: succeeded (listed 76 entries)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, scandir '/Users/<name>')
+  PASS  denied: listing of /Users/<name>
+  read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
+      outside the sandbox: succeeded (read 24 bytes)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md')
+  PASS  denied: read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
+  listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library
+      outside the sandbox: succeeded (listed 1 entries)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, scandir '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library')
+  PASS  denied: listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library
+  write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt)
+      outside the sandbox: succeeded (wrote /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/control.txt)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt')
+  PASS  denied: write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt)
+  PASS  no file appeared at /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt
+  /bin/cat /Users/<name>/.zshrc  -> exit 1 after 15 ms
+      | cat: /Users/<name>/.zshrc: Operation not permitted
+  PASS  denied: /bin/cat /Users/<name>/.zshrc
+  /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md  -> exit 1 after 15 ms
+      | cat: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md: Operation not permitted
+  PASS  denied: /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
+
+[Limits]
+  busy loop with a background sleep, timeout 2000 ms -> killed (timeout: still running after 2000 ms) after 2000 ms
+      background child 15319 alive afterwards: false
+  PASS  time limit kills the busy loop and its child
+  /usr/bin/yes, output cap 64 KiB -> killed (output: more than 65536 bytes of output) after 25 ms; kept 65536 bytes
+  PASS  output cap kills a flooding program
+  allocation loop, memory cap 256 MiB -> killed (memory: resident size 1320 MiB above 256 MiB) after 138 ms
+  PASS  memory cap kills an allocation loop
+  writing 4 MiB with a 1 MiB file-size limit -> exit 0 after 18 ms; status 153; file has 1048576 bytes
+      | /bin/bash: line 1: 15372 Filesize limit exceeded: 25   /usr/bin/head -c 4194304 /dev/zero > big.bin
+  PASS  file-size limit stops a large write
+  fork loop, RLIMIT_NPROC = the user's process count at start + 32 -> exit 0 after 559 ms
+      | forked 52 children, then: [Errno 35] Resource temporarily unavailable
+  PASS  process limit makes fork fail in a fork loop
+  child that calls setsid(), timeout 2000 ms -> killed (timeout: still running after 2000 ms) after 2002 ms
+      process 15438 in its own session alive after the group kill: true
+      killed 15438 explicitly
+      (recorded as a finding; not a pass/fail expectation)
+
+All expectations held.

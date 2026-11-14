@@ -1,0 +1,48 @@
+{
+  "name": "@interleaf/service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\""
+  },
+  "dependencies": {
+    "@interleaf/document": "workspace:*",
+    "@interleaf/protocol": "workspace:*",
+    "@mozilla/readability": "0.6.0",
+    "character-entities": "2.0.2",
+    "fflate": "0.8.3",
+    "github-slugger": "2.0.0",
+    "hast-util-from-html": "2.1.0",
+    "hast-util-raw": "9.2.0",
+    "linkedom": "0.18.15",
+    "mathml-to-latex": "1.8.0",
+    "mdast-util-directive": "3.2.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-frontmatter": "2.0.1",
+    "mdast-util-gfm": "3.1.0",
+    "mdast-util-math": "3.0.0",
+    "mdast-util-to-hast": "13.2.1",
+    "mdast-util-to-string": "4.0.0",
+    "micromark-extension-directive": "4.0.0",
+    "micromark-extension-frontmatter": "2.0.0",
+    "micromark-extension-gfm": "3.0.0",
+    "micromark-extension-math": "3.1.0",
+    "property-information": "7.2.0",
+    "smol-toml": "1.9.1",
+    "typebox": "1.4.7",
+    "ws": "8.22.2",
+    "xast-util-from-xml": "4.0.0",
+    "xast-util-to-xml": "4.0.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/hast": "3.0.5",
+    "@types/mdast": "4.0.4",
+    "@types/unist": "3.0.3",
+    "@types/ws": "8.18.2",
+    "@types/xast": "2.0.4",
+    "esbuild": "0.28.2"
+  }
+}

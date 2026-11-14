@@ -34,9 +34,11 @@ The first phrasing of an instruction rarely anticipates every case in a long doc
 
 1. **Preview on one block.** The reader triggers or refines a rewrite on the paragraph or code listing in view. The agent changes that single block, and the reader inspects its tone, formatting, and accuracy.
 2. **Promotion.** When the result is satisfactory, a control on the patched block offers to apply the same transformation to the matching blocks of the chapter or the document. A rule saved in a [reading lens](#reading-lenses) also applies to later documents.
-3. **Rule bar.** Promoted rules appear as compact pills in a bar at the top of the document view. Each pill shows the rule's name and the number of blocks it has modified in the current chapter. From the pill, the reader pauses the rule, restricts its scope, or deletes it and reverts all of its patches at once.
+3. **Rule list.** A button in the toolbar of the document view shows how many rules the document has and opens a list of them. Each entry shows the rule's name and the number of blocks it has modified in the current chapter. From the entry, the reader pauses the rule, restricts its scope, or deletes it and reverts all of its patches at once. The list is closed while the reader reads, so promoted rules take no space in the document view.
 
-A promoted rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
+A reader who already knows which rule they want creates it in the rule list, by choosing one of the kinds available for the document and its scope. Such a rule skips the preview and takes effect at once. Deleting it reverts all of its patches, as for a promoted rule.
+
+A rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
 
 - **Consistency.** Blocks rewritten independently may translate the same term differently. A glossary and a record of earlier decisions are shared across the whole document.
 - **Accuracy.** Errors accumulate over a full-document rewrite, so the original is always [one action away](#inspecting-the-original). Rewritten code is verified in the background by a syntax check, a compiler pass, or a sandbox run. A verified listing displays a check mark. A listing that fails either falls back to the source or shows the diagnostic beside the rewrite. This verification is an advantage of technical documentation as a content type.
@@ -119,9 +121,71 @@ Modifications range from least to most intrusive:
 
 The agent chooses the form that fits the task. An explanation is inserted next to the passage it explains, a simplification replaces the passage in place, and a reading goal reorganizes the document. The more intrusive a form is, the more it relies on the transition and the visible mark described under [Changing content in view](architecture.md#changing-content-in-view) and on the controls for [inspecting the original](#inspecting-the-original). A temporary popover disappears when dismissed unless the reader [pins](architecture.md#provenance) it.
 
+The reader chooses in the appearance settings how inserted blocks and margin notes are drawn. An inserted block has a thin rule beside it, lies on a sheet with a paper surface, or is indented text in the agent's color. A margin note has a thin rule beside it, lies on a card, or is unframed text in the color of its author. The styles differ in how much the added content stands out from the source. All of them keep the typeface and the color that identify the author.
+
 ### Direct manipulation
 
-Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule bar of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule list of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules, and the reader can also speak them, as [voice interaction](#voice-interaction) describes. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+
+### Voice interaction
+
+The reader can speak requests to the agent and hear its answers. Voice adds a way to address the agent and to receive its replies, and no operation of its own: everything the reader can say they can also type, and the agent acts on a spoken request with the same tools and the same patches as on a typed one. The document itself is not read aloud.
+
+Voice interaction is off by default. The settings have two switches, one for voice input and one for spoken answers, and the reader turns each on separately. Both switches belong to a device, because the microphone and the speaker do, so a reader can talk to the agent on a phone while the desktop stays silent. The product asks the operating system for access to the microphone and to speech recognition when the reader first switches voice input on, and with both switches off it uses neither. A control in the view and a keyboard shortcut silence spoken answers without opening the settings.
+
+**Voice input.**
+
+- **Listening.** By default the reader holds a key, or the microphone control on a touch screen, while speaking, and releasing it sends the request. A continuous mode keeps listening until the reader switches it off and ends each request at a pause. It suits reading away from the keyboard, but it also picks up speech that is not addressed to the agent, such as a video playing nearby.
+- **Where speech goes.** Spoken input is accepted wherever text input is: the global chat, a conversation anchored to a location, the free-text field of the selection bar, and the definition of a new rule. The controls that act without the agent, such as undo, pinning, peek, and switching a patch off, stay direct controls.
+- **Pointing.** A spoken request carries the selection and the viewport, as a typed one does. "Explain this" therefore refers to the selection or, without one, to the passage in focus, and the reader can select or tap a passage while speaking.
+- **Transcript.** The recognized words appear in the input while the reader speaks, and the request is sent as text when it is complete. The transcript stays in the conversation as the reader's message, where the reader can edit it and send it again. A spoken request that changes the document needs no confirmation, because its result is a reversible patch like any other.
+- **Recognition errors.** The recognizer receives the terms of the open document as vocabulary: its glossary, its headings, the names it contains, and the selected text. The agent is told that a message was spoken, so that it reads a word that does not fit the context against the terms of the document, as a misheard name or technical term usually is.
+- **Language.** The spoken language is set separately from the interface language. A language that the device cannot recognize on its own is reported in the settings, together with the option of a model provider for it.
+
+**Spoken answers.**
+
+- **Which answers.** The answer to a spoken request is spoken. A setting extends this to typed requests.
+- **What is spoken.** Speech accompanies an answer and does not replace it: the result still lands in the document or the chat in its usual [landing form](#landing-form), and the sentence being spoken is marked there. A popover, a margin note, an inserted block, or a chat reply is spoken as its text. A change to many blocks, such as a promoted rule, is spoken as the agent's summary of what it changed and where. Code listings, tables, formulas, and figures are not read aloud; the speech names them and says where they are. A location link is spoken as the name of the section it points to.
+- **Who wrote it.** The agent's words are spoken in one voice and quotations from the source in a second, so that a listener who is not looking at the screen can tell the author's words from the agent's. A quotation from the reader's own notes is introduced as theirs.
+- **Timing and interruption.** Speech starts with the first complete sentence of a streamed answer. Starting to speak, pressing the key for voice input, or dismissing the result stops it.
+- **Voice and speed.** The reader chooses the two voices and the speaking rate in the settings.
+
+**Where speech is processed.** Recognition and synthesis run on the device by default. The reader's voice then never leaves the device, and only the transcript goes to the service and to the model provider, in the same way as a typed request. The reader can choose a speech provider for recognition, for synthesis, or for both. A speech provider is either a model provider whose credential the reader has already added and that offers speech models, or a provider that offers only speech, whose credential the reader adds for speech alone. A provider usually recognizes mixed-language speech and technical vocabulary better than the device and has more natural voices.
+
+- **Recognition** by a provider streams the transcript while the reader speaks and accepts the same vocabulary as on-device recognition. Recordings of the reader's voice then go to that provider through the service.
+- **Synthesis** by a provider speaks exactly the text it is given. A spoken answer has to match the written one, and quotations from the source have to keep their own voice, so a model that may reword the text it speaks, such as a conversational voice model, is not offered for synthesis. The text of the answers read aloud then goes to that provider.
+
+Speech that serves a request belongs to that request, so the [budget mode](#budget-mode) does not limit it. The product records the usage of every speech call made to a provider, as it does for model calls.
+
+Before any content goes to a provider for speech, the product shows the notice below and goes ahead only when the reader agrees. For a provider that offers only speech, the notice appears in the window where the reader adds its credential, in place of the [notice for model providers](#notice-about-content-sent-to-the-model-provider), and cancelling stores nothing. For a model provider, it appears the first time the reader chooses that provider for recognition or synthesis, and cancelling leaves speech on the device. The settings show the same text under the privacy heading.
+
+> **What Interleaf sends to {provider} for speech**
+>
+> With {provider} chosen for speech, Interleaf sends it:
+>
+> - For speech recognition, a recording of what you say while voice input is listening
+> - For spoken answers, the text of the answers it reads aloud to you, which can quote the document you are reading
+>
+> {provider} handles this content under its own terms and privacy policy. Interleaf does not store the recordings. It stores the text of your requests, as it does for requests you type.
+>
+> With on-device speech, neither is sent to {provider}. You can switch back to it in the settings at any time.
+>
+> Buttons: **Cancel** and **Use {provider} for speech**
+
+> **Interleaf 为语音功能向 {provider} 发送哪些内容**
+>
+> 选择由 {provider} 处理语音后，Interleaf 会向它发送：
+>
+> - 用于语音识别：你在语音输入收听期间说的话的录音
+> - 用于朗读回答：朗读给你听的回答文字，其中可能引用你正在阅读的文档
+>
+> {provider} 按照它自己的服务条款和隐私政策处理这些内容。Interleaf 不保存录音，只像保存你输入的请求一样保存请求的文字。
+>
+> 使用设备端语音时，这两项都不会发送给 {provider}。你可以随时在设置中切换回设备端语音。
+>
+> 按钮：**取消** 和 **由 {provider} 处理语音**
+
+[Voice](architecture.md#voice) in the architecture describes how the shells, the web core, and the service divide this work.
 
 ### Inspecting the original
 
@@ -135,8 +199,33 @@ A rewritten paragraph shown as a word-by-word diff with strikethroughs and inser
 
 Answers, notes on where a concept was introduced, and global chat replies all point to other places in the document. A link that scrolls the viewport to another chapter makes the reader lose their place, so a location link opens a preview card by default.
 
-- Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context.
+- Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context. A link in a global chat reply opens its card below that reply, inside the chat panel, so the text the reader left stays as it is.
 - An action inside the card jumps the main view to the target. The previous reading position is pushed onto a return stack, and one click brings the reader back.
+
+### Scrolling and paginated views
+
+The reader chooses between a scrolling view and a paginated view in the appearance settings, which also hold the theme, the text size, and the styles of inserted blocks and margin notes. Switching keeps the passage at the top of the view in place.
+
+The paginated view shows one page with the margin beside it. It does not place two pages side by side, because the margin carries the notes and conversations. The reader turns pages from the left and right edges of the view, with the controls at its foot, with the arrow keys, or by swiping on a touch screen. The margin shows the notes anchored on the current page. Where the view is too narrow for a margin, notes fold into marks beside their paragraph in both views, and opening one unfolds it below the paragraph. The foot of the page gives the page number out of an estimated count, for the reason [Pagination](architecture.md#pagination) explains.
+
+### Detached patches
+
+When a new [source version](architecture.md#patch-layer) is imported, the patches are re-anchored to it by their quoted text, and a patch whose quotation no longer occurs becomes detached. A detached patch has no position in the new version, so it appears neither in the text nor in the margin. The product keeps it and shows it as follows:
+
+- **Notice.** After the update, a notice above the document states how many patches are detached and that the others were re-anchored. The notice can be dismissed.
+- **List.** A toolbar button carries the number of detached patches and appears only while there are any. It opens a list in which each entry shows the patch in the typeface and color of its author, together with the passage it quoted.
+- **Re-anchoring.** The reader chooses to re-anchor an entry and then selects a passage. While the product waits for that selection, a bar at the top of the view says what to do and offers to cancel, and the selection bar offers only anchoring to the selected passage. The patch then appears at its new anchor like any other.
+- **Deletion.** Deleting an entry removes the patch, and a message offers to undo it.
+
+### Blocked actions and flagged passages
+
+An action that the [gate on untrusted content](architecture.md#gated-actions) denies is shown where its result would have appeared. A blocked link to an outside address is a dashed chip with a lock and the words "Outside link · blocked" in place of the link. Opening the chip shows why the link was blocked and the full address, and offers to display the link anyway, after which it appears as an ordinary link. It also leads to the setting that switches the check off for that kind of action. A blocked outside image is shown in the same way in place of the image.
+
+A passage that the [import scan](architecture.md#import-scan) flagged keeps its text and has a tinted background with a warning mark beside it. Opening the mark explains that the passage addresses an AI agent and asks it to act, and that the agent treats it as text to read and does not follow it.
+
+### Notice of a newer release
+
+When the [update check](directions.md#product-decisions) finds a release newer than the running application, the library shows a notice at its top with the new version, the running version, and a link that opens the download page in the browser. The notice can be dismissed. A setting under the heading for updates switches the check off, after which the application makes no request to GitHub.
 
 ### Budget mode
 
@@ -161,7 +250,7 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > What is sent:
 >
 > - The text of the document you are reading, which can be the whole book
-> - The passages you select, and the questions and instructions you type
+> - The passages you select, and the questions and instructions you type or speak
 > - The parts of your notes, your reader profile, and your reading history that bear on the answer
 >
 > {provider} handles this content under its own terms and privacy policy, which apply to your account with it. Interleaf has no server of its own and receives none of this content.
@@ -177,7 +266,7 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > 发送的内容包括：
 >
 > - 你正在阅读的文档的文本，可能是整本书
-> - 你选中的段落，以及你输入的问题和指令
+> - 你选中的段落，以及你输入或说出的问题和指令
 > - 你的笔记、读者档案和阅读历史中与回答有关的部分
 >
 > {provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Interleaf 没有自己的服务器，不会收到这些内容。

@@ -1,0 +1,37 @@
+[
+  {
+    "url": "https://en.wikipedia.org/wiki/Comparative_advantage",
+    "status": 200,
+    "contentType": "text/html; charset=UTF-8",
+    "finalUrl": "https://en.wikipedia.org/wiki/Comparative_advantage",
+    "file": "0eea0513159af2a3.html"
+  },
+  {
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/02/World_relative_supply_and_demand_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg/960px-World_relative_supply_and_demand_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "status": 200,
+    "contentType": "image/webp",
+    "finalUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/02/World_relative_supply_and_demand_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg/960px-World_relative_supply_and_demand_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "file": "e514ee9bf567de5d.webp"
+  },
+  {
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3c/Ricardo_example_of_comparative_advantage.svg/960px-Ricardo_example_of_comparative_advantage.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "status": 200,
+    "contentType": "image/webp",
+    "finalUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3c/Ricardo_example_of_comparative_advantage.svg/960px-Ricardo_example_of_comparative_advantage.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "file": "bcb626b763787a1e.webp"
+  },
+  {
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/79/Consumption_possibilities_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg/960px-Consumption_possibilities_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "status": 200,
+    "contentType": "image/webp",
+    "finalUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/79/Consumption_possibilities_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg/960px-Consumption_possibilities_in_the_classical_Ricardo_model_of_one-factor_international_trade_between_two_countries.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+    "file": "bfbdda48476eecbb.webp"
+  },
+  {
+    "url": "https://upload.wikimedia.org/wikipedia/commons/2/2f/David_Ricardo_%28grey%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "finalUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/David_Ricardo_%28grey%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail_unscaled",
+    "file": "0d338cfed3238a55.jpg"
+  }
+]

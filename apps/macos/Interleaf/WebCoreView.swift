@@ -1,0 +1,283 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+import os
+
+/// Hosts the web core, loaded from the service, in a web view that reaches only the service.
+///
+/// Three measures keep the view from loading anything else. A content rule list blocks every
+/// request whose address is not the service's own origin, the service's content security
+/// policy permits only that origin, and navigation away from the service is cancelled. A link
+/// to an outside address opens in the reader's browser instead.
+///
+/// The web core asks the shell for file and folder selection, for the device's preferences,
+/// and to open outside addresses, through the `interleaf` script message handler.
+final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
+    /// The name of the cookie that carries the launch secret; the service reads the same name.
+    static let secretCookieName = "interleaf_secret"
+    private static let handlerName = "interleaf"
+    private static let importExtensions = ["epub", "md", "markdown", "mdown", "mkd", "txt", "text"]
+    private static let closeTimeout: Duration = .milliseconds(1500)
+
+    let webView: WKWebView
+    /// Called when the page's title changes.
+    var onTitleChange: ((String) -> Void)?
+    /// Called when the reader changes the interface language.
+    var onLanguageChange: (() -> Void)?
+
+    private var endpoint: ServiceEndpoint?
+    private var titleObservation: NSKeyValueObservation?
+    private let logger = Logger(subsystem: Logging.subsystem, category: "web-view")
+
+    override init() {
+        let configuration = WKWebViewConfiguration()
+        // A non-persistent store keeps the launch secret, and anything else the page
+        // stores, in memory only.
+        configuration.websiteDataStore = .nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        configuration.userContentController.addScriptMessageHandler(
+            self,
+            contentWorld: .page,
+            name: Self.handlerName
+        )
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        #if DEBUG
+        webView.isInspectable = true
+        #endif
+        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.onTitleChange?(self.webView.title ?? "")
+            }
+        }
+    }
+
+    /// Restricts the web view to `endpoint`, replaces the secret cookie with the one for
+    /// `secret`, and loads the web core from `endpoint`. When the web core was showing a page
+    /// of an earlier run of the service, the new run opens the same page.
+    func load(from endpoint: ServiceEndpoint, secret: LaunchSecret) async throws {
+        let previous = self.endpoint
+        try await restrictRequests(to: endpoint)
+        self.endpoint = endpoint
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        for cookie in await store.allCookies() where cookie.name == Self.secretCookieName {
+            await store.deleteCookie(cookie)
+        }
+        await store.setCookie(Self.secretCookie(secret))
+
+        webView.load(URLRequest(url: Self.webCoreURL(of: endpoint, continuing: webView.url, from: previous)))
+    }
+
+    /// The address of the web core at `endpoint`, with the fragment of `current` when that
+    /// was a page of the earlier run at `previous`, so that the web core opens the same page.
+    private static func webCoreURL(
+        of endpoint: ServiceEndpoint,
+        continuing current: URL?,
+        from previous: ServiceEndpoint?
+    ) -> URL {
+        guard let previous, let current, url(current, isServedBy: previous) else {
+            return endpoint.webCoreURL
+        }
+        guard let fragment = current.fragment(percentEncoded: true) else {
+            return endpoint.webCoreURL
+        }
+        var components = URLComponents(url: endpoint.webCoreURL, resolvingAgainstBaseURL: false)
+        components?.percentEncodedFragment = fragment
+        return components?.url ?? endpoint.webCoreURL
+    }
+
+    /// Gives the web core a moment to store what it has not yet sent to the service, such as
+    /// the reading position, before the application quits.
+    func prepareToClose() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resume = Once { continuation.resume() }
+            Task {
+                _ = try? await webView.callAsyncJavaScript(
+                    "await window.interleaf?.prepareToClose?.();",
+                    contentWorld: .page
+                )
+                resume.run()
+            }
+            Task {
+                try? await Task.sleep(for: Self.closeTimeout)
+                resume.run()
+            }
+        }
+    }
+
+    /// Installs a content rule list that blocks every request except those to the service's
+    /// origin, over HTTP and WebSocket.
+    private func restrictRequests(to endpoint: ServiceEndpoint) async throws {
+        // Content rule list expressions have no alternation, so each scheme has its own rule.
+        let origin = "127\\\\.0\\\\.0\\\\.1:\(endpoint.port)/"
+        let rules = """
+            [
+              {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+              {"trigger": {"url-filter": "^http://\(origin)"}, "action": {"type": "ignore-previous-rules"}},
+              {"trigger": {"url-filter": "^ws://\(origin)"}, "action": {"type": "ignore-previous-rules"}}
+            ]
+            """
+        guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "service-only-\(endpoint.port)",
+            encodedContentRuleList: rules
+        ) else {
+            throw WebCoreError.ruleListUnavailable
+        }
+        let controller = webView.configuration.userContentController
+        controller.removeAllContentRuleLists()
+        controller.add(list)
+    }
+
+    private static func secretCookie(_ secret: LaunchSecret) -> HTTPCookie {
+        let properties: [HTTPCookiePropertyKey: Any] = [
+            .name: secretCookieName,
+            .value: secret.value,
+            .domain: "127.0.0.1",
+            .path: "/",
+            .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict.rawValue,
+            // Keeps the secret out of reach of scripts in the page.
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+        ]
+        guard let cookie = HTTPCookie(properties: properties) else {
+            preconditionFailure("The secret cookie's properties are fixed and form a valid cookie.")
+        }
+        return cookie
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .cancel }
+        if let endpoint, Self.url(url, isServedBy: endpoint) {
+            return .allow
+        }
+        if navigationAction.navigationType == .linkActivated {
+            openExternally(url)
+        } else {
+            logger.notice("Blocked a navigation away from the service")
+        }
+        return .cancel
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        logger.error("The web content process ended; reloading the web core")
+        webView.reload()
+    }
+
+    // MARK: - WKUIDelegate
+
+    /// A link that asks for a new window opens in the reader's browser; the shell has one window.
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            openExternally(url)
+        }
+        return nil
+    }
+
+    // MARK: - WKScriptMessageHandlerWithReply
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        // Only the web core itself, in the main frame and served by the service, may ask.
+        guard
+            message.frameInfo.isMainFrame,
+            let endpoint,
+            message.frameInfo.securityOrigin.protocol == "http",
+            message.frameInfo.securityOrigin.host == "127.0.0.1",
+            message.frameInfo.securityOrigin.port == endpoint.port,
+            let body = message.body as? [String: Any],
+            let command = body["command"] as? String
+        else {
+            return (nil, "The message is not a request of the web core.")
+        }
+        switch command {
+        case "chooseFiles":
+            return (await choosePaths(directories: false), nil)
+        case "chooseFolder":
+            return (await choosePaths(directories: true), nil)
+        case "getPreferences":
+            return (DevicePreferences.current(), nil)
+        case "setPreferences":
+            let changes = body["preferences"] as? [String: Any] ?? [:]
+            if DevicePreferences.update(changes) {
+                onLanguageChange?()
+            }
+            return (nil, nil)
+        case "openExternal":
+            if let address = body["url"] as? String, let url = URL(string: address) {
+                openExternally(url)
+            }
+            return (nil, nil)
+        default:
+            return (nil, "Unknown command.")
+        }
+    }
+
+    private func choosePaths(directories: Bool) async -> [String] {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = !directories
+        panel.canChooseDirectories = directories
+        panel.allowsMultipleSelection = !directories
+        panel.prompt = Localized.string("panel.import")
+        panel.message = Localized.string(directories ? "panel.chooseFolder" : "panel.chooseFiles")
+        if !directories {
+            panel.allowedContentTypes = Self.importExtensions.compactMap { UTType(filenameExtension: $0) }
+        }
+        let response: NSApplication.ModalResponse
+        if let window = webView.window {
+            response = await panel.beginSheetModal(for: window)
+        } else {
+            response = panel.runModal()
+        }
+        guard response == .OK else { return [] }
+        return panel.urls.map { $0.path(percentEncoded: false) }
+    }
+
+    /// Opens http, https, and mailto addresses in the reader's browser or mail application.
+    private func openExternally(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
+            logger.notice("Did not open an address with an unsupported scheme")
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    private static func url(_ url: URL, isServedBy endpoint: ServiceEndpoint) -> Bool {
+        url.scheme == "http" && url.host() == "127.0.0.1" && url.port == endpoint.port
+    }
+}
+
+/// Runs an action the first time `run` is called.
+private final class Once {
+    private var action: (() -> Void)?
+
+    init(_ action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    func run() {
+        let action = action
+        self.action = nil
+        action?()
+    }
+}
+
+enum WebCoreError: Error, LocalizedError {
+    case ruleListUnavailable
+
+    var errorDescription: String? {
+        Localized.string("error.ruleListUnavailable")
+    }
+}
