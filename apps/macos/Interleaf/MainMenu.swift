@@ -6,6 +6,7 @@ enum MainMenu {
     static func make() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(submenuItem(applicationMenu()))
+        menu.addItem(submenuItem(fileMenu()))
         menu.addItem(submenuItem(editMenu()))
         let window = windowMenu()
         menu.addItem(submenuItem(window))
@@ -42,10 +43,30 @@ enum MainMenu {
         return menu
     }
 
+    private static func fileMenu() -> NSMenu {
+        let menu = NSMenu(title: Localized.string("menu.file"))
+        menu.addItem(
+            withTitle: Localized.string("menu.newWindow"),
+            action: #selector(AppDelegate.newWindow(_:)),
+            keyEquivalent: "n"
+        )
+        return menu
+    }
+
+    /// Undo and Redo reach the window's `ReaderWindow`, which offers them to the web core
+    /// before the web view's text editing.
     private static func editMenu() -> NSMenu {
         let menu = NSMenu(title: Localized.string("menu.edit"))
-        menu.addItem(withTitle: Localized.string("menu.undo"), action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = menu.addItem(withTitle: Localized.string("menu.redo"), action: Selector(("redo:")), keyEquivalent: "z")
+        menu.addItem(
+            withTitle: Localized.string("menu.undo"),
+            action: #selector(ReaderWindow.undoInReader(_:)),
+            keyEquivalent: "z"
+        )
+        let redo = menu.addItem(
+            withTitle: Localized.string("menu.redo"),
+            action: #selector(ReaderWindow.redoInReader(_:)),
+            keyEquivalent: "z"
+        )
         redo.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(.separator())
         menu.addItem(withTitle: Localized.string("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")

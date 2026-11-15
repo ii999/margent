@@ -2,23 +2,17 @@ import AppKit
 import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let webCore = WebCoreView()
     private let logger = Logger(subsystem: Logging.subsystem, category: "shell")
-    private var window: NSWindow?
+    private var windows: [ReaderWindow] = []
+    /// The service run the windows show, once the service is ready.
+    private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
     private lazy var supervisor = ServiceSupervisor { [weak self] event in
         self?.handle(event)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
-        window = makeWindow()
-        window?.makeKeyAndOrderFront(nil)
-        webCore.onTitleChange = { [weak self] title in
-            self?.window?.title = title.isEmpty ? "Interleaf" : title
-        }
-        webCore.onLanguageChange = {
-            NSApp.mainMenu = MainMenu.make()
-        }
+        openWindow()
         supervisor.start()
     }
 
@@ -28,43 +22,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
-            await webCore.prepareToClose()
+            await withTaskGroup(of: Void.self) { group in
+                for window in windows {
+                    group.addTask { await window.webCore.prepareToClose() }
+                }
+            }
             await supervisor.stop()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
+    /// File > New Window: another window of the web core on the running service.
+    @objc func newWindow(_ sender: Any?) {
+        openWindow()
+    }
+
+    private func openWindow() {
+        let previous = NSApp.keyWindow ?? windows.last?.window
+        let window = ReaderWindow(cascadingFrom: windows.isEmpty ? nil : previous)
+        window.webCore.onPreferencesChange = { [weak self, weak window] languageChanged in
+            if languageChanged {
+                NSApp.mainMenu = MainMenu.make()
+            }
+            self?.preferencesChanged(except: window)
+        }
+        window.onClose = { [weak self] closed in
+            self?.windows.removeAll { $0 === closed }
+        }
+        windows.append(window)
+        window.window.makeKeyAndOrderFront(nil)
+        if let service {
+            load(window, from: service.endpoint, secret: service.secret)
+        }
+    }
+
+    private func preferencesChanged(except origin: ReaderWindow?) {
+        for window in windows where window !== origin {
+            Task { await window.webCore.preferencesChanged() }
+        }
+    }
+
     private func handle(_ event: ServiceSupervisor.Event) {
         switch event {
         case .ready(let endpoint, let secret):
-            Task {
-                do {
-                    try await webCore.load(from: endpoint, secret: secret)
-                } catch {
-                    logger.error("The web core could not be loaded: \(error.localizedDescription, privacy: .public)")
-                    showStartFailure(error)
-                }
+            service = (endpoint, secret)
+            for window in windows {
+                load(window, from: endpoint, secret: secret)
             }
         case .failed(let error):
             showStartFailure(error)
         }
     }
 
-    private func makeWindow() -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Interleaf"
-        window.contentView = webCore.webView
-        window.setFrameAutosaveName("Main")
-        if !window.setFrameUsingName("Main") {
-            window.center()
+    private func load(_ window: ReaderWindow, from endpoint: ServiceEndpoint, secret: LaunchSecret) {
+        Task {
+            do {
+                try await window.webCore.load(from: endpoint, secret: secret)
+            } catch {
+                logger.error("The web core could not be loaded: \(error.localizedDescription, privacy: .public)")
+                showStartFailure(error)
+            }
         }
-        return window
     }
 
     private func showStartFailure(_ error: any Error) {
@@ -77,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Logging.subsystem
         )
         alert.addButton(withTitle: Localized.string("alert.quit"))
-        if let window {
+        if let window = NSApp.keyWindow ?? windows.first?.window {
             alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
         } else {
             alert.runModal()

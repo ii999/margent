@@ -22,8 +22,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     let webView: WKWebView
     /// Called when the page's title changes.
     var onTitleChange: ((String) -> Void)?
-    /// Called when the reader changes the interface language.
-    var onLanguageChange: (() -> Void)?
+    /// Called when the web core changed the device's preferences, with whether the interface
+    /// language changed.
+    var onPreferencesChange: ((_ languageChanged: Bool) -> Void)?
 
     private var endpoint: ServiceEndpoint?
     private var titleObservation: NSKeyValueObservation?
@@ -107,6 +108,34 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         }
     }
 
+    /// Tells the web core that the device's preferences changed, for example in another window.
+    func preferencesChanged() async {
+        _ = try? await webView.callAsyncJavaScript(
+            "window.interleaf?.preferencesChanged?.(preferences);",
+            arguments: ["preferences": DevicePreferences.current()],
+            contentWorld: .page
+        )
+    }
+
+    /// Asks the web core to undo the latest change to the document made in this window.
+    /// Returns whether it did; it declines while the reader is editing text.
+    func undo() async -> Bool {
+        await callHistory("undo")
+    }
+
+    /// Asks the web core to redo the change it undid last. Returns whether it did.
+    func redo() async -> Bool {
+        await callHistory("redo")
+    }
+
+    private func callHistory(_ name: String) async -> Bool {
+        let result = try? await webView.callAsyncJavaScript(
+            "return (await window.interleaf?.\(name)?.()) === true;",
+            contentWorld: .page
+        )
+        return result as? Bool ?? false
+    }
+
     /// Installs a content rule list that blocks every request except those to the service's
     /// origin, over HTTP and WebSocket.
     private func restrictRequests(to endpoint: ServiceEndpoint) async throws {
@@ -171,7 +200,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     // MARK: - WKUIDelegate
 
-    /// A link that asks for a new window opens in the reader's browser; the shell has one window.
+    /// A link that asks for a new window opens in the reader's browser; the shell opens its
+    /// own windows only from the File menu.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -211,9 +241,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             return (DevicePreferences.current(), nil)
         case "setPreferences":
             let changes = body["preferences"] as? [String: Any] ?? [:]
-            if DevicePreferences.update(changes) {
-                onLanguageChange?()
-            }
+            onPreferencesChange?(DevicePreferences.update(changes))
             return (nil, nil)
         case "openExternal":
             if let address = body["url"] as? String, let url = URL(string: address) {
