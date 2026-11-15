@@ -3,6 +3,7 @@
  */
 
 import { Type, type Static } from "typebox";
+import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 
 export const EVENTS_PATH = "/events";
 
@@ -14,11 +15,14 @@ export const ServerMessage = Type.Union([
   Type.Object({ type: Type.Literal("libraryChanged") }),
   /** The settings changed. */
   Type.Object({ type: Type.Literal("settingsChanged") }),
+  ...LayerMessage.anyOf,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
 
 /** Messages a client sends. */
 export const ClientMessage = Type.Union([
   Type.Object({ type: Type.Literal("ping"), id: Type.String({ maxLength: 100 }) }),
+  SubscribeLayer,
+  UnsubscribeLayer,
 ]);
 export type ClientMessage = Static<typeof ClientMessage>;

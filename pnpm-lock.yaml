@@ -205,6 +205,10 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+    devDependencies:
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   packages/service:
     dependencies:
