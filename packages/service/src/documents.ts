@@ -21,6 +21,8 @@ interface OpenDocument {
 export class Documents {
   readonly #open = new Map<string, OpenDocument>();
   readonly #queues = new Map<string, Promise<unknown>>();
+  /** The sources that at least one client subscribes to. */
+  readonly #subscribed = new Set<string>();
   constructor(
     readonly library: Library,
     readonly broadcast: (message: ServerMessage) => void,
@@ -88,10 +90,32 @@ export class Documents {
     });
   }
 
+  /**
+   * Records that no client subscribes to the layer of a source any longer. The layer stays in
+   * memory, so that a client whose connection dropped can continue from its last transaction.
+   */
+  release(sourceId: string): void {
+    void this.#run(sourceId, () => {
+      this.#subscribed.delete(sourceId);
+      return Promise.resolve();
+    });
+  }
+
+  /**
+   * Answers a subscription with a snapshot or with the transactions after `request.after`.
+   *
+   * A subscription without `after` opens the document. When no other client has it open, the
+   * layer is read again from the logs of all writers, so that records a file synchronization tool
+   * delivered while the document was closed take effect, and a new epoch begins.
+   */
   subscribe(request: SubscribeLayer, deliver: (message: ServerMessage) => void): Promise<boolean> {
     return this.#run(request.sourceId, async () => {
+      if (request.after === undefined && !this.#subscribed.has(request.sourceId)) {
+        this.#open.delete(request.sourceId);
+      }
       const document = await this.#load(request.sourceId);
       if (document === undefined) return false;
+      this.#subscribed.add(request.sourceId);
       const { sourceId, after } = request;
       const { versionId, epoch, sequence, layer, recent } = document;
       if (

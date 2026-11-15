@@ -95,7 +95,21 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   const policy = new AccessPolicy(options.secret, port);
   const files = new StaticFiles(options.webRoot);
   const events = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
-  const subscriptions = new Map<WebSocket, Set<string>>();
+  /** The sources each connection subscribed to, and the subscriptions it is still waiting for. */
+  const subscriptions = new Map<
+    WebSocket,
+    { readonly subscribed: Set<string>; readonly pending: Map<string, object> }
+  >();
+  /**
+   * Lets the documents part release a layer that no connection subscribes to any longer, so that
+   * the next subscription loads the logs again, including records that arrived meanwhile.
+   */
+  const releaseIfUnused = (sourceId: string): void => {
+    for (const { subscribed, pending } of subscriptions.values()) {
+      if (subscribed.has(sourceId) || pending.has(sourceId)) return;
+    }
+    handlers.releaseLayer(sourceId);
+  };
   const broadcast = (message: ServerMessage): void => {
     const text = JSON.stringify(message);
     for (const client of events.clients) {
@@ -105,7 +119,9 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
           : "sourceId" in message
             ? message.sourceId
             : undefined;
-      if (sourceId === undefined || subscriptions.get(client)?.has(sourceId)) client.send(text);
+      if (sourceId === undefined || subscriptions.get(client)?.subscribed.has(sourceId)) {
+        client.send(text);
+      }
     }
   };
   const handlers = options.handlers(broadcast);
@@ -233,12 +249,13 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     }
     events.handleUpgrade(request, socket, head, (connection) => {
       const subscribed = new Set<string>();
-      subscriptions.set(connection, subscribed);
       const pending = new Map<string, object>();
+      subscriptions.set(connection, { subscribed, pending });
       acceptEventsConnection(connection, log, (message) => {
         if (message.type === "unsubscribeLayer") {
           pending.delete(message.sourceId);
           subscribed.delete(message.sourceId);
+          releaseIfUnused(message.sourceId);
         } else if (message.type === "subscribeLayer") {
           const token = {};
           pending.set(message.sourceId, token);
@@ -258,8 +275,10 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         }
       });
       connection.on("close", () => {
+        const sources = new Set([...subscribed, ...pending.keys()]);
         pending.clear();
         subscriptions.delete(connection);
+        for (const sourceId of sources) releaseIfUnused(sourceId);
       });
     });
   });

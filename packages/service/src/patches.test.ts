@@ -80,6 +80,8 @@ async function contents(path = root): Promise<string> {
 }
 
 it("numbers concurrent commits, rejects atomically, and replays or snapshots within an epoch", async () => {
+  // An open document: a client subscribes before it submits.
+  await documents.subscribe({ type: "subscribeLayer", sourceId }, () => undefined);
   const requests = await Promise.all([
     submit({ operations: [{ type: "add", patch }] }),
     submit({ operations: [{ type: "setPinned", patchId: patch.id, pinned: true }] }),
@@ -337,8 +339,83 @@ it("delivers committed HTTP transactions only to subscribers and stops after uns
     expect((await post({ operations: [{ type: "remove", patchId: patch.id }] })).status).toBe(200);
     first.socket.send(JSON.stringify({ type: "ping", id: "after-removal" }));
     expect(await first.next()).toEqual({ type: "pong", id: "after-removal" });
+    // No connection subscribes now, so the next subscription reads the logs again.
+    await new FileStorage(root, "writer0002").appendRecord(sourceId, {
+      kind: "patches",
+      writer: "writer0002",
+      versionId,
+      time: Date.now() + 1000,
+      counter: 0,
+      states: [{ patchId: "synchronized", patch: { ...patch, id: "synchronized" }, erase: false }],
+    });
+    first.socket.send(JSON.stringify({ type: "subscribeLayer", sourceId }));
+    expect(await first.next()).toMatchObject({
+      type: "layerSnapshot",
+      snapshot: { sequence: 0, layer: { patches: [{ id: "synchronized" }] } },
+    });
   } finally {
     for (const socket of clients) socket.terminate();
     await transport.close();
   }
+});
+
+it("loads the logs again when a released document is subscribed to again", async () => {
+  const snapshots: ServerMessage[] = [];
+  await documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+    snapshots.push(message),
+  );
+  const other = new FileStorage(root, "writer0002");
+  await other.appendRecord(sourceId, {
+    kind: "patches",
+    writer: "writer0002",
+    versionId,
+    time: Date.now() + 1000,
+    counter: 0,
+    states: [{ patchId: patch.id, patch, erase: false }],
+  });
+  documents.release(sourceId);
+  await documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+    snapshots.push(message),
+  );
+  const [before, after] = snapshots.map((message) =>
+    message.type === "layerSnapshot" ? message.snapshot : undefined,
+  );
+  expect(before?.layer.patches).toEqual([]);
+  expect(after?.layer.patches).toEqual([patch]);
+  expect(after?.epoch).not.toBe(before?.epoch);
+});
+
+it("removes copies of the writer's log that an interrupted rewrite left behind", async () => {
+  await submit({ operations: [{ type: "add", patch }] });
+  const records = join(root, "sources", sourceId, "records");
+  const abandoned = join(records, `.${installation.writerId}.0123456789ab.tmp`);
+  await writeFile(abandoned, `${secretText}\n`);
+  const otherWriters = join(records, ".writer0002.0123456789ab.tmp");
+  await writeFile(otherWriters, "another writer's copy\n");
+  await submit({ operations: [{ type: "remove", patchId: patch.id }] });
+  expect(await contents()).not.toContain(secretText);
+  expect(await readFile(otherWriters, "utf8")).toBe("another writer's copy\n");
+});
+
+it("keeps a readable incomplete last line and drops an unreadable one when it rewrites the log", async () => {
+  await submit({ operations: [{ type: "add", patch }] });
+  const log = join(root, "sources", sourceId, "records", `${installation.writerId}.jsonl`);
+  const trust = {
+    kind: "trust",
+    writer: installation.writerId,
+    time: Date.now() + 1000,
+    counter: 0,
+    trust: "ownWriting",
+  };
+  await appendFile(log, JSON.stringify(trust));
+  await submit({ operations: [{ type: "remove", patchId: patch.id }] });
+  const lines = (await readFile(log, "utf8")).split("\n");
+  expect(lines.at(-1)).toBe("");
+  expect(lines).toContain(JSON.stringify(trust));
+
+  await submit({ operations: [{ type: "add", patch: { ...patch, id: "second" } }] });
+  await appendFile(log, `{"kind":"patches","states":[{"patch":{"note":"${secretText}`);
+  await submit({ operations: [{ type: "remove", patchId: "second" }] });
+  expect(await contents()).not.toContain(secretText);
+  expect(await readFile(log, "utf8")).toMatch(/\n$/u);
 });

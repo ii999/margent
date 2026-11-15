@@ -19,6 +19,7 @@ const notFound = () => Promise.resolve({ status: 404, body: { error: "notFound" 
 const imports: unknown[] = [];
 const handlers: Handlers = {
   subscribeLayer: () => Promise.resolve(false),
+  releaseLayer: () => undefined,
   library: () => Promise.resolve({ status: 200, body: { sources: [] } }),
   importSource: (_params, body) => {
     imports.push(body);

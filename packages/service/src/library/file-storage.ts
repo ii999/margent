@@ -40,7 +40,7 @@ import type {
   StoredVersion,
   VersionMetadata,
 } from "./storage.js";
-import { compareStamped } from "./clock.js";
+import { compareStamped, type Stamped } from "./clock.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
@@ -224,11 +224,12 @@ export class FileStorage implements LibraryStorage {
   }
 
   async appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
-    const file = join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
+    const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
+      await this.#removeAbandonedLogCopies(dirname(file));
       if (record.kind === "patches" && record.states.some((state) => state.erase)) {
-        await this.#redact(file, [record], record);
+        await this.#rewriteLog(file, erasuresOf([record]), record);
         return;
       }
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
@@ -257,41 +258,105 @@ export class FileStorage implements LibraryStorage {
         }
       }
     }
-    const file = join(folder, `${this.#writer}.jsonl`);
-    await this.#serialized(file, () => this.#redact(file, records));
+    // Records of this writer that a later erasure in any writer's log superseded hold content the
+    // reader deleted, and leave this writer's log now.
+    const erasures = erasuresOf(records);
+    const file = this.#recordsFile(sourceId);
+    await this.#serialized(file, async () => {
+      await this.#removeAbandonedLogCopies(folder);
+      if (erasures.size > 0) {
+        await this.#rewriteLog(file, erasures);
+      }
+    });
     return records;
   }
 
-  async #redact(
+  #recordsFile(sourceId: string): string {
+    return join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
+  }
+
+  /**
+   * Rewrites this writer's log without the patch states that `erasures` supersede, appending
+   * `append` when given, and replaces the file in one step. A line that also holds other states
+   * keeps them, and every other record is kept as it is.
+   *
+   * An incomplete last line, left by an interrupted append, is kept and ended when it is a
+   * readable record, as an append would keep it. When it is not readable, it is dropped: it was
+   * never part of the log, and it may hold a fragment of the content being deleted.
+   */
+  async #rewriteLog(
     file: string,
-    barriers: readonly SourceRecord[],
+    erasures: ReadonlyMap<string, Stamped>,
     append?: SourceRecord,
   ): Promise<void> {
     const text = (await readTextIfExists(file)) ?? "";
-    const changed = { value: false };
-    const lines = text
-      .split("\n")
-      .slice(0, -1)
-      .flatMap((line) => {
-        const record = parseRecord(line);
-        if (record?.kind !== "patches") return [line];
-        const states = record.states.filter(
-          (state) =>
-            !barriers.some(
-              (later) =>
-                later.kind === "patches" &&
-                later.versionId === record.versionId &&
-                compareStamped(later, record) > 0 &&
-                later.states.some((next) => next.patchId === state.patchId && next.erase),
-            ),
-        );
-        if (states.length === record.states.length) return [line];
-        changed.value = true;
-        return states.length ? [JSON.stringify({ ...record, states })] : [];
+    const lines = text.split("\n");
+    // The text after the last newline: empty, or a line that an interrupted append left incomplete.
+    const tail = lines.pop() ?? "";
+    if (tail !== "") {
+      lines.push(tail);
+    }
+    let changed = false;
+    const kept: string[] = [];
+    for (const [index, line] of lines.entries()) {
+      const incomplete = tail !== "" && index === lines.length - 1;
+      if (incomplete) {
+        changed = true;
+      }
+      const record = parseRecord(line);
+      if (record === undefined) {
+        if (!incomplete) {
+          kept.push(line);
+        }
+        continue;
+      }
+      if (record.kind !== "patches") {
+        kept.push(line);
+        continue;
+      }
+      const states = record.states.filter((state) => {
+        const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
+        return erasure === undefined || compareStamped(erasure, record) <= 0;
       });
-    if (append !== undefined) lines.push(JSON.stringify(append));
-    if (changed.value || append !== undefined)
-      await writeFileAtomic(file, lines.length ? `${lines.join("\n")}\n` : "");
+      if (states.length === record.states.length) {
+        kept.push(line);
+      } else {
+        changed = true;
+        if (states.length > 0) {
+          kept.push(JSON.stringify({ ...record, states }));
+        }
+      }
+    }
+    if (append !== undefined) {
+      kept.push(JSON.stringify(append));
+    }
+    if (changed || append !== undefined) {
+      await writeFileAtomic(
+        file,
+        kept.length > 0 ? `${kept.join("\n")}\n` : "",
+        this.#logCopyPrefix,
+      );
+    }
+  }
+
+  /** The start of the names of the temporary copies of this writer's logs. */
+  get #logCopyPrefix(): string {
+    return `${this.#writer}.`;
+  }
+
+  /**
+   * Removes temporary copies of this writer's log that a rewrite left behind when the service
+   * ended before renaming them into place. Such a copy can hold content that a later deletion
+   * removed from the log. Only one service runs for a writer, and rewrites of one log are
+   * serialized, so no copy of this writer exists while this runs inside `#serialized`.
+   */
+  async #removeAbandonedLogCopies(folder: string): Promise<void> {
+    const prefix = `.${this.#logCopyPrefix}`;
+    for (const name of await listFolder(folder)) {
+      if (name.startsWith(prefix) && name.endsWith(".tmp")) {
+        await rm(join(folder, name), { force: true });
+      }
+    }
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {
@@ -483,4 +548,25 @@ function parseToml(text: string, file: string): Record<string, unknown> {
   } catch (error) {
     throw new LibraryFormatError(`${file} is not valid TOML (${parseFailure(error)}).`);
   }
+}
+
+function erasureKey(versionId: string, patchId: string): string {
+  return `${versionId}\u0000${patchId}`;
+}
+
+/** The latest erasure of each patch of each version among `records`. */
+function erasuresOf(records: readonly SourceRecord[]): Map<string, Stamped> {
+  const erasures = new Map<string, Stamped>();
+  for (const record of records) {
+    if (record.kind !== "patches") continue;
+    for (const state of record.states) {
+      if (!state.erase) continue;
+      const key = erasureKey(record.versionId, state.patchId);
+      const known = erasures.get(key);
+      if (known === undefined || compareStamped(record, known) > 0) {
+        erasures.set(key, record);
+      }
+    }
+  }
+  return erasures;
 }

@@ -7,12 +7,18 @@ import { dirname, join } from "node:path";
 /**
  * Replaces the file at `path` in one step: the data goes to a temporary file in the same folder,
  * which is then renamed over the target, so a reader of the file sees either the old or the new
- * content and never part of either.
+ * content and never part of either. The temporary file's name starts with `.` and
+ * `temporaryPrefix` and ends with `.tmp`, so that its owner can find one that an interrupted
+ * process left behind.
  */
-export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
+export async function writeFileAtomic(
+  path: string,
+  data: string | Uint8Array,
+  temporaryPrefix = "",
+): Promise<void> {
   const folder = dirname(path);
   await mkdir(folder, { recursive: true });
-  const temporary = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  const temporary = join(folder, `.${temporaryPrefix}${randomBytes(6).toString("hex")}.tmp`);
   try {
     const handle = await open(temporary, "wx");
     try {

@@ -32,6 +32,8 @@ export type Handlers = {
     request: SubscribeLayer,
     deliver: (message: ServerMessage) => void,
   ) => Promise<boolean>;
+  /** Called when no connection subscribes to the layer of `sourceId` any longer. */
+  readonly releaseLayer: (sourceId: string) => void;
 } & {
   readonly [Name in RouteName]: (
     params: RouteParams<Name>,
@@ -49,6 +51,9 @@ export function createHandlers(
   const documents = new Documents(library, broadcast);
   return {
     subscribeLayer: (request, deliver) => documents.subscribe(request, deliver),
+    releaseLayer: (sourceId) => {
+      documents.release(sourceId);
+    },
     submitTransaction: (params, body) => documents.submit(params.sourceId, body),
     library: async () => ({ status: 200, body: { sources: await library.list() } }),
 
