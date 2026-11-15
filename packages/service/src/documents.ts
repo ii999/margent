@@ -1,0 +1,118 @@
+import { randomUUID } from "node:crypto";
+import { applyTransaction, type PatchLayer } from "@interleaf/document";
+import type {
+  NumberedTransaction,
+  ServerMessage,
+  SubscribeLayer,
+  SubmitTransactionRequest,
+} from "@interleaf/protocol";
+import type { HandlerResult } from "./api.js";
+import type { Library } from "./library/library.js";
+
+interface OpenDocument {
+  versionId: string;
+  epoch: string;
+  sequence: number;
+  layer: PatchLayer;
+  recent: NumberedTransaction[];
+}
+
+/** Serializes snapshots and commits so subscriptions cannot miss a committed transaction. */
+export class Documents {
+  readonly #open = new Map<string, OpenDocument>();
+  readonly #queues = new Map<string, Promise<unknown>>();
+  constructor(
+    readonly library: Library,
+    readonly broadcast: (message: ServerMessage) => void,
+  ) {}
+
+  #run<T>(sourceId: string, action: () => Promise<T>): Promise<T> {
+    const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
+    this.#queues.set(
+      sourceId,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+
+  async #load(sourceId: string): Promise<OpenDocument | undefined> {
+    const versionId = await this.library.currentVersion(sourceId);
+    if (versionId === undefined) return undefined;
+    const existing = this.#open.get(sourceId);
+    if (existing?.versionId === versionId) return existing;
+    const document = {
+      versionId,
+      epoch: randomUUID(),
+      sequence: 0,
+      layer: await this.library.loadLayer(sourceId, versionId),
+      recent: [],
+    };
+    this.#open.set(sourceId, document);
+    return document;
+  }
+
+  submit(
+    sourceId: string,
+    request: SubmitTransactionRequest,
+  ): Promise<HandlerResult<"submitTransaction">> {
+    return this.#run(sourceId, async () => {
+      const document = await this.#load(sourceId);
+      if (document === undefined) return { status: 404, body: { error: "notFound" } };
+      if (document.versionId !== request.versionId)
+        return { status: 409, body: { error: "versionMismatch", versionId: document.versionId } };
+      const applied = applyTransaction(document.layer, request.transaction);
+      if (!applied.ok)
+        return { status: 409, body: { error: "transactionRejected", ...applied.error } };
+      await this.library.persistTransaction(
+        sourceId,
+        document.versionId,
+        request.transaction,
+        applied.value.layer,
+      );
+      document.layer = applied.value.layer;
+      const transaction = {
+        sequence: ++document.sequence,
+        transactionId: request.transactionId,
+        transaction: request.transaction,
+      };
+      document.recent.push(transaction);
+      if (document.recent.length > 1000) document.recent.shift();
+      this.broadcast({
+        type: "layerTransaction",
+        sourceId,
+        versionId: document.versionId,
+        epoch: document.epoch,
+        transaction,
+      });
+      return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
+    });
+  }
+
+  subscribe(request: SubscribeLayer, deliver: (message: ServerMessage) => void): Promise<boolean> {
+    return this.#run(request.sourceId, async () => {
+      const document = await this.#load(request.sourceId);
+      if (document === undefined) return false;
+      const { sourceId, after } = request;
+      const { versionId, epoch, sequence, layer, recent } = document;
+      if (
+        after?.epoch === epoch &&
+        after.sequence <= sequence &&
+        after.sequence >= (recent[0]?.sequence ?? sequence + 1) - 1
+      ) {
+        deliver({
+          type: "layerTransactions",
+          sourceId,
+          versionId,
+          epoch,
+          transactions: recent.filter((entry) => entry.sequence > after.sequence),
+        });
+      } else {
+        deliver({
+          type: "layerSnapshot",
+          snapshot: { sourceId, versionId, epoch, sequence, layer },
+        });
+      }
+      return true;
+    });
+  }
+}

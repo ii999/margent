@@ -95,10 +95,17 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   const policy = new AccessPolicy(options.secret, port);
   const files = new StaticFiles(options.webRoot);
   const events = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  const subscriptions = new Map<WebSocket, Set<string>>();
   const broadcast = (message: ServerMessage): void => {
     const text = JSON.stringify(message);
     for (const client of events.clients) {
-      client.send(text);
+      const sourceId =
+        message.type === "layerSnapshot"
+          ? message.snapshot.sourceId
+          : "sourceId" in message
+            ? message.sourceId
+            : undefined;
+      if (sourceId === undefined || subscriptions.get(client)?.has(sourceId)) client.send(text);
     }
   };
   const handlers = options.handlers(broadcast);
@@ -225,7 +232,35 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       return;
     }
     events.handleUpgrade(request, socket, head, (connection) => {
-      acceptEventsConnection(connection, log);
+      const subscribed = new Set<string>();
+      subscriptions.set(connection, subscribed);
+      const pending = new Map<string, object>();
+      acceptEventsConnection(connection, log, (message) => {
+        if (message.type === "unsubscribeLayer") {
+          pending.delete(message.sourceId);
+          subscribed.delete(message.sourceId);
+        } else if (message.type === "subscribeLayer") {
+          const token = {};
+          pending.set(message.sourceId, token);
+          subscribed.delete(message.sourceId);
+          handlers
+            .subscribeLayer(message, (reply) => {
+              if (connection.readyState !== 1 || pending.get(message.sourceId) !== token) return;
+              subscribed.add(message.sourceId);
+              send(connection, reply);
+            })
+            .then((found) => {
+              if (!found) log("layer subscription refused: source not found");
+            })
+            .catch((error: unknown) => {
+              log(`layer subscription failed: ${describeError(error)}`);
+            });
+        }
+      });
+      connection.on("close", () => {
+        pending.clear();
+        subscriptions.delete(connection);
+      });
     });
   });
 
@@ -335,7 +370,11 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(text);
 }
 
-function acceptEventsConnection(connection: WebSocket, log: Log): void {
+function acceptEventsConnection(
+  connection: WebSocket,
+  log: Log,
+  receive: (message: ClientMessage) => void,
+): void {
   log("events connection opened");
   send(connection, { type: "hello", service: "interleaf" });
 
@@ -345,7 +384,8 @@ function acceptEventsConnection(connection: WebSocket, log: Log): void {
       connection.close(1003, "unsupported message");
       return;
     }
-    send(connection, { type: "pong", id: message.id });
+    if (message.type === "ping") send(connection, { type: "pong", id: message.id });
+    else receive(message);
   });
   connection.on("close", (code: number) => {
     log(`events connection closed (${String(code)})`);

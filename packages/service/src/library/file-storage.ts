@@ -24,7 +24,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SourceVersion } from "@interleaf/document";
-import { InputKind, SourceOrigin } from "@interleaf/protocol";
+import { InputKind, SourceOrigin, PatchSchema } from "@interleaf/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
@@ -40,6 +40,7 @@ import type {
   StoredVersion,
   VersionMetadata,
 } from "./storage.js";
+import { compareStamped } from "./clock.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
@@ -64,14 +65,31 @@ const VersionFile = Compile(
   }),
 );
 
+const Stamp = {
+  time: Type.Number(),
+  counter: Type.Integer({ minimum: 0 }),
+  writer: Type.String({ pattern: ID_PATTERN.source }),
+};
 const RecordLine = Compile(
-  Type.Object({
-    time: Type.Number(),
-    counter: Type.Integer({ minimum: 0 }),
-    writer: Type.String({ pattern: ID_PATTERN.source }),
-    kind: Type.Literal("trust"),
-    trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
-  }),
+  Type.Union([
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("trust"),
+      trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("patches"),
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
+      states: Type.Array(
+        Type.Object({
+          patchId: Type.String(),
+          patch: Type.Union([PatchSchema, Type.Null()]),
+          erase: Type.Boolean(),
+        }),
+      ),
+    }),
+  ]),
 );
 
 const PositionEntry = Compile(
@@ -209,6 +227,10 @@ export class FileStorage implements LibraryStorage {
     const file = join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
+      if (record.kind === "patches" && record.states.some((state) => state.erase)) {
+        await this.#redact(file, [record], record);
+        return;
+      }
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
       // line without its newline. Ending that line first keeps the new record on a line of its
       // own; the incomplete line stays unreadable, as it was.
@@ -235,7 +257,41 @@ export class FileStorage implements LibraryStorage {
         }
       }
     }
+    const file = join(folder, `${this.#writer}.jsonl`);
+    await this.#serialized(file, () => this.#redact(file, records));
     return records;
+  }
+
+  async #redact(
+    file: string,
+    barriers: readonly SourceRecord[],
+    append?: SourceRecord,
+  ): Promise<void> {
+    const text = (await readTextIfExists(file)) ?? "";
+    const changed = { value: false };
+    const lines = text
+      .split("\n")
+      .slice(0, -1)
+      .flatMap((line) => {
+        const record = parseRecord(line);
+        if (record?.kind !== "patches") return [line];
+        const states = record.states.filter(
+          (state) =>
+            !barriers.some(
+              (later) =>
+                later.kind === "patches" &&
+                later.versionId === record.versionId &&
+                compareStamped(later, record) > 0 &&
+                later.states.some((next) => next.patchId === state.patchId && next.erase),
+            ),
+        );
+        if (states.length === record.states.length) return [line];
+        changed.value = true;
+        return states.length ? [JSON.stringify({ ...record, states })] : [];
+      });
+    if (append !== undefined) lines.push(JSON.stringify(append));
+    if (changed.value || append !== undefined)
+      await writeFileAtomic(file, lines.length ? `${lines.join("\n")}\n` : "");
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {

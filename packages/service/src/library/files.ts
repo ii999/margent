@@ -1,7 +1,7 @@
 // File operations that the library's files need.
 
 import { randomBytes } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
@@ -14,7 +14,13 @@ export async function writeFileAtomic(path: string, data: string | Uint8Array): 
   await mkdir(folder, { recursive: true });
   const temporary = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(temporary, data);
+    const handle = await open(temporary, "wx");
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });

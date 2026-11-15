@@ -18,6 +18,7 @@ const notFound = () => Promise.resolve({ status: 404, body: { error: "notFound" 
 /** Handlers that answer the library route and record the imports they receive. */
 const imports: unknown[] = [];
 const handlers: Handlers = {
+  subscribeLayer: () => Promise.resolve(false),
   library: () => Promise.resolve({ status: 200, body: { sources: [] } }),
   importSource: (_params, body) => {
     imports.push(body);
@@ -31,6 +32,7 @@ const handlers: Handlers = {
   chapter: notFound,
   locate: notFound,
   setPosition: notFound,
+  submitTransaction: notFound,
   settings: () => Promise.resolve({ status: 200, body: { library: "/library", ownWriting: [] } }),
   setOwnWriting: notFound,
 };
