@@ -25,6 +25,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// Called when the web core changed the device's preferences, with whether the interface
     /// language changed.
     var onPreferencesChange: ((_ languageChanged: Bool) -> Void)?
+    /// Called when the web core asks for the credentials window, with the provider whose
+    /// credential the reader wants to add, if it names one.
+    var onOpenCredentials: ((_ provider: String?) -> Void)?
 
     private var endpoint: ServiceEndpoint?
     private var titleObservation: NSKeyValueObservation?
@@ -117,6 +120,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         titleObservation = nil
         onTitleChange = nil
         onPreferencesChange = nil
+        onOpenCredentials = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Self.handlerName,
             contentWorld: .page
@@ -260,6 +264,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         case "setPreferences":
             let changes = body["preferences"] as? [String: Any] ?? [:]
             onPreferencesChange?(DevicePreferences.update(changes))
+            return (nil, nil)
+        case "openCredentials":
+            onOpenCredentials?(body["provider"] as? String)
             return (nil, nil)
         case "openExternal":
             if let address = body["url"] as? String, let url = URL(string: address) {

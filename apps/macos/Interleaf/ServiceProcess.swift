@@ -4,6 +4,8 @@ import os
 /// The address at which a running service accepts the web view.
 struct ServiceEndpoint: Sendable, Equatable {
     let port: Int
+    /// The model providers the service offers.
+    var providers: [ModelProvider] = []
 
     var origin: URL { URL(string: "http://127.0.0.1:\(port)")! }
     var webCoreURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
@@ -64,9 +66,11 @@ enum ServiceStartError: Error, LocalizedError {
 ///
 /// The shell writes one JSON line with the launch secret and the web core's location
 /// to the child's standard input and keeps the pipe open; closing it asks the service
-/// to shut down. The child answers on standard output with a JSON line that names its
-/// port, and writes its log to standard error, which the shell forwards to the unified
-/// log. The secret never appears in the child's arguments or environment.
+/// to shut down. Later lines carry the model credentials whenever they change. The child
+/// answers on standard output with a JSON line that names its port and the model
+/// providers it offers, and writes its log to standard error, which the shell forwards to
+/// the unified log. Neither the secret nor a credential ever appears in the child's
+/// arguments or environment.
 final class ServiceProcess {
     /// Called once when the service exits after it became ready, unless `stop()` asked it to.
     var onUnexpectedExit: ((Int32) -> Void)?
@@ -137,6 +141,20 @@ final class ServiceProcess {
                 guard (try? await Task.sleep(for: Self.readinessTimeout)) != nil else { return }
                 self?.failReadiness(.timedOut)
             }
+        }
+    }
+
+    /// Hands the service the complete set of model credentials, replacing what it held.
+    func send(credentials: [String: String], agreed: Set<String>) {
+        guard isReady, !isStopping, !hasExited else { return }
+        let message = CredentialsMessage(credentials: credentials, agreed: agreed.sorted())
+        do {
+            var line = try JSONEncoder().encode(message)
+            line.append(UInt8(ascii: "\n"))
+            try input.fileHandleForWriting.write(contentsOf: line)
+            logger.notice("Sent credentials for \(credentials.count, privacy: .public) providers to the service")
+        } catch {
+            logger.error("Sending the credentials to the service failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -214,7 +232,7 @@ final class ServiceProcess {
         readinessTimer?.cancel()
         isReady = true
         logger.notice("The service is listening on port \(port, privacy: .public)")
-        continuation.resume(returning: ServiceEndpoint(port: port))
+        continuation.resume(returning: ServiceEndpoint(port: port, providers: event.providers ?? []))
     }
 
     private func failReadiness(_ error: ServiceStartError) {
@@ -252,11 +270,21 @@ private struct LaunchConfiguration: Encodable {
     let dataFolder: String
 }
 
-/// The line the service writes to standard output: `listening` with its port once it accepts
-/// connections, or `refused` with the reason when it will not run.
+/// A line the shell writes after the launch configuration: every credential, by provider ID,
+/// and the providers whose notice the reader agreed to.
+private struct CredentialsMessage: Encodable {
+    let type = "credentials"
+    let credentials: [String: String]
+    let agreed: [String]
+}
+
+/// The line the service writes to standard output: `listening` with its port and the model
+/// providers it offers once it accepts connections, or `refused` with the reason when it will
+/// not run.
 private struct ServiceEvent: Decodable {
     let event: String
     let port: Int?
+    let providers: [ModelProvider]?
     let reason: String?
     let pid: Int?
     let library: String?

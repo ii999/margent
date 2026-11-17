@@ -24,6 +24,18 @@ final class ServiceSupervisor {
 
     init(onEvent: @escaping (Event) -> Void) {
         self.onEvent = onEvent
+        NotificationCenter.default.addObserver(
+            forName: ModelCredentials.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sendCredentials() }
+        }
+    }
+
+    /// Hands the running service the credentials in the Keychain.
+    private func sendCredentials() {
+        current?.send(credentials: ModelCredentials.credentials(), agreed: ModelCredentials.agreed)
     }
 
     func start() {
@@ -52,6 +64,7 @@ final class ServiceSupervisor {
             }
             current = process
             let endpoint = try await process.start(secret: secret, dataFolder: dataFolder)
+            sendCredentials()
             onEvent(.ready(endpoint, secret))
         } catch {
             current = nil

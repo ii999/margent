@@ -22,6 +22,12 @@ enum MainMenu {
             keyEquivalent: ""
         )
         menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.modelProviders"),
+            action: #selector(AppDelegate.showModelProviders(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(.separator())
         menu.addItem(withTitle: Localized.string("menu.hide"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = menu.addItem(
             withTitle: Localized.string("menu.hideOthers"),
