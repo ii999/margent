@@ -50,8 +50,8 @@ enum ModelCredentials {
     static let maximumKeyLength = 4096
 
     /// What the service receives: the keys of the agreed providers and endpoints, the agreed
-    /// providers and endpoints, and the endpoint definitions. The service refuses a line that
-    /// breaks one of its rules as a whole, so anything that would break one, which only an
+    /// providers and endpoints, and the endpoint definitions. The service refuses a line whose
+    /// structure breaks its rules as a whole, so anything that would break one, which only an
     /// outside change of the user defaults or the Keychain can cause, is left out and logged.
     static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
         var seen = Set<String>()

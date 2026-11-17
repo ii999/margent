@@ -62,14 +62,17 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count == 4 else { return nil }
         let octets = labels.compactMap { label -> Int? in
-            guard !label.isEmpty, label.count <= 3, label.allSatisfy(\.isASCIIDigit) else { return nil }
+            // A leading zero makes a URL parser read the number as octal.
+            guard !label.isEmpty, label.count <= 3, label == "0" || !label.hasPrefix("0"),
+                  label.allSatisfy(\.isASCIIDigit)
+            else { return nil }
             return Int(label).flatMap { (0...255).contains($0) ? $0 : nil }
         }
         return octets.count == 4 ? octets : nil
     }
 
     /// The rules the service applies to the endpoints of the credentials line, or stricter
-    /// ones. A line with an invalid endpoint is refused as a whole, so the window saves only
+    /// ones. The service leaves out an endpoint that breaks them, so the window saves only
     /// endpoints that pass. Lengths count UTF-16 code units, as the service does.
     enum Problem: Error, Equatable {
         case id, name, baseUrl, models
@@ -97,16 +100,24 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// An http or https address with a host, no user information, query, or fragment, and a
-    /// port and host that the service's URL parser accepts too: a port from 1 to 65535, no IPv6
-    /// zone, and a host that ends in a number only when it is a dotted-decimal IPv4 address.
+    /// port and host that the service's URL parser accepts too: a port from 1 to 65535, a host
+    /// without percent-encoding, a valid IPv6 address when the host has a colon, and a host that
+    /// ends in a number only when it is a dotted-decimal IPv4 address without leading zeros.
     private static func isValidBaseUrl(_ value: String) -> Bool {
         guard value.utf16.count <= 2048, !value.contains(where: { "?#@".contains($0) }),
               let components = URLComponents(string: value),
               let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = components.host?.lowercased(), !host.isEmpty, !host.contains("%")
+              let host = components.host?.lowercased(), !host.isEmpty
         else { return false }
+        // The authority as written: Foundation reports the host with percent-encoding removed.
+        let afterScheme = value.range(of: "//").map { value[$0.upperBound...] } ?? Substring(value)
+        if afterScheme.prefix(while: { $0 != "/" }).contains("%") { return false }
         if let port = components.port, !(1...65535).contains(port) { return false }
-        if host.contains(":") { return true }
+        if host.contains(":") {
+            var address = in6_addr()
+            let literal = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            return literal.withCString { inet_pton(AF_INET6, $0, &address) == 1 }
+        }
         // A URL parser reads a host whose last label is a number, decimal or hexadecimal, as an
         // IPv4 address and refuses it when it is not one.
         let last = host.split(separator: ".").last.map(String.init) ?? host
