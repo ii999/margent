@@ -272,6 +272,25 @@ describe("operations on a selection", () => {
     expect(messages).toEqual([]);
   });
 
+  it("makes no model call when the credential is removed after the operation started", async () => {
+    let called = false;
+    agent.script([
+      () => {
+        called = true;
+        return fauxAssistantMessage(fauxText("unexpected"));
+      },
+    ]);
+    const started = parts.operations.start(sourceId, request());
+    agent.credentials.replace({}, []);
+    expect(await started).toMatchObject({ status: 200 });
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({
+      outcome: { kind: "failed", reason: "provider", message: "No API key is set for scripted." },
+    });
+    expect(called).toBe(false);
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  });
+
   it("refuses an action the selection bar does not offer for the kind of selection", async () => {
     const started = await parts.operations.start(sourceId, request({ action: "walkthrough" }));
     expect(started).toEqual({ status: 422, body: { error: "actionNotOffered" } });

@@ -103,8 +103,9 @@ export function assembleContext(request: ContextRequest): AssembledContext {
   if (estimateTokens(prefix) + estimateTokens(renderLeaves(readSoFar)) > budget) {
     // The text does not fit: the table of contents of the part the reader may see, and the
     // selection's chapter, cut around the selection if even that is too long.
-    const visible = request.fiction ? range(readChapter + 1) : range(source.chapters.length);
-    const contents = renderContents(source.chapters, visible);
+    const contents = request.fiction
+      ? renderContents(source.chapters, leaves.slice(0, lastRead + 1), range(readChapter + 1))
+      : renderContents(source.chapters, leaves, range(source.chapters.length));
     const chapterLeaves = leaves.filter(
       (leaf, index) =>
         leaf.chapterIndex === selectionChapter && (!request.fiction || index <= lastRead),
@@ -187,14 +188,20 @@ function renderChapters(chapters: readonly Chapter[], indexes: readonly number[]
     .join("\n\n");
 }
 
-function renderContents(chapters: readonly Chapter[], indexes: readonly number[]): string {
+/** The titles of the chapters at `indexes` with the headings among `leaves`. */
+function renderContents(
+  chapters: readonly Chapter[],
+  leaves: readonly Leaf[],
+  indexes: readonly number[],
+): string {
   const lines = indexes.flatMap((index) => {
     const chapter = chapters[index];
     if (chapter === undefined) return [];
-    const headings = leavesOf([chapter])
-      .map((leaf) => leaf.block)
-      .filter((block) => block.type === "heading")
-      .map((block) => `${"  ".repeat(block.level)}[${block.id}] ${blockText(block)}`);
+    const headings = leaves.flatMap(({ chapterIndex, block }) =>
+      chapterIndex === index && block.type === "heading"
+        ? [`${"  ".repeat(block.level)}[${block.id}] ${blockText(block)}`]
+        : [],
+    );
     return [`- ${chapter.title}`, ...headings];
   });
   return `<contents>\n${lines.join("\n")}\n</contents>`;

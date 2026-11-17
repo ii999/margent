@@ -9,6 +9,11 @@ import type { OfferedProvider } from "./providers.js";
 export class Credentials {
   readonly #offered: ReadonlySet<string>;
   #keys = new Map<string, string>();
+  /**
+   * Keys that were replaced or removed. A call that started with such a key can still end with a
+   * message that repeats it, so `redact` covers them for the life of the process.
+   */
+  readonly #retired = new Set<string>();
   #agreed = new Set<string>();
   readonly #listeners = new Set<() => void>();
 
@@ -23,6 +28,7 @@ export class Credentials {
    * model call may use it.
    */
   replace(keys: Readonly<Record<string, string>>, agreed: readonly string[]): void {
+    for (const key of this.#keys.values()) this.#retired.add(key);
     this.#agreed = new Set(agreed.filter((provider) => this.#offered.has(provider)));
     this.#keys = new Map(Object.entries(keys).filter(([provider]) => this.#agreed.has(provider)));
     for (const listener of this.#listeners) listener();
@@ -51,12 +57,18 @@ export class Credentials {
    * message is shown to the reader.
    */
   redact(text: string): string {
+    const keys = [...this.#keys.values(), ...this.#retired];
     let redacted = text;
-    for (const key of this.#keys.values()) redacted = redacted.replaceAll(key, "[credential]");
-    const keys = [...this.#keys.values()];
-    return redacted.replace(/[\w*.-]{12,}/gu, (token) =>
-      keys.some((key) => sharesEdge(token.replaceAll("*", ""), key)) ? "[credential]" : token,
-    );
+    for (const key of keys) redacted = redacted.replaceAll(key, "[credential]");
+    // A masked key, such as `sk-ant-…wxyz` or `sk-****wxyz`, is shorter than the key; a token
+    // with a mask character therefore counts from eight characters.
+    return redacted.replace(/[\w*.…-]{8,}/gu, (token) => {
+      const unmasked = token.replace(/[*…]/gu, "");
+      const masked = unmasked.length < token.length;
+      return (masked || token.length >= 12) && keys.some((key) => sharesEdge(unmasked, key))
+        ? "[credential]"
+        : token;
+    });
   }
 
   onChange(listener: () => void): () => void {

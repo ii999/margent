@@ -197,12 +197,17 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       "Return the chapters and headings of the document and how far the reader has read.",
       Type.Object({}),
       () => {
-        const lines = context.source.chapters.map((chapter) => {
-          const headings = [...leaves.values()]
-            .filter((leaf) => leaf.chapterId === chapter.id && leaf.block.type === "heading")
-            .filter((leaf) => context.visible(leaf.block.id))
+        // A chapter none of whose text the agent may read, such as a chapter of fiction beyond
+        // the reading position, is left out together with its title.
+        const lines = context.source.chapters.flatMap((chapter) => {
+          const shown = [...leaves.values()].filter(
+            (leaf) => leaf.chapterId === chapter.id && context.visible(leaf.block.id),
+          );
+          if (shown.length === 0) return [];
+          const headings = shown
+            .filter((leaf) => leaf.block.type === "heading")
             .map((leaf) => `  [${leaf.block.id}] ${leaf.text}`);
-          return [`- ${chapter.title}`, ...headings].join("\n");
+          return [[`- ${chapter.title}`, ...headings].join("\n")];
         });
         const view = context.view();
         const read = view.firstBlockId === undefined ? 0 : order.indexOf(view.firstBlockId) + 1;

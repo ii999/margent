@@ -177,8 +177,26 @@ export class PiRuntime implements AgentRuntime {
     return model;
   }
 
-  async complete(request: CompletionRequest): Promise<CompletionOutcome> {
+  /**
+   * Fails unless the reader's credential for `providerId` is set on pi. Without one, pi would look
+   * for a key in the environment, which the reader never handed to Interleaf.
+   */
+  async #requireCredential(providerId: string): Promise<void> {
     await this.#synchronized;
+    if (!this.#credentials.has(providerId)) {
+      const name = this.providerName(providerId) ?? providerId;
+      throw new MissingCredentialError(`No API key is set for ${name}.`);
+    }
+  }
+
+  async complete(request: CompletionRequest): Promise<CompletionOutcome> {
+    try {
+      await this.#requireCredential(request.model.provider);
+    } catch (error) {
+      if (error instanceof MissingCredentialError)
+        return { kind: "failed", message: error.message };
+      throw error;
+    }
     const model = this.#piModel(request.model);
     const stream = this.#runtime.streamSimple(
       model,
@@ -213,7 +231,7 @@ export class PiRuntime implements AgentRuntime {
   }
 
   async startSession(options: SessionOptions): Promise<ReadingSession> {
-    await this.#synchronized;
+    await this.#requireCredential(options.model.provider);
     const tools = options.tools.map((tool) =>
       defineTool({
         name: tool.name,
@@ -277,7 +295,10 @@ export class PiRuntime implements AgentRuntime {
       }
     });
     return {
-      prompt: (text) => session.prompt(text),
+      prompt: async (text) => {
+        await this.#requireCredential(options.model.provider);
+        await session.prompt(text);
+      },
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -290,6 +311,11 @@ export class PiRuntime implements AgentRuntime {
       },
     };
   }
+}
+
+/** A model call for a provider the reader has not given a credential for. */
+export class MissingCredentialError extends Error {
+  override name = "MissingCredentialError";
 }
 
 function modelInfo(model: Model<Api>): ModelInfo {

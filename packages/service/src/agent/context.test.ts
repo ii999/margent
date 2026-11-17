@@ -78,4 +78,35 @@ describe("context assembly", () => {
     expect(context.prefix).toContain("[c2p1]");
     expect(context.prefix).not.toContain("chapter 3 part");
   });
+
+  it("lists in the table of contents of fiction no heading or chapter beyond the reading position", () => {
+    const withHeadings: SourceVersion = {
+      id: "v",
+      chapters: [
+        chapter(1, 4),
+        {
+          ...chapter(2, 4),
+          blocks: [
+            { type: "heading", id: "c2h0", level: 2, content: [{ type: "text", text: "Arrival" }] },
+            ...chapter(2, 4).blocks,
+            {
+              type: "heading",
+              id: "c2h1",
+              level: 2,
+              content: [{ type: "text", text: "Betrayal" }],
+            },
+            ...chapter(2, 4).blocks.map((block) => ({ ...block, id: `${block.id}b` })),
+          ],
+        },
+        chapter(3, 4),
+      ],
+    };
+    const context = assembleContext(
+      request({ source: withHeadings, fiction: true, positionBlockId: "c2p2", contextWindow: 60 }),
+    );
+    expect(context.prefix).toContain("<contents>");
+    expect(context.prefix).toContain("Arrival");
+    expect(context.prefix).not.toContain("Betrayal");
+    expect(context.prefix).not.toContain("Chapter 3");
+  });
 });
