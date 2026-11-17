@@ -82,6 +82,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        webCore.tearDown()
+        window.contentView = nil
         onClose?(self)
     }
 }

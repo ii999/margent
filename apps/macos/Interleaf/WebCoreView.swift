@@ -108,6 +108,24 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         }
     }
 
+    /// Releases the web core when its window has closed. The web view's user content controller
+    /// holds this view strongly as its script message handler while this view holds the web view,
+    /// so the two stay alive, with the page and its connection to the service, until the handler
+    /// is removed.
+    func tearDown() {
+        titleObservation?.invalidate()
+        titleObservation = nil
+        onTitleChange = nil
+        onPreferencesChange = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: Self.handlerName,
+            contentWorld: .page
+        )
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+    }
+
     /// Tells the web core that the device's preferences changed, for example in another window.
     func preferencesChanged() async {
         _ = try? await webView.callAsyncJavaScript(
