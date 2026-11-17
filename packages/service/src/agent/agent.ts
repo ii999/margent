@@ -65,6 +65,9 @@ export class AgentSettings {
             contextWindow: info.contextWindow,
           })),
         ),
+      refusedEndpoints: this.#credentials
+        .refused()
+        .map(({ id, name, problem }) => ({ id, name, problem })),
     };
   }
 

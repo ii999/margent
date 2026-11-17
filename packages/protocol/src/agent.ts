@@ -65,6 +65,24 @@ export const AgentStatus = Type.Object({
   chosen: Type.Union([ModelChoice, Type.Null()]),
   /** The models of the providers that have a credential. */
   models: Type.Array(ModelSummary),
+  /**
+   * Endpoints the reader added in the shell that the service left out because a field breaks
+   * its rules, by their ID and name where those are valid, and the field: `endpoint` when the
+   * entry is not an endpoint at all.
+   */
+  refusedEndpoints: Type.Array(
+    Type.Object({
+      id: Type.Union([Type.String(), Type.Null()]),
+      name: Type.Union([Type.String(), Type.Null()]),
+      problem: Type.Union([
+        Type.Literal("endpoint"),
+        Type.Literal("id"),
+        Type.Literal("name"),
+        Type.Literal("baseUrl"),
+        Type.Literal("models"),
+      ]),
+    }),
+  ),
 });
 export type AgentStatus = Static<typeof AgentStatus>;
 

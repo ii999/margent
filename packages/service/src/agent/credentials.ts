@@ -5,11 +5,13 @@
 // Nothing here writes a credential to disk, to the log, or to a client: the rest of the service
 // learns only which providers have one.
 
+import type { RefusedEndpoint } from "../launch.js";
 import { offeredEndpoint, type Endpoint, type OfferedProvider } from "./providers.js";
 
 export class Credentials {
   readonly #builtIn: readonly OfferedProvider[];
   #endpoints: readonly Endpoint[] = [];
+  #refused: readonly RefusedEndpoint[] = [];
   #keys = new Map<string, string>();
   /**
    * Keys that were replaced or removed. A call that started with such a key can still end with a
@@ -28,6 +30,11 @@ export class Credentials {
     return [...this.#builtIn, ...this.#endpoints.map(offeredEndpoint)];
   }
 
+  /** The endpoints of the shell's last line that the service left out. */
+  refused(): readonly RefusedEndpoint[] {
+    return this.#refused;
+  }
+
   /** The endpoints the reader added, in the shell's order. */
   endpoints(): readonly Endpoint[] {
     return this.#endpoints;
@@ -39,13 +46,17 @@ export class Credentials {
    * ignored: the shell stores a credential only after agreement, so such a pair comes from a
    * defect, and no model call may use it.
    */
-  replace(
-    keys: Readonly<Record<string, string>>,
-    agreed: readonly string[],
-    endpoints: readonly Endpoint[],
-  ): void {
+  replace(handover: {
+    readonly keys: Readonly<Record<string, string>>;
+    readonly agreed: readonly string[];
+    readonly endpoints: readonly Endpoint[];
+    /** Endpoints of the shell's line that the service left out, which the status reports. */
+    readonly refused: readonly RefusedEndpoint[];
+  }): void {
+    const { keys, agreed, endpoints } = handover;
     for (const key of this.#keys.values()) this.#retired.add(key);
     this.#endpoints = endpoints;
+    this.#refused = handover.refused;
     const offered = new Set(this.offered().map((provider) => provider.id));
     this.#agreed = new Set(agreed.filter((provider) => offered.has(provider)));
     this.#keys = new Map(Object.entries(keys).filter(([provider]) => this.#agreed.has(provider)));

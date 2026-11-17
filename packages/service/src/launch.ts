@@ -74,6 +74,8 @@ export interface CredentialsMessage {
   readonly credentials: Readonly<Record<string, string>>;
   readonly agreed: readonly string[];
   readonly endpoints: readonly Endpoint[];
+  /** The endpoints of the line that break a rule, which the service leaves out. */
+  readonly refused: readonly RefusedEndpoint[];
 }
 export type ShellMessage = CredentialsMessage;
 
@@ -207,35 +209,87 @@ export function parseShellMessage(line: string): ShellMessage {
       `The credentials message needs \`endpoints\`: a list of at most ${String(MAX_ENDPOINTS)} endpoints.`,
     );
   }
-  const parsed = endpoints.map((endpoint, index) => parseEndpoint(endpoint, index));
-  if (new Set(parsed.map((endpoint) => endpoint.id)).size !== parsed.length) {
-    throw new LaunchConfigError("The credentials message lists an endpoint ID twice.");
+  const accepted: Endpoint[] = [];
+  const refused: RefusedEndpoint[] = [];
+  for (const [index, value] of endpoints.entries()) {
+    try {
+      const endpoint = parseEndpoint(value, index);
+      if (accepted.some((other) => other.id === endpoint.id)) {
+        throw new EndpointRefusal(
+          "id",
+          `Endpoint ${String(index + 1)} of the credentials message repeats the ID of an earlier one.`,
+        );
+      }
+      accepted.push(endpoint);
+    } catch (error) {
+      if (!(error instanceof EndpointRefusal)) throw error;
+      refused.push({ ...identify(value), problem: error.problem, reason: error.message });
+    }
   }
-  return { type, credentials: keys, agreed, endpoints: parsed };
+  return { type, credentials: keys, agreed, endpoints: accepted, refused };
+}
+
+/** Why the service refused an endpoint: the field that breaks a rule. */
+export type EndpointProblem = "endpoint" | "id" | "name" | "baseUrl" | "models";
+
+/**
+ * An endpoint of the credentials line that breaks a rule. The service leaves it out and keeps the
+ * rest of the line, so that one endpoint cannot take every provider out of use, and reports it to
+ * clients by its ID and name where those are valid, so the reader can find it and correct it.
+ */
+export interface RefusedEndpoint {
+  readonly id: string | null;
+  readonly name: string | null;
+  readonly problem: EndpointProblem;
+  /** The rule that failed and the endpoint's position, for the log; never a value. */
+  readonly reason: string;
+}
+
+class EndpointRefusal extends Error {
+  constructor(
+    readonly problem: EndpointProblem,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The ID and name of a refused endpoint, where each is valid. */
+function identify(value: unknown): { id: string | null; name: string | null } {
+  if (typeof value !== "object" || value === null) return { id: null, name: null };
+  const { id, name } = value as Record<string, unknown>;
+  return {
+    id: typeof id === "string" && ENDPOINT_PATTERN.test(id) ? id : null,
+    name:
+      typeof name === "string" && name.trim() !== "" && name.length <= 100 && !CONTROL.test(name)
+        ? name.trim()
+        : null,
+  };
 }
 
 /**
- * Validates one endpoint of the credentials message. The messages name the rule that failed and
- * the endpoint's position, never a value.
+ * Validates one endpoint of the credentials message. A refusal names the rule that failed and the
+ * endpoint's position, never a value.
  */
 function parseEndpoint(value: unknown, index: number): Endpoint {
   const at = `Endpoint ${String(index + 1)} of the credentials message`;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new LaunchConfigError(`${at} is not a JSON object.`);
+    throw new EndpointRefusal("endpoint", `${at} is not a JSON object.`);
   }
   const { id, name, baseUrl, models } = value as Record<string, unknown>;
   if (typeof id !== "string" || !ENDPOINT_PATTERN.test(id)) {
-    throw new LaunchConfigError(`${at} needs \`id\`: endpoint- and 12 hexadecimal digits.`);
+    throw new EndpointRefusal("id", `${at} needs \`id\`: endpoint- and 12 hexadecimal digits.`);
   }
   if (typeof name !== "string" || name.trim() === "" || name.length > 100 || CONTROL.test(name)) {
-    throw new LaunchConfigError(`${at} needs \`name\`: 1 to 100 characters.`);
+    throw new EndpointRefusal("name", `${at} needs \`name\`: 1 to 100 characters.`);
   }
   if (
     typeof baseUrl !== "string" ||
     baseUrl.length > MAX_BASE_URL_LENGTH ||
     /[?#@]/u.test(baseUrl)
   ) {
-    throw new LaunchConfigError(
+    throw new EndpointRefusal(
+      "baseUrl",
       `${at} needs \`baseUrl\`: an address of at most ${String(MAX_BASE_URL_LENGTH)} characters without ?, #, or @.`,
     );
   }
@@ -243,18 +297,36 @@ function parseEndpoint(value: unknown, index: number): Endpoint {
   try {
     url = new URL(baseUrl);
   } catch {
-    throw new LaunchConfigError(`${at} has a \`baseUrl\` that is not an absolute address.`);
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` that is not an absolute address.`,
+    );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new LaunchConfigError(`${at} has a \`baseUrl\` that is not an http or https address.`);
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` that is not an http or https address.`,
+    );
+  }
+  // An IPv4 host in another form than four decimal numbers, such as `010.0.0.1`, is read as a
+  // different address than the reader agreed to.
+  const authority = baseUrl.slice(baseUrl.indexOf("//") + 2).split("/")[0] ?? "";
+  const writtenHost = authority.startsWith("[") ? authority : (authority.split(":")[0] ?? "");
+  if (/^\d+(\.\d+){3}$/u.test(url.hostname) && writtenHost.toLowerCase() !== url.hostname) {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` whose IPv4 host is not written as four decimal numbers.`,
+    );
   }
   if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
-    throw new LaunchConfigError(
+    throw new EndpointRefusal(
+      "baseUrl",
       `${at} has a \`baseUrl\` with user information, a query, or a fragment.`,
     );
   }
   if (!Array.isArray(models) || models.length === 0 || models.length > MAX_ENDPOINT_MODELS) {
-    throw new LaunchConfigError(
+    throw new EndpointRefusal(
+      "models",
       `${at} needs \`models\`: a list of 1 to ${String(MAX_ENDPOINT_MODELS)} models.`,
     );
   }
@@ -262,7 +334,7 @@ function parseEndpoint(value: unknown, index: number): Endpoint {
     parseEndpointModel(model, `${at}, model ${String(position + 1)},`),
   );
   if (new Set(parsedModels.map((model) => model.id)).size !== parsedModels.length) {
-    throw new LaunchConfigError(`${at} lists a model ID twice.`);
+    throw new EndpointRefusal("models", `${at} lists a model ID twice.`);
   }
   return {
     id,
@@ -274,17 +346,21 @@ function parseEndpoint(value: unknown, index: number): Endpoint {
 
 function parseEndpointModel(value: unknown, at: string): EndpointModel {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new LaunchConfigError(`${at} is not a JSON object.`);
+    throw new EndpointRefusal("models", `${at} is not a JSON object.`);
   }
   const { id, contextWindow, maxTokens } = value as Record<string, unknown>;
   if (typeof id !== "string" || id === "" || id.length > 200 || CONTROL.test(id)) {
-    throw new LaunchConfigError(`${at} needs \`id\`: 1 to 200 characters.`);
+    throw new EndpointRefusal("models", `${at} needs \`id\`: 1 to 200 characters.`);
   }
   if (!isIntegerIn(contextWindow, 1024, 10_000_000)) {
-    throw new LaunchConfigError(`${at} needs \`contextWindow\`: an integer from 1024 to 10000000.`);
+    throw new EndpointRefusal(
+      "models",
+      `${at} needs \`contextWindow\`: an integer from 1024 to 10000000.`,
+    );
   }
   if (!isIntegerIn(maxTokens, 1, contextWindow)) {
-    throw new LaunchConfigError(
+    throw new EndpointRefusal(
+      "models",
       `${at} needs \`maxTokens\`: an integer from 1 to the context window.`,
     );
   }

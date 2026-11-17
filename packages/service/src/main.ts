@@ -82,10 +82,16 @@ async function run(): Promise<void> {
   });
   channel.listen(
     (message) => {
-      credentials.replace(message.credentials, message.agreed, message.endpoints);
+      credentials.replace({
+        keys: message.credentials,
+        agreed: message.agreed,
+        endpoints: message.endpoints,
+        refused: message.refused,
+      });
       log(
         `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
       );
+      for (const refused of message.refused) log(`left out an endpoint: ${refused.reason}`);
     },
     (error) => {
       log(`ignored a message from the shell: ${error.message}`);

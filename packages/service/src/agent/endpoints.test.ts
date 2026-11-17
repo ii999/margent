@@ -96,7 +96,12 @@ describe("OpenAI-compatible endpoints", () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
     const settings = new AgentSettings({ runtime, credentials, installation: installation() });
-    credentials.replace({ [ID]: KEY }, [ID], [endpoint()]);
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [endpoint()],
+      refused: [],
+    });
 
     const status = settings.status();
     expect(status.providers.at(-1)).toEqual({
@@ -133,12 +138,22 @@ describe("OpenAI-compatible endpoints", () => {
   it("follow a changed address and stop being callable once removed", async () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
-    credentials.replace({ [ID]: KEY }, [ID], [endpoint("http://127.0.0.1:9/v1")]);
-    credentials.replace({ [ID]: KEY }, [ID], [endpoint()]);
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [endpoint("http://127.0.0.1:9/v1")],
+      refused: [],
+    });
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [endpoint()],
+      refused: [],
+    });
     expect((await call(runtime, "qwen-large")).outcome.kind).toBe("completed");
     expect(received.map((request) => request.body["model"])).toEqual(["qwen-large"]);
 
-    credentials.replace({}, [], []);
+    credentials.replace({ keys: {}, agreed: [], endpoints: [], refused: [] });
     expect(runtime.model(ID, "qwen-reader")).toBeUndefined();
     expect((await call(runtime)).outcome).toMatchObject({ kind: "failed" });
     expect(received).toHaveLength(1);
@@ -147,7 +162,12 @@ describe("OpenAI-compatible endpoints", () => {
   it("move a running session to the address the reader changed", async () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
-    credentials.replace({ [ID]: KEY }, [ID], [endpoint()]);
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [endpoint()],
+      refused: [],
+    });
     const session = await runtime.startSession({
       model: { provider: ID, id: "qwen-reader" },
       systemPrompt: "You help the reader.",
@@ -155,11 +175,21 @@ describe("OpenAI-compatible endpoints", () => {
       onUsage: () => undefined,
     });
     await session.prompt("First question.");
-    credentials.replace({ [ID]: KEY }, [ID], [endpoint(address.replace(/\/v1$/u, "/v2"))]);
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [endpoint(address.replace(/\/v1$/u, "/v2"))],
+      refused: [],
+    });
     await session.prompt("Second question.");
     const [, large] = endpoint().models;
     if (large === undefined) throw new Error("The endpoint has two models");
-    credentials.replace({ [ID]: KEY }, [ID], [{ ...endpoint(), models: [large] }]);
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [{ ...endpoint(), models: [large] }],
+      refused: [],
+    });
     await expect(session.prompt("Third question.")).rejects.toThrow();
     session.dispose();
     expect(received.map((request) => request.url)).toEqual([
@@ -171,7 +201,7 @@ describe("OpenAI-compatible endpoints", () => {
   it("take no key for an endpoint whose notice the reader has not agreed to", async () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
-    credentials.replace({ [ID]: KEY }, [], [endpoint()]);
+    credentials.replace({ keys: { [ID]: KEY }, agreed: [], endpoints: [endpoint()], refused: [] });
     expect(credentials.has(ID)).toBe(false);
     expect((await call(runtime)).outcome).toMatchObject({ kind: "failed" });
     expect(received).toEqual([]);
@@ -194,46 +224,75 @@ describe("the endpoints of the credentials line", () => {
     ]);
   });
 
+  const other = { ...valid, id: "endpoint-ba9876543210", name: "Home server" };
+
   it.each([
-    ["an ID of another form", { ...valid, id: "anthropic" }],
-    ["an address of another scheme", { ...valid, baseUrl: "file:///etc/v1" }],
+    ["an ID of another form", { ...valid, id: "anthropic" }, "id"],
+    ["an address of another scheme", { ...valid, baseUrl: "file:///etc/v1" }, "baseUrl"],
     [
       "an address with user information",
       { ...valid, baseUrl: "https://user:pw@gateway.example.com/v1" },
+      "baseUrl",
     ],
     [
       "an address with a query",
       { ...valid, baseUrl: "https://gateway.example.com/v1?key=secret-in-url" },
+      "baseUrl",
     ],
-    ["an address with an empty query", { ...valid, baseUrl: "https://gateway.example.com/v1?" }],
-    ["no models", { ...valid, models: [] }],
+    [
+      "an address with an empty query",
+      { ...valid, baseUrl: "https://gateway.example.com/v1?" },
+      "baseUrl",
+    ],
+    ["an IPv4 host with a leading zero", { ...valid, baseUrl: "http://010.0.0.1/v1" }, "baseUrl"],
+    ["an invalid IPv6 host", { ...valid, baseUrl: "http://[::gggg]:8000/v1" }, "baseUrl"],
+    ["no models", { ...valid, models: [] }, "models"],
     [
       "output beyond the context window",
       { ...valid, models: [{ id: "m", contextWindow: 2048, maxTokens: 4096 }] },
+      "models",
     ],
     [
       "a model ID with a control character",
       { ...valid, models: [{ id: "m\n", contextWindow: 2048, maxTokens: 10 }] },
+      "models",
     ],
-  ])("refuse the whole line for %s, naming no value", (_, invalid) => {
-    let error: unknown;
-    try {
-      parseShellMessage(line([invalid]));
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(LaunchConfigError);
-    const message = (error as Error).message;
-    expect(message).toMatch(/^Endpoint 1 of the credentials message/u);
-    expect(message).not.toContain(KEY);
-    expect(message).not.toContain("secret-in-url");
-    expect(message).not.toContain("pw@");
+  ])("leave out an endpoint with %s and keep the rest of the line", (_, invalid, problem) => {
+    const message = parseShellMessage(line([invalid, other], { [ID]: KEY, [other.id]: KEY }));
+    expect(message.endpoints.map((endpoint) => endpoint.id)).toEqual([other.id]);
+    expect(message.credentials).toEqual({ [ID]: KEY, [other.id]: KEY });
+    expect(message.refused).toHaveLength(1);
+    const [refused] = message.refused;
+    expect(refused?.problem).toBe(problem);
+    expect(refused?.reason).toMatch(/^Endpoint 1 of the credentials message/u);
+    expect(JSON.stringify(refused)).not.toContain(KEY);
+    expect(JSON.stringify(refused)).not.toContain("secret-in-url");
+    expect(JSON.stringify(refused)).not.toContain("pw@");
   });
 
-  it("refuse a line that lists an endpoint twice or leaves out the list", () => {
-    expect(() => parseShellMessage(line([valid, valid]))).toThrow(LaunchConfigError);
+  it("leave out a repeated endpoint and refuse a line without the list", () => {
+    const message = parseShellMessage(line([valid, valid]));
+    expect(message.endpoints).toHaveLength(1);
+    expect(message.refused).toMatchObject([{ id: ID, name: "Team gateway", problem: "id" }]);
     expect(() =>
       parseShellMessage(JSON.stringify({ type: "credentials", credentials: {}, agreed: [] })),
     ).toThrow(LaunchConfigError);
+  });
+
+  it("report a left-out endpoint in the agent status, and take no key for it", async () => {
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    const settings = new AgentSettings({ runtime, credentials, installation: installation() });
+    const message = parseShellMessage(line([{ ...valid, baseUrl: "http://[::gggg]/v1" }]));
+    credentials.replace({
+      keys: message.credentials,
+      agreed: message.agreed,
+      endpoints: message.endpoints,
+      refused: message.refused,
+    });
+    expect(credentials.has(ID)).toBe(false);
+    expect(settings.status().refusedEndpoints).toEqual([
+      { id: ID, name: "Team gateway", problem: "baseUrl" },
+    ]);
   });
 });
