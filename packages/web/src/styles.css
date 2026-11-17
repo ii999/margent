@@ -73,6 +73,9 @@
   --color-reader: var(--reader);
   --color-reader-line: var(--reader-line);
   --color-reader-tint: var(--reader-tint);
+  --color-agent: var(--agent);
+  --color-agent-line: var(--agent-line);
+  --color-agent-tint: var(--agent-tint);
   --color-warn: var(--warn);
   --color-warn-tint: var(--warn-tint);
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
@@ -614,6 +617,33 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .doc .flash {
+    animation: none;
+  }
+}
+
+/* Operations on a selection while the model writes. */
+.answer-popover {
+  z-index: 40;
+  display: grid;
+  gap: 10px;
+}
+.answer-popover .streaming-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.doc .streaming {
+  border-color: var(--agent-line);
+}
+.patch-mark.streaming {
+  animation: streaming-pulse 1.4s ease-in-out infinite;
+}
+@keyframes streaming-pulse {
+  50% {
+    background-color: var(--agent-tint);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .patch-mark.streaming {
     animation: none;
   }
 }

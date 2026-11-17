@@ -1,0 +1,315 @@
+/**
+ * The operations on a selection of one open document, as the service streams them.
+ *
+ * Every window that shows the document follows every operation on it, so a result that streams
+ * into one window also streams into another. While an operation runs, its text so far is shown as
+ * a provisional patch: an inserted block that holds the text, or a rewrite of the selected passage
+ * once the first words have arrived. A provisional patch exists only in this window's view and is
+ * never submitted. When the operation ends, the committed patch, which reaches the layer through
+ * the service's transaction, takes its place.
+ *
+ * The window that started an operation also shows its popover, its progress, and its outcome.
+ */
+
+import {
+  applyTransaction,
+  type Anchor,
+  type Block,
+  type Patch,
+  type PatchLayer,
+} from "@interleaf/document";
+import type {
+  Action,
+  LandingForm,
+  OperationMessage,
+  OperationOutcome,
+  OperationRequest,
+  ServerMessage,
+} from "@interleaf/protocol";
+import { call, ServiceError } from "../api.js";
+
+/** The prefix of the IDs of provisional patches and their blocks. */
+export const PROVISIONAL_PREFIX = "operation:";
+
+export interface RunningOperation {
+  readonly id: string;
+  readonly action: Action;
+  readonly form: LandingForm;
+  readonly anchor: Anchor;
+  readonly transactionId: string;
+  readonly targetWords: number;
+  /** Whether this window started the operation. */
+  readonly mine: boolean;
+  readonly text: string;
+}
+
+/** A popover of this window: streaming, or ended and waiting for the reader to pin or dismiss. */
+export interface PopoverState {
+  readonly operationId: string;
+  readonly action: Action;
+  readonly text: string;
+  readonly body?: readonly Block[];
+  /** Where the selection was on screen when the operation started. */
+  readonly rect?: { readonly left: number; readonly top: number; readonly bottom: number };
+}
+
+/** An outcome that this window reports to the reader. */
+export type Report =
+  | { readonly kind: "noCredential"; readonly action: Action }
+  | { readonly kind: "unavailable"; readonly action: Action }
+  | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
+  | { readonly kind: "rejected"; readonly action: Action }
+  | { readonly kind: "internal"; readonly action: Action }
+  | { readonly kind: "cancelled"; readonly action: Action };
+
+export interface StartOptions {
+  readonly request: Omit<OperationRequest, "transactionId">;
+  readonly rect?: PopoverState["rect"];
+  /** Called with the transaction ID before the request is sent, for the undo history. */
+  readonly expect: (transactionId: string) => void;
+}
+
+export class OperationTracker {
+  readonly #sourceId: string;
+  readonly #running = new Map<string, RunningOperation>();
+  /** Transaction IDs of the operations this window started, which it recognizes when they start. */
+  readonly #mine = new Set<string>();
+  readonly #rects = new Map<string, PopoverState["rect"]>();
+  readonly #listeners = new Set<() => void>();
+  popover: PopoverState | undefined;
+  report: Report | undefined;
+
+  constructor(sourceId: string) {
+    this.#sourceId = sourceId;
+  }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  get running(): readonly RunningOperation[] {
+    return [...this.#running.values()];
+  }
+
+  async start(options: StartOptions): Promise<void> {
+    const transactionId = crypto.randomUUID();
+    this.#mine.add(transactionId);
+    if (options.rect !== undefined) this.#rects.set(transactionId, options.rect);
+    options.expect(transactionId);
+    this.report = undefined;
+    this.#notify();
+    try {
+      await call(
+        "startOperation",
+        { sourceId: this.#sourceId },
+        {
+          ...options.request,
+          transactionId,
+        },
+      );
+    } catch (error) {
+      this.#mine.delete(transactionId);
+      this.#rects.delete(transactionId);
+      const code = error instanceof ServiceError ? error.code : undefined;
+      this.report = {
+        kind: code === "noCredential" ? "noCredential" : "unavailable",
+        action: options.request.action,
+      };
+      this.#notify();
+    }
+  }
+
+  async cancel(operationId: string): Promise<void> {
+    await call("cancelOperation", { operationId }, null).catch(() => undefined);
+  }
+
+  /** Keeps the popover as a pinned patch. Returns whether the service committed it. */
+  async pin(expect: (transactionId: string) => void): Promise<boolean> {
+    const popover = this.popover;
+    if (popover?.body === undefined) return false;
+    const transactionId = crypto.randomUUID();
+    expect(transactionId);
+    try {
+      await call("pinPopover", { operationId: popover.operationId }, { transactionId });
+      this.popover = undefined;
+      this.#notify();
+      return true;
+    } catch {
+      this.report = { kind: "unavailable", action: popover.action };
+      this.#notify();
+      return false;
+    }
+  }
+
+  dismissPopover(): void {
+    const popover = this.popover;
+    if (popover === undefined) return;
+    this.popover = undefined;
+    if (popover.body === undefined) void this.cancel(popover.operationId);
+    else
+      void call("dismissPopover", { operationId: popover.operationId }, null).catch(
+        () => undefined,
+      );
+    this.#notify();
+  }
+
+  dismissReport(): void {
+    this.report = undefined;
+    this.#notify();
+  }
+
+  receive(message: ServerMessage): void {
+    if (!isOperationMessage(message) || message.sourceId !== this.#sourceId) return;
+    switch (message.type) {
+      case "operationStarted": {
+        const mine = this.#mine.has(message.transactionId);
+        const existing = this.#running.get(message.operationId);
+        this.#running.set(message.operationId, {
+          id: message.operationId,
+          action: message.action,
+          form: message.form,
+          anchor: message.anchor,
+          transactionId: message.transactionId,
+          targetWords: message.targetWords,
+          mine,
+          text: existing?.text ?? "",
+        });
+        if (mine && message.form === "popover") {
+          const rect = this.#rects.get(message.transactionId);
+          this.popover = {
+            operationId: message.operationId,
+            action: message.action,
+            text: "",
+            ...(rect === undefined ? {} : { rect }),
+          };
+        }
+        break;
+      }
+      case "operationOutput": {
+        const operation = this.#running.get(message.operationId);
+        if (operation === undefined) return;
+        // A replay after reconnecting starts again at offset 0 and replaces the text.
+        const text = operation.text.slice(0, message.offset) + message.text;
+        this.#running.set(message.operationId, { ...operation, text });
+        if (this.popover?.operationId === message.operationId) {
+          this.popover = { ...this.popover, text };
+        }
+        break;
+      }
+      case "operationEnded": {
+        const operation = this.#running.get(message.operationId);
+        this.#running.delete(message.operationId);
+        if (operation === undefined) return;
+        this.#mine.delete(operation.transactionId);
+        this.#rects.delete(operation.transactionId);
+        if (operation.mine) this.#end(operation, message.outcome);
+        break;
+      }
+    }
+    this.#notify();
+  }
+
+  #end(operation: RunningOperation, outcome: OperationOutcome): void {
+    const popover = this.popover?.operationId === operation.id ? this.popover : undefined;
+    switch (outcome.kind) {
+      case "popover":
+        if (popover !== undefined) this.popover = { ...popover, body: outcome.body };
+        return;
+      case "committed":
+        return;
+      case "cancelled":
+        if (popover !== undefined) this.popover = undefined;
+        this.report = { kind: "cancelled", action: operation.action };
+        return;
+      case "failed":
+        if (popover !== undefined) this.popover = undefined;
+        this.report =
+          outcome.reason === "provider"
+            ? {
+                kind: "provider",
+                action: operation.action,
+                ...(outcome.message === undefined ? {} : { message: outcome.message }),
+              }
+            : { kind: outcome.reason, action: operation.action };
+    }
+  }
+
+  /**
+   * The layer with a provisional patch for each running operation that lands in the document:
+   * an inserted block for an insertion from its start, and a rewrite once text has arrived.
+   */
+  provisional(layer: PatchLayer): PatchLayer {
+    let current = layer;
+    for (const operation of this.#running.values()) {
+      const patch = provisionalPatch(operation);
+      if (patch === undefined) continue;
+      const applied = applyTransaction(current, { operations: [{ type: "add", patch }] });
+      if (applied.ok) current = applied.value.layer;
+    }
+    return current;
+  }
+}
+
+function provisionalPatch(operation: RunningOperation): Patch | undefined {
+  const id = `${PROVISIONAL_PREFIX}${operation.id}`;
+  const header = {
+    id,
+    anchor: operation.anchor,
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    pinned: false,
+    enabled: true,
+    createdAt: Number.MAX_SAFE_INTEGER,
+  } as const;
+  if (operation.form === "insertBlocks") {
+    return {
+      ...header,
+      kind: "annotation",
+      operation: "insertBlocks",
+      blocks: [
+        {
+          type: "callout",
+          id,
+          blocks: paragraphsOf(operation.text, id),
+        },
+      ],
+    };
+  }
+  if (operation.form === "rewrite") {
+    return operation.text.trim() === ""
+      ? { ...header, kind: "annotation", operation: "highlight" }
+      : {
+          ...header,
+          kind: "transform",
+          operation: "rewrite",
+          replacement: [{ type: "text", text: operation.text.trim() }],
+        };
+  }
+  return undefined;
+}
+
+/** Streamed Markdown shown as plain paragraphs until the committed patch replaces it. */
+function paragraphsOf(text: string, id: string): Block[] {
+  return text
+    .split(/\n{2,}/u)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph !== "")
+    .map((paragraph, index) => ({
+      type: "paragraph",
+      id: `${id}.${String(index)}`,
+      content: [{ type: "text", text: paragraph }],
+    }));
+}
+
+function isOperationMessage(message: ServerMessage): message is OperationMessage {
+  return (
+    message.type === "operationStarted" ||
+    message.type === "operationOutput" ||
+    message.type === "operationEnded"
+  );
+}

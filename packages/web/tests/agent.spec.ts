@@ -1,0 +1,221 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Patch } from "@interleaf/document";
+import { library, sourceId } from "./library.js";
+
+async function open(page: Page) {
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+}
+
+/** Selects characters `start` to `end` of a paragraph's text. */
+async function select(page: Page, blockId: string, start: number, end: number) {
+  await page.locator(`[data-block="${blockId}"]`).evaluate(
+    (element, [from, to]) => {
+      const text = element.firstChild;
+      if (text === null) throw new Error("No text");
+      const range = document.createRange();
+      range.setStart(text, from ?? 0);
+      range.setEnd(text, to ?? 0);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    },
+    [start, end],
+  );
+}
+
+/** The largest distance of a block's top from `baseline` while `action` runs and settles. */
+async function drift(page: Page, blockId: string, baseline: number, action: () => void) {
+  const sampling = page.evaluate(async (id) => {
+    const positions: number[] = [];
+    const end = performance.now() + 450;
+    while (performance.now() < end) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          resolve();
+        }),
+      );
+      const element = document.querySelector(`[data-block="${id}"]`);
+      if (element !== null) positions.push(element.getBoundingClientRect().top);
+    }
+    return positions;
+  }, blockId);
+  action();
+  const positions = await sampling;
+  return Math.max(...positions.map((position) => Math.abs(position - baseline)));
+}
+
+test("a streamed insertion reserves its place, holds the focused passage, and reaches a second window from its beginning", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await select(page, "p3", 3, 31);
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+  expect(request).toMatchObject({
+    action: "background",
+    selection: { kind: "prose", anchor: { blockId: "p3", quote: "The reader follows a passage" } },
+    readerLanguage: "en",
+  });
+
+  // The reader acts on a passage below the insertion while the answer is written.
+  await page.locator('[data-block="p5"]').click();
+  const focused = page.locator('[data-block="p5"]');
+  const baseline = await focused.evaluate((element) => element.getBoundingClientRect().top);
+  const operation = peer.operation("op1", request);
+  const placeholder = page.locator(".inserted-block.streaming");
+
+  expect(
+    await drift(page, "p5", baseline, () => {
+      operation.start("insertBlocks", 150);
+    }),
+  ).toBeLessThanOrEqual(1);
+  await expect(placeholder).toHaveCount(1);
+  const reserved = await placeholder.evaluate((element) => element.getBoundingClientRect().height);
+  expect(reserved).toBeGreaterThan(200);
+  expect(await placeholder.textContent()).toBe("");
+
+  const portions = [
+    "The passage belongs to a tradition ",
+    "of observational writing. ",
+    "Each remark is kept beside the words it describes, ",
+    "so that a reader can compare them.\n\nLater writers ",
+    "adopted the same habit.",
+  ];
+  const other = await context.newPage();
+  for (const [index, portion] of portions.entries()) {
+    expect(
+      await drift(page, "p5", baseline, () => {
+        operation.output(portion);
+      }),
+    ).toBeLessThanOrEqual(1);
+    if (index === 1) {
+      await open(other);
+      await expect(other.locator(".inserted-block.streaming")).toContainText(
+        "The passage belongs to a tradition of observational writing.",
+      );
+    }
+  }
+  await expect(other.locator(".inserted-block.streaming")).toContainText(
+    "Later writers adopted the same habit.",
+  );
+
+  const answer: Patch = {
+    id: "answer",
+    anchor: request.selection.anchor,
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    pinned: false,
+    enabled: true,
+    createdAt: 2,
+    kind: "annotation",
+    operation: "insertBlocks",
+    blocks: [
+      {
+        type: "callout",
+        id: "answer.answer",
+        blocks: [
+          {
+            type: "paragraph",
+            id: "answer.0",
+            content: [{ type: "text", text: portions.join("").replace("\n\n", " ") }],
+          },
+        ],
+      },
+    ],
+  };
+  expect(
+    await drift(page, "p5", baseline, () => {
+      operation.end(
+        { kind: "committed", epoch: "test", sequence: 1 },
+        {
+          operations: [{ type: "add", patch: answer }],
+        },
+      );
+    }),
+  ).toBeLessThanOrEqual(1);
+  await expect(page.locator(".inserted-block.streaming")).toHaveCount(0);
+  await expect(other.locator('[data-block="answer.answer"]')).toContainText("Later writers");
+  await expect(
+    page
+      .locator(
+        '[data-block="answer.answer"][data-author="agent"], [data-block="answer.answer"] [data-author="agent"], [data-author="agent"] [data-block="answer.answer"]',
+      )
+      .first(),
+  ).toBeVisible();
+
+  // The result is the latest change of the window that asked for it, and undo reverts it.
+  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(true);
+  await expect(other.locator('[data-block="answer.answer"]')).toHaveCount(0);
+  expect(await other.evaluate(() => window.interleaf?.undo())).toBe(false);
+});
+
+test("a popover streams into its card and leaves nothing when dismissed", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await select(page, "p7", 7, 13);
+  await page.getByRole("button", { name: "Meaning", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+  expect(request.selection).toMatchObject({ kind: "word", text: "reader" });
+  const operation = peer.operation("op1", request);
+  operation.start("popover", 60);
+  const card = page.getByRole("dialog", { name: "Meaning" });
+  await expect(card).toContainText("Waiting for the model");
+  operation.output("Here, the person who reads.");
+  await expect(card).toContainText("Here, the person who reads.");
+  await expect(card.getByRole("button", { name: "Pin" })).toBeDisabled();
+  operation.end({
+    kind: "popover",
+    body: [
+      { type: "paragraph", id: "b", content: [{ type: "text", text: "The person who reads." }] },
+    ],
+  });
+  await expect(card).toContainText("The person who reads.");
+  await expect(card.getByRole("button", { name: "Pin" })).toBeEnabled();
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await expect(card).toHaveCount(0);
+  expect(peer.layer.patches).toEqual([]);
+});
+
+test("a failed or cancelled operation says what happened and leaves nothing", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await select(page, "p9", 3, 31);
+  await page.getByRole("button", { name: "Example", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const first = peer.operationRequests[0];
+  if (first === undefined) throw new Error("No operation was requested");
+  const failing = peer.operation("op1", first);
+  failing.start("insertBlocks", 150);
+  failing.output("A partial answer");
+  await expect(page.locator(".inserted-block.streaming")).toContainText("A partial answer");
+  failing.end({ kind: "failed", reason: "provider", message: "401 The API key is invalid." });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("The model provider did not complete Example");
+  await expect(alert).toContainText("401 The API key is invalid.");
+  await expect(page.locator(".inserted-block.streaming")).toHaveCount(0);
+  await expect(page.getByText("A partial answer")).toHaveCount(0);
+
+  await select(page, "p9", 3, 31);
+  await page.getByRole("button", { name: "Example", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(2);
+  const second = peer.operationRequests[1];
+  if (second === undefined) throw new Error("No operation was requested");
+  const cancelled = peer.operation("op2", second);
+  cancelled.start("insertBlocks", 150);
+  await expect(page.getByRole("status")).toContainText("Example: writing…");
+  cancelled.end({ kind: "cancelled" });
+  await expect(page.getByRole("alert")).toContainText("Example was cancelled");
+  expect(peer.layer.patches).toEqual([]);
+});

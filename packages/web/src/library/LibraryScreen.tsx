@@ -224,6 +224,9 @@ function SourceCard({ source }: { source: SourceSummary }) {
   const setTrust = (trust: "ownWriting" | "untrusted"): void => {
     void call("setSourceTrust", { sourceId: source.id }, { trust });
   };
+  const setFiction = (fiction: boolean): void => {
+    void call("setSourceFiction", { sourceId: source.id }, { fiction });
+  };
   return (
     <li className="relative">
       <button
@@ -256,6 +259,9 @@ function SourceCard({ source }: { source: SourceSummary }) {
                 <PenLineIcon className="size-3" />
                 {t("trust.ownWriting")}
               </span>
+            )}
+            {source.fiction && (
+              <span className="rounded-full border border-line px-2">{t("fiction.label")}</span>
             )}
           </span>
           <span className="mt-1.5 block truncate text-[11px] text-ink3">
@@ -306,6 +312,14 @@ function SourceCard({ source }: { source: SourceSummary }) {
               {t("trust.markSource")}
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem
+            onSelect={() => {
+              setFiction(!source.fiction);
+            }}
+          >
+            <BookOpenIcon />
+            {t(source.fiction ? "fiction.unmark" : "fiction.mark")}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </li>

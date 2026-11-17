@@ -207,6 +207,11 @@ export class DocumentSurface {
       ) {
         continue;
       }
+      // Streamed text grows in place with every portion; the focused block is held by the
+      // correction above, and a cross-fade per portion would flicker.
+      if (child.classList.contains("streaming") || child.querySelector(".streaming") !== null) {
+        continue;
+      }
       this.#transition(child, previous, nextFocus === undefined || !isAbove(child, nextFocus));
     }
     if (this.#animations.length === 0) return;
