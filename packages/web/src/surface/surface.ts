@@ -571,6 +571,14 @@ export class DocumentSurface {
       return;
     }
     event.preventDefault();
+    this.followLink(link);
+  };
+
+  /**
+   * Follows a link that the renderer produced, wherever it is displayed: an outside address opens
+   * in the browser, and a link into the document goes to its block.
+   */
+  followLink(link: HTMLAnchorElement): void {
     if (link.dataset["external"] !== undefined) {
       this.#options.openExternal(link.href);
       return;
@@ -582,7 +590,7 @@ export class DocumentSurface {
     if (!this.scrollTo({ blockId: target, offset: 0 }, { flash: true })) {
       this.#options.onNavigate(target);
     }
-  };
+  }
 
   #clear(): void {
     this.#decorationCleanup?.();

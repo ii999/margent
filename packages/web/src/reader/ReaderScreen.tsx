@@ -444,6 +444,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           }}
           submit={(transaction) => session.change(transaction)}
           context={context}
+          onLink={(link) => {
+            surfaceRef.current?.followLink(link);
+          }}
         />
       </header>
       <div className="col-span-2">

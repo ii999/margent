@@ -248,3 +248,36 @@ test("marks keep table cells in place and open the patch of the mark that is act
   await expect(dialog.getByRole("heading")).toHaveText("Margin note");
   await expect(dialog).toHaveCount(1);
 });
+
+test("a link in a patch dialog goes to its passage and keeps the document open", async ({
+  page,
+  context,
+}) => {
+  await library(context, [
+    {
+      ...header("linked", "p1", "agent"),
+      kind: "annotation",
+      operation: "marginNote",
+      note: [
+        {
+          type: "paragraph",
+          id: "linked-note",
+          content: [
+            {
+              type: "link",
+              target: { kind: "location", blockId: "p40" },
+              children: [{ type: "text", text: "Later passage" }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  await open(page);
+  const route = await page.evaluate(() => location.hash);
+  await page.getByRole("button", { name: "Patches", exact: true }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "Later passage" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => location.hash)).toBe(route);
+  await expect(page.locator('[data-block="p40"]')).toBeInViewport();
+});

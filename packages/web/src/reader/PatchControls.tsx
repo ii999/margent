@@ -24,6 +24,7 @@ export function PatchControls({
   onClearSelection,
   submit,
   context,
+  onLink,
 }: {
   layer: PatchLayer;
   detached: ReadonlySet<string>;
@@ -33,8 +34,17 @@ export function PatchControls({
   onClearSelection: () => void;
   submit: (transaction: Transaction) => Promise<boolean>;
   context: RenderContext;
+  /** Follows a link in patch content; dialogs close first when it leads into the document. */
+  onLink: (link: HTMLAnchorElement) => void;
 }) {
   const t = useT();
+  const followLink = (link: HTMLAnchorElement): void => {
+    if (link.dataset["external"] === undefined) {
+      setList(undefined);
+      onInspect(undefined);
+    }
+    onLink(link);
+  };
   const [list, setList] = useState<"all" | "detached" | undefined>();
   const [editor, setEditor] = useState<
     { anchor: Anchor; expected?: Patch; text: string } | undefined
@@ -150,7 +160,7 @@ export function PatchControls({
                   {t(`patch.author.${entry.author}`)} · {t(`patch.${entry.operation}`)}
                 </h3>
                 <blockquote>{entry.anchor.quote}</blockquote>
-                <PatchContent patch={entry} context={context} />
+                <PatchContent patch={entry} context={context} onLink={followLink} />
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
@@ -191,7 +201,7 @@ export function PatchControls({
           {patch !== undefined && (
             <div data-author={patch.author}>
               <p>{t(`patch.author.${patch.author}`)}</p>
-              <PatchContent patch={patch} context={context} />
+              <PatchContent patch={patch} context={context} onLink={followLink} />
               <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => {
@@ -310,7 +320,15 @@ function plainText(blocks: readonly Block[]): string {
     .map((block) => (isLeafBlock(block) ? blockText(block) : plainText(childBlocks(block))))
     .join("\n\n");
 }
-function PatchContent({ patch, context }: { patch: Patch; context: RenderContext }) {
+function PatchContent({
+  patch,
+  context,
+  onLink,
+}: {
+  patch: Patch;
+  context: RenderContext;
+  onLink: (link: HTMLAnchorElement) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const blocks =
@@ -328,5 +346,19 @@ function PatchContent({ patch, context }: { patch: Patch; context: RenderContext
         ...renderChapter({ id: "", title: "", blocks }, context).element.childNodes,
       );
   }, [patch, context]);
-  return <div ref={ref} className="patch-content" data-author={patch.author} />;
+  return (
+    // Links in patch content are rendered as in the document and followed by the reader, not by
+    // the browser, which would replace the application's route with the link's fragment.
+    <div
+      ref={ref}
+      className="patch-content"
+      data-author={patch.author}
+      onClick={(event) => {
+        const link = event.target instanceof Element ? event.target.closest("a") : null;
+        if (link === null) return;
+        event.preventDefault();
+        onLink(link);
+      }}
+    />
+  );
 }
