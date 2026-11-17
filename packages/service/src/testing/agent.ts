@@ -48,11 +48,10 @@ export async function createScriptedAgent(options: {
   });
   const credentials = new Credentials(OFFERED);
   if (options.withCredential !== false) {
-    credentials.replace({ [SCRIPTED_PROVIDER]: SCRIPTED_KEY }, [SCRIPTED_PROVIDER]);
+    credentials.replace({ [SCRIPTED_PROVIDER]: SCRIPTED_KEY }, [SCRIPTED_PROVIDER], []);
   }
   const runtime = await PiRuntime.create({
     credentials,
-    offered: OFFERED,
     providers: [faux.provider],
   });
   return {
@@ -76,7 +75,6 @@ export function createParts(
     runtime: agent.runtime,
     credentials: agent.credentials,
     installation,
-    offered: OFFERED,
   });
   const operations = new Operations({
     library,

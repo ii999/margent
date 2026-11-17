@@ -50,12 +50,11 @@ async function run(): Promise<void> {
   const storage = new FileStorage(libraryFolder, installation.writerId);
   await storage.initialize();
   const library = new Library({ storage, installation, clock: new HybridClock() });
-  const runtime = await PiRuntime.create({ credentials, offered: OFFERED_PROVIDERS });
+  const runtime = await PiRuntime.create({ credentials });
   const agent = new AgentSettings({
     runtime,
     credentials,
     installation,
-    offered: OFFERED_PROVIDERS,
   });
   let operations: Operations | undefined;
   const transport = await startTransport({
@@ -83,8 +82,10 @@ async function run(): Promise<void> {
   });
   channel.listen(
     (message) => {
-      credentials.replace(message.credentials, message.agreed);
-      log(`credentials received for ${String(credentials.providers().length)} providers`);
+      credentials.replace(message.credentials, message.agreed, message.endpoints);
+      log(
+        `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
+      );
     },
     (error) => {
       log(`ignored a message from the shell: ${error.message}`);

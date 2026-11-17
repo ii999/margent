@@ -100,6 +100,7 @@ describe("service program", () => {
         type: "credentials",
         credentials: { anthropic: key, openai: notAgreed },
         agreed: ["anthropic"],
+        endpoints: [],
       })}\n`,
     );
     const address = `http://127.0.0.1:${String(started.event["port"])}`;
@@ -124,7 +125,7 @@ describe("service program", () => {
     started.child.stdin.write("not json, but carrying sk-ant-test-4f9c2b7e1d0a8c3f\n");
     started.child.stdin.end();
     await once(started.child, "exit");
-    expect(log).toContain("credentials received for 1 providers");
+    expect(log).toContain("credentials received for 1 providers and 0 endpoints");
     expect(log).toContain("ignored a message from the shell");
     expect(log).not.toContain(key);
     expect(log).not.toContain(notAgreed);

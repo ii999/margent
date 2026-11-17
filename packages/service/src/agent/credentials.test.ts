@@ -5,7 +5,7 @@ const KEY = "sk-ant-api03-0123456789abcdefWXYZ";
 
 function withKey(): Credentials {
   const credentials = new Credentials([{ id: "anthropic", defaultModel: "model" }]);
-  credentials.replace({ anthropic: KEY }, ["anthropic"]);
+  credentials.replace({ anthropic: KEY }, ["anthropic"], []);
   return credentials;
 }
 
@@ -20,7 +20,7 @@ describe("credential redaction", () => {
 
   it("removes a key the reader replaced or removed while a call was running", () => {
     const credentials = withKey();
-    credentials.replace({}, ["anthropic"]);
+    credentials.replace({}, ["anthropic"], []);
     expect(credentials.redact(`The key ${KEY} is not valid.`)).toBe(
       "The key [credential] is not valid.",
     );

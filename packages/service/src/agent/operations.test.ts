@@ -281,7 +281,7 @@ describe("operations on a selection", () => {
       },
     ]);
     const started = parts.operations.start(sourceId, request());
-    agent.credentials.replace({}, []);
+    agent.credentials.replace({}, [], []);
     expect(await started).toMatchObject({ status: 200 });
     await parts.operations.settled();
     expect(ended()).toMatchObject({

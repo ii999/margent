@@ -1,28 +1,25 @@
 // The agent's configuration: the offered providers with their credentials, and the model that
-// operations use.
+// operations use. The offered providers are the built-in ones and the endpoints the reader added
+// in the shell, which `Credentials` holds.
 
 import type { AgentStatus, ModelChoice } from "@interleaf/protocol";
 import type { Installation } from "../library/installation.js";
 import type { Credentials } from "./credentials.js";
-import type { OfferedProvider } from "./providers.js";
 import type { AgentRuntime, ModelInfo } from "./runtime.js";
 
 export class AgentSettings {
   readonly #runtime: AgentRuntime;
   readonly #credentials: Credentials;
   readonly #installation: Installation;
-  readonly #offered: readonly OfferedProvider[];
 
   constructor(options: {
     readonly runtime: AgentRuntime;
     readonly credentials: Credentials;
     readonly installation: Installation;
-    readonly offered: readonly OfferedProvider[];
   }) {
     this.#runtime = options.runtime;
     this.#credentials = options.credentials;
     this.#installation = options.installation;
-    this.#offered = options.offered;
   }
 
   /**
@@ -36,7 +33,7 @@ export class AgentSettings {
       const model = this.#runtime.model(chosen.provider, chosen.id);
       if (model !== undefined) return model;
     }
-    for (const provider of this.#offered) {
+    for (const provider of this.#credentials.offered()) {
       if (!this.#credentials.has(provider.id)) continue;
       const model = this.#runtime.model(provider.id, provider.defaultModel);
       if (model !== undefined) return model;
@@ -47,16 +44,18 @@ export class AgentSettings {
   status(): AgentStatus {
     const model = this.model();
     const chosen = this.#installation.model;
+    const offered = this.#credentials.offered();
     return {
-      providers: this.#offered.map(({ id }) => ({
+      providers: offered.map(({ id, endpoint }) => ({
         id,
-        name: this.#runtime.providerName(id) ?? id,
+        name: endpoint?.name ?? this.#runtime.providerName(id) ?? id,
         hasCredential: this.#credentials.has(id),
         agreed: this.#credentials.agreed(id),
+        ...(endpoint === undefined ? {} : { endpoint: { baseUrl: endpoint.baseUrl } }),
       })),
       model: model === undefined ? null : { provider: model.provider, id: model.id },
       chosen: chosen === null ? null : { ...chosen },
-      models: this.#offered
+      models: offered
         .filter(({ id }) => this.#credentials.has(id))
         .flatMap(({ id }) =>
           this.#runtime.models(id).map((info) => ({
@@ -76,7 +75,7 @@ export class AgentSettings {
   async setModel(model: ModelChoice | null): Promise<boolean> {
     if (
       model !== null &&
-      (!this.#offered.some((provider) => provider.id === model.provider) ||
+      (!this.#credentials.offered().some((provider) => provider.id === model.provider) ||
         this.#runtime.model(model.provider, model.id) === undefined)
     ) {
       return false;
@@ -85,8 +84,14 @@ export class AgentSettings {
     return true;
   }
 
-  /** The offered providers, for the shell's credentials window. */
+  /**
+   * The built-in providers, for the shell's credentials window, which keeps the endpoints the
+   * reader added itself.
+   */
   providers(): { id: string; name: string }[] {
-    return this.#offered.map(({ id }) => ({ id, name: this.#runtime.providerName(id) ?? id }));
+    return this.#credentials
+      .offered()
+      .filter((provider) => provider.endpoint === undefined)
+      .map(({ id }) => ({ id, name: this.#runtime.providerName(id) ?? id }));
   }
 }

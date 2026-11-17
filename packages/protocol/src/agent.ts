@@ -36,6 +36,11 @@ export const ProviderStatus = Type.Object({
   hasCredential: Type.Boolean(),
   /** Whether the reader has agreed to the notice about content sent to the provider. */
   agreed: Type.Boolean(),
+  /**
+   * For an endpoint the reader added in the shell, which speaks the OpenAI Chat Completions API,
+   * the address requests go to.
+   */
+  endpoint: Type.Optional(Type.Object({ baseUrl: Type.String() })),
 });
 export type ProviderStatus = Static<typeof ProviderStatus>;
 

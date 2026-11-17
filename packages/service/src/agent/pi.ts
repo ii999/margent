@@ -28,7 +28,7 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import type { Credentials } from "./credentials.js";
-import type { OfferedProvider } from "./providers.js";
+import type { Endpoint } from "./providers.js";
 import type {
   AgentRuntime,
   CallUsage,
@@ -111,7 +111,6 @@ class ReadingResourceLoader implements ResourceLoader {
 
 export interface PiRuntimeOptions {
   readonly credentials: Credentials;
-  readonly offered: readonly OfferedProvider[];
   /** Providers to register in addition to pi's built-in ones, such as a scripted one in tests. */
   readonly providers?: readonly Provider[];
 }
@@ -119,14 +118,16 @@ export interface PiRuntimeOptions {
 export class PiRuntime implements AgentRuntime {
   readonly #runtime: ModelRuntime;
   readonly #credentials: Credentials;
-  readonly #offered: readonly OfferedProvider[];
+  /** The endpoints registered with pi, with the definition each was registered with. */
+  readonly #registered = new Map<string, string>();
+  /** The providers whose key is set on pi. */
+  readonly #keyed = new Set<string>();
   /** The last change of credentials, which the next model call waits for. */
   #synchronized: Promise<void> = Promise.resolve();
 
   private constructor(runtime: ModelRuntime, options: PiRuntimeOptions) {
     this.#runtime = runtime;
     this.#credentials = options.credentials;
-    this.#offered = options.offered;
     this.#synchronize();
     options.credentials.onChange(() => {
       this.#synchronize();
@@ -145,15 +146,50 @@ export class PiRuntime implements AgentRuntime {
     return new PiRuntime(runtime, options);
   }
 
-  /** Sets the key of every offered provider that has one and removes the others. */
+  /**
+   * Registers the endpoints at once, so that their models are known as soon as the credentials
+   * change, then sets the key of every offered provider that has one and removes the others.
+   */
   #synchronize(): void {
+    this.#registerEndpoints();
+    const offered = this.#credentials.offered().map((provider) => provider.id);
+    const withdrawn = [...this.#keyed].filter((id) => !offered.includes(id));
     this.#synchronized = this.#synchronized.then(async () => {
-      for (const { id } of this.#offered) {
+      for (const id of withdrawn) {
+        await this.#runtime.removeRuntimeApiKey(id);
+        this.#keyed.delete(id);
+      }
+      for (const id of offered) {
         const key = this.#credentials.key(id);
-        if (key === undefined) await this.#runtime.removeRuntimeApiKey(id);
-        else await this.#runtime.setRuntimeApiKey(id, key);
+        if (key === undefined) {
+          await this.#runtime.removeRuntimeApiKey(id);
+          this.#keyed.delete(id);
+        } else {
+          await this.#runtime.setRuntimeApiKey(id, key);
+          this.#keyed.add(id);
+        }
       }
     });
+  }
+
+  /** Brings pi's registered endpoints in line with the endpoints the shell handed over. */
+  #registerEndpoints(): void {
+    const endpoints = new Map(
+      this.#credentials.endpoints().map((endpoint) => [endpoint.id, endpoint]),
+    );
+    for (const id of this.#registered.keys()) {
+      if (!endpoints.has(id)) {
+        this.#runtime.unregisterProvider(id);
+        this.#registered.delete(id);
+      }
+    }
+    for (const endpoint of endpoints.values()) {
+      const definition = JSON.stringify(endpoint);
+      if (this.#registered.get(endpoint.id) === definition) continue;
+      if (this.#registered.has(endpoint.id)) this.#runtime.unregisterProvider(endpoint.id);
+      this.#runtime.registerProvider(endpoint.id, endpointProvider(endpoint));
+      this.#registered.set(endpoint.id, definition);
+    }
   }
 
   providerName(providerId: string): string | undefined {
@@ -311,6 +347,31 @@ export class PiRuntime implements AgentRuntime {
       },
     };
   }
+}
+
+/**
+ * pi's provider for an endpoint. An endpoint's prices are unknown, so its calls cost nothing in
+ * the usage records. The request uses the parts of the Chat Completions API that servers which
+ * imitate it accept most widely: the `system` role, `max_tokens`, and no `store` field.
+ */
+function endpointProvider(endpoint: Endpoint): Parameters<ModelRuntime["registerProvider"]>[1] {
+  return {
+    name: endpoint.name,
+    baseUrl: endpoint.baseUrl,
+    api: "openai-completions",
+    authHeader: true,
+    models: endpoint.models.map((model) => ({
+      id: model.id,
+      name: model.id,
+      api: "openai-completions",
+      input: ["text"],
+      reasoning: false,
+      contextWindow: model.contextWindow,
+      maxTokens: model.maxTokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      compat: { supportsStore: false, supportsDeveloperRole: false, maxTokensField: "max_tokens" },
+    })),
+  };
 }
 
 /** A model call for a provider the reader has not given a credential for. */

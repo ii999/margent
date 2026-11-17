@@ -13,6 +13,7 @@
 
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import type { Endpoint, EndpointModel } from "./agent/providers.js";
 import { DiagnosticError } from "./diagnostics.js";
 
 export interface LaunchConfig {
@@ -64,17 +65,25 @@ export class LaunchConfigError extends DiagnosticError {
  * A message the shell writes on standard input after the launch configuration.
  *
  * `credentials` replaces the model credentials the service holds: an API key for each provider
- * that has one, and the providers whose notice the reader agreed to.
+ * that has one, the providers whose notice the reader agreed to, and the OpenAI-compatible
+ * endpoints the reader added.
  */
 export interface CredentialsMessage {
   readonly type: "credentials";
   readonly credentials: Readonly<Record<string, string>>;
   readonly agreed: readonly string[];
+  readonly endpoints: readonly Endpoint[];
 }
 export type ShellMessage = CredentialsMessage;
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,49}$/u;
 const MAX_KEY_LENGTH = 4096;
+const ENDPOINT_PATTERN = /^endpoint-[0-9a-f]{12}$/u;
+const MAX_ENDPOINTS = 50;
+const MAX_ENDPOINT_MODELS = 50;
+const MAX_BASE_URL_LENGTH = 2048;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/u;
 
 /**
  * The service's end of standard input: the launch configuration on the first line, and the
@@ -167,7 +176,7 @@ export function parseShellMessage(line: string): ShellMessage {
   if (typeof value !== "object" || value === null) {
     throw new LaunchConfigError("A message from the shell is not a JSON object.");
   }
-  const { type, credentials, agreed } = value as Record<string, unknown>;
+  const { type, credentials, agreed, endpoints } = value as Record<string, unknown>;
   if (type !== "credentials") {
     throw new LaunchConfigError("A message from the shell has an unknown `type`.");
   }
@@ -192,7 +201,95 @@ export function parseShellMessage(line: string): ShellMessage {
   ) {
     throw new LaunchConfigError("The credentials message needs `agreed`: a list of provider IDs.");
   }
-  return { type, credentials: keys, agreed };
+  if (!Array.isArray(endpoints) || endpoints.length > MAX_ENDPOINTS) {
+    throw new LaunchConfigError(
+      `The credentials message needs \`endpoints\`: a list of at most ${String(MAX_ENDPOINTS)} endpoints.`,
+    );
+  }
+  const parsed = endpoints.map((endpoint, index) => parseEndpoint(endpoint, index));
+  if (new Set(parsed.map((endpoint) => endpoint.id)).size !== parsed.length) {
+    throw new LaunchConfigError("The credentials message lists an endpoint ID twice.");
+  }
+  return { type, credentials: keys, agreed, endpoints: parsed };
+}
+
+/**
+ * Validates one endpoint of the credentials message. The messages name the rule that failed and
+ * the endpoint's position, never a value.
+ */
+function parseEndpoint(value: unknown, index: number): Endpoint {
+  const at = `Endpoint ${String(index + 1)} of the credentials message`;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new LaunchConfigError(`${at} is not a JSON object.`);
+  }
+  const { id, name, baseUrl, models } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !ENDPOINT_PATTERN.test(id)) {
+    throw new LaunchConfigError(`${at} needs \`id\`: endpoint- and 12 hexadecimal digits.`);
+  }
+  if (typeof name !== "string" || name.trim() === "" || name.length > 100 || CONTROL.test(name)) {
+    throw new LaunchConfigError(`${at} needs \`name\`: 1 to 100 characters.`);
+  }
+  if (typeof baseUrl !== "string" || baseUrl.length > MAX_BASE_URL_LENGTH) {
+    throw new LaunchConfigError(
+      `${at} needs \`baseUrl\`: an address of at most ${String(MAX_BASE_URL_LENGTH)} characters.`,
+    );
+  }
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new LaunchConfigError(`${at} has a \`baseUrl\` that is not an absolute address.`);
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new LaunchConfigError(`${at} has a \`baseUrl\` that is not an http or https address.`);
+  }
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
+    throw new LaunchConfigError(
+      `${at} has a \`baseUrl\` with user information, a query, or a fragment.`,
+    );
+  }
+  if (!Array.isArray(models) || models.length === 0 || models.length > MAX_ENDPOINT_MODELS) {
+    throw new LaunchConfigError(
+      `${at} needs \`models\`: a list of 1 to ${String(MAX_ENDPOINT_MODELS)} models.`,
+    );
+  }
+  const parsedModels = models.map((model, position) =>
+    parseEndpointModel(model, `${at}, model ${String(position + 1)},`),
+  );
+  if (new Set(parsedModels.map((model) => model.id)).size !== parsedModels.length) {
+    throw new LaunchConfigError(`${at} lists a model ID twice.`);
+  }
+  return {
+    id,
+    name: name.trim(),
+    baseUrl: url.href.replace(/\/+$/u, ""),
+    models: parsedModels,
+  };
+}
+
+function parseEndpointModel(value: unknown, at: string): EndpointModel {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new LaunchConfigError(`${at} is not a JSON object.`);
+  }
+  const { id, contextWindow, maxTokens } = value as Record<string, unknown>;
+  if (typeof id !== "string" || id === "" || id.length > 200 || CONTROL.test(id)) {
+    throw new LaunchConfigError(`${at} needs \`id\`: 1 to 200 characters.`);
+  }
+  if (!isIntegerIn(contextWindow, 1024, 10_000_000)) {
+    throw new LaunchConfigError(`${at} needs \`contextWindow\`: an integer from 1024 to 10000000.`);
+  }
+  if (!isIntegerIn(maxTokens, 1, contextWindow)) {
+    throw new LaunchConfigError(
+      `${at} needs \`maxTokens\`: an integer from 1 to the context window.`,
+    );
+  }
+  return { id, contextWindow, maxTokens };
+}
+
+function isIntegerIn(value: unknown, minimum: number, maximum: number): value is number {
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum
+  );
 }
 
 /** Validates one launch configuration line. Error messages never contain the secret. */

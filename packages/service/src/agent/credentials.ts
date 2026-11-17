@@ -1,13 +1,15 @@
-// The model credentials the shell handed over, held in memory only.
+// The model credentials and endpoints the shell handed over, held in memory only.
 //
 // The shell keeps the credentials in the platform's secure store and sends the complete set over
-// standard input at start and after every change. Nothing here writes a credential to disk, to the
-// log, or to a client: the rest of the service learns only which providers have one.
+// standard input at start and after every change, together with the endpoints the reader added.
+// Nothing here writes a credential to disk, to the log, or to a client: the rest of the service
+// learns only which providers have one.
 
-import type { OfferedProvider } from "./providers.js";
+import { offeredEndpoint, type Endpoint, type OfferedProvider } from "./providers.js";
 
 export class Credentials {
-  readonly #offered: ReadonlySet<string>;
+  readonly #builtIn: readonly OfferedProvider[];
+  #endpoints: readonly Endpoint[] = [];
   #keys = new Map<string, string>();
   /**
    * Keys that were replaced or removed. A call that started with such a key can still end with a
@@ -17,19 +19,35 @@ export class Credentials {
   #agreed = new Set<string>();
   readonly #listeners = new Set<() => void>();
 
-  constructor(offered: readonly OfferedProvider[]) {
-    this.#offered = new Set(offered.map((provider) => provider.id));
+  constructor(builtIn: readonly OfferedProvider[]) {
+    this.#builtIn = builtIn;
+  }
+
+  /** The providers the service offers: the built-in ones, then the endpoints the reader added. */
+  offered(): OfferedProvider[] {
+    return [...this.#builtIn, ...this.#endpoints.map(offeredEndpoint)];
+  }
+
+  /** The endpoints the reader added, in the shell's order. */
+  endpoints(): readonly Endpoint[] {
+    return this.#endpoints;
   }
 
   /**
-   * Replaces the credentials and the providers the reader agreed to. A credential for a provider
-   * the product does not offer, or whose notice the reader has not agreed to, is ignored: the
-   * shell stores a credential only after agreement, so such a pair comes from a defect, and no
-   * model call may use it.
+   * Replaces the endpoints, the credentials, and the providers the reader agreed to. A credential
+   * for a provider the service does not offer, or whose notice the reader has not agreed to, is
+   * ignored: the shell stores a credential only after agreement, so such a pair comes from a
+   * defect, and no model call may use it.
    */
-  replace(keys: Readonly<Record<string, string>>, agreed: readonly string[]): void {
+  replace(
+    keys: Readonly<Record<string, string>>,
+    agreed: readonly string[],
+    endpoints: readonly Endpoint[],
+  ): void {
     for (const key of this.#keys.values()) this.#retired.add(key);
-    this.#agreed = new Set(agreed.filter((provider) => this.#offered.has(provider)));
+    this.#endpoints = endpoints;
+    const offered = new Set(this.offered().map((provider) => provider.id));
+    this.#agreed = new Set(agreed.filter((provider) => offered.has(provider)));
     this.#keys = new Map(Object.entries(keys).filter(([provider]) => this.#agreed.has(provider)));
     for (const listener of this.#listeners) listener();
   }
