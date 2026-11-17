@@ -380,19 +380,25 @@ body {
   font-family: var(--doc-serif, "Iowan Old Style", "Songti SC");
 }
 .origin-badge {
-  position: absolute;
-  left: -42px;
-  top: 0;
-  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-height: 28px;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
   background: var(--author-tint);
   color: var(--author-color);
-  width: 32px;
-  min-height: 32px;
-  font: 10px/1.2 var(--font-sans);
+  font: 11px/1.2 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
   touch-action: manipulation;
   user-select: none;
 }
+/* A mark lies on the source text, so it keeps the source typeface and shows its author by color. */
 .patch-mark {
+  font-family: inherit;
   background: var(--author-tint);
   color: var(--author-color);
   cursor: pointer;
@@ -449,6 +455,10 @@ body {
 .collapsed-patches summary {
   cursor: pointer;
   min-height: 28px;
+}
+/* Controls inside authored content keep the interface typeface. */
+[data-author] button:not(.origin-badge) {
+  font-family: var(--font-sans);
 }
 .doc button:not(.origin-badge),
 .patch-popover button {

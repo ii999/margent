@@ -238,9 +238,12 @@ export function decorateChapter(
         details.append(summary);
         column.append(details);
       }
-      const control = button(t(`patch.${patch.operation}`), () => {
-        view.inspect(patch);
-      });
+      const control = button(
+        `${t(`patch.author.${patch.author}`)} · ${t(`patch.${patch.operation}`)}`,
+        () => {
+          view.inspect(patch);
+        },
+      );
       control.dataset["author"] = patch.author;
       details.append(control);
     }
