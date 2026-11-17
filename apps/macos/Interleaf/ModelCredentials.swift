@@ -46,15 +46,27 @@ enum ModelCredentials {
         return Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
     }
 
-    /// The credentials of the agreed providers, for the service.
-    static func credentials() -> [String: String] {
+    /// What the service receives: the keys of the agreed providers and endpoints, the agreed
+    /// providers and endpoints, and the endpoint definitions. An endpoint that breaks one of the
+    /// service's rules, which only an outside change of the user defaults can cause, is left
+    /// out, because the service refuses a line with an invalid endpoint as a whole.
+    static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
+        let endpoints = ModelEndpoints.all().filter { endpoint in
+            let valid = endpoint.problems().isEmpty
+            if !valid {
+                logger.error("A stored model endpoint breaks the service's rules and is not used")
+            }
+            return valid
+        }
+        let endpointIDs = Set(endpoints.map(\.id))
+        let agreed = agreed.union(ModelEndpoints.agreed().intersection(endpointIDs))
         var credentials: [String: String] = [:]
         for provider in providersWithCredential().intersection(agreed) {
             if let key = key(for: provider) {
                 credentials[provider] = key
             }
         }
-        return credentials
+        return (credentials, agreed, endpoints)
     }
 
     /// Stores a credential after the reader agreed to the provider's notice. The agreement is
@@ -63,16 +75,21 @@ enum ModelCredentials {
         var agreed = agreed
         agreed.insert(provider)
         UserDefaults.standard.set(agreed.sorted(), forKey: agreedKey)
+        try store(key, for: provider)
+    }
 
+    /// Stores a credential under `account`, replacing any earlier one. The caller has recorded
+    /// the reader's agreement.
+    static func store(_ key: String, for account: String) throws(CredentialError) {
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: provider,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(item as CFDictionary)
         var attributes = item
         attributes[kSecValueData as String] = Data(key.utf8)
-        attributes[kSecAttrLabel as String] = "Interleaf: \(provider)"
+        attributes[kSecAttrLabel as String] = "Interleaf: \(account)"
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
             logger.error("Storing a model credential failed with status \(status, privacy: .public)")
@@ -115,12 +132,15 @@ enum ModelCredentials {
 
 enum CredentialError: Error, LocalizedError {
     case keychain(OSStatus)
+    case endpoints
 
     var errorDescription: String? {
         switch self {
         case .keychain(let status):
             let reason = SecCopyErrorMessageString(status, nil) as String? ?? String(status)
             return Localized.string("credentials.error.keychain", reason)
+        case .endpoints:
+            return Localized.string("credentials.error.endpoints")
         }
     }
 }

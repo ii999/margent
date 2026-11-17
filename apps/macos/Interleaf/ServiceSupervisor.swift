@@ -35,7 +35,8 @@ final class ServiceSupervisor {
 
     /// Hands the running service the credentials in the Keychain.
     private func sendCredentials() {
-        current?.send(credentials: ModelCredentials.credentials(), agreed: ModelCredentials.agreed)
+        let handover = ModelCredentials.handover()
+        current?.send(credentials: handover.credentials, agreed: handover.agreed, endpoints: handover.endpoints)
     }
 
     func start() {

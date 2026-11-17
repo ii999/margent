@@ -1,0 +1,184 @@
+import Foundation
+import os
+
+/// A model endpoint that speaks the OpenAI Chat Completions API, which the reader adds in the
+/// Model Providers window: a gateway, a self-hosted server, or a model running on this computer.
+///
+/// The shell owns endpoint definitions because the base URL decides where the reader's key and
+/// text are sent; nothing the web core or the service's HTTP interface receives can change one.
+/// The definition holds nothing secret and lives in the user defaults; the endpoint's key is a
+/// model credential in the Keychain under the endpoint's ID.
+struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
+    /// `endpoint-` and 12 lowercase hexadecimal digits, made when the endpoint is added.
+    let id: String
+    var name: String
+    /// The address that `/chat/completions` follows, such as `https://api.example.com/v1`.
+    var baseUrl: String
+    /// At least one; the first is the endpoint's default model.
+    var models: [Model]
+
+    struct Model: Codable, Equatable, Sendable {
+        var id: String
+        /// In tokens.
+        var contextWindow: Int
+        /// The most tokens a response may have.
+        var maxTokens: Int
+    }
+
+    static let defaultContextWindow = 128_000
+    static let defaultMaxTokens = 8192
+
+    static func newID() -> String {
+        let digits = (0..<12).map { _ in String(Int.random(in: 0..<16), radix: 16) }
+        return "endpoint-" + digits.joined()
+    }
+
+    /// The scheme, host, and port of the base URL, to which the reader's agreement applies.
+    var origin: String? {
+        guard let components = URLComponents(string: baseUrl), let scheme = components.scheme,
+              let host = components.host
+        else { return nil }
+        return "\(scheme.lowercased())://\(host.lowercased())" + (components.port.map { ":\($0)" } ?? "")
+    }
+
+    /// The host of the base URL, which the notice and the window name.
+    var host: String {
+        URLComponents(string: baseUrl)?.host ?? baseUrl
+    }
+
+    /// Whether requests travel unencrypted to another computer: `http` to a host that is not
+    /// a loopback address.
+    var isUnencryptedRemote: Bool {
+        guard let components = URLComponents(string: baseUrl),
+              components.scheme?.lowercased() == "http", let host = components.host?.lowercased()
+        else { return false }
+        let loopback = host == "localhost" || host.hasSuffix(".localhost") || host == "::1"
+            || host == "[::1]" || host.hasPrefix("127.")
+        return !loopback
+    }
+
+    /// The rules the service applies to the endpoints of the credentials line. A line with an
+    /// invalid endpoint is refused as a whole, so the window saves only endpoints that pass.
+    enum Problem: Error, Equatable {
+        case name, baseUrl, models
+    }
+
+    func problems() -> Set<Problem> {
+        var problems = Set<Problem>()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || name.count > 100 || name.contains(where: \.isControlCharacter) {
+            problems.insert(.name)
+        }
+        if !Self.isValidBaseUrl(baseUrl) {
+            problems.insert(.baseUrl)
+        }
+        let ids = models.map(\.id)
+        if models.isEmpty || models.count > 50 || Set(ids).count != ids.count
+            || models.contains(where: { !$0.isValid })
+        {
+            problems.insert(.models)
+        }
+        return problems
+    }
+
+    private static func isValidBaseUrl(_ value: String) -> Bool {
+        guard value.count <= 2048, let components = URLComponents(string: value),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty
+        else { return false }
+        return components.user == nil && components.password == nil && components.query == nil
+            && components.fragment == nil
+    }
+}
+
+private extension ModelEndpoint.Model {
+    var isValid: Bool {
+        !id.isEmpty && id.count <= 200 && !id.contains(where: \.isControlCharacter)
+            && (1024...10_000_000).contains(contextWindow) && (1...contextWindow).contains(maxTokens)
+    }
+}
+
+private extension Character {
+    var isControlCharacter: Bool {
+        unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+    }
+}
+
+/// The endpoints the reader added, and the origin of each endpoint's base URL that the reader
+/// agreed to the notice for.
+enum ModelEndpoints {
+    private static let endpointsKey = "modelEndpoints"
+    private static let agreementsKey = "agreedEndpointOrigins"
+    private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
+
+    static func all() -> [ModelEndpoint] {
+        guard let data = UserDefaults.standard.data(forKey: endpointsKey) else { return [] }
+        do {
+            return try JSONDecoder().decode([ModelEndpoint].self, from: data)
+        } catch {
+            logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    /// The endpoints whose current origin the reader agreed to.
+    static func agreed() -> Set<String> {
+        let agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        return Set(all().filter { endpoint in
+            endpoint.origin != nil && agreements[endpoint.id] == endpoint.origin
+        }.map(\.id))
+    }
+
+    /// Whether storing `endpoint` needs the reader's agreement: it is new, or its origin differs
+    /// from the one the reader agreed to.
+    static func needsAgreement(_ endpoint: ModelEndpoint) -> Bool {
+        let agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        return agreements[endpoint.id] == nil || agreements[endpoint.id] != endpoint.origin
+    }
+
+    /// Stores the endpoint and, when given, its key. The agreement to the endpoint's origin is
+    /// recorded before the key, so that a stored key always has one; a changed origin without
+    /// agreement removes the earlier agreement, and the key is not used until the reader agrees.
+    static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
+        var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        if agreeing, let origin = endpoint.origin {
+            agreements[endpoint.id] = origin
+        } else if agreements[endpoint.id] != endpoint.origin {
+            agreements[endpoint.id] = nil
+        }
+        UserDefaults.standard.set(agreements, forKey: agreementsKey)
+
+        var endpoints = all()
+        var stored = endpoint
+        stored.name = endpoint.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = endpoints.firstIndex(where: { $0.id == endpoint.id }) {
+            endpoints[index] = stored
+        } else {
+            endpoints.append(stored)
+        }
+        try write(endpoints)
+        if let key {
+            try ModelCredentials.store(key, for: endpoint.id)
+        } else {
+            NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
+        }
+    }
+
+    static func remove(_ endpoint: ModelEndpoint) throws(CredentialError) {
+        try ModelCredentials.remove(for: endpoint.id)
+        var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        agreements[endpoint.id] = nil
+        UserDefaults.standard.set(agreements, forKey: agreementsKey)
+        try write(all().filter { $0.id != endpoint.id })
+        NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
+    }
+
+    private static func write(_ endpoints: [ModelEndpoint]) throws(CredentialError) {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(endpoints), forKey: endpointsKey)
+        } catch {
+            logger.error("The model endpoints could not be stored: \(error.localizedDescription, privacy: .public)")
+            throw .endpoints
+        }
+    }
+}

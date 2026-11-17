@@ -144,15 +144,15 @@ final class ServiceProcess {
         }
     }
 
-    /// Hands the service the complete set of model credentials, replacing what it held.
-    func send(credentials: [String: String], agreed: Set<String>) {
+    /// Hands the service the complete set of model credentials and endpoints, replacing what it held.
+    func send(credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
         guard isReady, !isStopping, !hasExited else { return }
-        let message = CredentialsMessage(credentials: credentials, agreed: agreed.sorted())
+        let message = CredentialsMessage(credentials: credentials, agreed: agreed.sorted(), endpoints: endpoints)
         do {
             var line = try JSONEncoder().encode(message)
             line.append(UInt8(ascii: "\n"))
             try input.fileHandleForWriting.write(contentsOf: line)
-            logger.notice("Sent credentials for \(credentials.count, privacy: .public) providers to the service")
+            logger.notice("Sent credentials for \(credentials.count, privacy: .public) providers and \(endpoints.count, privacy: .public) endpoints to the service")
         } catch {
             logger.error("Sending the credentials to the service failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -276,6 +276,7 @@ private struct CredentialsMessage: Encodable {
     let type = "credentials"
     let credentials: [String: String]
     let agreed: [String]
+    let endpoints: [ModelEndpoint]
 }
 
 /// The line the service writes to standard output: `listening` with its port and the model
