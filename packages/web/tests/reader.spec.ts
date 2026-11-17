@@ -74,6 +74,46 @@ test("patch changes above and inside the viewport preserve the focused block wit
   }
 });
 
+test("the reader's scroll during a cross-fade is kept", async ({ page, context }) => {
+  const peer = await library(context);
+  await open(page);
+  await page.locator('[data-block="p10"]').evaluate((element) => {
+    const container = element.closest(".reader-scroll");
+    if (container === null) throw new Error("No scroll container");
+    container.scrollTop +=
+      element.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  });
+  await settle(page);
+  const waiting = page.evaluate(async () => {
+    while (!document.getAnimations().some((animation) => animation.playState === "running")) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          resolve();
+        }),
+      );
+    }
+  });
+  // A block in view below the passage the reader scrolls past changes and cross-fades.
+  expect(peer.apply({ operations: [{ type: "add", patch: rewritten("below", "p14") }] }).ok).toBe(
+    true,
+  );
+  await waiting;
+  const scrolled = await page.locator('[data-block="p12"]').evaluate(async (element) => {
+    const container = element.closest(".reader-scroll");
+    if (container === null) throw new Error("No scroll container");
+    container.scrollTop += 200;
+    await new Promise((resolve) => {
+      container.addEventListener("scroll", resolve, { once: true });
+    });
+    return element.getBoundingClientRect().top;
+  });
+  await settle(page);
+  const settled = await page
+    .locator('[data-block="p12"]')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  expect(Math.abs(settled - scrolled)).toBeLessThanOrEqual(1);
+});
+
 test("peek restores the exact source, comparison remains open, and every author has distinct marks", async ({
   page,
   context,

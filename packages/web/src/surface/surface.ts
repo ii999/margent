@@ -63,6 +63,8 @@ export class DocumentSurface {
   #focusedBlock: string | undefined;
   /** The scroll offset the surface itself set last, whose scroll event keeps the anchor. */
   #ownScroll: number | undefined;
+  /** The scroll offset after the last scroll the surface set or observed. */
+  #knownScroll = 0;
   #animations: Animation[] = [];
   #decorationCleanup: (() => void) | undefined;
 
@@ -302,6 +304,7 @@ export class DocumentSurface {
     const container = this.#options.container;
     container.scrollTop = value;
     this.#ownScroll = container.scrollTop;
+    this.#knownScroll = container.scrollTop;
   }
 
   /** Changes the text size and keeps the passage at the top of the view in place. */
@@ -344,7 +347,9 @@ export class DocumentSurface {
         (position.offset > 0 && element.dataset["leaf"] !== undefined
           ? lineTopAt(element, position.offset)
           : undefined) ?? element.getBoundingClientRect().top;
-      container.scrollTop += top - container.getBoundingClientRect().top - TOP_INSET;
+      this.#setScroll(
+        container.scrollTop + top - container.getBoundingClientRect().top - TOP_INSET,
+      );
     };
     // The first placement lays out the blocks around the target; their actual heights may differ
     // from the prediction, so the target is placed again once they are known.
@@ -539,14 +544,24 @@ export class DocumentSurface {
   }
 
   readonly #onScroll = (): void => {
+    const container = this.#options.container;
     const own = this.#ownScroll;
     this.#ownScroll = undefined;
-    if (
-      !this.#transitioning &&
-      (own === undefined || Math.abs(own - this.#options.container.scrollTop) >= 1)
-    ) {
-      this.#captureAnchor();
+    if (own === undefined || Math.abs(own - container.scrollTop) >= 1) {
+      if (!this.#transitioning) {
+        this.#captureAnchor();
+      } else if (
+        this.#anchor !== undefined &&
+        container.scrollTop < container.scrollHeight - container.clientHeight - 1
+      ) {
+        // The reader scrolled while blocks change height: the held passage moves with the
+        // scroll. A scroll at the end of the content is the browser clamping it to a shorter
+        // chapter, which the correction of the next frame undoes.
+        const moved = container.scrollTop - this.#knownScroll;
+        this.#anchor = { element: this.#anchor.element, top: this.#anchor.top - moved };
+      }
     }
+    this.#knownScroll = container.scrollTop;
     if (this.#frame !== 0) {
       return;
     }
