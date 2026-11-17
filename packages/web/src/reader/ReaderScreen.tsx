@@ -13,6 +13,13 @@ import {
   type SourcePosition,
 } from "@interleaf/protocol";
 import {
+  compose,
+  createAnchor,
+  type Anchor,
+  type Patch,
+  type SourceVersion,
+} from "@interleaf/document";
+import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ListIcon,
@@ -20,7 +27,7 @@ import {
   PaletteIcon,
   PlusIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api.js";
 import {
   DEFAULT_TEXT_SIZE,
@@ -40,10 +47,11 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import { shell, type Theme } from "../shell.js";
+import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
 import type { RenderContext } from "../surface/render.js";
 import { DocumentSurface, type ViewPosition } from "../surface/surface.js";
 import { languageName } from "./languages.js";
+import { PatchControls } from "./PatchControls.js";
 
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
@@ -52,6 +60,11 @@ type LoadState = "loading" | "ready" | "notFound" | "failed";
 
 export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: string }) {
   const t = useT();
+  const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
+  const [revision, setRevision] = useState(0);
+  const [source, setSource] = useState<SourceVersion | undefined>();
+  const [selection, setSelection] = useState<Anchor | undefined>();
+  const [inspected, setInspected] = useState<string | undefined>();
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
   const [chapterId, setChapterId] = useState<string | undefined>();
@@ -63,6 +76,57 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
+  const composed = useMemo(
+    () => (source === undefined ? undefined : compose(source, session.layer)),
+    [source, session, revision],
+  );
+  const context = useMemo(
+    () => renderContext(sourceId, source?.id ?? "", document_?.source.language),
+    [sourceId, source?.id, document_?.source.language],
+  );
+  const patchView = useMemo(
+    () =>
+      source === undefined || composed === undefined
+        ? undefined
+        : {
+            source,
+            layer: session.layer,
+            composed,
+            t,
+            inspect: (patch: Patch) => {
+              setInspected(patch.id);
+            },
+            toggle: (patch: Patch) => {
+              void session.change({
+                operations: [{ type: "setEnabled", patchId: patch.id, enabled: !patch.enabled }],
+              });
+            },
+            pin: (patch: Patch) => {
+              void session.change({
+                operations: [{ type: "setPinned", patchId: patch.id, pinned: !patch.pinned }],
+              });
+            },
+            dismiss: (patch: Patch) => {
+              void session.change({
+                operations: [{ type: "remove", patchId: patch.id, expected: patch }],
+              });
+            },
+          },
+    [source, composed, session, t],
+  );
+  const currentView = useRef(patchView);
+  currentView.current = patchView;
+
+  useEffect(() => {
+    const unsubscribe = session.onChange(() => {
+      setRevision((value) => value + 1);
+    });
+    app.connection.subscribeLayer(sourceId, session);
+    return () => {
+      unsubscribe();
+      app.connection.closeLayer(sourceId);
+    };
+  }, [app.connection, session, sourceId]);
 
   const flushPosition = useCallback(async () => {
     const waiting = pending.current;
@@ -96,7 +160,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   /** Loads a chapter into the surface and places the given position at the top. */
   const openChapter = useCallback(
-    async (id: string, position?: ViewPosition, flash = false) => {
+    (id: string, position?: ViewPosition, flash = false) => {
       const surface = surfaceRef.current;
       if (surface === undefined) {
         return;
@@ -107,17 +171,19 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         }
         return;
       }
-      const response = await call("chapter", { sourceId, chapterId: id }, null);
-      if (response === null) {
+      const view = currentView.current;
+      const chapter = view?.composed.chapters.find((entry) => entry.id === id);
+      if (chapter === undefined || view === undefined) {
         return;
       }
-      versionRef.current = response.versionId;
+      versionRef.current = view.source.id;
       chapterRef.current = id;
       setChapterId(id);
       surface.show(
-        response.chapter,
-        renderContext(sourceId, response.versionId, document_?.source.language),
+        chapter,
+        renderContext(sourceId, view.source.id, document_?.source.language),
         surface.fontSize,
+        view,
       );
       if (position !== undefined) {
         surface.scrollTo(position, { flash });
@@ -135,7 +201,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     async (blockId: string) => {
       const located = await call("locate", { sourceId, blockId }, null).catch(() => null);
       if (located !== null) {
-        await openChapter(located.chapterId, { blockId, offset: 0 }, true);
+        openChapter(located.chapterId, { blockId, offset: 0 }, true);
       }
     },
     [sourceId, openChapter],
@@ -160,6 +226,15 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       openExternal: (url) => {
         shell.openExternal(url);
       },
+      onSelection: (selected) => {
+        const view = currentView.current;
+        if (view === undefined || selected === undefined) {
+          setSelection(undefined);
+          return;
+        }
+        const created = createAnchor(view.source, view.layer, selected);
+        setSelection(created.ok ? created.value.anchor : undefined);
+      },
     });
     surfaceRef.current = surface;
     return () => {
@@ -174,18 +249,41 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   // Load the document and open it at the stored position.
   useEffect(() => {
-    let cancelled = false;
+    const request = { cancelled: false };
+    const cancelled = (): boolean => request.cancelled;
     call("document", { sourceId }, null).then(
-      (response) => {
-        if (cancelled || response === null) {
+      async (response) => {
+        if (cancelled() || response === null) {
           return;
         }
-        setDocument(response);
-        setState("ready");
-        window.document.title = response.source.title;
+        try {
+          const chapters = await Promise.all(
+            response.chapters.map((chapter) =>
+              call("chapter", { sourceId, chapterId: chapter.id }, null),
+            ),
+          );
+          if (cancelled()) return;
+          const versionId = chapters[0]?.versionId;
+          if (
+            versionId === undefined ||
+            chapters.some((chapter) => chapter?.versionId !== versionId)
+          ) {
+            setState("failed");
+            return;
+          }
+          session.chapters.clear();
+          for (const chapter of chapters)
+            if (chapter !== null) session.chapters.set(chapter.chapter.id, chapter.chapter);
+          setSource({ id: versionId, chapters: [...session.chapters.values()] });
+          setDocument(response);
+          setState("ready");
+          window.document.title = response.source.title;
+        } catch {
+          if (!cancelled()) setState("failed");
+        }
       },
       (error: unknown) => {
-        if (!cancelled) {
+        if (!cancelled()) {
           setState(
             error instanceof Error && "status" in error && error.status === 404
               ? "notFound"
@@ -195,13 +293,13 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       },
     );
     return () => {
-      cancelled = true;
+      request.cancelled = true;
     };
-  }, [sourceId]);
+  }, [sourceId, session]);
 
   const opened = useRef(false);
   useEffect(() => {
-    if (document_ === undefined || opened.current) {
+    if (document_ === undefined || patchView === undefined || opened.current) {
       return;
     }
     opened.current = true;
@@ -209,11 +307,17 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     const position = document_.position;
     const first = document_.chapters[0];
     if (position !== undefined) {
-      void openChapter(position.chapterId, { blockId: position.blockId, offset: position.offset });
+      openChapter(position.chapterId, { blockId: position.blockId, offset: position.offset });
     } else if (first !== undefined) {
-      void openChapter(first.id);
+      openChapter(first.id);
     }
-  }, [document_, openChapter, textSize]);
+  }, [document_, openChapter, textSize, patchView]);
+
+  useEffect(() => {
+    const chapter = composed?.chapters.find((entry) => entry.id === chapterRef.current);
+    if (chapter !== undefined && patchView !== undefined)
+      surfaceRef.current?.update(chapter, context, patchView);
+  }, [composed, context, patchView]);
 
   // Store the position when the reader leaves the document or the page is hidden, and let the
   // shell ask for it before it quits.
@@ -224,13 +328,25 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       }
     };
     window.document.addEventListener("visibilitychange", onHidden);
-    window.interleaf = { prepareToClose: flushPosition };
+    interleaf.prepareToClose = flushPosition;
+    interleaf.undo = async () => (isEditing() ? false : session.undo());
+    interleaf.redo = async () => (isEditing() ? false : session.redo());
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z" || isEditing())
+        return;
+      event.preventDefault();
+      void (event.shiftKey ? interleaf.redo() : interleaf.undo());
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
       window.document.removeEventListener("visibilitychange", onHidden);
-      delete window.interleaf;
+      window.removeEventListener("keydown", onKey);
+      interleaf.prepareToClose = () => Promise.resolve();
+      interleaf.undo = () => Promise.resolve(false);
+      interleaf.redo = () => Promise.resolve(false);
       void flushPosition();
     };
-  }, [flushPosition]);
+  }, [flushPosition, session]);
 
   const chapters = document_?.chapters ?? [];
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
@@ -303,14 +419,43 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           <PlusIcon />
         </Button>
         <ThemeMenu
+          preferences={app.preferences}
+          setPreferences={app.setPreferences}
           theme={app.preferences.theme ?? "light"}
           onChange={(theme) => {
             app.setPreferences({ theme });
           }}
         />
+        <PatchControls
+          layer={session.layer}
+          detached={
+            new Set(
+              [...(composed?.patches ?? [])]
+                .filter(([, status]) => status.status === "detached")
+                .map(([id]) => id),
+            )
+          }
+          selected={selection}
+          inspected={inspected}
+          onInspect={setInspected}
+          onClearSelection={() => {
+            window.getSelection()?.removeAllRanges();
+            setSelection(undefined);
+          }}
+          submit={(transaction) => session.change(transaction)}
+          context={context}
+          onLink={(link) => {
+            surfaceRef.current?.followLink(link);
+          }}
+        />
       </header>
       <div className="col-span-2">
         <ConnectionNotice state={app.connectionState} />
+        {session.error !== undefined && (
+          <p role="alert" className="m-0 bg-warn-tint px-4 py-2 text-warn">
+            {t(`patch.error.${session.error}`)}
+          </p>
+        )}
       </div>
 
       {tocOpen ? (
@@ -324,33 +469,38 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           <TableOfContents
             chapters={chapters}
             current={chapterId}
-            onSelect={(chapter, blockId) =>
-              void openChapter(
+            onSelect={(chapter, blockId) => {
+              openChapter(
                 chapter,
                 blockId === undefined ? undefined : { blockId, offset: 0 },
                 blockId !== undefined,
-              )
-            }
+              );
+            }}
           />
         </nav>
       ) : (
         <div />
       )}
 
-      <div ref={containerRef} className="relative min-h-0 overflow-y-auto">
+      <div ref={containerRef} className="reader-scroll relative min-h-0 overflow-y-auto">
         {state === "notFound" && (
           <p className="mt-16 text-center text-ink2">{t("reader.notFound")}</p>
         )}
         {state === "failed" && (
           <p className="mt-16 text-center text-warn">{t("reader.loadFailed")}</p>
         )}
-        <div className="px-11 pt-11">
+        <div className="reader-page px-11 pt-11">
           <div ref={hostRef} />
         </div>
         {state === "ready" && (
           <div className="mx-auto flex max-w-[680px] justify-between gap-4 px-11 pt-6 pb-40">
             {previous !== undefined ? (
-              <Button variant="outline" onClick={() => void openChapter(previous.id)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  openChapter(previous.id);
+                }}
+              >
                 <ChevronLeftIcon />
                 <span className="max-w-60 truncate">
                   {previous.title || t("reader.previousChapter")}
@@ -360,7 +510,12 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
               <span />
             )}
             {next !== undefined && (
-              <Button variant="outline" onClick={() => void openChapter(next.id)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  openChapter(next.id);
+                }}
+              >
                 <span className="max-w-60 truncate">{next.title || t("reader.nextChapter")}</span>
                 <ChevronRightIcon />
               </Button>
@@ -440,7 +595,17 @@ function TableOfContents({
   );
 }
 
-function ThemeMenu({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
+function ThemeMenu({
+  theme,
+  onChange,
+  preferences,
+  setPreferences,
+}: {
+  theme: Theme;
+  onChange: (theme: Theme) => void;
+  preferences: Preferences;
+  setPreferences: (preferences: Preferences) => void;
+}) {
   const t = useT();
   const themes: readonly Theme[] = ["light", "sepia", "dark"];
   return (
@@ -465,6 +630,30 @@ function ThemeMenu({ theme, onChange }: { theme: Theme; onChange: (theme: Theme)
             className={cn(option === theme && "font-semibold")}
           >
             {t(`theme.${option}`)}
+          </DropdownMenuItem>
+        ))}
+        <p className="px-2 py-1 text-xs text-ink2">{t("patch.insertedStyle")}</p>
+        {(["rule", "sheet", "indented"] as const).map((style) => (
+          <DropdownMenuItem
+            key={style}
+            className={cn((preferences.insertedBlockStyle ?? "rule") === style && "font-semibold")}
+            onSelect={() => {
+              setPreferences({ insertedBlockStyle: style });
+            }}
+          >
+            {t(`patch.style.${style}`)}
+          </DropdownMenuItem>
+        ))}
+        <p className="px-2 py-1 text-xs text-ink2">{t("patch.noteStyle")}</p>
+        {(["rule", "card", "plain"] as const).map((style) => (
+          <DropdownMenuItem
+            key={style}
+            className={cn((preferences.marginNoteStyle ?? "rule") === style && "font-semibold")}
+            onSelect={() => {
+              setPreferences({ marginNoteStyle: style });
+            }}
+          >
+            {t(`patch.style.${style}`)}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

@@ -90,6 +90,7 @@ class Renderer {
     const element = isLeafBlock(block) ? this.#leaf(block) : this.#container(block);
     element.classList.add("blk");
     element.dataset["block"] = block.id;
+    markOrigin(element, block);
     return element;
   }
 
@@ -220,7 +221,19 @@ class Renderer {
 
   #inlines(parent: HTMLElement, nodes: readonly Inline[]): void {
     for (const node of nodes) {
-      parent.append(this.#inline(node));
+      const rendered = this.#inline(node);
+      if (
+        "origin" in node &&
+        typeof node.origin === "object" &&
+        node.origin !== null &&
+        "author" in node.origin &&
+        node.origin.author !== "source"
+      ) {
+        const span = document.createElement("span");
+        markOrigin(span, node);
+        span.append(rendered);
+        parent.append(span);
+      } else parent.append(rendered);
     }
   }
 
@@ -277,6 +290,18 @@ class Renderer {
         return formula(node.tex, false);
     }
   }
+}
+
+function markOrigin(element: HTMLElement, node: object): void {
+  if (
+    !("origin" in node) ||
+    typeof node.origin !== "object" ||
+    node.origin === null ||
+    !("author" in node.origin)
+  )
+    return;
+  element.dataset["author"] = String(node.origin.author);
+  if ("patchId" in node.origin) element.dataset["patch"] = String(node.origin.patchId);
 }
 
 /** A formula, rendered by KaTeX when it first comes near the view. */

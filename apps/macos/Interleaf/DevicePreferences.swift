@@ -7,10 +7,14 @@ nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
     static let themes: Set<String> = ["light", "sepia", "dark"]
     static let textSizes: ClosedRange<Int> = 10...48
+    static let insertedBlockStyles: Set<String> = ["rule", "sheet", "indented"]
+    static let marginNoteStyles: Set<String> = ["rule", "card", "plain"]
 
     private static let languageKey = "language"
     private static let themeKey = "theme"
     private static let textSizeKey = "textSize"
+    private static let insertedBlockStyleKey = "insertedBlockStyle"
+    private static let marginNoteStyleKey = "marginNoteStyle"
 
     static var language: String? {
         UserDefaults.standard.string(forKey: languageKey).flatMap { languages.contains($0) ? $0 : nil }
@@ -30,6 +34,12 @@ nonisolated enum DevicePreferences {
         if textSizes.contains(textSize) {
             values[textSizeKey] = textSize
         }
+        if let style = defaults.string(forKey: insertedBlockStyleKey), insertedBlockStyles.contains(style) {
+            values[insertedBlockStyleKey] = style
+        }
+        if let style = defaults.string(forKey: marginNoteStyleKey), marginNoteStyles.contains(style) {
+            values[marginNoteStyleKey] = style
+        }
         return values
     }
 
@@ -47,6 +57,12 @@ nonisolated enum DevicePreferences {
         }
         if let textSize = changes[textSizeKey] as? Int, textSizes.contains(textSize) {
             defaults.set(textSize, forKey: textSizeKey)
+        }
+        if let style = changes[insertedBlockStyleKey] as? String, insertedBlockStyles.contains(style) {
+            defaults.set(style, forKey: insertedBlockStyleKey)
+        }
+        if let style = changes[marginNoteStyleKey] as? String, marginNoteStyles.contains(style) {
+            defaults.set(style, forKey: marginNoteStyleKey)
         }
         return language != previousLanguage
     }

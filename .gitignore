@@ -32,6 +32,8 @@ dist/
 out/
 .cache/
 coverage/
+test-results/
+playwright-report/
 
 # Logs
 *.log

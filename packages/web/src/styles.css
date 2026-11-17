@@ -6,6 +6,9 @@
  * the same tokens.
  */
 :root {
+  --agent: #1c6e77;
+  --agent-line: #3b98a1;
+  --agent-tint: #e9f3f3;
   --paper: #fbfaf7;
   --chrome: #f2f0eb;
   --surface: #fff;
@@ -38,6 +41,9 @@
 }
 
 :root[data-theme="dark"] {
+  --agent: #84cbd2;
+  --agent-line: #3f8f97;
+  --agent-tint: #17302f;
   --paper: #1a1917;
   --chrome: #232220;
   --surface: #2a2926;
@@ -324,5 +330,290 @@ body {
   }
   to {
     background: transparent;
+  }
+}
+
+@font-face {
+  font-family: "Reader Latin";
+  font-style: normal;
+  src:
+    local("Iowan Old Style Italic"), local("IowanOldStyle-Italic"), local("Palatino Italic"),
+    local("Georgia Italic");
+  unicode-range: U+0000-024F, U+2010-2027;
+}
+
+[data-author="agent"] {
+  --author-color: var(--agent);
+  --author-line: var(--agent-line);
+  --author-tint: var(--agent-tint);
+  font-family: var(--font-sans);
+  color: var(--agent);
+}
+[data-author="reader"] {
+  --author-color: var(--reader);
+  --author-line: var(--reader-line);
+  --author-tint: var(--reader-tint);
+  font-family: "Reader Latin", "Kaiti SC", "STKaiti", serif;
+  color: var(--reader);
+}
+.reader-scroll {
+  container-type: inline-size;
+  overflow-anchor: none;
+}
+.doc .patch-row,
+.doc .rewrite-block {
+  position: relative;
+  margin-bottom: calc(var(--fs) * 0.9);
+}
+.doc .patch-row > .blk,
+.doc .rewrite-block > .blk {
+  content-visibility: visible;
+  margin-bottom: 0;
+}
+.rewrite-block {
+  border-left: 2px solid var(--author-line);
+  padding-left: 14px;
+}
+.doc .original-version,
+.comparison-source {
+  color: var(--ink);
+  font-family: var(--doc-serif, "Iowan Old Style", "Songti SC");
+}
+.origin-badge {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-height: 28px;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--author-tint);
+  color: var(--author-color);
+  font: 11px/1.2 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+/* A mark lies on the source text, so it keeps the source typeface and shows its author by color. */
+.patch-mark {
+  font-family: inherit;
+  background: var(--author-tint);
+  color: var(--author-color);
+  cursor: pointer;
+  border-bottom: 2px solid var(--author-line);
+}
+.patch-mark[data-author="agent"] {
+  border-bottom-style: dotted;
+}
+.patch-mark:focus-visible,
+.doc button:focus-visible {
+  outline: 2px solid var(--author-color, var(--link));
+  outline-offset: 3px;
+}
+.patch-content {
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.patch-content .blk {
+  margin: 0 0 0.6em;
+  content-visibility: visible;
+}
+.patch-content code,
+.patch-content pre {
+  font-family: Menlo, "PingFang SC", monospace;
+  white-space: pre-wrap;
+}
+.patch-content img {
+  max-width: 100%;
+  height: auto;
+}
+.patch-content table {
+  max-width: 100%;
+  border-collapse: collapse;
+}
+.patch-content td,
+.patch-content th {
+  border: 1px solid var(--line);
+  padding: 4px;
+}
+.patch-content a {
+  text-decoration: underline;
+}
+.patch-margin {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.margin-note {
+  padding: 4px 0 4px 12px;
+  border-left: 1.5px solid var(--author-line);
+  margin-bottom: 12px;
+}
+.margin-note summary,
+.collapsed-patches summary {
+  cursor: pointer;
+  min-height: 28px;
+}
+/* Controls inside authored content keep the interface typeface. */
+[data-author] button:not(.origin-badge) {
+  font-family: var(--font-sans);
+}
+.doc button:not(.origin-badge),
+.patch-popover button {
+  font: 12px/1.4 var(--font-sans);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  min-height: 28px;
+  margin: 4px 4px 4px 0;
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--ink2);
+}
+.collapsed-patches {
+  padding: 6px 0;
+  color: var(--ink2);
+  font-family: var(--font-sans);
+}
+.collapsed-patches button {
+  display: block;
+}
+.doc .inserted-block {
+  padding: 4px 0 4px 14px;
+  border: 0;
+  border-left: 1.5px solid var(--author-line);
+  border-radius: 0;
+  background: none;
+}
+[data-inserted-block-style="sheet"] .doc .inserted-block {
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--author-line);
+  border-radius: 3px 3px 10px 10px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(40 30 10 / 6%);
+}
+[data-inserted-block-style="indented"] .doc .inserted-block {
+  border: 0;
+  padding: 0 0 0 2.1em;
+  background: none;
+}
+[data-margin-note-style="card"] .margin-note {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--author-line);
+  border-radius: 3px 3px 10px 10px;
+  background: var(--surface);
+}
+[data-margin-note-style="plain"] .margin-note {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.patch-comparison:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+.patch-comparison > strong {
+  font: 12px/1.4 var(--font-sans);
+  color: var(--ink2);
+}
+.patch-ghost {
+  position: absolute !important;
+  inset: 0 0 auto;
+  width: 100%;
+  pointer-events: none;
+  margin: 0 !important;
+}
+.selection-actions {
+  position: fixed;
+  z-index: 40;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.note-editor {
+  min-height: 140px;
+  padding: 10px;
+  font:
+    16px/1.6 "Reader Latin",
+    "Kaiti SC",
+    serif;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--reader);
+  resize: vertical;
+}
+.patch-list-entry {
+  padding: 12px;
+  border-left: 2px solid var(--author-line);
+}
+.patch-list-entry h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.patch-list-entry blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  font-family: "Iowan Old Style", "Songti SC";
+  color: var(--ink2);
+}
+.patch-popover {
+  position: fixed;
+  inset: auto;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(420px, 65vh);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--author-line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+@container (min-width: 980px) {
+  .reader-page {
+    padding-right: 284px;
+  }
+  .patch-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 220px;
+    gap: 20px;
+    width: calc(100% + 240px);
+    align-items: start;
+  }
+  .patch-row > .patch-margin {
+    grid-column: 2;
+  }
+}
+@container (max-width: 600px) {
+  .reader-page {
+    padding-inline: 32px 20px;
+  }
+  .patch-comparison:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .patch-comparison > :nth-child(2) {
+    grid-row: 3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc .flash {
+    animation: none;
   }
 }

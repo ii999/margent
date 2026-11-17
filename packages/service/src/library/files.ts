@@ -1,20 +1,32 @@
 // File operations that the library's files need.
 
 import { randomBytes } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
  * Replaces the file at `path` in one step: the data goes to a temporary file in the same folder,
  * which is then renamed over the target, so a reader of the file sees either the old or the new
- * content and never part of either.
+ * content and never part of either. The temporary file's name starts with `.` and
+ * `temporaryPrefix` and ends with `.tmp`, so that its owner can find one that an interrupted
+ * process left behind.
  */
-export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
+export async function writeFileAtomic(
+  path: string,
+  data: string | Uint8Array,
+  temporaryPrefix = "",
+): Promise<void> {
   const folder = dirname(path);
   await mkdir(folder, { recursive: true });
-  const temporary = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  const temporary = join(folder, `.${temporaryPrefix}${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(temporary, data);
+    const handle = await open(temporary, "wx");
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });

@@ -4,6 +4,7 @@
 // before a handler runs, so handlers rely on their types.
 
 import type {
+  SubscribeLayer,
   ErrorResponse,
   RouteBody,
   RouteName,
@@ -11,6 +12,7 @@ import type {
   RouteResponse,
   ServerMessage,
 } from "@interleaf/protocol";
+import { Documents } from "./documents.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
 
@@ -26,6 +28,13 @@ export type HandlerResult<Name extends RouteName> =
   | { readonly status: 404 | 409 | 422; readonly body: ErrorResponse };
 
 export type Handlers = {
+  readonly subscribeLayer: (
+    request: SubscribeLayer,
+    deliver: (message: ServerMessage) => void,
+  ) => Promise<boolean>;
+  /** Called when no connection subscribes to the layer of `sourceId` any longer. */
+  readonly releaseLayer: (sourceId: string) => void;
+} & {
   readonly [Name in RouteName]: (
     params: RouteParams<Name>,
     body: RouteBody<Name>,
@@ -39,7 +48,13 @@ export function createHandlers(
   installation: Installation,
   broadcast: (message: ServerMessage) => void,
 ): Handlers {
+  const documents = new Documents(library, broadcast);
   return {
+    subscribeLayer: (request, deliver) => documents.subscribe(request, deliver),
+    releaseLayer: (sourceId) => {
+      documents.release(sourceId);
+    },
+    submitTransaction: (params, body) => documents.submit(params.sourceId, body),
     library: async () => ({ status: 200, body: { sources: await library.list() } }),
 
     importSource: async (_params, body) => {

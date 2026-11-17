@@ -95,10 +95,33 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   const policy = new AccessPolicy(options.secret, port);
   const files = new StaticFiles(options.webRoot);
   const events = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  /** The sources each connection subscribed to, and the subscriptions it is still waiting for. */
+  const subscriptions = new Map<
+    WebSocket,
+    { readonly subscribed: Set<string>; readonly pending: Map<string, object> }
+  >();
+  /**
+   * Lets the documents part release a layer that no connection subscribes to any longer, so that
+   * the next subscription loads the logs again, including records that arrived meanwhile.
+   */
+  const releaseIfUnused = (sourceId: string): void => {
+    for (const { subscribed, pending } of subscriptions.values()) {
+      if (subscribed.has(sourceId) || pending.has(sourceId)) return;
+    }
+    handlers.releaseLayer(sourceId);
+  };
   const broadcast = (message: ServerMessage): void => {
     const text = JSON.stringify(message);
     for (const client of events.clients) {
-      client.send(text);
+      const sourceId =
+        message.type === "layerSnapshot"
+          ? message.snapshot.sourceId
+          : "sourceId" in message
+            ? message.sourceId
+            : undefined;
+      if (sourceId === undefined || subscriptions.get(client)?.subscribed.has(sourceId)) {
+        client.send(text);
+      }
     }
   };
   const handlers = options.handlers(broadcast);
@@ -225,7 +248,38 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       return;
     }
     events.handleUpgrade(request, socket, head, (connection) => {
-      acceptEventsConnection(connection, log);
+      const subscribed = new Set<string>();
+      const pending = new Map<string, object>();
+      subscriptions.set(connection, { subscribed, pending });
+      acceptEventsConnection(connection, log, (message) => {
+        if (message.type === "unsubscribeLayer") {
+          pending.delete(message.sourceId);
+          subscribed.delete(message.sourceId);
+          releaseIfUnused(message.sourceId);
+        } else if (message.type === "subscribeLayer") {
+          const token = {};
+          pending.set(message.sourceId, token);
+          subscribed.delete(message.sourceId);
+          handlers
+            .subscribeLayer(message, (reply) => {
+              if (connection.readyState !== 1 || pending.get(message.sourceId) !== token) return;
+              subscribed.add(message.sourceId);
+              send(connection, reply);
+            })
+            .then((found) => {
+              if (!found) log("layer subscription refused: source not found");
+            })
+            .catch((error: unknown) => {
+              log(`layer subscription failed: ${describeError(error)}`);
+            });
+        }
+      });
+      connection.on("close", () => {
+        const sources = new Set([...subscribed, ...pending.keys()]);
+        pending.clear();
+        subscriptions.delete(connection);
+        for (const sourceId of sources) releaseIfUnused(sourceId);
+      });
     });
   });
 
@@ -335,7 +389,11 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(text);
 }
 
-function acceptEventsConnection(connection: WebSocket, log: Log): void {
+function acceptEventsConnection(
+  connection: WebSocket,
+  log: Log,
+  receive: (message: ClientMessage) => void,
+): void {
   log("events connection opened");
   send(connection, { type: "hello", service: "interleaf" });
 
@@ -345,7 +403,8 @@ function acceptEventsConnection(connection: WebSocket, log: Log): void {
       connection.close(1003, "unsupported message");
       return;
     }
-    send(connection, { type: "pong", id: message.id });
+    if (message.type === "ping") send(connection, { type: "pong", id: message.id });
+    else receive(message);
   });
   connection.on("close", (code: number) => {
     log(`events connection closed (${String(code)})`);

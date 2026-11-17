@@ -18,6 +18,8 @@ export interface Preferences {
   readonly theme?: Theme;
   /** The text size of documents in CSS pixels. */
   readonly textSize?: number;
+  readonly insertedBlockStyle?: "rule" | "sheet" | "indented";
+  readonly marginNoteStyle?: "rule" | "card" | "plain";
 }
 
 type Command =
@@ -35,8 +37,27 @@ declare global {
   interface Window {
     webkit?: { messageHandlers?: { interleaf?: MessageHandler } };
     /** Called by the shell before the application quits or the service stops. */
-    interleaf?: { prepareToClose(): Promise<void> };
+    interleaf?: typeof interleaf;
   }
+}
+
+export const interleaf = {
+  prepareToClose: (): Promise<void> => Promise.resolve(),
+  preferencesChanged: (preferences: Preferences): void => {
+    memoryPreferences = { ...memoryPreferences, ...preferences };
+  },
+  undo: (): Promise<boolean> => Promise.resolve(false),
+  redo: (): Promise<boolean> => Promise.resolve(false),
+};
+
+export function isEditing(): boolean {
+  const active = document.activeElement;
+  return (
+    active instanceof HTMLElement &&
+    (active.isContentEditable ||
+      active.matches("input, textarea, select") ||
+      active.closest('[role="textbox"]') !== null)
+  );
 }
 
 function handler(): MessageHandler | undefined {

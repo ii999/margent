@@ -1,6 +1,10 @@
 // The library: its sources, their import, their trust, and the reading positions of each device.
 
 import {
+  createLayer,
+  type PatchLayer,
+  type Transaction,
+  type Patch,
   anchorPosition,
   blockText,
   childBlocks,
@@ -66,6 +70,56 @@ export class Library {
     this.#clock = options.clock;
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
+  }
+
+  async currentVersion(sourceId: string): Promise<string | undefined> {
+    const source = await this.#storage.readSource(sourceId);
+    return source === undefined ? undefined : latestVersion(source).id;
+  }
+
+  async loadLayer(sourceId: string, versionId: string): Promise<PatchLayer> {
+    const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
+    const patches = new Map<string, Patch>();
+    for (const record of records) {
+      if (record.kind !== "patches" || record.versionId !== versionId) continue;
+      for (const state of record.states) {
+        if (state.patch === null) patches.delete(state.patchId);
+        else patches.set(state.patchId, state.patch);
+      }
+    }
+    const layer = createLayer([...patches.values()]);
+    if (!layer.ok) throw new Error("The stored layer has duplicate patch IDs.");
+    return layer.value;
+  }
+
+  async persistTransaction(
+    sourceId: string,
+    versionId: string,
+    transaction: Transaction,
+    layer: PatchLayer,
+  ): Promise<void> {
+    const touched = new Map<string, boolean>();
+    for (const operation of transaction.operations) {
+      const id =
+        operation.type === "add" || operation.type === "replace"
+          ? operation.patch.id
+          : operation.patchId;
+      touched.set(
+        id,
+        touched.get(id) === true || operation.type === "remove" || operation.type === "replace",
+      );
+    }
+    await this.#storage.appendRecord(sourceId, {
+      kind: "patches",
+      versionId,
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+      states: [...touched].map(([patchId, erase]) => ({
+        patchId,
+        erase,
+        patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
+      })),
+    });
   }
 
   async list(): Promise<SourceSummary[]> {
@@ -252,8 +306,10 @@ export class Library {
     version: StoredVersion,
   ): Promise<{ trust: TrustLevel; basis: TrustBasis }> {
     const records = await this.#observeRecords(sourceId);
-    // Every record of this format version is a trust record.
-    const latest = records.sort(compareStamped).at(-1);
+    const latest = records
+      .filter((record) => record.kind === "trust")
+      .sort(compareStamped)
+      .at(-1);
     if (latest?.trust != null) {
       return { trust: latest.trust, basis: "source" };
     }

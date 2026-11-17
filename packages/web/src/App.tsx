@@ -10,7 +10,7 @@ import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
-import { shell, type Preferences } from "./shell.js";
+import { shell, interleaf, type Preferences } from "./shell.js";
 
 export const DEFAULT_TEXT_SIZE = 18;
 export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
@@ -44,7 +44,14 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
 
-  useEffect(() => connection.onState(setConnectionState), [connection]);
+  useEffect(() => {
+    const unsubscribe = connection.onState(setConnectionState);
+    connection.connect();
+    return () => {
+      unsubscribe();
+      connection.disconnect();
+    };
+  }, [connection]);
 
   useEffect(() => {
     const update = (): void => {
@@ -57,6 +64,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    window.interleaf = interleaf;
+    interleaf.preferencesChanged = (changed) => {
+      setPreferenceState((current) => ({ ...current, ...changed }));
+    };
     shell.preferences().then(setPreferenceState, () => {
       setPreferenceState({});
     });
@@ -74,7 +85,10 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dataset["theme"] = preferences?.theme ?? "light";
-  }, [language, preferences?.theme]);
+    document.documentElement.dataset["insertedBlockStyle"] =
+      preferences?.insertedBlockStyle ?? "rule";
+    document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";
+  }, [language, preferences]);
 
   if (preferences === undefined) {
     return null;

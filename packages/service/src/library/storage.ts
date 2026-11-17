@@ -4,7 +4,7 @@
 // be replaced without touching the rest of the service. `FileStorage` is its one adapter, which
 // writes the on-disk format described in docs/architecture.md.
 
-import type { SourceVersion } from "@interleaf/document";
+import type { Patch, SourceVersion } from "@interleaf/document";
 import type { InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
 
@@ -46,9 +46,21 @@ export interface StoredSource {
 
 /**
  * A change to a source, stored in the log of the writer that made it. The state of a source is
- * the latest record of each kind in the order of `compareStamped`.
+ * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = Stamped & {
+export type SourceRecord = PatchRecord | TrustRecord;
+
+export interface PatchRecord extends Stamped {
+  readonly kind: "patches";
+  readonly versionId: string;
+  readonly states: readonly {
+    readonly patchId: string;
+    readonly patch: Patch | null;
+    readonly erase: boolean;
+  }[];
+}
+
+export type TrustRecord = Stamped & {
   readonly kind: "trust";
   /** The trust level the reader set for the source, or null when the reader removed the mark. */
   readonly trust: TrustLevel | null;

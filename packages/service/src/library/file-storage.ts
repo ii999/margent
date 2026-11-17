@@ -24,7 +24,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SourceVersion } from "@interleaf/document";
-import { InputKind, SourceOrigin } from "@interleaf/protocol";
+import { InputKind, SourceOrigin, PatchSchema } from "@interleaf/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
@@ -40,6 +40,7 @@ import type {
   StoredVersion,
   VersionMetadata,
 } from "./storage.js";
+import { compareStamped, type Stamped } from "./clock.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
@@ -64,14 +65,31 @@ const VersionFile = Compile(
   }),
 );
 
+const Stamp = {
+  time: Type.Number(),
+  counter: Type.Integer({ minimum: 0 }),
+  writer: Type.String({ pattern: ID_PATTERN.source }),
+};
 const RecordLine = Compile(
-  Type.Object({
-    time: Type.Number(),
-    counter: Type.Integer({ minimum: 0 }),
-    writer: Type.String({ pattern: ID_PATTERN.source }),
-    kind: Type.Literal("trust"),
-    trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
-  }),
+  Type.Union([
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("trust"),
+      trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("patches"),
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
+      states: Type.Array(
+        Type.Object({
+          patchId: Type.String(),
+          patch: Type.Union([PatchSchema, Type.Null()]),
+          erase: Type.Boolean(),
+        }),
+      ),
+    }),
+  ]),
 );
 
 const PositionEntry = Compile(
@@ -206,9 +224,14 @@ export class FileStorage implements LibraryStorage {
   }
 
   async appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
-    const file = join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
+    const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
+      await this.#removeAbandonedLogCopies(dirname(file));
+      if (record.kind === "patches" && record.states.some((state) => state.erase)) {
+        await this.#rewriteLog(file, erasuresOf([record]), record);
+        return;
+      }
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
       // line without its newline. Ending that line first keeps the new record on a line of its
       // own; the incomplete line stays unreadable, as it was.
@@ -235,7 +258,111 @@ export class FileStorage implements LibraryStorage {
         }
       }
     }
+    // Records of this writer that a later erasure in any writer's log superseded hold content the
+    // reader deleted, and leave this writer's log now.
+    const erasures = erasuresOf(records);
+    const file = this.#recordsFile(sourceId);
+    await this.#serialized(file, async () => {
+      await this.#removeAbandonedLogCopies(folder);
+      if (erasures.size > 0) {
+        await this.#rewriteLog(file, erasures);
+      }
+    });
     return records;
+  }
+
+  #recordsFile(sourceId: string): string {
+    return join(this.#sourceFolder(sourceId), "records", `${this.#writer}.jsonl`);
+  }
+
+  /**
+   * Rewrites this writer's log without the patch states that `erasures` supersede, appending
+   * `append` when given, and replaces the file in one step. A line that also holds other states
+   * keeps them, and every other record is kept as it is.
+   *
+   * An incomplete last line, left by an interrupted append, is kept and ended when it is a
+   * readable record, as an append would keep it. A line that is not JSON is dropped wherever it
+   * stands: this writer writes only JSON lines, so such a line is the fragment of an interrupted
+   * append that a later append ended with a newline. It was never part of the log, and it may hold
+   * content being deleted. A JSON line of a kind this version does not know is kept.
+   */
+  async #rewriteLog(
+    file: string,
+    erasures: ReadonlyMap<string, Stamped>,
+    append?: SourceRecord,
+  ): Promise<void> {
+    const text = (await readTextIfExists(file)) ?? "";
+    const lines = text.split("\n");
+    // The text after the last newline: empty, or a line that an interrupted append left incomplete.
+    const tail = lines.pop() ?? "";
+    if (tail !== "") {
+      lines.push(tail);
+    }
+    let changed = false;
+    const kept: string[] = [];
+    for (const [index, line] of lines.entries()) {
+      const incomplete = tail !== "" && index === lines.length - 1;
+      if (incomplete) {
+        changed = true;
+      }
+      if (!isJson(line)) {
+        changed = true;
+        continue;
+      }
+      const record = parseRecord(line);
+      if (record === undefined) {
+        if (!incomplete) {
+          kept.push(line);
+        }
+        continue;
+      }
+      if (record.kind !== "patches") {
+        kept.push(line);
+        continue;
+      }
+      const states = record.states.filter((state) => {
+        const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
+        return erasure === undefined || compareStamped(erasure, record) <= 0;
+      });
+      if (states.length === record.states.length) {
+        kept.push(line);
+      } else {
+        changed = true;
+        if (states.length > 0) {
+          kept.push(JSON.stringify({ ...record, states }));
+        }
+      }
+    }
+    if (append !== undefined) {
+      kept.push(JSON.stringify(append));
+    }
+    if (changed || append !== undefined) {
+      await writeFileAtomic(
+        file,
+        kept.length > 0 ? `${kept.join("\n")}\n` : "",
+        this.#logCopyPrefix,
+      );
+    }
+  }
+
+  /** The start of the names of the temporary copies of this writer's logs. */
+  get #logCopyPrefix(): string {
+    return `${this.#writer}.`;
+  }
+
+  /**
+   * Removes temporary copies of this writer's log that a rewrite left behind when the service
+   * ended before renaming them into place. Such a copy can hold content that a later deletion
+   * removed from the log. Only one service runs for a writer, and rewrites of one log are
+   * serialized, so no copy of this writer exists while this runs inside `#serialized`.
+   */
+  async #removeAbandonedLogCopies(folder: string): Promise<void> {
+    const prefix = `.${this.#logCopyPrefix}`;
+    for (const name of await listFolder(folder)) {
+      if (name.startsWith(prefix) && name.endsWith(".tmp")) {
+        await rm(join(folder, name), { force: true });
+      }
+    }
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {
@@ -384,6 +511,15 @@ async function readVersionMetadata(file: string): Promise<VersionMetadata | unde
   return normalized;
 }
 
+function isJson(line: string): boolean {
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function parseRecord(line: string): SourceRecord | undefined {
   let value: unknown;
   try {
@@ -427,4 +563,25 @@ function parseToml(text: string, file: string): Record<string, unknown> {
   } catch (error) {
     throw new LibraryFormatError(`${file} is not valid TOML (${parseFailure(error)}).`);
   }
+}
+
+function erasureKey(versionId: string, patchId: string): string {
+  return `${versionId}\u0000${patchId}`;
+}
+
+/** The latest erasure of each patch of each version among `records`. */
+function erasuresOf(records: readonly SourceRecord[]): Map<string, Stamped> {
+  const erasures = new Map<string, Stamped>();
+  for (const record of records) {
+    if (record.kind !== "patches") continue;
+    for (const state of record.states) {
+      if (!state.erase) continue;
+      const key = erasureKey(record.versionId, state.patchId);
+      const known = erasures.get(key);
+      if (known === undefined || compareStamped(record, known) > 0) {
+        erasures.set(key, record);
+      }
+    }
+  }
+  return erasures;
 }

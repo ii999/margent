@@ -16,6 +16,11 @@ import {
   SourceTrustRequest,
   SourceTrustResponse,
 } from "./library.js";
+import {
+  SubmitTransactionRequest,
+  SubmitTransactionResponse,
+  TransactionRejection,
+} from "./layer.js";
 import { OwnWritingRequest, Settings } from "./settings.js";
 
 export interface Route<
@@ -90,6 +95,17 @@ export const routes = {
     SourceParams,
     PositionRequest,
   ),
+  /**
+   * Applies a transaction to the layer of a source version. An accepted transaction is answered
+   * with its number and sent to every subscribed client; a rejected one with status 409 and a
+   * `TransactionRejection`.
+   */
+  submitTransaction: route<
+    "POST",
+    typeof SourceParams,
+    typeof SubmitTransactionRequest,
+    SubmitTransactionResponse
+  >("POST", "/api/sources/:sourceId/transactions", SourceParams, SubmitTransactionRequest),
   settings: route<"GET", typeof NoParams, typeof NoBody, Settings>(
     "GET",
     "/api/settings",
@@ -130,12 +146,15 @@ export function pathOf(path: string, params: Readonly<Record<string, string>>): 
 }
 
 /** The body of a response with status 4xx or 5xx. */
-export const ErrorResponse = Type.Object({
-  error: Type.Union([
-    Type.Literal("badRequest"),
-    Type.Literal("notFound"),
-    Type.Literal("positionUnresolved"),
-    Type.Literal("internal"),
-  ]),
-});
+export const ErrorResponse = Type.Union([
+  Type.Object({
+    error: Type.Union([
+      Type.Literal("badRequest"),
+      Type.Literal("notFound"),
+      Type.Literal("positionUnresolved"),
+      Type.Literal("internal"),
+    ]),
+  }),
+  ...TransactionRejection.anyOf,
+]);
 export type ErrorResponse = Static<typeof ErrorResponse>;

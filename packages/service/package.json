@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\""
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\"",
+    "prepare-layer": "esbuild src/prepare-layer.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/prepare-layer.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\" && node dist/prepare-layer.mjs"
   },
   "dependencies": {
     "@interleaf/document": "workspace:*",

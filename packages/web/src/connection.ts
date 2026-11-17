@@ -3,7 +3,9 @@
  * and tells listeners about the connection state and every message.
  */
 
-import { EVENTS_PATH, type ServerMessage } from "@interleaf/protocol";
+import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@interleaf/protocol";
+import { call } from "./api.js";
+import { LayerSession } from "./layer-session.js";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -13,13 +15,47 @@ type StateListener = (state: ConnectionState) => void;
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000];
 
 export class Connection {
+  #socket: WebSocket | undefined;
+  #reconnectTimer = 0;
+  readonly #layers = new Map<string, LayerSession>();
+
+  createLayer(sourceId: string): LayerSession {
+    return new LayerSession(sourceId, {
+      send: (message) => {
+        this.#send(message);
+      },
+      submit: (body) => call("submitTransaction", { sourceId }, body),
+    });
+  }
+
+  subscribeLayer(sourceId: string, session: LayerSession): void {
+    this.#layers.set(sourceId, session);
+    if (this.#state === "connected") session.subscribe();
+  }
+
+  closeLayer(sourceId: string): void {
+    this.#send({ type: "unsubscribeLayer", sourceId });
+    this.#layers.delete(sourceId);
+  }
+
+  #send(message: ClientMessage): void {
+    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message));
+  }
   #state: ConnectionState = "connecting";
   #attempt = 0;
   readonly #listeners = new Set<Listener>();
   readonly #stateListeners = new Set<StateListener>();
 
-  constructor() {
-    this.#open();
+  connect(): void {
+    if (this.#socket === undefined) this.#open();
+  }
+
+  disconnect(): void {
+    window.clearTimeout(this.#reconnectTimer);
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
+    this.#setState("disconnected");
   }
 
   get state(): ConnectionState {
@@ -40,7 +76,9 @@ export class Connection {
     const url = new URL(EVENTS_PATH, window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
+    this.#socket = socket;
     socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+      if (this.#socket !== socket) return;
       const message = parse(event.data);
       if (message === undefined) {
         return;
@@ -48,17 +86,27 @@ export class Connection {
       if (message.type === "hello") {
         this.#attempt = 0;
         this.#setState("connected");
+        for (const layer of this.#layers.values()) layer.subscribe();
+      }
+      if (
+        message.type === "layerSnapshot" ||
+        message.type === "layerTransactions" ||
+        message.type === "layerTransaction"
+      ) {
+        for (const layer of this.#layers.values()) layer.receive(message);
       }
       for (const listener of this.#listeners) {
         listener(message);
       }
     });
     socket.addEventListener("close", () => {
+      if (this.#socket !== socket) return;
+      this.#socket = undefined;
       this.#setState("disconnected");
       const delay =
         RECONNECT_DELAYS_MS[Math.min(this.#attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 5000;
       this.#attempt += 1;
-      window.setTimeout(() => {
+      this.#reconnectTimer = window.setTimeout(() => {
         this.#setState("connecting");
         this.#open();
       }, delay);

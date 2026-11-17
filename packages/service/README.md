@@ -20,6 +20,7 @@ The native shell starts the service as a child process and writes one JSON line 
 | `GET /api/sources/:sourceId/blocks/:blockId` | The chapter that holds a block, for following a link. |
 | `PUT /api/sources/:sourceId/position` | Stores the passage at the top of the view, which the service keeps as an anchor. |
 | `GET /api/sources/:sourceId/versions/:versionId/assets/:name` | An image of a version. |
+| `POST /api/sources/:sourceId/transactions` | Applies a transaction to the current version, returning its epoch and sequence, or status 409 with the rejection. |
 | `GET /api/settings`, `PUT /api/settings/own-writing` | The library location and the folders marked as the reader's own writing. |
 
 The events connection at `/events` sends `libraryChanged` and `settingsChanged`, so that every open window shows the current library.
@@ -27,6 +28,32 @@ The events connection at `/events` sends `libraryChanged` and `settingsChanged`,
 ## Library
 
 `src/library` stores the library in the [on-disk format](../../docs/architecture.md#on-disk-format) through the narrow `LibraryStorage` interface, whose one adapter, `FileStorage`, writes files. The installation's data folder holds `writer.toml` and `settings.toml`; the library lies in its `Library` folder unless `settings.toml` names another with `library`. Before it opens the library, the service takes the writer's lock in `locks/`.
+
+## Patch records and subscriptions
+
+Each accepted transaction is one JSON line in `sources/<source>/records/<writer>.jsonl`:
+
+```json
+{"kind":"patches","versionId":"abcdefghij","time":1800000000000,"counter":0,"writer":"klmnopqrst","states":[{"patchId":"note-1","patch":null,"erase":true}]}
+```
+
+Each state holds a complete protocol patch, or `null` for removal. `erase` requests deletion of earlier states of that patch in that version. Records merge per patch by hybrid logical time, counter, then writer ID. Log order does not affect the resulting layer. An unterminated last line is ignored; appends end it before writing a new line. Trust records retain their existing format.
+
+Removal and replacement rewrite the current writer's log with earlier states removed, retaining other patches in the same lines. The new state is included in that rewrite. A temporary file in the same folder, named after the writer, is flushed and renamed over the log, so readers see either complete state. A temporary file that a service left behind when it ended before the rename can hold deleted content; the writer removes its own such files whenever it next reads or writes the log of that source. A rewrite keeps an incomplete last line that is a readable record, ending it as an append would, and drops one that is not readable, because it was never part of the log and can hold a fragment of the content being deleted. Other writers' files are never edited: each writer removes its own earlier states when it reads a later erasure record. Content in another writer's log therefore remains until that writer next reads the source. File synchronization history and external backups are outside this deletion mechanism.
+
+The service persists before numbering and broadcasting a transaction. Each loaded layer gets a new epoch, with sequence numbers starting at one. A subscription without `after` opens the document: when no other connection subscribes to the source, the service reads the logs of all writers again, so records that arrived through file synchronization while the document was closed take effect. A subscription with `after` continues from the layer in memory. Clients send `subscribeLayer` over `/events` to receive a snapshot and subsequent transactions. A matching epoch and retained sequence permits replay of the last 1000 transactions. `unsubscribeLayer` and connection closure end delivery. Undo is a client transaction subject to the same conflict checks.
+
+## Prepared demonstration layer
+
+Stop the service, then run:
+
+```sh
+pnpm --filter @interleaf/service prepare-layer --library /path/to/Library --source abcdefghij
+```
+
+The installation folder defaults to the library's parent. For a relocated library, pass `--data-folder /path/to/installation` naming the same installation the service uses. The command acquires that installation's existing library lock and refuses while its service is running. It writes through the separate `prepared00` writer (`prepared01` if needed to distinguish the installation).
+
+The layer contains both authors in all five landing forms, including callouts and code listings, a note anchored to a rewrite, a source note covered by a rewrite, and a detached highlight. It uses real paragraphs as anchors and labels generated text as demonstration content. At least one nonempty paragraph is required. Running it again replaces the prepared patches; unrelated patches are preserved, and incompatible rewrites cause an explicit refusal.
 
 ## Import
 
