@@ -419,3 +419,20 @@ it("keeps a readable incomplete last line and drops an unreadable one when it re
   expect(await contents()).not.toContain(secretText);
   expect(await readFile(log, "utf8")).toMatch(/\n$/u);
 });
+
+it("drops an interrupted fragment that a later append ended, and keeps records of unknown kinds", async () => {
+  await submit({ operations: [{ type: "add", patch }] });
+  const log = join(root, "sources", sourceId, "records", `${installation.writerId}.jsonl`);
+  await appendFile(log, `{"kind":"patches","states":[{"patch":{"note":"${secretText}`);
+  await submit({ operations: [{ type: "add", patch: { ...patch, id: "second" } }] });
+  const future = JSON.stringify({ kind: "futureKind", writer: installation.writerId });
+  await appendFile(log, `${future}\n`);
+  await submit({
+    operations: [
+      { type: "remove", patchId: patch.id },
+      { type: "remove", patchId: "second" },
+    ],
+  });
+  expect(await contents()).not.toContain(secretText);
+  expect((await readFile(log, "utf8")).split("\n")).toContain(future);
+});

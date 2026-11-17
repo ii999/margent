@@ -281,8 +281,10 @@ export class FileStorage implements LibraryStorage {
    * keeps them, and every other record is kept as it is.
    *
    * An incomplete last line, left by an interrupted append, is kept and ended when it is a
-   * readable record, as an append would keep it. When it is not readable, it is dropped: it was
-   * never part of the log, and it may hold a fragment of the content being deleted.
+   * readable record, as an append would keep it. A line that is not JSON is dropped wherever it
+   * stands: this writer writes only JSON lines, so such a line is the fragment of an interrupted
+   * append that a later append ended with a newline. It was never part of the log, and it may hold
+   * content being deleted. A JSON line of a kind this version does not know is kept.
    */
   async #rewriteLog(
     file: string,
@@ -302,6 +304,10 @@ export class FileStorage implements LibraryStorage {
       const incomplete = tail !== "" && index === lines.length - 1;
       if (incomplete) {
         changed = true;
+      }
+      if (!isJson(line)) {
+        changed = true;
+        continue;
       }
       const record = parseRecord(line);
       if (record === undefined) {
@@ -503,6 +509,15 @@ async function readVersionMetadata(file: string): Promise<VersionMetadata | unde
     throw new LibraryFormatError(`${file} does not describe a source version.`);
   }
   return normalized;
+}
+
+function isJson(line: string): boolean {
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function parseRecord(line: string): SourceRecord | undefined {
