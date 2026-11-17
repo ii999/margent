@@ -61,6 +61,13 @@ export const SourceSummary = Type.Object({
   importedAt: Type.Number(),
   trust: TrustLevel,
   trustBasis: TrustBasis,
+  /**
+   * Whether the source is fiction, which keeps answers within the part already read. The reader
+   * sets it; until then it is the importer's suggestion.
+   */
+  fiction: Type.Boolean(),
+  /** Whether the reader set `fiction` or it is the importer's suggestion. */
+  fictionBasis: Type.Union([Type.Literal("source"), Type.Literal("importer")]),
 });
 export type SourceSummary = Static<typeof SourceSummary>;
 
@@ -151,5 +158,6 @@ export const SourceTrustRequest = Type.Object({
 });
 export type SourceTrustRequest = Static<typeof SourceTrustRequest>;
 
-export const SourceTrustResponse = Type.Object({ source: SourceSummary });
-export type SourceTrustResponse = Static<typeof SourceTrustResponse>;
+/** The answer to a change of a source's trust level or of its fiction property. */
+export const SourceResponse = Type.Object({ source: SourceSummary });
+export type SourceResponse = Static<typeof SourceResponse>;

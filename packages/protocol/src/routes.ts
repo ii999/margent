@@ -7,14 +7,22 @@
  */
 
 import { Type, type Static, type TSchema } from "typebox";
+import {
+  AgentStatus,
+  OperationRejection,
+  OperationRequest,
+  OperationResponse,
+  SetModelRequest,
+  SourceFictionRequest,
+} from "./agent.js";
 import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
 import {
   Id,
   ImportRequest,
   ImportResponse,
   LibraryResponse,
+  SourceResponse,
   SourceTrustRequest,
-  SourceTrustResponse,
 } from "./library.js";
 import {
   SubmitTransactionRequest,
@@ -51,6 +59,8 @@ const NoBody = Type.Null();
 const SourceParams = Type.Object({ sourceId: Id });
 const ChapterParams = Type.Object({ sourceId: Id, chapterId: Type.String({ minLength: 1 }) });
 const BlockParams = Type.Object({ sourceId: Id, blockId: Type.String({ minLength: 1 }) });
+const OperationParams = Type.Object({ operationId: Type.String({ minLength: 1, maxLength: 100 }) });
+const PinRequest = Type.Object({ transactionId: Type.String({ minLength: 1, maxLength: 200 }) });
 
 export const routes = {
   library: route<"GET", typeof NoParams, typeof NoBody, LibraryResponse>(
@@ -65,11 +75,17 @@ export const routes = {
     NoParams,
     ImportRequest,
   ),
-  setSourceTrust: route<"PUT", typeof SourceParams, typeof SourceTrustRequest, SourceTrustResponse>(
+  setSourceTrust: route<"PUT", typeof SourceParams, typeof SourceTrustRequest, SourceResponse>(
     "PUT",
     "/api/sources/:sourceId/trust",
     SourceParams,
     SourceTrustRequest,
+  ),
+  setSourceFiction: route<"PUT", typeof SourceParams, typeof SourceFictionRequest, SourceResponse>(
+    "PUT",
+    "/api/sources/:sourceId/fiction",
+    SourceParams,
+    SourceFictionRequest,
   ),
   document: route<"GET", typeof SourceParams, typeof NoBody, DocumentResponse>(
     "GET",
@@ -106,6 +122,52 @@ export const routes = {
     typeof SubmitTransactionRequest,
     SubmitTransactionResponse
   >("POST", "/api/sources/:sourceId/transactions", SourceParams, SubmitTransactionRequest),
+  /**
+   * Starts an operation on a selection. It is answered with the operation's ID once the operation
+   * has started, or with status 409 or 422 and an `OperationRejection` before any model call.
+   */
+  startOperation: route<"POST", typeof SourceParams, typeof OperationRequest, OperationResponse>(
+    "POST",
+    "/api/sources/:sourceId/operations",
+    SourceParams,
+    OperationRequest,
+  ),
+  /** Cancels a running operation. An operation that already ended is not found. */
+  cancelOperation: route<"POST", typeof OperationParams, typeof NoBody, null>(
+    "POST",
+    "/api/operations/:operationId/cancel",
+    OperationParams,
+    NoBody,
+  ),
+  /**
+   * Keeps the popover of an ended operation as a pinned popover patch, committed under
+   * `transactionId`. Answered like a submitted transaction.
+   */
+  pinPopover: route<"POST", typeof OperationParams, typeof PinRequest, SubmitTransactionResponse>(
+    "POST",
+    "/api/operations/:operationId/pin",
+    OperationParams,
+    PinRequest,
+  ),
+  /** Discards the popover of an ended operation. */
+  dismissPopover: route<"POST", typeof OperationParams, typeof NoBody, null>(
+    "POST",
+    "/api/operations/:operationId/dismiss",
+    OperationParams,
+    NoBody,
+  ),
+  agent: route<"GET", typeof NoParams, typeof NoBody, AgentStatus>(
+    "GET",
+    "/api/agent",
+    NoParams,
+    NoBody,
+  ),
+  setModel: route<"PUT", typeof NoParams, typeof SetModelRequest, AgentStatus>(
+    "PUT",
+    "/api/settings/model",
+    NoParams,
+    SetModelRequest,
+  ),
   settings: route<"GET", typeof NoParams, typeof NoBody, Settings>(
     "GET",
     "/api/settings",
@@ -156,5 +218,6 @@ export const ErrorResponse = Type.Union([
     ]),
   }),
   ...TransactionRejection.anyOf,
+  ...OperationRejection.anyOf,
 ]);
 export type ErrorResponse = Static<typeof ErrorResponse>;

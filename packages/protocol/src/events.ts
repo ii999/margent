@@ -3,6 +3,7 @@
  */
 
 import { Type, type Static } from "typebox";
+import { OperationMessage } from "./agent.js";
 import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 
 export const EVENTS_PATH = "/events";
@@ -15,7 +16,10 @@ export const ServerMessage = Type.Union([
   Type.Object({ type: Type.Literal("libraryChanged") }),
   /** The settings changed. */
   Type.Object({ type: Type.Literal("settingsChanged") }),
+  /** The providers with a credential, the agreed providers, or the chosen model changed. */
+  Type.Object({ type: Type.Literal("agentChanged") }),
   ...LayerMessage.anyOf,
+  ...OperationMessage.anyOf,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
 
