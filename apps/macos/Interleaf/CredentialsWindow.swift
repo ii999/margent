@@ -210,6 +210,10 @@ private struct AddCredentialView: View {
             }
             SecureField(Localized.string("credentials.keyField"), text: $key)
                 .textFieldStyle(.roundedBorder)
+            if key.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > ModelCredentials.maximumKeyLength {
+                Text(verbatim: Localized.string("credentials.invalid.keyLength"))
+                    .font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Spacer()
                 Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
@@ -218,7 +222,11 @@ private struct AddCredentialView: View {
                     onAdd(key.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || key.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+                            > ModelCredentials.maximumKeyLength
+                )
             }
         }
         .padding(20)
@@ -244,6 +252,7 @@ private struct EndpointList: View {
                 Button(Localized.string("credentials.endpoint.add")) {
                     model.editing = EndpointDraft(endpoint: nil)
                 }
+                .disabled(model.endpoints.count >= ModelEndpoints.limit)
             }
             Text(verbatim: Localized.string("credentials.endpoints.intro"))
                 .font(.caption)
@@ -320,6 +329,7 @@ private struct EndpointForm: View {
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var keyMissing: Bool { trimmedKey.isEmpty && !hasStoredKey }
+    private var keyTooLong: Bool { trimmedKey.utf16.count > ModelCredentials.maximumKeyLength }
 
     var body: some View {
         let endpoint = endpoint
@@ -394,7 +404,7 @@ private struct EndpointForm: View {
                     onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!problems.isEmpty || keyMissing)
+                .disabled(!problems.isEmpty || keyMissing || keyTooLong)
             }
         }
         .padding(20)
@@ -418,6 +428,7 @@ private struct EndpointForm: View {
             messages.append(Localized.string("endpoint.invalid.models"))
         }
         if keyMissing && !name.isEmpty && !baseUrl.isEmpty { messages.append(Localized.string("endpoint.invalid.key")) }
+        if keyTooLong { messages.append(Localized.string("credentials.invalid.keyLength")) }
         return messages
     }
 

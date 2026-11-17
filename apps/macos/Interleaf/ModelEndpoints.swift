@@ -53,20 +53,35 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
               components.scheme?.lowercased() == "http", let host = components.host?.lowercased()
         else { return false }
         let loopback = host == "localhost" || host.hasSuffix(".localhost") || host == "::1"
-            || host == "[::1]" || host.hasPrefix("127.")
+            || host == "[::1]" || Self.ipv4Octets(host)?.first == 127
         return !loopback
     }
 
-    /// The rules the service applies to the endpoints of the credentials line. A line with an
-    /// invalid endpoint is refused as a whole, so the window saves only endpoints that pass.
+    /// The four octets of a dotted-decimal IPv4 address, or nil for any other host.
+    static func ipv4Octets(_ host: String) -> [Int]? {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count == 4 else { return nil }
+        let octets = labels.compactMap { label -> Int? in
+            guard !label.isEmpty, label.count <= 3, label.allSatisfy(\.isASCIIDigit) else { return nil }
+            return Int(label).flatMap { (0...255).contains($0) ? $0 : nil }
+        }
+        return octets.count == 4 ? octets : nil
+    }
+
+    /// The rules the service applies to the endpoints of the credentials line, or stricter
+    /// ones. A line with an invalid endpoint is refused as a whole, so the window saves only
+    /// endpoints that pass. Lengths count UTF-16 code units, as the service does.
     enum Problem: Error, Equatable {
-        case name, baseUrl, models
+        case id, name, baseUrl, models
     }
 
     func problems() -> Set<Problem> {
         var problems = Set<Problem>()
+        if id.wholeMatch(of: /endpoint-[0-9a-f]{12}/) == nil {
+            problems.insert(.id)
+        }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || name.count > 100 || name.contains(where: \.isControlCharacter) {
+        if trimmed.isEmpty || name.utf16.count > 100 || name.contains(where: \.isControlCharacter) {
             problems.insert(.name)
         }
         if !Self.isValidBaseUrl(baseUrl) {
@@ -81,11 +96,24 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
         return problems
     }
 
+    /// An http or https address with a host, no user information, query, or fragment, and a
+    /// port and host that the service's URL parser accepts too: a port from 1 to 65535, no IPv6
+    /// zone, and a host that ends in a number only when it is a dotted-decimal IPv4 address.
     private static func isValidBaseUrl(_ value: String) -> Bool {
-        guard value.count <= 2048, let components = URLComponents(string: value),
+        guard value.utf16.count <= 2048, !value.contains(where: { "?#@".contains($0) }),
+              let components = URLComponents(string: value),
               let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = components.host, !host.isEmpty
+              let host = components.host?.lowercased(), !host.isEmpty, !host.contains("%")
         else { return false }
+        if let port = components.port, !(1...65535).contains(port) { return false }
+        if host.contains(":") { return true }
+        // A URL parser reads a host whose last label is a number, decimal or hexadecimal, as an
+        // IPv4 address and refuses it when it is not one.
+        let last = host.split(separator: ".").last.map(String.init) ?? host
+        let hexadecimal = last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(\.isHexDigit)
+        if (last.allSatisfy(\.isASCIIDigit) || hexadecimal) && ipv4Octets(host) == nil {
+            return false
+        }
         return components.user == nil && components.password == nil && components.query == nil
             && components.fragment == nil
     }
@@ -93,7 +121,7 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
 
 private extension ModelEndpoint.Model {
     var isValid: Bool {
-        !id.isEmpty && id.count <= 200 && !id.contains(where: \.isControlCharacter)
+        !id.isEmpty && id.utf16.count <= 200 && !id.contains(where: \.isControlCharacter)
             && (1024...10_000_000).contains(contextWindow) && (1...contextWindow).contains(maxTokens)
     }
 }
@@ -102,11 +130,17 @@ private extension Character {
     var isControlCharacter: Bool {
         unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
     }
+
+    var isASCIIDigit: Bool {
+        isASCII && isNumber
+    }
 }
 
 /// The endpoints the reader added, and the origin of each endpoint's base URL that the reader
 /// agreed to the notice for.
 enum ModelEndpoints {
+    /// The most endpoints the service takes.
+    static let limit = 50
     private static let endpointsKey = "modelEndpoints"
     private static let agreementsKey = "agreedEndpointOrigins"
     private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")

@@ -46,27 +46,35 @@ enum ModelCredentials {
         return Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
     }
 
+    /// The longest key the service takes, in UTF-16 code units.
+    static let maximumKeyLength = 4096
+
     /// What the service receives: the keys of the agreed providers and endpoints, the agreed
-    /// providers and endpoints, and the endpoint definitions. An endpoint that breaks one of the
-    /// service's rules, which only an outside change of the user defaults can cause, is left
-    /// out, because the service refuses a line with an invalid endpoint as a whole.
+    /// providers and endpoints, and the endpoint definitions. The service refuses a line that
+    /// breaks one of its rules as a whole, so anything that would break one, which only an
+    /// outside change of the user defaults or the Keychain can cause, is left out and logged.
     static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
+        var seen = Set<String>()
         let endpoints = ModelEndpoints.all().filter { endpoint in
-            let valid = endpoint.problems().isEmpty
+            let valid = endpoint.problems().isEmpty && seen.insert(endpoint.id).inserted
             if !valid {
                 logger.error("A stored model endpoint breaks the service's rules and is not used")
             }
             return valid
-        }
+        }.prefix(ModelEndpoints.limit)
         let endpointIDs = Set(endpoints.map(\.id))
-        let agreed = agreed.union(ModelEndpoints.agreed().intersection(endpointIDs))
+        let builtIn = agreed.filter { $0.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,49}/) != nil }
+        let agreed = builtIn.union(ModelEndpoints.agreed().intersection(endpointIDs))
         var credentials: [String: String] = [:]
         for provider in providersWithCredential().intersection(agreed) {
-            if let key = key(for: provider) {
-                credentials[provider] = key
+            guard let key = key(for: provider) else { continue }
+            guard !key.isEmpty, key.utf16.count <= maximumKeyLength else {
+                logger.error("A stored model credential is longer than the service takes and is not used")
+                continue
             }
+            credentials[provider] = key
         }
-        return (credentials, agreed, endpoints)
+        return (credentials, agreed, Array(endpoints))
     }
 
     /// Stores a credential after the reader agreed to the provider's notice. The agreement is

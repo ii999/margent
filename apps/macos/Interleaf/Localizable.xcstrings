@@ -239,6 +239,23 @@
         }
       }
     },
+    "credentials.invalid.keyLength": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An API key can have at most 4,096 characters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API 密钥最多 4,096 个字符。"
+          }
+        }
+      }
+    },
     "credentials.keyField": {
       "extractionState": "manual",
       "localizations": {
