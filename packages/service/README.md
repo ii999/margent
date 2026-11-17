@@ -4,7 +4,7 @@ The service is the Node.js program that runs on the reader's desktop computer. I
 
 ## Running
 
-The native shell starts the service as a child process and writes one JSON line to its standard input: the launch `secret`, the `webRoot` folder of the built web core, and the installation's `dataFolder`. The service then answers with one line on standard output, `{"event":"listening","port":…}` once it accepts connections on the loopback address, or `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` before it exits with status 3 when another of its services holds the library. It shuts down when its standard input closes. Its log goes to standard error and records route names, status codes, and errors, never request bodies, document text, or the secret. An error that the service did not compose itself, such as one from a parser, which may quote its input, is logged by its name, code, and the place it was thrown, without its message.
+The native shell starts the service as a child process and writes one JSON line to its standard input: the launch `secret`, the `webRoot` folder of the built web core, and the installation's `dataFolder`. Later lines carry the model credentials, `{"type":"credentials","credentials":{"<provider>":"<key>"},"agreed":["<provider>"]}`, each the complete set, sent again whenever the reader changes it; the service keeps only keys of providers it offers and the reader agreed to, holds them in memory, and logs only their number. The service then answers with one line on standard output, `{"event":"listening","port":…,"providers":[{"id":…,"name":…}]}` once it accepts connections on the loopback address, naming the model providers it offers, or `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` before it exits with status 3 when another of its services holds the library. It shuts down when its standard input closes. Its log goes to standard error and records route names, status codes, and errors, never request bodies, document text, the secret, or a credential. A provider's error message passes through `Credentials.redact` before it reaches a client, which replaces every key, and any token that resembles one, with `[credential]`. An error that the service did not compose itself, such as one from a parser, which may quote its input, is logged by its name, code, and the place it was thrown, without its message.
 
 ## Service interface
 
@@ -22,12 +22,21 @@ The native shell starts the service as a child process and writes one JSON line 
 | `GET /api/sources/:sourceId/versions/:versionId/assets/:name` | An image of a version. |
 | `POST /api/sources/:sourceId/transactions` | Applies a transaction to the current version, returning its epoch and sequence, or status 409 with the rejection. |
 | `GET /api/settings`, `PUT /api/settings/own-writing` | The library location and the folders marked as the reader's own writing. |
+| `PUT /api/sources/:sourceId/fiction` | Marks a source as fiction or as not, or removes the reader's mark so the importer's suggestion applies. |
+| `POST /api/sources/:sourceId/operations` | Starts an operation on a selection: an action, the selection's kind, anchor, and text, and the reader's language. The answer carries the operation's ID, status 409 when no model provider has a key or the version is not the current one, or status 422 when the anchor does not resolve or the action is not offered for the selection's kind. |
+| `POST /api/operations/:operationId/cancel` | Cancels a running operation; nothing is committed. |
+| `POST /api/operations/:operationId/pin`, `POST /api/operations/:operationId/dismiss` | Keeps an ended popover as a pinned patch under the client's transaction ID, or discards it. |
+| `GET /api/agent`, `PUT /api/settings/model` | The model providers with whether each has a key and the reader's agreement, the models available, and the chosen and effective model; and the choice of model. |
 
-The events connection at `/events` sends `libraryChanged` and `settingsChanged`, so that every open window shows the current library.
+The events connection at `/events` sends `libraryChanged`, `settingsChanged`, and `agentChanged`, so that every open window shows the current library and model providers. To a connection that subscribes to a source's layer, it also sends `operationStarted`, `operationOutput` with the text's offset, and `operationEnded` with the outcome for every operation on that source; a connection that subscribes while an operation runs receives its text from the beginning.
 
 ## Library
 
 `src/library` stores the library in the [on-disk format](../../docs/architecture.md#on-disk-format) through the narrow `LibraryStorage` interface, whose one adapter, `FileStorage`, writes files. The installation's data folder holds `writer.toml` and `settings.toml`; the library lies in its `Library` folder unless `settings.toml` names another with `library`. Before it opens the library, the service takes the writer's lock in `locks/`.
+
+## Agent
+
+`src/agent` runs the operations on a selection through pi, which the service embeds as a library. `pi.ts` is the only module that imports pi: it gives pi in-memory stores for credentials, models, settings, and sessions and a resource loader that finds nothing, with `/` as the working directory, so pi reads nothing from `~/.pi`, the working directory, or the environment and writes nothing. `context.ts` assembles what the model reads: the whole document as a cached prefix when it fits in 60 percent of the model's context window, otherwise the table of contents and the selection's chapter; for fiction, only text before the reading position. `prompts.ts` holds the instructions of each action, `output.ts` converts the model's Markdown into blocks through the importer's converter, with links left as plain text and images refused, and `operations.ts` streams the answer, lands it as a popover, inserted blocks, or a rewrite, and commits it as an agent patch. Each model call appends its token counts to `usage/<writer>.jsonl`, without document text.
 
 ## Patch records and subscriptions
 
