@@ -23,10 +23,28 @@ export class Documents {
   readonly #queues = new Map<string, Promise<unknown>>();
   /** The sources that at least one client subscribes to. */
   readonly #subscribed = new Set<string>();
+  /**
+   * Called right after a subscription is answered, in the same turn of the event loop, so that
+   * the subscriber also receives the state of what is in progress on the document, such as the
+   * output of a running operation, before any later event.
+   */
+  onSubscribed: (sourceId: string, deliver: (message: ServerMessage) => void) => void = () =>
+    undefined;
+
   constructor(
     readonly library: Library,
     readonly broadcast: (message: ServerMessage) => void,
   ) {}
+
+  /** The current version of a source and its layer, or undefined for an unknown source. */
+  current(sourceId: string): Promise<{ versionId: string; layer: PatchLayer } | undefined> {
+    return this.#run(sourceId, async () => {
+      const document = await this.#load(sourceId);
+      return document === undefined
+        ? undefined
+        : { versionId: document.versionId, layer: document.layer };
+    });
+  }
 
   #run<T>(sourceId: string, action: () => Promise<T>): Promise<T> {
     const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
@@ -136,6 +154,7 @@ export class Documents {
           snapshot: { sourceId, versionId, epoch, sequence, layer },
         });
       }
+      this.onSubscribed(sourceId, deliver);
       return true;
     });
   }

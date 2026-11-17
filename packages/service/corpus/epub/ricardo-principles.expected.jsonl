@@ -1,4 +1,4 @@
-{"metadata":{"kind":"epub","title":"On The Principles of Political Economy, and Taxation","authors":["David Ricardo"],"language":"en","importedAt":0,"origin":{"kind":"path","path":"epub/ricardo-principles.epub"}},"trust":"untrusted","originals":[{"path":"ricardo-principles.epub","size":346395,"sha256":"966758e8ee92763276a09a6f96435e148a561c4162381cd43fb1916e431a086b"}],"assets":[{"name":"b2c871b8677cd98b5e30f40bdfa899a3.png","mediaType":"image/png","size":73988}]}
+{"metadata":{"kind":"epub","title":"On The Principles of Political Economy, and Taxation","authors":["David Ricardo"],"language":"en","fiction":false,"importedAt":0,"origin":{"kind":"path","path":"epub/ricardo-principles.epub"}},"trust":"untrusted","originals":[{"path":"ricardo-principles.epub","size":346395,"sha256":"966758e8ee92763276a09a6f96435e148a561c4162381cd43fb1916e431a086b"}],"assets":[{"name":"b2c871b8677cd98b5e30f40bdfa899a3.png","mediaType":"image/png","size":73988}]}
 {"chapter":{"id":"v.1","title":""}}
 {"block":{"type":"figure","id":"v.0","asset":"b2c871b8677cd98b5e30f40bdfa899a3.png","alt":"","caption":[]}}
 {"chapter":{"id":"v.6b","title":"POLITICAL ECONOMY,"}}

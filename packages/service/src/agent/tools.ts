@@ -1,0 +1,330 @@
+// The reading tools of an agent session: perception tools that read the document and the reader's
+// view, and modification tools that change the patch layer.
+//
+// A modification names its location by a block ID and a quotation of the block's text, because
+// models count character offsets unreliably. A quotation that does not resolve is reported back to
+// the model with the reason and the block's text, so that the model corrects it and calls again.
+
+import { randomUUID } from "node:crypto";
+import {
+  indexLeafBlocks,
+  resolveAnchor,
+  type Anchor,
+  type AnchorError,
+  type Block,
+  type IndexedBlock,
+  type Patch,
+  type PatchLayer,
+  type SourceVersion,
+} from "@interleaf/document";
+import { Type, type Static, type TSchema } from "typebox";
+import { renderLeaf } from "./context.js";
+import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
+import type { ReadingTool, ToolResult } from "./runtime.js";
+
+const MAX_READ_BLOCKS = 50;
+const MAX_SEARCH_RESULTS = 20;
+
+/** What the tools of one session work on. */
+export interface ToolContext {
+  readonly source: SourceVersion;
+  /** The current layer of the source's version. */
+  readonly layer: () => Promise<PatchLayer>;
+  /**
+   * Whether the agent may read a block. For a source marked as fiction, blocks after the reading
+   * position are hidden from answers to the reader.
+   */
+  readonly visible: (blockId: string) => boolean;
+  /** The blocks the reader sees and the reader's selection, as the client last reported them. */
+  readonly view: () => {
+    readonly firstBlockId?: string;
+    readonly lastBlockId?: string;
+    readonly selection?: { readonly blockId: string; readonly text: string };
+  };
+  /** Commits a patch as one transaction, or returns why the layer rejected it. */
+  readonly commit: (patch: Patch) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Shows a temporary popover to the reader. */
+  readonly showPopover: (anchor: Anchor, body: readonly Block[]) => void;
+  readonly now: () => number;
+}
+
+const LocationParameters = {
+  blockId: Type.String({ description: "The ID of the block, as given in brackets." }),
+  quote: Type.String({
+    description: "The exact text of the passage, copied from the block. It must occur once.",
+  }),
+  prefix: Type.Optional(
+    Type.String({ description: "Text right before the passage, when the quotation occurs twice." }),
+  ),
+  suffix: Type.Optional(
+    Type.String({ description: "Text right after the passage, when the quotation occurs twice." }),
+  ),
+  transformId: Type.Optional(
+    Type.String({
+      description:
+        "The ID of the rewrite whose text you quote, when the passage exists only in rewritten text.",
+    }),
+  ),
+};
+const Location = Type.Object(LocationParameters);
+const WithMarkdown = Type.Object({
+  ...LocationParameters,
+  markdown: Type.String({ description: "The content, as Markdown without headings or links." }),
+});
+
+function tool<Schema extends TSchema>(
+  name: string,
+  label: string,
+  description: string,
+  parameters: Schema,
+  execute: (parameters: Static<Schema>) => Promise<ToolResult>,
+): ReadingTool {
+  return {
+    name,
+    label,
+    description,
+    parameters,
+    execute: (values) => execute(values as Static<Schema>),
+  };
+}
+
+export function createReadingTools(context: ToolContext): ReadingTool[] {
+  const leaves = indexLeafBlocks(context.source);
+  const order = [...leaves.keys()].filter((id) => context.visible(id));
+
+  const locate = async (
+    parameters: Static<typeof Location>,
+  ): Promise<
+    { ok: true; anchor: Anchor; leaf: IndexedBlock } | { ok: false; result: ToolResult }
+  > => {
+    const leaf = leaves.get(parameters.blockId);
+    if (leaf === undefined || !context.visible(parameters.blockId)) {
+      return {
+        ok: false,
+        result: { isError: true, text: `There is no block with the ID ${parameters.blockId}.` },
+      };
+    }
+    const anchor: Anchor = {
+      blockId: parameters.blockId,
+      quote: parameters.quote,
+      ...(parameters.prefix === undefined ? {} : { prefix: parameters.prefix }),
+      ...(parameters.suffix === undefined ? {} : { suffix: parameters.suffix }),
+      ...(parameters.transformId === undefined ? {} : { transformId: parameters.transformId }),
+    };
+    const resolved = resolveAnchor(context.source, await context.layer(), anchor);
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        result: { isError: true, text: describeAnchorError(resolved.error, leaf) },
+      };
+    }
+    return { ok: true, anchor, leaf };
+  };
+
+  const header = (anchor: Anchor) =>
+    ({
+      id: randomUUID(),
+      anchor,
+      author: "agent",
+      trigger: { kind: "conversation" },
+      pinned: false,
+      enabled: true,
+      createdAt: context.now(),
+    }) as const;
+
+  const commit = async (patch: Patch, done: string): Promise<ToolResult> => {
+    const committed = await context.commit(patch);
+    return committed.ok
+      ? { text: done }
+      : { isError: true, text: `The change was not applied: ${committed.reason}` };
+  };
+
+  return [
+    tool(
+      "read_blocks",
+      "Read blocks",
+      `Read up to ${String(MAX_READ_BLOCKS)} blocks in document order, starting at a block.`,
+      Type.Object({
+        fromBlockId: Type.String(),
+        count: Type.Integer({ minimum: 1, maximum: MAX_READ_BLOCKS }),
+      }),
+      ({ fromBlockId, count }) => {
+        const start = order.indexOf(fromBlockId);
+        if (start === -1) {
+          return Promise.resolve({
+            isError: true,
+            text: `There is no block with the ID ${fromBlockId}.`,
+          });
+        }
+        return Promise.resolve({ text: render(order.slice(start, start + count), leaves) });
+      },
+    ),
+    tool(
+      "search",
+      "Search",
+      "Find the blocks whose text contains a phrase, ignoring case.",
+      Type.Object({ phrase: Type.String({ minLength: 1 }) }),
+      ({ phrase }) => {
+        const needle = phrase.toLocaleLowerCase();
+        const found = order
+          .filter((id) => leaves.get(id)?.text.toLocaleLowerCase().includes(needle) === true)
+          .slice(0, MAX_SEARCH_RESULTS);
+        return Promise.resolve({
+          text: found.length === 0 ? `No block contains "${phrase}".` : render(found, leaves),
+        });
+      },
+    ),
+    tool(
+      "get_view",
+      "Get the reader's view",
+      "Return the blocks the reader sees and the reader's selection.",
+      Type.Object({}),
+      () => {
+        const view = context.view();
+        const first = view.firstBlockId === undefined ? -1 : order.indexOf(view.firstBlockId);
+        const last = view.lastBlockId === undefined ? -1 : order.indexOf(view.lastBlockId);
+        const visible = first === -1 ? [] : order.slice(first, last === -1 ? first + 1 : last + 1);
+        const selection =
+          view.selection === undefined
+            ? "The reader has selected nothing."
+            : `The reader selected, in block ${view.selection.blockId}: ${view.selection.text}`;
+        return Promise.resolve({ text: `${render(visible, leaves)}\n\n${selection}` });
+      },
+    ),
+    tool(
+      "get_contents",
+      "Get the table of contents",
+      "Return the chapters and headings of the document and how far the reader has read.",
+      Type.Object({}),
+      () => {
+        const lines = context.source.chapters.map((chapter) => {
+          const headings = [...leaves.values()]
+            .filter((leaf) => leaf.chapterId === chapter.id && leaf.block.type === "heading")
+            .filter((leaf) => context.visible(leaf.block.id))
+            .map((leaf) => `  [${leaf.block.id}] ${leaf.text}`);
+          return [`- ${chapter.title}`, ...headings].join("\n");
+        });
+        const view = context.view();
+        const read = view.firstBlockId === undefined ? 0 : order.indexOf(view.firstBlockId) + 1;
+        const progress = Math.round((100 * Math.max(0, read)) / Math.max(1, leaves.size));
+        return Promise.resolve({
+          text: `${lines.join("\n")}\n\nThe reader is about ${String(progress)} percent into the document.`,
+        });
+      },
+    ),
+    tool(
+      "insert_after_block",
+      "Insert after a block",
+      "Insert an explanation after the block that holds the quoted passage.",
+      WithMarkdown,
+      async (parameters) => {
+        const located = await locate(parameters);
+        if (!located.ok) return located.result;
+        const base = header(located.anchor);
+        return commit(
+          {
+            ...base,
+            kind: "annotation",
+            operation: "insertBlocks",
+            blocks: insertedAnswer(parameters.markdown, base.id),
+          },
+          "Inserted.",
+        );
+      },
+    ),
+    tool(
+      "rewrite_passage",
+      "Rewrite a passage",
+      "Replace the quoted passage in place with a rewritten version.",
+      Type.Object({
+        ...LocationParameters,
+        replacement: Type.String({ description: "The rewritten passage." }),
+      }),
+      async (parameters) => {
+        const located = await locate(parameters);
+        if (!located.ok) return located.result;
+        return commit(
+          {
+            ...header(located.anchor),
+            kind: "transform",
+            operation: "rewrite",
+            replacement: replacementOf(parameters.replacement, located.leaf.block),
+          },
+          "Rewritten.",
+        );
+      },
+    ),
+    tool(
+      "add_margin_note",
+      "Add a margin note",
+      "Add a note in the margin beside the quoted passage.",
+      WithMarkdown,
+      async (parameters) => {
+        const located = await locate(parameters);
+        if (!located.ok) return located.result;
+        const base = header(located.anchor);
+        return commit(
+          {
+            ...base,
+            kind: "annotation",
+            operation: "marginNote",
+            note: answerBlocks(parameters.markdown, base.id),
+          },
+          "Noted.",
+        );
+      },
+    ),
+    tool(
+      "highlight",
+      "Highlight",
+      "Highlight the quoted passage.",
+      Location,
+      async (parameters) => {
+        const located = await locate(parameters);
+        if (!located.ok) return located.result;
+        return commit(
+          { ...header(located.anchor), kind: "annotation", operation: "highlight" },
+          "Highlighted.",
+        );
+      },
+    ),
+    tool(
+      "show_popover",
+      "Show a popover",
+      "Show a short temporary note on the quoted passage, which disappears unless the reader keeps it.",
+      WithMarkdown,
+      async (parameters) => {
+        const located = await locate(parameters);
+        if (!located.ok) return located.result;
+        context.showPopover(located.anchor, answerBlocks(parameters.markdown, randomUUID()));
+        return { text: "Shown." };
+      },
+    ),
+  ];
+}
+
+function render(ids: readonly string[], leaves: ReadonlyMap<string, IndexedBlock>): string {
+  return ids
+    .map((id) => leaves.get(id))
+    .filter((leaf) => leaf !== undefined)
+    .map((leaf) => renderLeaf(leaf.block))
+    .join("\n");
+}
+
+/** The reason a quotation did not resolve, in terms that let the model correct it. */
+export function describeAnchorError(error: AnchorError, leaf: IndexedBlock): string {
+  const text = `The text of block ${leaf.block.id} is:\n${leaf.text}`;
+  switch (error.kind) {
+    case "notFound":
+      return `notFound: the quotation does not occur in block ${leaf.block.id}. Copy the passage exactly.\n${text}`;
+    case "ambiguous":
+      return `ambiguous: the quotation occurs ${String(error.candidates.length)} times in block ${leaf.block.id}. Quote a longer passage, or give the text right before or after it as prefix or suffix.\n${text}`;
+    case "emptyQuote":
+      return "emptyQuote: the quotation is empty. Quote the passage itself.";
+    case "transformNotFound":
+    case "transformDetached":
+      return `${error.kind}: there is no active rewrite ${error.transformId} on block ${leaf.block.id}. Quote the source text without a transformId.\n${text}`;
+    default:
+      return `${error.kind}: the passage cannot be located.\n${text}`;
+  }
+}

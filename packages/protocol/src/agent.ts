@@ -137,7 +137,8 @@ export function offersAction(kind: SelectionKind, action: Action): boolean {
  * result under `transactionId`, which the client chooses as for a transaction it submits, so the
  * client records the result in its undo history. `position` is the client's reading position,
  * which bounds the text of a source marked as fiction. `language` names the programming language
- * of a translation.
+ * of a translation. Paraphrases and translations keep the document's language; every other result
+ * is written in `readerLanguage`.
  */
 export const OperationRequest = Type.Object({
   versionId: Id,
@@ -151,6 +152,8 @@ export const OperationRequest = Type.Object({
   }),
   position: Type.Optional(SourcePosition),
   language: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+  /** The reader's interface language as a BCP 47 tag, in which explanations are written. */
+  readerLanguage: Type.String({ minLength: 2, maxLength: 35 }),
 });
 export type OperationRequest = Static<typeof OperationRequest>;
 

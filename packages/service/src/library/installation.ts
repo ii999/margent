@@ -24,8 +24,17 @@ const SettingsFile = Compile(
   Type.Object({
     library: Type.Optional(Type.String({ minLength: 1 })),
     ownWriting: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+    model: Type.Optional(
+      Type.Object({ provider: Type.String({ minLength: 1 }), id: Type.String({ minLength: 1 }) }),
+    ),
   }),
 );
+
+/** A model of a provider, as the reader chose it. */
+export interface ModelSetting {
+  readonly provider: string;
+  readonly id: string;
+}
 
 export class InstallationError extends DiagnosticError {
   override readonly name = "InstallationError";
@@ -35,24 +44,36 @@ export class Installation {
   readonly writerId: string;
   readonly #dataFolder: string;
   #settings: Settings;
+  #model: ModelSetting | null;
   /** The last queued settings write. Writes run one at a time so the file ends with the last. */
   #writes: Promise<unknown> = Promise.resolve();
 
-  private constructor(dataFolder: string, writerId: string, settings: Settings) {
+  private constructor(
+    dataFolder: string,
+    writerId: string,
+    settings: Settings,
+    model: ModelSetting | null,
+  ) {
     this.#dataFolder = dataFolder;
     this.writerId = writerId;
     this.#settings = settings;
+    this.#model = model;
   }
 
   /** Reads the installation's files from `dataFolder`, creating the writer ID on first start. */
   static async open(dataFolder: string): Promise<Installation> {
     const writerId = await readOrCreateWriter(join(dataFolder, WRITER_FILE));
-    const settings = await readSettings(dataFolder);
-    return new Installation(dataFolder, writerId, settings);
+    const { settings, model } = await readSettings(dataFolder);
+    return new Installation(dataFolder, writerId, settings, model);
   }
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  /** The model the reader chose for the agent, or null for the default. */
+  get model(): ModelSetting | null {
+    return this.#model;
   }
 
   async setOwnWriting(ownWriting: readonly string[]): Promise<Settings> {
@@ -62,16 +83,41 @@ export class Installation {
         throw new InstallationError(`A path marked as own writing must be absolute: ${path}`);
       }
     }
-    const write = this.#writes.then(async () => {
-      const settings = { ...this.#settings, ownWriting: unique };
-      await writeFileAtomic(
-        join(this.#dataFolder, SETTINGS_FILE),
-        stringify({ library: settings.library, ownWriting: unique }),
-      );
-      this.#settings = settings;
-      return settings;
+    return this.#write(() => {
+      this.#settings = { ...this.#settings, ownWriting: unique };
+    }).then(() => this.#settings);
+  }
+
+  async setModel(model: ModelSetting | null): Promise<void> {
+    await this.#write(() => {
+      this.#model = model;
     });
-    // A failed write is reported to its own caller; the writes queued after it still run.
+  }
+
+  /**
+   * Applies `change` and writes the settings file. Writes run one at a time, so the file ends with
+   * the last change; a failed write is reported to its own caller, and the writes queued after it
+   * still run.
+   */
+  #write(change: () => void): Promise<void> {
+    const write = this.#writes.then(async () => {
+      const previous = { settings: this.#settings, model: this.#model };
+      change();
+      try {
+        await writeFileAtomic(
+          join(this.#dataFolder, SETTINGS_FILE),
+          stringify({
+            library: this.#settings.library,
+            ownWriting: [...this.#settings.ownWriting],
+            ...(this.#model === null ? {} : { model: { ...this.#model } }),
+          }),
+        );
+      } catch (error) {
+        this.#settings = previous.settings;
+        this.#model = previous.model;
+        throw error;
+      }
+    });
     this.#writes = write.catch(() => undefined);
     return write;
   }
@@ -97,20 +143,25 @@ async function readOrCreateWriter(file: string): Promise<string> {
   return value.id;
 }
 
-async function readSettings(dataFolder: string): Promise<Settings> {
+async function readSettings(
+  dataFolder: string,
+): Promise<{ settings: Settings; model: ModelSetting | null }> {
   const file = join(dataFolder, SETTINGS_FILE);
   const text = await readTextIfExists(file);
   const value = text === undefined ? {} : parseToml(text, file);
   if (!SettingsFile.Check(value)) {
     throw new InstallationError(
-      `${file} is not valid: \`library\` must be a path and \`ownWriting\` a list of paths.`,
+      `${file} is not valid: \`library\` must be a path, \`ownWriting\` a list of paths, and \`model\` a table with \`provider\` and \`id\`.`,
     );
   }
   const library = value.library ?? join(dataFolder, DEFAULT_LIBRARY_FOLDER);
   if (!isAbsolute(library)) {
     throw new InstallationError(`The library location in ${file} must be an absolute path.`);
   }
-  return { library, ownWriting: value.ownWriting ?? [] };
+  return {
+    settings: { library, ownWriting: value.ownWriting ?? [] },
+    model: value.model ?? null,
+  };
 }
 
 function parseToml(text: string, file: string): unknown {

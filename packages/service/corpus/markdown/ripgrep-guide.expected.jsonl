@@ -1,4 +1,4 @@
-{"metadata":{"kind":"markdown","title":"ripgrep-guide","authors":[],"importedAt":0,"origin":{"kind":"path","path":"markdown/ripgrep-guide.md"}},"trust":"untrusted","originals":[{"path":"ripgrep-guide.md","size":40895,"sha256":"156337b59d9813beadc8f7489e9e86da9eec2c09e755e6baa31ec2c40c7e77eb"}],"assets":[{"name":"a2555a5d63919a83955c971a6413f245.png","mediaType":"image/png","size":23784}]}
+{"metadata":{"kind":"markdown","title":"ripgrep-guide","authors":[],"fiction":false,"importedAt":0,"origin":{"kind":"path","path":"markdown/ripgrep-guide.md"}},"trust":"untrusted","originals":[{"path":"ripgrep-guide.md","size":40895,"sha256":"156337b59d9813beadc8f7489e9e86da9eec2c09e755e6baa31ec2c40c7e77eb"}],"assets":[{"name":"a2555a5d63919a83955c971a6413f245.png","mediaType":"image/png","size":23784}]}
 {"warning":{"kind":"unresolvedLink","document":"ripgrep-guide.md","href":"README.md#installation"}}
 {"chapter":{"id":"v.6b","title":"User Guide"}}
 {"block":{"type":"heading","id":"v.0","level":2,"content":[{"type":"text","text":"User Guide"}]}}

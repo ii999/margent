@@ -31,6 +31,7 @@ import { compareStamped, type HybridClock } from "./clock.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import type { LibraryStorage, SourceRecord, StoredSource, StoredVersion } from "./storage.js";
+import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
 const OPEN_VERSIONS = 4;
@@ -122,6 +123,29 @@ export class Library {
     });
   }
 
+  /** The block tree of a source version. */
+  source(sourceId: string, versionId: string): Promise<SourceVersion> {
+    return this.#version(sourceId, versionId);
+  }
+
+  /** The summary of a source, or undefined for an unknown source. */
+  async summary(sourceId: string): Promise<SourceSummary | undefined> {
+    const source = await this.#storage.readSource(sourceId);
+    return source === undefined ? undefined : this.#summarize(source);
+  }
+
+  /** Appends the usage of one model call to this writer's usage log. */
+  async recordUsage(usage: CallUsage, operation: string, sourceId: string): Promise<void> {
+    await this.#storage.appendUsage({
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+      kind: "usage",
+      ...usage,
+      operation,
+      sourceId,
+    });
+  }
+
   async list(): Promise<SourceSummary[]> {
     const sources = await this.#storage.listSources();
     const summaries = await Promise.all(sources.map((source) => this.#summarize(source)));
@@ -147,6 +171,7 @@ export class Library {
         title: metadata.title,
         authors: metadata.authors,
         ...(metadata.language === undefined ? {} : { language: metadata.language }),
+        fiction: metadata.fiction,
         origin: metadata.origin,
         importedAt: metadata.importedAt,
       },
@@ -178,6 +203,25 @@ export class Library {
       trust,
     };
     await this.#storage.appendRecord(sourceId, record);
+    return this.#summarize(source);
+  }
+
+  /**
+   * Records whether the reader considers a source fiction, or with null returns it to the
+   * importer's suggestion. Returns undefined for an unknown source.
+   */
+  async setFiction(sourceId: string, fiction: boolean | null): Promise<SourceSummary | undefined> {
+    const source = await this.#storage.readSource(sourceId);
+    if (source === undefined) {
+      return undefined;
+    }
+    await this.#observeRecords(sourceId);
+    await this.#storage.appendRecord(sourceId, {
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+      kind: "fiction",
+      fiction,
+    });
     return this.#summarize(source);
   }
 
@@ -286,7 +330,12 @@ export class Library {
   async #summarize(source: StoredSource): Promise<SourceSummary> {
     const latest = latestVersion(source);
     const { metadata } = latest;
-    const { trust, basis } = await this.#trustOf(source.id, latest);
+    const records = await this.#observeRecords(source.id);
+    const { trust, basis } = await this.#trustOf(records, latest);
+    const fictionMark = records
+      .filter((record) => record.kind === "fiction")
+      .sort(compareStamped)
+      .at(-1)?.fiction;
     return {
       id: source.id,
       versionId: latest.id,
@@ -298,14 +347,15 @@ export class Library {
       importedAt: metadata.importedAt,
       trust,
       trustBasis: basis,
+      fiction: fictionMark ?? metadata.fiction ?? false,
+      fictionBasis: fictionMark == null ? "importer" : "source",
     };
   }
 
   async #trustOf(
-    sourceId: string,
+    records: readonly SourceRecord[],
     version: StoredVersion,
   ): Promise<{ trust: TrustLevel; basis: TrustBasis }> {
-    const records = await this.#observeRecords(sourceId);
     const latest = records
       .filter((record) => record.kind === "trust")
       .sort(compareStamped)

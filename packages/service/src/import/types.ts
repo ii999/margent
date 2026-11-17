@@ -30,6 +30,8 @@ export interface SourceMetadata {
   readonly authors: readonly string[];
   /** A BCP 47 language tag, when the input declares one. */
   readonly language?: string;
+  /** The importer's suggestion whether the source is fiction. */
+  readonly fiction: boolean;
   readonly origin: SourceOrigin;
   readonly importedAt: number;
 }

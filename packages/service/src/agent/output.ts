@@ -1,0 +1,72 @@
+// The conversion of a model's answer into the content of a patch.
+//
+// An answer is Markdown. It passes through the importer's converter, which drops scripts, styles,
+// and every reference to a remote resource. Links to outside addresses become their text, so that
+// nothing in agent output leads outside the library until the gate on outside addresses exists.
+
+import type { Block, Inline, InsertedBlock, LeafBlock } from "@interleaf/document";
+import { convertDocuments } from "../import/html/convert.js";
+import { IdAllocator } from "../import/ids.js";
+import { parseMarkdown } from "../import/markdown.js";
+
+/** The blocks of an answer. Block IDs are derived from `idPrefix`, which is unique per patch. */
+export function answerBlocks(markdown: string, idPrefix: string): Block[] {
+  const conversion = convertDocuments(
+    [
+      {
+        key: "answer",
+        body: parseMarkdown(markdown).body,
+        resolveLink: () => ({ kind: "unresolved" }),
+        image: () => ({ ok: false, reason: "Agent output loads no images." }),
+      },
+    ],
+    new IdAllocator(idPrefix),
+  );
+  return conversion.chapters.flatMap((chapter) => chapter.blocks);
+}
+
+/** An answer as blocks inserted after the selection's block: one callout that holds it. */
+export function insertedAnswer(markdown: string, idPrefix: string): InsertedBlock[] {
+  return [{ type: "callout", id: `${idPrefix}.answer`, blocks: answerBlocks(markdown, idPrefix) }];
+}
+
+/**
+ * An answer as the replacement of a passage. A code listing or a formula takes plain text; other
+ * blocks take the inline content of the answer's paragraphs, joined by spaces.
+ */
+export function replacementOf(markdown: string, target: LeafBlock): Inline[] {
+  if (target.type === "codeListing" || target.type === "formula") {
+    return [{ type: "text", text: withoutFence(markdown) }];
+  }
+  const inlines: Inline[] = [];
+  for (const block of answerBlocks(markdown, "replacement")) {
+    const content = inlineContent(block);
+    if (content.length === 0) continue;
+    if (inlines.length > 0) inlines.push({ type: "text", text: " " });
+    inlines.push(...content);
+  }
+  return inlines.length > 0 ? inlines : [{ type: "text", text: markdown.trim() }];
+}
+
+function inlineContent(block: Block): readonly Inline[] {
+  switch (block.type) {
+    case "paragraph":
+    case "heading":
+      return block.content;
+    case "blockQuote":
+    case "callout":
+      return block.blocks.flatMap((child) => inlineContent(child));
+    case "list":
+      return block.items.flatMap((item) => item.blocks.flatMap((child) => inlineContent(child)));
+    case "codeListing":
+      return [{ type: "inlineCode", text: block.code }];
+    default:
+      return [];
+  }
+}
+
+/** The text of an answer without the code fence a model may put around code. */
+function withoutFence(text: string): string {
+  const fenced = /^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n\s*\1\s*$/u.exec(text);
+  return (fenced?.[2] ?? text).replace(/^\n+|\s+$/gu, "");
+}

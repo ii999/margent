@@ -29,6 +29,13 @@ const handlers: Handlers = {
     });
   },
   setSourceTrust: notFound,
+  setSourceFiction: notFound,
+  startOperation: notFound,
+  cancelOperation: notFound,
+  pinPopover: notFound,
+  dismissPopover: notFound,
+  agent: notFound,
+  setModel: notFound,
   document: notFound,
   chapter: notFound,
   locate: notFound,

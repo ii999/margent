@@ -158,11 +158,23 @@ function drmScheme(entries: Readonly<Record<string, Uint8Array>>): string | unde
   return undefined;
 }
 
+/**
+ * Whether a subject of an EPUB file names fiction, such as "Fiction", "Detective and mystery
+ * stories", or "Love stories", and not nonfiction.
+ */
+function namesFiction(subject: string): boolean {
+  return (
+    /\b(fiction|novels?|stories|novellas?)\b|小说/iu.test(subject) &&
+    !/\bnon-?fiction\b/iu.test(subject)
+  );
+}
+
 interface PackageDocument {
   readonly path: string;
   readonly title?: string;
   readonly authors: readonly string[];
   readonly language?: string;
+  readonly subjects: readonly string[];
   readonly manifest: ReadonlyMap<
     string,
     { href: string; mediaType: string; properties: readonly string[] }
@@ -233,6 +245,12 @@ function readPackage(
           .filter((name) => name !== "");
   const title = firstText("title");
   const language = firstText("language");
+  const subjects =
+    metadata === undefined
+      ? []
+      : xmlElements(metadata, "subject")
+          .map((node) => xmlText(node).trim())
+          .filter((subject) => subject !== "");
   const ncxId = spineElement === undefined ? undefined : xmlAttribute(spineElement, "toc");
   return {
     ok: true,
@@ -241,6 +259,7 @@ function readPackage(
       ...(title === undefined ? {} : { title }),
       authors,
       ...(language === undefined ? {} : { language }),
+      subjects,
       manifest,
       spine,
       ...(ncxId === undefined ? {} : { ncxId }),
@@ -464,6 +483,7 @@ export async function importEpub(
       title: pkg.value.title ?? path.basename(file, path.extname(file)),
       authors: pkg.value.authors,
       ...(pkg.value.language === undefined ? {} : { language: pkg.value.language }),
+      fiction: pkg.value.subjects.some(namesFiction),
       originals: [{ path: path.basename(file), bytes }],
     },
   };

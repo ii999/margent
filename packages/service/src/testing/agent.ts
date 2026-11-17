@@ -1,0 +1,91 @@
+// The service's parts with a scripted model in place of a model provider, for tests.
+//
+// The scripted model runs on pi-ai's faux provider, so every call goes through the pi adapter, the
+// model runtime, and pi's event stream exactly as a call to a provider does, without a network
+// request.
+
+import { fauxProvider, type FauxResponseStep } from "@earendil-works/pi-ai";
+import type { ServerMessage } from "@interleaf/protocol";
+import { AgentSettings } from "../agent/agent.js";
+import { Credentials } from "../agent/credentials.js";
+import { Operations } from "../agent/operations.js";
+import { PiRuntime } from "../agent/pi.js";
+import type { OfferedProvider } from "../agent/providers.js";
+import type { Parts } from "../api.js";
+import { Documents } from "../documents.js";
+import type { Installation } from "../library/installation.js";
+import type { Library } from "../library/library.js";
+
+export const SCRIPTED_PROVIDER = "scripted";
+export const SCRIPTED_MODEL = "scripted-reader";
+export const SCRIPTED_KEY = "sk-scripted-0123456789abcdef";
+export const OFFERED: readonly OfferedProvider[] = [
+  { id: SCRIPTED_PROVIDER, defaultModel: SCRIPTED_MODEL },
+];
+
+export interface ScriptedAgent {
+  readonly credentials: Credentials;
+  readonly runtime: PiRuntime;
+  /** Replaces the answers of the next calls. */
+  readonly script: (responses: FauxResponseStep[]) => void;
+}
+
+export async function createScriptedAgent(options: {
+  readonly tokensPerSecond?: number;
+  readonly contextWindow?: number;
+  readonly withCredential?: boolean;
+}): Promise<ScriptedAgent> {
+  const faux = fauxProvider({
+    provider: SCRIPTED_PROVIDER,
+    models: [
+      {
+        id: SCRIPTED_MODEL,
+        contextWindow: options.contextWindow ?? 200_000,
+        maxTokens: 8192,
+      },
+    ],
+    ...(options.tokensPerSecond === undefined ? {} : { tokensPerSecond: options.tokensPerSecond }),
+  });
+  const credentials = new Credentials(OFFERED);
+  if (options.withCredential !== false) {
+    credentials.replace({ [SCRIPTED_PROVIDER]: SCRIPTED_KEY }, [SCRIPTED_PROVIDER]);
+  }
+  const runtime = await PiRuntime.create({
+    credentials,
+    offered: OFFERED,
+    providers: [faux.provider],
+  });
+  return {
+    credentials,
+    runtime,
+    script: (responses) => {
+      faux.setResponses(responses);
+    },
+  };
+}
+
+/** The parts behind the service's handlers, with the scripted agent. */
+export function createParts(
+  library: Library,
+  installation: Installation,
+  broadcast: (message: ServerMessage) => void,
+  agent: ScriptedAgent,
+): Parts {
+  const documents = new Documents(library, broadcast);
+  const settings = new AgentSettings({
+    runtime: agent.runtime,
+    credentials: agent.credentials,
+    installation,
+    offered: OFFERED,
+  });
+  const operations = new Operations({
+    library,
+    documents,
+    runtime: agent.runtime,
+    settings,
+    credentials: agent.credentials,
+    broadcast,
+    log: () => undefined,
+  });
+  return { library, installation, documents, agent: settings, operations, broadcast };
+}

@@ -156,6 +156,7 @@ export async function importSource(
         title: output.title,
         authors: output.authors,
         ...(output.language === undefined ? {} : { language: output.language }),
+        fiction: output.fiction ?? false,
         origin,
         importedAt: options.importedAt,
       },
