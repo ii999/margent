@@ -55,7 +55,8 @@ export interface RefusedEvent {
 export const REFUSED_EXIT_STATUS = 3;
 
 const SECRET_PATTERN = /^[0-9a-f]{64}$/;
-const MAX_CONFIG_LINE_LENGTH = 64 * 1024;
+/** Room for the largest valid credentials line: 50 endpoints of 50 models and their keys. */
+const MAX_CONFIG_LINE_LENGTH = 1024 * 1024;
 
 export class LaunchConfigError extends DiagnosticError {
   override readonly name = "LaunchConfigError";
@@ -229,9 +230,13 @@ function parseEndpoint(value: unknown, index: number): Endpoint {
   if (typeof name !== "string" || name.trim() === "" || name.length > 100 || CONTROL.test(name)) {
     throw new LaunchConfigError(`${at} needs \`name\`: 1 to 100 characters.`);
   }
-  if (typeof baseUrl !== "string" || baseUrl.length > MAX_BASE_URL_LENGTH) {
+  if (
+    typeof baseUrl !== "string" ||
+    baseUrl.length > MAX_BASE_URL_LENGTH ||
+    /[?#@]/u.test(baseUrl)
+  ) {
     throw new LaunchConfigError(
-      `${at} needs \`baseUrl\`: an address of at most ${String(MAX_BASE_URL_LENGTH)} characters.`,
+      `${at} needs \`baseUrl\`: an address of at most ${String(MAX_BASE_URL_LENGTH)} characters without ?, #, or @.`,
     );
   }
   let url: URL;

@@ -144,6 +144,30 @@ describe("OpenAI-compatible endpoints", () => {
     expect(received).toHaveLength(1);
   });
 
+  it("move a running session to the address the reader changed", async () => {
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    credentials.replace({ [ID]: KEY }, [ID], [endpoint()]);
+    const session = await runtime.startSession({
+      model: { provider: ID, id: "qwen-reader" },
+      systemPrompt: "You help the reader.",
+      tools: [],
+      onUsage: () => undefined,
+    });
+    await session.prompt("First question.");
+    credentials.replace({ [ID]: KEY }, [ID], [endpoint(address.replace(/\/v1$/u, "/v2"))]);
+    await session.prompt("Second question.");
+    const [, large] = endpoint().models;
+    if (large === undefined) throw new Error("The endpoint has two models");
+    credentials.replace({ [ID]: KEY }, [ID], [{ ...endpoint(), models: [large] }]);
+    await expect(session.prompt("Third question.")).rejects.toThrow();
+    session.dispose();
+    expect(received.map((request) => request.url)).toEqual([
+      "/v1/chat/completions",
+      "/v2/chat/completions",
+    ]);
+  });
+
   it("take no key for an endpoint whose notice the reader has not agreed to", async () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
@@ -181,6 +205,7 @@ describe("the endpoints of the credentials line", () => {
       "an address with a query",
       { ...valid, baseUrl: "https://gateway.example.com/v1?key=secret-in-url" },
     ],
+    ["an address with an empty query", { ...valid, baseUrl: "https://gateway.example.com/v1?" }],
     ["no models", { ...valid, models: [] }],
     [
       "output beyond the context window",

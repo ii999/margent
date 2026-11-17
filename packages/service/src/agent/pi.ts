@@ -152,9 +152,11 @@ export class PiRuntime implements AgentRuntime {
    */
   #synchronize(): void {
     this.#registerEndpoints();
-    const offered = this.#credentials.offered().map((provider) => provider.id);
-    const withdrawn = [...this.#keyed].filter((id) => !offered.includes(id));
     this.#synchronized = this.#synchronized.then(async () => {
+      // Read when this pass runs, after the passes before it have set their keys, so that a
+      // provider withdrawn while an earlier pass was setting its key loses that key here.
+      const offered = this.#credentials.offered().map((provider) => provider.id);
+      const withdrawn = [...this.#keyed].filter((id) => !offered.includes(id));
       for (const id of withdrawn) {
         await this.#runtime.removeRuntimeApiKey(id);
         this.#keyed.delete(id);
@@ -333,6 +335,18 @@ export class PiRuntime implements AgentRuntime {
     return {
       prompt: async (text) => {
         await this.#requireCredential(options.model.provider);
+        // An endpoint the reader edited since the session started is registered anew, with its
+        // current address and limits; the session follows it, and fails when the model is gone.
+        const model = this.#piModel(options.model);
+        const current = session.model;
+        if (
+          current?.baseUrl !== model.baseUrl ||
+          current.id !== model.id ||
+          current.contextWindow !== model.contextWindow ||
+          current.maxTokens !== model.maxTokens
+        ) {
+          await session.setModel(model);
+        }
         await session.prompt(text);
       },
       subscribe: (listener) => {
