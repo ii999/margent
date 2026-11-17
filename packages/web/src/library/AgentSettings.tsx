@@ -1,19 +1,24 @@
 /**
- * The agent's part of the settings: the model providers with whether each has an API key, the
- * model that operations use, and under a privacy heading the notice about content sent to the
- * providers, with the providers the reader has agreed to.
+ * The agent's part of the settings: the model providers and the OpenAI-compatible endpoints the
+ * reader added, with whether each has an API key, the model that operations use, and under a
+ * privacy heading the notice about content sent to the providers, with the providers the reader
+ * has agreed to.
  *
- * Keys are added and removed in the shell's own window; the web core never receives one.
+ * Keys and endpoints are added, edited, and removed in the shell's own window, which owns them;
+ * the web core never receives a key and cannot change where one is sent.
  */
 
 import type { AgentStatus } from "@interleaf/protocol";
-import { KeyRoundIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { useT } from "../i18n/i18n.js";
 import { shell } from "../shell.js";
+
+/** The value of `openCredentials` that opens the shell's form for a new endpoint. */
+const NEW_ENDPOINT = "endpoint";
 
 export function AgentSettings({ app, open }: { app: AppContext; open: boolean }) {
   const t = useT();
@@ -78,10 +83,19 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
               <span className="min-w-0 flex-1 text-xs">
                 {provider.name}
                 <span className="ml-2 text-ink3">
-                  {t(provider.hasCredential ? "settings.agent.hasKey" : "settings.agent.noKey")}
+                  {t(
+                    provider.hasCredential
+                      ? "settings.agent.hasKey"
+                      : provider.endpoint !== undefined && !provider.agreed
+                        ? "settings.agent.endpointUnagreed"
+                        : "settings.agent.noKey",
+                  )}
                 </span>
+                {provider.endpoint !== undefined && (
+                  <span className="block truncate text-ink3">{provider.endpoint.baseUrl}</span>
+                )}
               </span>
-              {shell.canOpenCredentials && !provider.hasCredential && (
+              {shell.canOpenCredentials && provider.endpoint !== undefined && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -89,14 +103,27 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                     shell.openCredentials(provider.id);
                   }}
                 >
-                  {t("settings.agent.add")}
+                  {t("settings.agent.editEndpoint")}
                 </Button>
               )}
+              {shell.canOpenCredentials &&
+                provider.endpoint === undefined &&
+                !provider.hasCredential && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      shell.openCredentials(provider.id);
+                    }}
+                  >
+                    {t("settings.agent.add")}
+                  </Button>
+                )}
             </li>
           ))}
         </ul>
         {shell.canOpenCredentials ? (
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -106,6 +133,16 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
             >
               <KeyRoundIcon />
               {t("settings.agent.manage")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                shell.openCredentials(NEW_ENDPOINT);
+              }}
+            >
+              <PlusIcon />
+              {t("settings.agent.addEndpoint")}
             </Button>
           </div>
         ) : (
