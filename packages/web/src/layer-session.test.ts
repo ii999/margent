@@ -26,12 +26,14 @@ function setup() {
   const sent: ClientMessage[] = [];
   const submitted: SubmitTransactionRequest[] = [];
   let reject = false;
+  let fail = false;
   const session = new LayerSession(initial.sourceId, {
     send: (message) => {
       sent.push(message);
     },
     submit: (body) => {
       submitted.push(body);
+      if (fail) return Promise.reject(new Error("Offline"));
       return reject
         ? Promise.reject(Object.assign(new Error("Rejected"), { status: 409 }))
         : Promise.resolve(null);
@@ -55,6 +57,9 @@ function setup() {
     echo,
     reject: () => {
       reject = true;
+    },
+    fail: (value: boolean) => {
+      fail = value;
     },
   };
 }
@@ -149,5 +154,38 @@ describe("LayerSession", () => {
     expect(await fixture.session.undo()).toBe(false);
     expect(await fixture.session.redo()).toBe(false);
     expect(fixture.session.layer.patches).toEqual([patch]);
+  });
+  it("keeps an undo entry whose submission failed and takes a late echo of it as this window's", async () => {
+    const fixture = setup();
+    await fixture.session.change({ operations: [{ type: "add", patch }] });
+    fixture.echo(1, fixture.submitted[0]);
+    await fixture.session.change({
+      operations: [{ type: "add", patch: { ...patch, id: "second" } }],
+    });
+    fixture.echo(2, fixture.submitted[1]);
+    fixture.fail(true);
+    expect(await fixture.session.undo()).toBe(true);
+    expect(fixture.session.error).toBe("failed");
+    fixture.fail(false);
+    expect(await fixture.session.undo()).toBe(true);
+    fixture.echo(3, fixture.submitted[3]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note"]);
+    expect(await fixture.session.undo()).toBe(true);
+    fixture.echo(4, fixture.submitted[4]);
+    expect(fixture.session.layer.patches).toEqual([]);
+
+    // A failed request that the service committed after all: its echo consumes the entry.
+    fixture.fail(true);
+    expect(await fixture.session.redo()).toBe(true);
+    fixture.echo(5, fixture.submitted[5]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note"]);
+    fixture.fail(false);
+    expect(await fixture.session.redo()).toBe(true);
+    fixture.echo(6, fixture.submitted[6]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note", "second"]);
+    expect(await fixture.session.redo()).toBe(false);
+    expect(await fixture.session.undo()).toBe(true);
+    fixture.echo(7, fixture.submitted[7]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note"]);
   });
 });

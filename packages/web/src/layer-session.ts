@@ -29,6 +29,12 @@ export class LayerSession {
   #undo: Transaction[] = [];
   #redo: Transaction[] = [];
   #pending = new Map<string, Intent>();
+  /**
+   * Submissions that failed without a rejection from the service. Such a request may still have
+   * committed, so the service's transaction with that id, if it arrives, is taken as this window's.
+   * An undo or redo entry stays in its stack meanwhile, and leaves it if the transaction arrives.
+   */
+  #unconfirmed = new Map<string, { intent: Intent; entry?: Transaction }>();
   error: "rejected" | "failed" | "resynced" | undefined;
 
   constructor(sourceId: string, transport: Transport) {
@@ -77,6 +83,7 @@ export class LayerSession {
         this.#pending.clear();
         this.error = "resynced";
       }
+      this.#unconfirmed.clear();
       this.#snapshot = message.snapshot;
       this.#resyncing = false;
       this.#notify();
@@ -104,8 +111,15 @@ export class LayerSession {
       }
       this.#snapshot = { ...current, sequence: numbered.sequence, layer: applied.value.layer };
       current = this.#snapshot;
-      const intent = this.#pending.get(numbered.transactionId);
+      const unconfirmed = this.#unconfirmed.get(numbered.transactionId);
+      const intent = this.#pending.get(numbered.transactionId) ?? unconfirmed?.intent;
       this.#pending.delete(numbered.transactionId);
+      this.#unconfirmed.delete(numbered.transactionId);
+      if (unconfirmed?.entry !== undefined) {
+        const stack = unconfirmed.intent === "undo" ? this.#undo : this.#redo;
+        const index = stack.lastIndexOf(unconfirmed.entry);
+        if (index >= 0) stack.splice(index, 1);
+      }
       if (intent === "undo") this.#redo.push(applied.value.inverse);
       if (intent === "redo" || intent === "change") this.#undo.push(applied.value.inverse);
       if (intent === "change") this.#redo = [];
@@ -114,7 +128,7 @@ export class LayerSession {
   }
 
   async change(transaction: Transaction): Promise<boolean> {
-    return this.#submit(transaction, "change");
+    return (await this.#submit(transaction, "change")) === "submitted";
   }
   async undo(): Promise<boolean> {
     return this.#history("undo");
@@ -125,26 +139,36 @@ export class LayerSession {
   async #history(intent: "undo" | "redo"): Promise<boolean> {
     if (!this.ready || this.#pending.size > 0) return false;
     const stack = intent === "undo" ? this.#undo : this.#redo;
-    const transaction = stack.pop();
-    if (transaction === undefined) return false;
-    await this.#submit(transaction, intent);
+    const entry = stack.pop();
+    if (entry === undefined) return false;
+    // A rejected inverse no longer applies to the layer and is dropped. An entry whose submission
+    // failed otherwise goes back on its stack, so the same action can be retried.
+    if ((await this.#submit(entry, intent)) === "failed") stack.push(entry);
     return true;
   }
-  async #submit(transaction: Transaction, intent: Intent): Promise<boolean> {
+  async #submit(
+    transaction: Transaction,
+    intent: Intent,
+  ): Promise<"submitted" | "rejected" | "failed" | "unavailable"> {
     const versionId = this.versionId;
-    if (!this.ready || versionId === undefined) return false;
+    if (!this.ready || versionId === undefined) return "unavailable";
     const transactionId = crypto.randomUUID();
     this.error = undefined;
     this.#pending.set(transactionId, intent);
     try {
       await this.#transport.submit({ versionId, transactionId, transaction });
-      return true;
+      return "submitted";
     } catch (error) {
       this.#pending.delete(transactionId);
-      this.error =
-        error instanceof Error && "status" in error && error.status === 409 ? "rejected" : "failed";
+      const rejected = error instanceof Error && "status" in error && error.status === 409;
+      if (!rejected)
+        this.#unconfirmed.set(transactionId, {
+          intent,
+          ...(intent === "change" ? {} : { entry: transaction }),
+        });
+      this.error = rejected ? "rejected" : "failed";
       this.#notify();
-      return false;
+      return this.error;
     }
   }
 }
