@@ -22,7 +22,7 @@ const initial: LayerSnapshot = {
   sequence: 0,
   layer: { patches: [] },
 };
-function setup() {
+function setup(submit?: (body: SubmitTransactionRequest) => Promise<unknown>) {
   const sent: ClientMessage[] = [];
   const submitted: SubmitTransactionRequest[] = [];
   let reject = false;
@@ -33,6 +33,7 @@ function setup() {
     },
     submit: (body) => {
       submitted.push(body);
+      if (submit !== undefined) return submit(body);
       if (fail) return Promise.reject(new Error("Offline"));
       return reject
         ? Promise.reject(Object.assign(new Error("Rejected"), { status: 409 }))
@@ -187,5 +188,45 @@ describe("LayerSession", () => {
     expect(await fixture.session.undo()).toBe(true);
     fixture.echo(7, fixture.submitted[7]);
     expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note"]);
+  });
+  it("keeps history ordered when a committed undo's HTTP response fails after newer changes", async () => {
+    let holdNext = false;
+    let failResponse: ((error: Error) => void) | undefined;
+    const fixture = setup(() => {
+      if (!holdNext) return Promise.resolve(null);
+      holdNext = false;
+      return new Promise((_, reject) => {
+        failResponse = reject;
+      });
+    });
+    await fixture.session.change({ operations: [{ type: "add", patch }] });
+    fixture.echo(1, fixture.submitted[0]);
+    await fixture.session.change({
+      operations: [{ type: "add", patch: { ...patch, id: "second" } }],
+    });
+    fixture.echo(2, fixture.submitted[1]);
+
+    holdNext = true;
+    const undo = fixture.session.undo();
+    fixture.echo(3, fixture.submitted[2]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note"]);
+    expect(await fixture.session.redo()).toBe(true);
+    fixture.echo(4, fixture.submitted[3]);
+    await fixture.session.change({
+      operations: [{ type: "add", patch: { ...patch, id: "third" } }],
+    });
+    fixture.echo(5, fixture.submitted[4]);
+
+    if (failResponse === undefined) throw new Error("No pending HTTP response");
+    failResponse(new Error("HTTP response lost after the transaction committed"));
+    expect(await undo).toBe(true);
+    expect(fixture.session.error).toBeUndefined();
+    expect(await fixture.session.undo()).toBe(true);
+    expect(fixture.submitted[5]?.transaction.operations[0]).toMatchObject({
+      type: "remove",
+      patchId: "third",
+    });
+    fixture.echo(6, fixture.submitted[5]);
+    expect(fixture.session.layer.patches.map((entry) => entry.id)).toEqual(["note", "second"]);
   });
 });

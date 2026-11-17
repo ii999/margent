@@ -281,3 +281,58 @@ test("a link in a patch dialog goes to its passage and keeps the document open",
   expect(await page.evaluate(() => location.hash)).toBe(route);
   await expect(page.locator('[data-block="p40"]')).toBeInViewport();
 });
+
+test("marked links navigate on click and their focused marks open on Enter and Space", async ({
+  page,
+  context,
+}) => {
+  await library(context, [
+    {
+      ...header("internal-link", "source-links", "reader"),
+      anchor: { blockId: "source-links", quote: "Later passage" },
+      kind: "annotation",
+      operation: "highlight",
+    },
+    {
+      ...header("external-link", "source-links", "reader"),
+      anchor: { blockId: "source-links", quote: "External reference" },
+      kind: "annotation",
+      operation: "highlight",
+    },
+  ]);
+  await open(page);
+  await page.evaluate(() => {
+    window.open = (url) => {
+      document.documentElement.dataset["openedExternal"] = String(url);
+      return null;
+    };
+  });
+  const route = await page.evaluate(() => location.hash);
+  const dialog = page.getByRole("dialog");
+  const internal = page.locator('.patch-mark[data-patch="internal-link"]');
+  const external = page.locator('.patch-mark[data-patch="external-link"]');
+  await internal.click();
+  await expect(page.locator('[data-block="p40"]')).toBeInViewport();
+  expect(await page.evaluate(() => location.hash)).toBe(route);
+  await expect(dialog).toHaveCount(0);
+  await external.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-opened-external",
+    "https://example.com/reference",
+  );
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => {
+    delete document.documentElement.dataset["openedExternal"];
+  });
+  for (const mark of [internal, external]) {
+    for (const key of ["Enter", "Space"]) {
+      await mark.focus();
+      await page.keyboard.press(key);
+      await expect(dialog.getByRole("heading")).toHaveText("Highlight");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+  }
+  await expect(page.locator("html")).not.toHaveAttribute("data-opened-external");
+  expect(await page.evaluate(() => location.hash)).toBe(route);
+});

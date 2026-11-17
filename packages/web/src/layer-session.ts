@@ -13,6 +13,10 @@ import type {
 } from "@interleaf/protocol";
 
 type Intent = "change" | "undo" | "redo";
+interface PendingSubmission {
+  readonly intent: Intent;
+  acknowledged: boolean;
+}
 interface Transport {
   send(message: ClientMessage): void;
   submit(body: SubmitTransactionRequest): Promise<unknown>;
@@ -28,7 +32,7 @@ export class LayerSession {
   #resyncing = false;
   #undo: Transaction[] = [];
   #redo: Transaction[] = [];
-  #pending = new Map<string, Intent>();
+  #pending = new Map<string, PendingSubmission>();
   /**
    * Submissions that failed without a rejection from the service. Such a request may still have
    * committed, so the service's transaction with that id, if it arrives, is taken as this window's.
@@ -112,7 +116,9 @@ export class LayerSession {
       this.#snapshot = { ...current, sequence: numbered.sequence, layer: applied.value.layer };
       current = this.#snapshot;
       const unconfirmed = this.#unconfirmed.get(numbered.transactionId);
-      const intent = this.#pending.get(numbered.transactionId) ?? unconfirmed?.intent;
+      const pending = this.#pending.get(numbered.transactionId);
+      if (pending !== undefined) pending.acknowledged = true;
+      const intent = pending?.intent ?? unconfirmed?.intent;
       this.#pending.delete(numbered.transactionId);
       this.#unconfirmed.delete(numbered.transactionId);
       if (unconfirmed?.entry !== undefined) {
@@ -153,12 +159,16 @@ export class LayerSession {
     const versionId = this.versionId;
     if (!this.ready || versionId === undefined) return "unavailable";
     const transactionId = crypto.randomUUID();
+    const pending: PendingSubmission = { intent, acknowledged: false };
     this.error = undefined;
-    this.#pending.set(transactionId, intent);
+    this.#pending.set(transactionId, pending);
     try {
       await this.#transport.submit({ versionId, transactionId, transaction });
       return "submitted";
     } catch (error) {
+      // The service's echo confirms commitment even if the HTTP response fails afterward.
+      // Only an echo sets this flag; clearing pending requests during a resync does not.
+      if (pending.acknowledged) return "submitted";
       this.#pending.delete(transactionId);
       const rejected = error instanceof Error && "status" in error && error.status === 409;
       if (!rejected)

@@ -134,6 +134,13 @@ export function decorateChapter(
   // lies inside another one is the one the pointer reaches, and only its patch opens.
   const openers = new Map<string, () => void>();
   const activate = (event: Event): void => {
+    // Link clicks reach the surface's navigation handler; a focused mark still handles its keys.
+    if (
+      event.type === "click" &&
+      event.target instanceof Element &&
+      event.target.closest("a") !== null
+    )
+      return;
     const target = event.target instanceof Element ? event.target.closest(".patch-mark") : null;
     if (!(target instanceof HTMLElement) || !article.contains(target)) return;
     const open = openers.get(target.dataset["patch"] ?? "");

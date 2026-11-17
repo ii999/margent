@@ -41,6 +41,23 @@ export const chapter: Chapter = {
         ],
       ],
     },
+    {
+      type: "paragraph",
+      id: "source-links",
+      content: [
+        {
+          type: "link",
+          target: { kind: "location", blockId: "p40" },
+          children: [{ type: "text", text: "Later passage" }],
+        },
+        { type: "text", text: " and " },
+        {
+          type: "link",
+          target: { kind: "external", href: "https://example.com/reference" },
+          children: [{ type: "text", text: "External reference" }],
+        },
+      ],
+    },
   ],
 };
 export function header(id: string, block = "p2", author: "agent" | "reader" = "agent") {
