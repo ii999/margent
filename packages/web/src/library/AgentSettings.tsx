@@ -122,6 +122,31 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
             </li>
           ))}
         </ul>
+        {status?.refusedEndpoints.map((refused, index) => (
+          <p
+            key={refused.id ?? `refused-${String(index)}`}
+            role="alert"
+            className="m-0 flex items-center gap-2 rounded-md border border-line bg-warn-tint px-2 py-1 text-xs text-warn"
+          >
+            <span className="min-w-0 flex-1">
+              {t("settings.agent.refused", {
+                name: refused.name ?? t("settings.agent.refused.unnamed"),
+                problem: t(`settings.agent.refused.${refused.problem}`),
+              })}
+            </span>
+            {shell.canOpenCredentials && refused.id !== null && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (refused.id !== null) shell.openCredentials(refused.id);
+                }}
+              >
+                {t("settings.agent.editEndpoint")}
+              </Button>
+            )}
+          </p>
+        ))}
         {shell.canOpenCredentials ? (
           <div className="flex flex-wrap gap-2">
             <Button
