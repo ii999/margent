@@ -9,11 +9,17 @@
  * that the passage stays where it is on screen.
  */
 
-import type { Chapter } from "@interleaf/document";
+import {
+  toSourcePosition,
+  toDisplayPosition,
+  type Chapter,
+  type Selection,
+} from "@interleaf/document";
 import katex from "katex";
 import { HeightEstimator } from "./estimate.js";
-import { lineTopAt } from "./position.js";
+import { lineTopAt, offsetAt } from "./position.js";
 import { renderChapter, type RenderContext } from "./render.js";
+import { decorateChapter, type PatchView } from "./patches.js";
 
 /** A location in the source text of a leaf block of the displayed chapter. */
 export interface ViewPosition {
@@ -31,6 +37,7 @@ export interface SurfaceOptions {
   /** Called for a link to a block that the displayed chapter does not contain. */
   readonly onNavigate: (blockId: string) => void;
   readonly openExternal: (url: string) => void;
+  readonly onSelection?: (selection: Selection | undefined) => void;
 }
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
@@ -50,6 +57,14 @@ export class DocumentSurface {
   #anchor: { element: Element; top: number } | undefined;
   #lastReported: ViewPosition | undefined;
   #frame = 0;
+  #patchView: PatchView | undefined;
+  #transitionFrame = 0;
+  #transitioning = false;
+  #focusedBlock: string | undefined;
+  /** The scroll offset the surface itself set last, whose scroll event keeps the anchor. */
+  #ownScroll: number | undefined;
+  #animations: Animation[] = [];
+  #decorationCleanup: (() => void) | undefined;
 
   constructor(options: SurfaceOptions) {
     this.#options = options;
@@ -72,6 +87,8 @@ export class DocumentSurface {
     );
     options.container.addEventListener("scroll", this.#onScroll, { passive: true });
     options.host.addEventListener("click", this.#onClick);
+    document.addEventListener("selectionchange", this.#onSelection);
+    options.host.addEventListener("pointerdown", this.#onFocus);
   }
 
   get fontSize(): number {
@@ -79,12 +96,22 @@ export class DocumentSurface {
   }
 
   /** Displays a chapter at its start. */
-  show(chapter: Chapter, context: RenderContext, fontSize: number): void {
+  show(chapter: Chapter, context: RenderContext, fontSize: number, patchView?: PatchView): void {
+    this.#render(chapter, context, fontSize, patchView);
+    this.#setScroll(0);
+    this.#captureAnchor();
+  }
+
+  /** Replaces the rendered chapter without changing the scroll offset. */
+  #render(chapter: Chapter, context: RenderContext, fontSize: number, patchView?: PatchView): void {
     this.#clear();
     this.#chapter = chapter;
+    this.#patchView = patchView;
     this.#fontSize = fontSize;
     const rendered = renderChapter(chapter, context);
     this.#article = rendered.element;
+    if (patchView !== undefined)
+      this.#decorationCleanup = decorateChapter(this.#article, context, patchView);
     this.#leafText = rendered.leafText;
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
     this.#options.host.replaceChildren(this.#article);
@@ -96,8 +123,180 @@ export class DocumentSurface {
       this.#resizeObserver.observe(block);
     }
     this.#estimate();
-    this.#options.container.scrollTop = 0;
-    this.#captureAnchor();
+  }
+
+  /**
+   * Displays a change of the patch layer in the displayed chapter. The focused block, which is the
+   * block the reader last acted on while it is in view and otherwise the block at the top of the
+   * view, keeps its screen offset: the scroll offset is corrected before the change is painted.
+   * Blocks in view that changed cross-fade from their old content, and those below the focused
+   * block also grow or shrink to their new height; a block above it takes its new height at once,
+   * because animating it would move the focused block.
+   */
+  update(chapter: Chapter, context: RenderContext, patchView: PatchView): void {
+    const old = this.#article;
+    if (old === undefined || this.#chapter?.id !== chapter.id) {
+      this.show(chapter, context, this.#fontSize, patchView);
+      return;
+    }
+    for (const animation of this.#animations) animation.finish();
+    this.#animations = [];
+    const container = this.#options.container;
+    const bounds = container.getBoundingClientRect();
+    const focus = this.#focusElement(bounds);
+    const focused = focus?.element;
+    const focusId = focused?.dataset["block"];
+    // The offset the focused block is held at. When it is already the anchor, its target offset is
+    // kept rather than measured again, because the scroll offset moves in whole pixels and errors
+    // of successive corrections would add up.
+    const offset =
+      focused === undefined
+        ? undefined
+        : this.#anchor?.element === focused
+          ? this.#anchor.top
+          : focus?.acted === true
+            ? // A block the reader acts on whose start lies above the view shows its start.
+              Math.max(0, focused.getBoundingClientRect().top - bounds.top)
+            : focused.getBoundingClientRect().top - bounds.top;
+    const oldBlocks = new Map<string, { element: HTMLElement; height: number; visible: boolean }>();
+    for (const child of old.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const id = blockIdOf(child);
+      if (id === undefined) continue;
+      const rect = child.getBoundingClientRect();
+      oldBlocks.set(id, {
+        element: child,
+        height: rect.height,
+        visible: rect.bottom > bounds.top && rect.top < bounds.bottom,
+      });
+    }
+    const scrollTop = container.scrollTop;
+    this.#render(chapter, context, this.#fontSize, patchView);
+    const article = this.#article;
+    if (article === undefined) return;
+    // Blocks that are not laid out keep the height they had, so that the correction below holds
+    // until they are laid out, when the resize observer corrects again.
+    for (const child of article.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const id = blockIdOf(child);
+      const previous = id === undefined ? undefined : oldBlocks.get(id);
+      if (previous !== undefined) {
+        child.style.containIntrinsicSize = `auto ${String(previous.height)}px`;
+      }
+    }
+    this.#setScroll(scrollTop);
+    const nextFocus = focusId === undefined ? undefined : this.#element(focusId);
+    if (nextFocus !== undefined && offset !== undefined) {
+      this.#anchor = { element: nextFocus, top: offset };
+      this.#keepAnchor();
+    } else {
+      this.#captureAnchor();
+    }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const view = container.getBoundingClientRect();
+    for (const child of article.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const id = blockIdOf(child);
+      const previous = id === undefined ? undefined : oldBlocks.get(id);
+      const rect = child.getBoundingClientRect();
+      const visible = rect.bottom > view.top && rect.top < view.bottom;
+      if (previous?.visible !== true && !visible) continue;
+      if (
+        previous?.element.textContent === child.textContent &&
+        Math.abs(previous.height - rect.height) < 0.5
+      ) {
+        continue;
+      }
+      this.#transition(child, previous, nextFocus === undefined || !isAbove(child, nextFocus));
+    }
+    if (this.#animations.length === 0) return;
+    // A block in transition is laid out at once, which can change its height from the one it was
+    // given above; the focused block is corrected again before the frame is painted.
+    this.#keepAnchor();
+    this.#transitioning = true;
+    const keep = (): void => {
+      this.#keepAnchor();
+      if (this.#animations.some((animation) => animation.playState === "running")) {
+        this.#transitionFrame = requestAnimationFrame(keep);
+      } else {
+        this.#transitioning = false;
+        this.#transitionFrame = 0;
+        this.#animations = [];
+      }
+    };
+    this.#transitionFrame = requestAnimationFrame(keep);
+  }
+
+  /** Cross-fades `child` from its previous content and, when `resize` is set, its height. */
+  #transition(
+    child: HTMLElement,
+    previous: { element: HTMLElement; height: number } | undefined,
+    resize: boolean,
+  ): void {
+    const duration = 180;
+    const easing = "cubic-bezier(0.23, 1, 0.32, 1)";
+    child.style.contentVisibility = "visible";
+    if (resize) {
+      const height = child.getBoundingClientRect().height;
+      this.#animations.push(
+        child.animate(
+          [{ height: `${String(previous?.height ?? 0)}px` }, { height: `${String(height)}px` }],
+          { duration, easing },
+        ),
+      );
+    }
+    const contents = child.children.length === 0 ? [child] : [...child.children];
+    for (const content of contents) {
+      this.#animations.push(
+        content.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing }),
+      );
+    }
+    if (previous === undefined) return;
+    const ghost = previous.element.cloneNode(true) as HTMLElement;
+    ghost.classList.add("patch-ghost");
+    ghost.inert = true;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.dataset["len"] = "0";
+    for (const node of [
+      ghost,
+      ...ghost.querySelectorAll<HTMLElement>("[data-block], [data-leaf]"),
+    ]) {
+      node.removeAttribute("data-block");
+      node.removeAttribute("data-leaf");
+    }
+    child.style.position = "relative";
+    child.append(ghost);
+    const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing });
+    fade.addEventListener("finish", () => {
+      ghost.remove();
+    });
+    this.#animations.push(fade);
+  }
+
+  /**
+   * The leaf the reader last pressed or selected in when it is still in view, and otherwise the
+   * leaf at the top of the view.
+   */
+  #focusElement(bounds: DOMRect): { element: HTMLElement; acted: boolean } | undefined {
+    const focused =
+      this.#focusedBlock === undefined ? undefined : this.#element(this.#focusedBlock);
+    if (focused !== undefined) {
+      // The block together with its controls and comparison, which the reader may be looking at.
+      const extent = topLevelOf(focused, this.#article).getBoundingClientRect();
+      if (extent.bottom > bounds.top && extent.top < bounds.bottom) {
+        return { element: focused, acted: true };
+      }
+    }
+    const top = this.topPosition();
+    const element = top === undefined ? undefined : this.#element(top.blockId);
+    return element === undefined ? undefined : { element, acted: false };
+  }
+
+  /** Sets the scroll offset; the scroll event it causes does not move the anchor. */
+  #setScroll(value: number): void {
+    const container = this.#options.container;
+    container.scrollTop = value;
+    this.#ownScroll = container.scrollTop;
   }
 
   /** Changes the text size and keeps the passage at the top of the view in place. */
@@ -122,6 +321,10 @@ export class DocumentSurface {
 
   /** Scrolls so that the position is at the top of the view. Returns false for an unknown block. */
   scrollTo(position: ViewPosition, options: { flash?: boolean } = {}): boolean {
+    if (this.#patchView !== undefined) {
+      const mapped = toDisplayPosition(this.#patchView.composed, position);
+      if (mapped.ok) position = mapped.value;
+    }
     const element = this.#element(position.blockId);
     if (element === undefined) {
       return false;
@@ -175,9 +378,9 @@ export class DocumentSurface {
       }
       const rect = leaf.getBoundingClientRect();
       if (index !== first || rect.top >= containerTop - 1) {
-        return { blockId: id, offset: 0 };
+        return this.#sourcePosition(id, 0);
       }
-      return { blockId: id, offset: this.#offsetAtTop(leaf, containerTop) };
+      return this.#sourcePosition(id, this.#offsetAtTop(leaf, containerTop));
     }
     return undefined;
   }
@@ -188,7 +391,66 @@ export class DocumentSurface {
     this.#mathObserver.disconnect();
     this.#options.container.removeEventListener("scroll", this.#onScroll);
     this.#options.host.removeEventListener("click", this.#onClick);
+    document.removeEventListener("selectionchange", this.#onSelection);
+    this.#options.host.removeEventListener("pointerdown", this.#onFocus);
   }
+
+  #sourcePosition(blockId: string, offset: number): ViewPosition {
+    const view = this.#patchView;
+    if (view === undefined) return { blockId, offset };
+    const element = this.#element(blockId);
+    const inserted = element?.closest<HTMLElement>(".inserted-block");
+    const patchId = inserted?.dataset["patch"];
+    const mapped = toSourcePosition(
+      view.composed,
+      patchId === undefined ? { kind: "text", blockId, offset } : { kind: "patchContent", patchId },
+    );
+    return mapped.ok ? mapped.value : { blockId, offset };
+  }
+
+  /** Notes the block the reader presses in, or whose patch controls the reader presses. */
+  readonly #onFocus = (event: PointerEvent): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    const leaf =
+      target?.closest<HTMLElement>("[data-leaf]") ??
+      target
+        ?.closest(".rewrite-block, .patch-row, .inserted-block")
+        ?.querySelector<HTMLElement>("[data-leaf]");
+    this.#focusedBlock = leaf?.dataset["block"];
+  };
+
+  readonly #onSelection = (): void => {
+    const selection = window.getSelection();
+    if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
+      this.#options.onSelection?.(undefined);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const elementOf = (node: Node): Element | null =>
+      node instanceof Element ? node : node.parentElement;
+    const start = elementOf(range.startContainer)?.closest<HTMLElement>("[data-leaf]");
+    const end = elementOf(range.endContainer)?.closest<HTMLElement>("[data-leaf]");
+    const blockId = start?.dataset["block"];
+    if (
+      start === undefined ||
+      start === null ||
+      start !== end ||
+      blockId === undefined ||
+      !this.#article?.contains(start) ||
+      !this.#patchView?.composed.mappings.has(blockId)
+    ) {
+      this.#options.onSelection?.(undefined);
+      return;
+    }
+    const transformId = this.#patchView.composed.mappings.get(blockId)?.edits.at(-1)?.patchId;
+    this.#focusedBlock = blockId;
+    this.#options.onSelection?.({
+      blockId,
+      start: offsetAt(start, range.startContainer, range.startOffset),
+      end: offsetAt(start, range.endContainer, range.endOffset),
+      ...(transformId === undefined ? {} : { transformId }),
+    });
+  };
 
   /**
    * The offset of the first character of the first line of `leaf` that is at least half visible
@@ -225,6 +487,13 @@ export class DocumentSurface {
       return;
     }
     this.#width = article.clientWidth;
+    for (const note of article.querySelectorAll<HTMLDetailsElement>(".margin-note")) {
+      const layout = this.#options.container.clientWidth >= 980 ? "wide" : "narrow";
+      if (note.dataset["layout"] !== layout) {
+        note.open = layout === "wide";
+        note.dataset["layout"] = layout;
+      }
+    }
     const byId = new Map(chapter.blocks.map((block) => [block.id, block]));
     for (const element of article.children) {
       const id = element instanceof HTMLElement ? element.dataset["block"] : undefined;
@@ -260,12 +529,19 @@ export class DocumentSurface {
     const top = anchor.element.getBoundingClientRect().top - container.getBoundingClientRect().top;
     const shift = top - anchor.top;
     if (Math.abs(shift) >= 0.5) {
-      container.scrollTop += shift;
+      this.#setScroll(Math.round(container.scrollTop + shift));
     }
   }
 
   readonly #onScroll = (): void => {
-    this.#captureAnchor();
+    const own = this.#ownScroll;
+    this.#ownScroll = undefined;
+    if (
+      !this.#transitioning &&
+      (own === undefined || Math.abs(own - this.#options.container.scrollTop) >= 1)
+    ) {
+      this.#captureAnchor();
+    }
     if (this.#frame !== 0) {
       return;
     }
@@ -309,6 +585,14 @@ export class DocumentSurface {
   };
 
   #clear(): void {
+    this.#decorationCleanup?.();
+    this.#decorationCleanup = undefined;
+    cancelAnimationFrame(this.#transitionFrame);
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    for (const animation of this.#animations) animation.finish();
+    this.#animations = [];
+    this.#transitioning = false;
     for (const element of this.#article?.children ?? []) {
       this.#resizeObserver.unobserve(element);
     }
@@ -362,4 +646,28 @@ function renderMath(element: HTMLElement): void {
   } catch {
     element.textContent = tex;
   }
+}
+
+/** The ID of the block a top-level element of the article displays. */
+function blockIdOf(element: HTMLElement): string | undefined {
+  return (
+    element.dataset["block"] ?? element.querySelector<HTMLElement>("[data-block]")?.dataset["block"]
+  );
+}
+
+/** Whether `element` lies entirely above `focus` in document order. */
+function isAbove(element: HTMLElement, focus: HTMLElement): boolean {
+  return (
+    !element.contains(focus) &&
+    (element.compareDocumentPosition(focus) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  );
+}
+
+/** The element of the article that holds `element`. */
+function topLevelOf(element: HTMLElement, article: HTMLElement | undefined): HTMLElement {
+  let current = element;
+  while (current.parentElement !== null && current.parentElement !== article) {
+    current = current.parentElement;
+  }
+  return current;
 }

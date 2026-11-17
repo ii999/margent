@@ -11,13 +11,13 @@ function isMeasured(node: Node): node is HTMLElement {
 }
 
 /** Calls `visit` for each text node and each measured element of `leaf`, in document order. */
-function walk(leaf: HTMLElement, visit: (node: Text | HTMLElement) => boolean): void {
+function walk(leaf: HTMLElement, visit: (node: Text | HTMLElement) => boolean): boolean {
   const walker = document.createTreeWalker(leaf, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   let node: Node | null = walker.nextNode();
   while (node !== null) {
     if (isMeasured(node)) {
       if (visit(node)) {
-        return;
+        return true;
       }
       // Skip the measured element's own content.
       let next: Node | null = node.nextSibling;
@@ -27,17 +27,18 @@ function walk(leaf: HTMLElement, visit: (node: Text | HTMLElement) => boolean): 
         parent = parent.parentNode;
       }
       if (next === null) {
-        return;
+        return false;
       }
       walker.currentNode = next;
       node = next;
       continue;
     }
     if (node instanceof Text && visit(node)) {
-      return;
+      return true;
     }
     node = walker.nextNode();
   }
+  return false;
 }
 
 /** A DOM range that starts at `offset` in the projection of `leaf`. */
@@ -45,7 +46,7 @@ export function rangeAt(leaf: HTMLElement, offset: number): Range {
   const range = document.createRange();
   range.setStart(leaf, 0);
   let count = 0;
-  walk(leaf, (current) => {
+  const found = walk(leaf, (current) => {
     if (current instanceof Text) {
       if (count + current.length > offset) {
         range.setStart(current, offset - count);
@@ -62,8 +63,30 @@ export function rangeAt(leaf: HTMLElement, offset: number): Range {
     count += length;
     return false;
   });
+  if (!found) range.setStart(leaf, leaf.childNodes.length);
   range.collapse(true);
   return range;
+}
+
+/** The projection offset of a selection endpoint, excluding controls and formula markup. */
+export function offsetAt(leaf: HTMLElement, node: Node, offset: number): number {
+  const endpoint = document.createRange();
+  endpoint.setStart(node, offset);
+  endpoint.collapse(true);
+  let count = 0;
+  walk(leaf, (current) => {
+    if (current === node && current instanceof Text) {
+      count += offset;
+      return true;
+    }
+    if (current.contains(node)) return true;
+    const range = document.createRange();
+    range.selectNode(current);
+    if (range.compareBoundaryPoints(Range.END_TO_START, endpoint) >= 0) return true;
+    count += current instanceof Text ? current.length : Number(current.dataset["len"]);
+    return false;
+  });
+  return count;
 }
 
 /**
