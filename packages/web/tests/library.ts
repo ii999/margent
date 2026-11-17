@@ -20,11 +20,28 @@ export const passage =
 export const chapter: Chapter = {
   id: "chapter",
   title: "A fixed chapter",
-  blocks: Array.from({ length: 48 }, (_, index) => ({
-    type: "paragraph",
-    id: `p${String(index)}`,
-    content: [{ type: "text", text: `${String(index)}. ${passage.repeat(3)}` }],
-  })),
+  blocks: [
+    ...Array.from({ length: 48 }, (_, index) => ({
+      type: "paragraph" as const,
+      id: `p${String(index)}`,
+      content: [{ type: "text" as const, text: `${String(index)}. ${passage.repeat(3)}` }],
+    })),
+    {
+      type: "table",
+      id: "table",
+      headerRows: 0,
+      rows: [
+        [
+          { content: [{ type: "text", text: "Apple" }] },
+          { content: [{ type: "text", text: "Banana" }] },
+        ],
+        [
+          { content: [{ type: "text", text: "Cherry" }] },
+          { content: [{ type: "text", text: "Date" }] },
+        ],
+      ],
+    },
+  ],
 };
 export function header(id: string, block = "p2", author: "agent" | "reader" = "agent") {
   return {

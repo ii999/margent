@@ -104,3 +104,44 @@ export function lineTopAt(leaf: HTMLElement, offset: number): number | undefined
   }
   return range.getClientRects()[0]?.top;
 }
+
+/**
+ * Wraps the part of the projection of `leaf` between `start` and `end` in elements made by
+ * `make`, one for each text node and each formula the range covers, and returns them in document
+ * order. Each wrapper lies inside the parent of the content it wraps, so a range across cells,
+ * rows, or other elements leaves the structure of the block as it was. Separators, line breaks,
+ * and controls carry no text in the view and are not wrapped.
+ */
+export function wrapProjection(
+  leaf: HTMLElement,
+  start: number,
+  end: number,
+  make: () => HTMLElement,
+): HTMLElement[] {
+  // The walk only collects: splitting a text node while the walker is on it would make the walker
+  // visit the split-off text as well.
+  const parts: { node: Text | HTMLElement; from: number; to: number }[] = [];
+  let count = 0;
+  walk(leaf, (current) => {
+    const length = current instanceof Text ? current.length : Number(current.dataset["len"]);
+    const from = Math.max(start, count);
+    const to = Math.min(end, count + length);
+    if (from < to && (current instanceof Text || current.classList.contains("math")))
+      parts.push({ node: current, from: from - count, to: to - count });
+    count += length;
+    return count >= end;
+  });
+  const covered = parts.map(({ node, from, to }) => {
+    if (!(node instanceof Text)) return node;
+    let piece = node;
+    if (from > 0) piece = piece.splitText(from);
+    if (to - from < piece.length) piece.splitText(to - from);
+    return piece;
+  });
+  return covered.map((node) => {
+    const wrapper = make();
+    node.replaceWith(wrapper);
+    wrapper.append(node);
+    return wrapper;
+  });
+}

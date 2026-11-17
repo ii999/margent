@@ -187,3 +187,64 @@ test("collapsed and detached patches stay inspectable, and preference changes re
   await expect(page.locator("html")).toHaveAttribute("data-inserted-block-style", "sheet");
   await expect(page.locator("html")).toHaveAttribute("data-margin-note-style", "card");
 });
+
+test("marks keep table cells in place and open the patch of the mark that is activated", async ({
+  page,
+  context,
+}) => {
+  const anchor = (blockId: string, quote: string, prefix?: string) => ({
+    ...header(`${blockId}-${quote}`, blockId, "reader"),
+    anchor: { blockId, quote, ...(prefix === undefined ? {} : { prefix }) },
+  });
+  const note = [
+    { type: "paragraph" as const, id: "n", content: [{ type: "text" as const, text: "Note" }] },
+  ];
+  await library(context, [
+    { ...anchor("table", "Apple"), id: "cell", kind: "annotation", operation: "highlight" },
+    {
+      ...anchor("p3", "The reader follows a passage", "3. "),
+      id: "outer",
+      kind: "annotation",
+      operation: "highlight",
+    },
+    {
+      ...anchor("p3", "The reader follows a passage", "3. "),
+      id: "same",
+      kind: "annotation",
+      operation: "marginNote",
+      note,
+    },
+    {
+      ...anchor("p3", "follows", "3. The reader "),
+      id: "inner",
+      kind: "annotation",
+      operation: "marginNote",
+      note,
+    },
+  ]);
+  await open(page);
+  const cells = await page
+    .locator('[data-block="table"]')
+    .evaluate((block) =>
+      [...(block.querySelector("table")?.rows ?? [])].map((row) =>
+        [...row.cells].map((cell) => cell.textContent),
+      ),
+    );
+  expect(cells).toEqual([
+    ["Apple", "Banana"],
+    ["Cherry", "Date"],
+  ]);
+  await expect(page.locator('td > .patch-mark[data-patch="cell"]')).toHaveText("Apple");
+
+  const dialog = page.getByRole("dialog");
+  await page.locator('.patch-mark[data-patch="same"]').dispatchEvent("click");
+  await expect(dialog.getByRole("heading")).toHaveText("Margin note");
+  await page.keyboard.press("Escape");
+  await page.locator('.patch-mark[data-patch="outer"]').dispatchEvent("click");
+  await expect(dialog.getByRole("heading")).toHaveText("Highlight");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.locator('.patch-mark[data-patch="inner"]').click();
+  await expect(dialog.getByRole("heading")).toHaveText("Margin note");
+  await expect(dialog).toHaveCount(1);
+});

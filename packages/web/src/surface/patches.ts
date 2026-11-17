@@ -6,7 +6,7 @@ import {
   type Patch,
 } from "@interleaf/document";
 import type { Translator } from "../i18n/i18n.js";
-import { rangeAt } from "./position.js";
+import { wrapProjection } from "./position.js";
 import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
@@ -130,22 +130,51 @@ export function decorateChapter(
     });
     wrapper.append(badge, element, original, comparison);
   }
-  for (const decoration of [...composed.decorations].reverse()) {
+  // Marks are activated through the article, by the patch id of the innermost mark: a mark that
+  // lies inside another one is the one the pointer reaches, and only its patch opens.
+  const openers = new Map<string, () => void>();
+  const activate = (event: Event): void => {
+    const target = event.target instanceof Element ? event.target.closest(".patch-mark") : null;
+    if (!(target instanceof HTMLElement) || !article.contains(target)) return;
+    const open = openers.get(target.dataset["patch"] ?? "");
+    if (open === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open();
+  };
+  article.addEventListener("click", activate, { signal: lifecycle.signal });
+  article.addEventListener(
+    "keydown",
+    (event) => {
+      if ((event.key === "Enter" || event.key === " ") && event.target instanceof HTMLElement)
+        if (event.target.classList.contains("patch-mark")) activate(event);
+    },
+    { signal: lifecycle.signal },
+  );
+  // Longer ranges are marked first, so a shorter mark inside them is the inner one that a pointer
+  // reaches.
+  const decorations = [...composed.decorations]
+    .reverse()
+    .sort((a, b) => b.range.end - b.range.start - (a.range.end - a.range.start));
+  for (const decoration of decorations) {
     const element = leaf(decoration.blockId);
     const patch = byId.get(decoration.patchId);
     if (element === null || patch === undefined) continue;
-    const start = rangeAt(element, decoration.range.start);
-    const end = rangeAt(element, decoration.range.end);
-    start.setEnd(end.startContainer, end.startOffset);
-    const mark = document.createElement("mark");
-    mark.className = `patch-mark ${decoration.type}`;
-    mark.dataset["author"] = patch.author;
-    mark.dataset["patch"] = patch.id;
-    mark.tabIndex = 0;
-    mark.setAttribute("role", "button");
-    mark.setAttribute("aria-label", t(`patch.${patch.operation}`));
-    mark.append(start.extractContents());
-    start.insertNode(mark);
+    const marks = wrapProjection(element, decoration.range.start, decoration.range.end, () => {
+      const mark = document.createElement("mark");
+      mark.className = `patch-mark ${decoration.type}`;
+      mark.dataset["author"] = patch.author;
+      mark.dataset["patch"] = patch.id;
+      return mark;
+    });
+    // A range across elements, such as the cells of a table, is marked in several pieces; the
+    // first one is the control that keyboard and assistive technology reach.
+    const first = marks[0];
+    if (first !== undefined) {
+      first.tabIndex = 0;
+      first.setAttribute("role", "button");
+      first.setAttribute("aria-label", t(`patch.${patch.operation}`));
+    }
     let open = () => {
       view.inspect(patch);
     };
@@ -183,19 +212,13 @@ export function decorateChapter(
       );
       article.append(popup);
       open = () => {
-        const rect = mark.getBoundingClientRect();
+        const rect = (first ?? element).getBoundingClientRect();
         popup.showPopover();
         popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
         popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
       };
     }
-    mark.addEventListener("click", open);
-    mark.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        open();
-      }
-    });
+    openers.set(patch.id, open);
     if (decoration.type === "marginNote") {
       const note = document.createElement("details");
       note.className = "margin-note";
@@ -260,9 +283,6 @@ export function decorateChapter(
         }
       }
     }
-  }
-  for (const mark of article.querySelectorAll(".patch-mark")) {
-    if (mark.textContent === "") mark.remove();
   }
   return () => {
     lifecycle.abort();
