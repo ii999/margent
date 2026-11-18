@@ -26,9 +26,39 @@ export interface InlineCode {
   readonly text: string;
 }
 
-/** A link to an outside address, or a location link to a block of the same source. */
+/** Where the reader's material was found in an outside address that the policy module denied. */
+export type ProtectedMaterial = "notes" | "otherDocument" | "conversation" | "memory";
+
+/** The form in which the policy module found protected material in an address. */
+export type MaterialEncoding = "plain" | "percent" | "base64" | "hex";
+
+/**
+ * Why the gate on untrusted content denied an action in agent output: the policy module found the
+ * reader's material in the address, the reviewer judged that the action does not serve the reader's
+ * request, or the review could not be completed.
+ */
+export type BlockedReason =
+  | {
+      readonly by: "policy";
+      readonly material: ProtectedMaterial;
+      readonly encoding: MaterialEncoding;
+    }
+  | { readonly by: "reviewer"; readonly explanation: string }
+  | { readonly by: "reviewUnavailable" };
+
+/** A denied action in agent output. `id` identifies it within its patch or popover. */
+export interface Blocked {
+  readonly id: string;
+  readonly reason: BlockedReason;
+}
+
+/**
+ * A link to an outside address, or a location link to a block of the same source. An outside link
+ * in agent output that the gate denied carries `blocked` and is shown as blocked until the reader
+ * allows it.
+ */
 export type LinkTarget =
-  | { readonly kind: "external"; readonly href: string }
+  | { readonly kind: "external"; readonly href: string; readonly blocked?: Blocked }
   | { readonly kind: "location"; readonly blockId: string };
 
 export interface Link<X = unknown> {
@@ -86,13 +116,20 @@ export interface CodeListing {
   readonly code: string;
 }
 
-/** An image stored with the source version. `asset` is the path of the local copy. */
+/**
+ * An image. `asset` is the path of the local copy among the source version's assets, or, when
+ * `fetchedFrom` names the outside address of an image in agent output, among the images the
+ * service fetched for the source. An outside image that the gate denied carries `blocked` and an
+ * empty `asset`, and is fetched only when the reader allows it.
+ */
 export interface Figure<X = unknown> {
   readonly type: "figure";
   readonly id: string;
   readonly asset: string;
   readonly alt: string;
   readonly caption: readonly Inline<X>[];
+  readonly fetchedFrom?: string;
+  readonly blocked?: Blocked;
 }
 
 export type TableCell<X = unknown> = X & { readonly content: readonly Inline<X>[] };

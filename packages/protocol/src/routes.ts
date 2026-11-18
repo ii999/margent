@@ -29,7 +29,12 @@ import {
   SubmitTransactionResponse,
   TransactionRejection,
 } from "./layer.js";
-import { OwnWritingRequest, Settings } from "./settings.js";
+import {
+  AllowPatchItemRequest,
+  AllowPopoverItemRequest,
+  AllowPopoverItemResponse,
+} from "./gate.js";
+import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
 
 export interface Route<
   Method extends "GET" | "POST" | "PUT",
@@ -61,6 +66,10 @@ const ChapterParams = Type.Object({ sourceId: Id, chapterId: Type.String({ minLe
 const BlockParams = Type.Object({ sourceId: Id, blockId: Type.String({ minLength: 1 }) });
 const OperationParams = Type.Object({ operationId: Type.String({ minLength: 1, maxLength: 100 }) });
 const PinRequest = Type.Object({ transactionId: Type.String({ minLength: 1, maxLength: 200 }) });
+const PatchParams = Type.Object({
+  sourceId: Id,
+  patchId: Type.String({ minLength: 1, maxLength: 200 }),
+});
 
 export const routes = {
   library: route<"GET", typeof NoParams, typeof NoBody, LibraryResponse>(
@@ -156,6 +165,34 @@ export const routes = {
     OperationParams,
     NoBody,
   ),
+  /**
+   * Allows a blocked link or image in an agent patch, answered like a submitted transaction, or
+   * with status 404, 409, or 502 and an `AllowRejection`.
+   */
+  allowPatchItem: route<
+    "POST",
+    typeof PatchParams,
+    typeof AllowPatchItemRequest,
+    SubmitTransactionResponse
+  >("POST", "/api/sources/:sourceId/patches/:patchId/allow", PatchParams, AllowPatchItemRequest),
+  /** Allows a blocked link or image in a kept popover, answered with the popover's new body. */
+  allowPopoverItem: route<
+    "POST",
+    typeof OperationParams,
+    typeof AllowPopoverItemRequest,
+    AllowPopoverItemResponse
+  >("POST", "/api/operations/:operationId/allow", OperationParams, AllowPopoverItemRequest),
+  /**
+   * Scans the latest version of an untrusted source for passages that address an AI agent. The
+   * reader starts it, so the budget mode does not limit it. Answered with status 202 once the scan
+   * has started, or 404 or 409 and a `ScanRejection`.
+   */
+  scanSource: route<"POST", typeof SourceParams, typeof NoBody, null>(
+    "POST",
+    "/api/sources/:sourceId/scan",
+    SourceParams,
+    NoBody,
+  ),
   agent: route<"GET", typeof NoParams, typeof NoBody, AgentStatus>(
     "GET",
     "/api/agent",
@@ -179,6 +216,18 @@ export const routes = {
     "/api/settings/own-writing",
     NoParams,
     OwnWritingRequest,
+  ),
+  setBudget: route<"PUT", typeof NoParams, typeof BudgetSettings, Settings>(
+    "PUT",
+    "/api/settings/budget",
+    NoParams,
+    BudgetSettings,
+  ),
+  setGate: route<"PUT", typeof NoParams, typeof GateSettings, Settings>(
+    "PUT",
+    "/api/settings/gate",
+    NoParams,
+    GateSettings,
   ),
 } as const;
 
