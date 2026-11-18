@@ -279,6 +279,13 @@ describe("the endpoints of the credentials line", () => {
     ).toThrow(LaunchConfigError);
   });
 
+  it("leave out an endpoint that repeats the ID of an earlier endpoint that was left out", () => {
+    const invalid = { ...valid, baseUrl: "file:///etc/v1" };
+    const message = parseShellMessage(line([invalid, valid]));
+    expect(message.endpoints).toEqual([]);
+    expect(message.refused.map((refused) => refused.problem)).toEqual(["baseUrl", "id"]);
+  });
+
   it("report a left-out endpoint in the agent status, and take no key for it", async () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });

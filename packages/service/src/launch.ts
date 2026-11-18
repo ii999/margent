@@ -211,19 +211,25 @@ export function parseShellMessage(line: string): ShellMessage {
   }
   const accepted: Endpoint[] = [];
   const refused: RefusedEndpoint[] = [];
+  // The first endpoint that carries an ID owns it, even when it breaks another rule, so a later
+  // one cannot take the key and the agreement that belong to that ID.
+  const seen = new Set<string>();
   for (const [index, value] of endpoints.entries()) {
+    const identity = identify(value);
     try {
-      const endpoint = parseEndpoint(value, index);
-      if (accepted.some((other) => other.id === endpoint.id)) {
-        throw new EndpointRefusal(
-          "id",
-          `Endpoint ${String(index + 1)} of the credentials message repeats the ID of an earlier one.`,
-        );
+      if (identity.id !== null) {
+        if (seen.has(identity.id)) {
+          throw new EndpointRefusal(
+            "id",
+            `Endpoint ${String(index + 1)} of the credentials message repeats the ID of an earlier one.`,
+          );
+        }
+        seen.add(identity.id);
       }
-      accepted.push(endpoint);
+      accepted.push(parseEndpoint(value, index));
     } catch (error) {
       if (!(error instanceof EndpointRefusal)) throw error;
-      refused.push({ ...identify(value), problem: error.problem, reason: error.message });
+      refused.push({ ...identity, problem: error.problem, reason: error.message });
     }
   }
   return { type, credentials: keys, agreed, endpoints: accepted, refused };
