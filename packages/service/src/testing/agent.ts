@@ -13,6 +13,8 @@ import { PiRuntime } from "../agent/pi.js";
 import type { OfferedProvider } from "../agent/providers.js";
 import type { Parts } from "../api.js";
 import { Documents } from "../documents.js";
+import { Gate } from "../gate/gate.js";
+import { Scanner } from "../gate/scan.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
 
@@ -28,6 +30,10 @@ export interface ScriptedAgent {
   readonly runtime: PiRuntime;
   /** Replaces the answers of the next calls. */
   readonly script: (responses: FauxResponseStep[]) => void;
+  /** The number of scripted answers not yet used. */
+  readonly pending: () => number;
+  /** The number of model calls made so far. */
+  readonly calls: () => number;
 }
 
 export async function createScriptedAgent(options: {
@@ -65,6 +71,8 @@ export async function createScriptedAgent(options: {
     script: (responses) => {
       faux.setResponses(responses);
     },
+    pending: () => faux.getPendingResponseCount(),
+    calls: () => faux.state.callCount,
   };
 }
 
@@ -74,6 +82,7 @@ export function createParts(
   installation: Installation,
   broadcast: (message: ServerMessage) => void,
   agent: ScriptedAgent,
+  options: { readonly fetch?: typeof globalThis.fetch } = {},
 ): Parts {
   const documents = new Documents(library, broadcast);
   const settings = new AgentSettings({
@@ -81,14 +90,30 @@ export function createParts(
     credentials: agent.credentials,
     installation,
   });
+  const gate = new Gate({
+    library,
+    installation,
+    runtime: agent.runtime,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    log: () => undefined,
+  });
   const operations = new Operations({
     library,
     documents,
     runtime: agent.runtime,
     settings,
     credentials: agent.credentials,
+    gate,
     broadcast,
     log: () => undefined,
   });
-  return { library, installation, documents, agent: settings, operations, broadcast };
+  const scanner = new Scanner({
+    library,
+    installation,
+    runtime: agent.runtime,
+    settings,
+    broadcast,
+    log: () => undefined,
+  });
+  return { library, installation, documents, agent: settings, operations, scanner, broadcast };
 }

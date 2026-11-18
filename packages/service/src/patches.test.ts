@@ -284,6 +284,7 @@ it("delivers committed HTTP transactions only to subscribers and stops after uns
     log: () => undefined,
     handlers: (broadcast) => createHandlers(createParts(library, installation, broadcast, agent)),
     asset: () => Promise.resolve(undefined),
+    fetched: () => Promise.resolve(undefined),
   });
   const address = `127.0.0.1:${String(transport.port)}`;
   const cookie = `interleaf_secret=${secret}`;

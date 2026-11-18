@@ -199,8 +199,8 @@ describe("operations on a selection", () => {
     const dismissed = await parts.operations.start(sourceId, meaning);
     await parts.operations.settled();
     const dismissedId = dismissed.status === 200 ? (dismissed.body?.operationId ?? "") : "";
-    expect(parts.operations.dismiss(dismissedId).status).toBe(204);
-    expect(parts.operations.dismiss(dismissedId).status).toBe(404);
+    expect((await parts.operations.dismiss(dismissedId)).status).toBe(204);
+    expect((await parts.operations.dismiss(dismissedId)).status).toBe(404);
 
     // A new service loads the layer from the library.
     const restarted = new Documents(library, () => undefined);

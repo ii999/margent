@@ -50,7 +50,7 @@ export interface StoredSource {
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = PatchRecord | TrustRecord | FictionRecord;
+export type SourceRecord = PatchRecord | TrustRecord | FictionRecord | ScanRecord;
 
 export interface PatchRecord extends Stamped {
   readonly kind: "patches";
@@ -72,6 +72,24 @@ export type FictionRecord = Stamped & {
   readonly kind: "fiction";
   /** Whether the reader marked the source as fiction, or null to return to the importer's suggestion. */
   readonly fiction: boolean | null;
+};
+
+/** A passage that the import scan flagged: a quotation in a leaf block, or the whole block. */
+export interface FlaggedRecord {
+  readonly blockId: string;
+  readonly quote?: string;
+}
+
+/**
+ * The outcome of the import scan of a source version: the passages it flagged, a scan that failed,
+ * or a scan that did not run because the budget mode switched it off or no model had a credential.
+ */
+export type ScanRecord = Stamped & {
+  readonly kind: "scan";
+  readonly versionId: string;
+  readonly outcome: "complete" | "failed" | "skipped";
+  readonly reason?: "budget" | "noCredential";
+  readonly flagged: readonly FlaggedRecord[];
 };
 
 /**
@@ -125,4 +143,15 @@ export interface LibraryStorage {
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
   /** Appends a record to this writer's usage log. */
   appendUsage(record: UsageRecord): Promise<void>;
+  /**
+   * Stores an image that this writer fetched for agent output in a source, named by its content.
+   * Writing a name that exists leaves the file as it is.
+   */
+  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void>;
+  /** The bytes of a fetched image of any writer, or undefined when there is none. */
+  readFetched(sourceId: string, writer: string, name: string): Promise<Uint8Array | undefined>;
+  /** The names of the images this writer fetched for a source. */
+  listFetched(sourceId: string): Promise<string[]>;
+  /** Deletes an image this writer fetched for a source. */
+  deleteFetched(sourceId: string, name: string): Promise<void>;
 }

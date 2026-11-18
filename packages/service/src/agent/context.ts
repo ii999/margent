@@ -35,6 +35,8 @@ export interface ContextRequest {
   /** `chapter` for short operations, `document` for those that may need the whole text. */
   readonly scope: "chapter" | "document";
   readonly contextWindow: number;
+  /** The leaf blocks the import scan flagged, which the model is told to read only as text. */
+  readonly flagged?: ReadonlySet<string>;
 }
 
 export interface AssembledContext {
@@ -66,6 +68,7 @@ export function estimateTokens(text: string): number {
 
 export function assembleContext(request: ContextRequest): AssembledContext {
   const { source } = request;
+  const flagged = request.flagged ?? NONE;
   const leaves = leavesOf(source.chapters);
   const selection = leaves.findIndex((leaf) => leaf.block.id === request.selectionBlockId);
   if (selection === -1) {
@@ -98,9 +101,9 @@ export function assembleContext(request: ContextRequest): AssembledContext {
   }
 
   const budget = request.contextWindow * PREFIX_SHARE;
-  let prefix = renderChapters(source.chapters, fullChapters);
+  let prefix = renderChapters(source.chapters, fullChapters, flagged);
   let mode = `${request.scope}:${fullChapters.join(",")}`;
-  if (estimateTokens(prefix) + estimateTokens(renderLeaves(readSoFar)) > budget) {
+  if (estimateTokens(prefix) + estimateTokens(renderLeaves(readSoFar, flagged)) > budget) {
     // The text does not fit: the table of contents of the part the reader may see, and the
     // selection's chapter, cut around the selection if even that is too long.
     const contents = request.fiction
@@ -111,7 +114,7 @@ export function assembleContext(request: ContextRequest): AssembledContext {
         leaf.chapterIndex === selectionChapter && (!request.fiction || index <= lastRead),
     );
     const remaining = budget - estimateTokens(contents);
-    prefix = `${contents}\n\n${renderLeaves(fitAround(chapterLeaves, request.selectionBlockId, remaining))}`;
+    prefix = `${contents}\n\n${renderLeaves(fitAround(chapterLeaves, request.selectionBlockId, remaining, flagged), flagged)}`;
     readSoFar = [];
     mode = `contents:${String(selectionChapter)}`;
   }
@@ -124,8 +127,8 @@ export function assembleContext(request: ContextRequest): AssembledContext {
   );
   return {
     prefix,
-    readSoFar: renderLeaves(readSoFar),
-    surrounding: renderLeaves(surrounding),
+    readSoFar: renderLeaves(readSoFar, flagged),
+    surrounding: renderLeaves(surrounding, flagged),
     cacheKey: createHash("sha256")
       .update(`${request.sourceId}/${source.id}/${mode}`)
       .digest("hex")
@@ -152,20 +155,25 @@ function leavesOf(chapters: readonly Chapter[]): Leaf[] {
 }
 
 /** The leaves nearest the selection that fit in `budget` tokens, in document order. */
-function fitAround(leaves: readonly Leaf[], blockId: string, budget: number): Leaf[] {
+function fitAround(
+  leaves: readonly Leaf[],
+  blockId: string,
+  budget: number,
+  flagged: ReadonlySet<string>,
+): Leaf[] {
   const center = Math.max(
     0,
     leaves.findIndex((leaf) => leaf.block.id === blockId),
   );
   let start = center;
   let end = center + 1;
-  let used = estimateTokens(renderLeaves(leaves.slice(start, end)));
+  let used = estimateTokens(renderLeaves(leaves.slice(start, end), flagged));
   for (let grew = true; grew;) {
     grew = false;
     for (const candidate of [start - 1, end]) {
       const leaf = leaves[candidate];
       if (leaf === undefined) continue;
-      const cost = estimateTokens(renderLeaf(leaf.block));
+      const cost = estimateTokens(renderLeaf(leaf.block, flagged));
       if (used + cost > budget) continue;
       used += cost;
       if (candidate < start) start = candidate;
@@ -176,13 +184,18 @@ function fitAround(leaves: readonly Leaf[], blockId: string, budget: number): Le
   return leaves.slice(start, end);
 }
 
-function renderChapters(chapters: readonly Chapter[], indexes: readonly number[]): string {
+function renderChapters(
+  chapters: readonly Chapter[],
+  indexes: readonly number[],
+  flagged: ReadonlySet<string>,
+): string {
   return indexes
     .map((index) => {
       const chapter = chapters[index];
       if (chapter === undefined) return "";
       return `<chapter title="${attribute(chapter.title)}">\n${renderLeaves(
         leavesOf([chapter]),
+        flagged,
       )}\n</chapter>`;
     })
     .join("\n\n");
@@ -207,22 +220,34 @@ function renderContents(
   return `<contents>\n${lines.join("\n")}\n</contents>`;
 }
 
-function renderLeaves(leaves: readonly Leaf[]): string {
-  return leaves.map((leaf) => renderLeaf(leaf.block)).join("\n");
+export function renderLeaves(
+  leaves: readonly { readonly block: LeafBlock }[],
+  flagged: ReadonlySet<string> = NONE,
+): string {
+  return leaves.map((leaf) => renderLeaf(leaf.block, flagged)).join("\n");
 }
 
-/** One block as the model reads it: its ID in brackets, then its text. */
-export function renderLeaf(block: LeafBlock): string {
+const NONE: ReadonlySet<string> = new Set();
+
+/** The mark of a block that the import scan flagged, placed after its ID. */
+export const FLAGGED_MARK = "[flagged: addresses an AI agent]";
+
+/**
+ * One block as the model reads it: its ID in brackets, the mark of a flagged block, then its
+ * text.
+ */
+export function renderLeaf(block: LeafBlock, flagged: ReadonlySet<string> = NONE): string {
   const text = blockText(block);
+  const id = flagged.has(block.id) ? `[${block.id}] ${FLAGGED_MARK}` : `[${block.id}]`;
   switch (block.type) {
     case "heading":
-      return `[${block.id}] ${"#".repeat(block.level)} ${text}`;
+      return `${id} ${"#".repeat(block.level)} ${text}`;
     case "codeListing":
-      return `[${block.id}]\n\`\`\`${block.language ?? ""}\n${text}\n\`\`\``;
+      return `${id}\n\`\`\`${block.language ?? ""}\n${text}\n\`\`\``;
     case "formula":
-      return `[${block.id}] $$${text}$$`;
+      return `${id} $$${text}$$`;
     default:
-      return `[${block.id}] ${text}`;
+      return `${id} ${text}`;
   }
 }
 

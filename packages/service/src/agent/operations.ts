@@ -26,7 +26,8 @@ import {
 } from "@interleaf/protocol";
 import type { HandlerResult } from "../api.js";
 import type { Documents } from "../documents.js";
-import type { Library } from "../library/library.js";
+import type { Gate, GateRun } from "../gate/gate.js";
+import { fetchedAssets, type Library } from "../library/library.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
 import { assembleContext } from "./context.js";
@@ -40,6 +41,8 @@ const KEPT_POPOVERS = 100;
 interface RunningOperation {
   readonly id: string;
   readonly sourceId: string;
+  /** How the gate applies to the result. */
+  readonly gate: Omit<GateRun, "signal">;
   readonly versionId: string;
   readonly transactionId: string;
   readonly action: Action;
@@ -63,6 +66,7 @@ export interface OperationsOptions {
   readonly runtime: AgentRuntime;
   readonly settings: AgentSettings;
   readonly credentials: Credentials;
+  readonly gate: Gate;
   readonly broadcast: (message: ServerMessage) => void;
   readonly log: (message: string) => void;
   readonly now?: () => number;
@@ -126,10 +130,28 @@ export class Operations {
       ...(positionBlock === undefined ? {} : { positionBlockId: positionBlock }),
       scope: spec.scope,
       contextWindow: model.contextWindow,
+      flagged: new Set(
+        (await library.flagged(sourceId, current.versionId)).map((passage) => passage.blockId),
+      ),
     });
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,
+      gate: {
+        sourceId,
+        inContext: new Set([sourceId]),
+        untrusted: summary.trust === "untrusted",
+        request: {
+          request: spec.instruction(
+            request.language === undefined ? {} : { language: request.language },
+          ),
+          subject: selection.text,
+        },
+        model,
+        onUsage: (usage) => {
+          void this.#recordUsage(usage, "review", sourceId);
+        },
+      },
       versionId: current.versionId,
       transactionId: request.transactionId,
       action,
@@ -188,10 +210,81 @@ export class Operations {
     return result;
   }
 
-  dismiss(operationId: string): HandlerResult<"dismissPopover"> {
-    return this.#popovers.delete(operationId)
-      ? { status: 204 }
-      : { status: 404, body: { error: "notFound" } };
+  async dismiss(operationId: string): Promise<HandlerResult<"dismissPopover">> {
+    const popover = this.#popovers.get(operationId);
+    if (popover === undefined) return { status: 404, body: { error: "notFound" } };
+    this.#popovers.delete(operationId);
+    await this.removeUnusedFetched(popover.sourceId);
+    return { status: 204 };
+  }
+
+  /** Allows a blocked link or image of a kept popover and answers its new body. */
+  async allowInPopover(
+    operationId: string,
+    itemId: string,
+  ): Promise<HandlerResult<"allowPopoverItem">> {
+    const popover = this.#popovers.get(operationId);
+    if (popover === undefined) return { status: 404, body: { error: "notFound" } };
+    const allowed = await this.#options.gate.allow(popover.body, itemId, popover.sourceId);
+    if (!allowed.ok) {
+      return allowed.error === "notFound"
+        ? { status: 404, body: { error: "notFound" } }
+        : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+    }
+    this.#popovers.set(operationId, { ...popover, body: allowed.content });
+    return { status: 200, body: { body: [...allowed.content] } };
+  }
+
+  /**
+   * Allows a blocked link or image of an agent patch and commits the changed patch under
+   * `transactionId`, so that the requesting window can undo it.
+   */
+  async allowInPatch(
+    sourceId: string,
+    patchId: string,
+    request: {
+      readonly versionId: string;
+      readonly transactionId: string;
+      readonly itemId: string;
+    },
+  ): Promise<HandlerResult<"allowPatchItem">> {
+    const { documents, gate } = this.#options;
+    const current = await documents.current(sourceId);
+    if (current === undefined) return { status: 404, body: { error: "notFound" } };
+    if (current.versionId !== request.versionId) {
+      return { status: 409, body: { error: "versionMismatch", versionId: current.versionId } };
+    }
+    const patch = current.layer.patches.find((candidate) => candidate.id === patchId);
+    if (patch === undefined) return { status: 404, body: { error: "notFound" } };
+    const allowed = await gate.allow(patch, request.itemId, sourceId);
+    if (!allowed.ok) {
+      return allowed.error === "notFound"
+        ? { status: 404, body: { error: "notFound" } }
+        : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+    }
+    const result = await documents.submit(sourceId, {
+      versionId: request.versionId,
+      transactionId: request.transactionId,
+      transaction: { operations: [{ type: "replace", patch: allowed.content }] },
+    });
+    if (result.status !== 200) await this.removeUnusedFetched(sourceId);
+    return result;
+  }
+
+  /** Deletes this writer's fetched images of a source that nothing refers to any longer. */
+  async removeUnusedFetched(sourceId: string): Promise<void> {
+    const kept = new Set<string>();
+    for (const popover of this.#popovers.values()) {
+      if (popover.sourceId === sourceId)
+        for (const asset of fetchedAssets(popover.body)) kept.add(asset);
+    }
+    try {
+      await this.#options.library.removeUnusedFetched(sourceId, kept);
+    } catch (error) {
+      this.#options.log(
+        `unused fetched images were not removed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** Resolves when every operation that has started has ended. */
@@ -232,7 +325,9 @@ export class Operations {
           });
         },
       });
-      if (completion.usage !== undefined) await this.#recordUsage(completion.usage, operation);
+      if (completion.usage !== undefined) {
+        await this.#recordUsage(completion.usage, operation.action, operation.sourceId);
+      }
       if (completion.kind === "cancelled" || operation.controller.signal.aborted) {
         outcome = { kind: "cancelled" };
       } else if (completion.kind === "failed") {
@@ -267,10 +362,12 @@ export class Operations {
     text: string,
   ): Promise<OperationOutcome> {
     const header = this.#header(operation.anchor);
+    const gated = <T>(content: T): Promise<T> =>
+      this.#options.gate.apply(content, { ...operation.gate, signal: operation.controller.signal });
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
-        const body = answerBlocks(text, header.id);
+        const body = await gated(answerBlocks(text, header.id));
         this.#keepPopover(operation.id, {
           sourceId: operation.sourceId,
           versionId: operation.versionId,
@@ -284,7 +381,7 @@ export class Operations {
           ...header,
           kind: "annotation",
           operation: "insertBlocks",
-          blocks: insertedAnswer(text, header.id),
+          blocks: await gated(insertedAnswer(text, header.id)),
         };
         break;
       case "rewrite":
@@ -292,7 +389,7 @@ export class Operations {
           ...header,
           kind: "transform",
           operation: "rewrite",
-          replacement: replacementOf(text, target),
+          replacement: await gated(replacementOf(text, target)),
         };
         break;
     }
@@ -301,9 +398,15 @@ export class Operations {
       transactionId: operation.transactionId,
       transaction: { operations: [{ type: "add", patch }] },
     });
-    return result.status === 200
-      ? { kind: "committed", epoch: result.body?.epoch ?? "", sequence: result.body?.sequence ?? 0 }
-      : { kind: "failed", reason: "rejected" };
+    if (result.status !== 200) {
+      await this.removeUnusedFetched(operation.sourceId);
+      return { kind: "failed", reason: "rejected" };
+    }
+    return {
+      kind: "committed",
+      epoch: result.body?.epoch ?? "",
+      sequence: result.body?.sequence ?? 0,
+    };
   }
 
   #header(anchor: Anchor) {
@@ -321,19 +424,20 @@ export class Operations {
   #keepPopover(operationId: string, popover: KeptPopover): void {
     this.#popovers.set(operationId, popover);
     while (this.#popovers.size > KEPT_POPOVERS) {
-      const oldest = this.#popovers.keys().next().value;
+      const oldest = this.#popovers.entries().next().value;
       if (oldest === undefined) break;
-      this.#popovers.delete(oldest);
+      this.#popovers.delete(oldest[0]);
+      void this.removeUnusedFetched(oldest[1].sourceId);
     }
   }
 
-  async #recordUsage(usage: CallUsage, operation: RunningOperation): Promise<void> {
+  async #recordUsage(usage: CallUsage, operation: string, sourceId: string): Promise<void> {
     try {
-      await this.#options.library.recordUsage(usage, operation.action, operation.sourceId);
+      await this.#options.library.recordUsage(usage, operation, sourceId);
     } catch (error) {
       // The result still reaches the reader; the missing record is reported in the log.
       this.#options.log(
-        `usage of operation ${operation.action} was not recorded: ${error instanceof Error ? error.message : String(error)}`,
+        `usage of operation ${operation} was not recorded: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

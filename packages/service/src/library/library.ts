@@ -1,4 +1,5 @@
-// The library: its sources, their import, their trust, and the reading positions of each device.
+// The library: its sources, their import, their trust, the scan of untrusted sources, the images
+// fetched for agent output, and the reading positions of each device.
 
 import {
   createLayer,
@@ -17,10 +18,12 @@ import {
 import type {
   ChapterResponse,
   DocumentResponse,
+  FlaggedPassage,
   ImportInput,
   ImportResponse,
   OutlineChapter,
   OutlineHeading,
+  ScanStatus,
   SourcePosition,
   SourceSummary,
   TrustBasis,
@@ -30,7 +33,13 @@ import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
-import type { LibraryStorage, SourceRecord, StoredSource, StoredVersion } from "./storage.js";
+import type {
+  LibraryStorage,
+  ScanRecord,
+  SourceRecord,
+  StoredSource,
+  StoredVersion,
+} from "./storage.js";
 import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
@@ -64,6 +73,8 @@ export class Library {
   readonly #now: () => number;
   /** Recently opened block trees by `source/version`, the most recent last. */
   readonly #versions = new Map<string, Promise<SourceVersion>>();
+  /** The source versions whose scan is running, by `source/version`. */
+  readonly #scanning = new Set<string>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -121,6 +132,21 @@ export class Library {
         patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
       })),
     });
+  }
+
+  /** The latest state of every patch the reader authored in any version of a source. */
+  async readerPatches(sourceId: string): Promise<Patch[]> {
+    const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
+    const patches = new Map<string, Patch>();
+    for (const record of records) {
+      if (record.kind !== "patches") continue;
+      for (const state of record.states) {
+        const key = `${record.versionId}/${state.patchId}`;
+        if (state.patch?.author !== "reader") patches.delete(key);
+        else patches.set(key, state.patch);
+      }
+    }
+    return [...patches.values()];
   }
 
   /** The block tree of a source version. */
@@ -252,7 +278,86 @@ export class Library {
       source: await this.#summarize(source),
       chapters: document.chapters.map(outlineOf),
       ...(position === undefined ? {} : { position }),
+      flagged: await this.flagged(sourceId, latest.id),
     };
+  }
+
+  /** The passages of a source version that its latest complete scan flagged. */
+  async flagged(sourceId: string, versionId: string): Promise<FlaggedPassage[]> {
+    const scan = latestScan(await this.#observeRecords(sourceId), versionId);
+    return scan?.outcome === "complete" ? scan.flagged.map((passage) => ({ ...passage })) : [];
+  }
+
+  /** Marks the scan of a source version as running or ended, for the scan status. */
+  setScanning(sourceId: string, versionId: string, running: boolean): void {
+    const key = `${sourceId}/${versionId}`;
+    if (running) this.#scanning.add(key);
+    else this.#scanning.delete(key);
+  }
+
+  /** Records the outcome of the scan of a source version in this writer's log. */
+  async recordScan(
+    sourceId: string,
+    versionId: string,
+    scan: Pick<ScanRecord, "outcome" | "reason" | "flagged">,
+  ): Promise<void> {
+    await this.#observeRecords(sourceId);
+    await this.#storage.appendRecord(sourceId, {
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+      kind: "scan",
+      versionId,
+      outcome: scan.outcome,
+      ...(scan.reason === undefined ? {} : { reason: scan.reason }),
+      flagged: scan.flagged,
+    });
+  }
+
+  /** The IDs of the sources in the library, with the ID of each one's latest version. */
+  async versions(): Promise<{ sourceId: string; versionId: string }[]> {
+    return (await this.#storage.listSources()).map((source) => ({
+      sourceId: source.id,
+      versionId: latestVersion(source).id,
+    }));
+  }
+
+  /** Stores an image fetched for agent output in a source; `name` is derived from its content. */
+  async storeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<string> {
+    await this.#storage.writeFetched(sourceId, name, bytes);
+    return `${this.#installation.writerId}/${name}`;
+  }
+
+  async fetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<{ bytes: Uint8Array; mediaType: string } | undefined> {
+    const mediaType = MEDIA_TYPES[name.slice(name.lastIndexOf(".") + 1)];
+    if (mediaType === undefined) {
+      return undefined;
+    }
+    const bytes = await this.#storage.readFetched(sourceId, writer, name);
+    return bytes === undefined ? undefined : { bytes, mediaType };
+  }
+
+  /**
+   * Deletes the images this writer fetched for a source that no patch of any of its versions and
+   * none of `kept` refers to. `kept` holds the assets of popovers the reader has not dismissed.
+   */
+  async removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
+    const own = await this.#storage.listFetched(sourceId);
+    if (own.length === 0) return;
+    const source = await this.#storage.readSource(sourceId);
+    const used = new Set(kept);
+    for (const version of source?.versions ?? []) {
+      for (const patch of (await this.loadLayer(sourceId, version.id)).patches) {
+        for (const asset of fetchedAssets(patch)) used.add(asset);
+      }
+    }
+    const writer = this.#installation.writerId;
+    for (const name of own) {
+      if (!used.has(`${writer}/${name}`)) await this.#storage.deleteFetched(sourceId, name);
+    }
   }
 
   async chapter(sourceId: string, chapterId: string): Promise<ChapterResponse | undefined> {
@@ -349,7 +454,29 @@ export class Library {
       trustBasis: basis,
       fiction: fictionMark ?? metadata.fiction ?? false,
       fictionBasis: fictionMark == null ? "importer" : "source",
+      scan: this.#scanStatus(source.id, latest.id, trust, records),
     };
+  }
+
+  #scanStatus(
+    sourceId: string,
+    versionId: string,
+    trust: TrustLevel,
+    records: readonly SourceRecord[],
+  ): ScanStatus {
+    if (trust === "ownWriting") return { state: "notNeeded" };
+    if (this.#scanning.has(`${sourceId}/${versionId}`)) return { state: "running" };
+    const scan = latestScan(records, versionId);
+    switch (scan?.outcome) {
+      case undefined:
+        return { state: "notScanned", reason: "notRun" };
+      case "complete":
+        return { state: "complete", flagged: scan.flagged.length };
+      case "failed":
+        return { state: "failed" };
+      case "skipped":
+        return { state: "notScanned", reason: scan.reason ?? "notRun" };
+    }
   }
 
   async #trustOf(
@@ -402,6 +529,39 @@ export class Library {
     }
     return loading;
   }
+}
+
+function latestScan(records: readonly SourceRecord[], versionId: string): ScanRecord | undefined {
+  return records
+    .filter(
+      (record): record is ScanRecord => record.kind === "scan" && record.versionId === versionId,
+    )
+    .sort(compareStamped)
+    .at(-1);
+}
+
+/** The fetched images a patch refers to, as `<writer>/<name>`. */
+export function fetchedAssets(value: unknown): string[] {
+  const assets: string[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    const record = node as Record<string, unknown>;
+    if (
+      record["type"] === "figure" &&
+      typeof record["fetchedFrom"] === "string" &&
+      typeof record["asset"] === "string" &&
+      record["asset"] !== ""
+    ) {
+      assets.push(record["asset"]);
+    }
+    for (const child of Object.values(record)) visit(child);
+  };
+  visit(value);
+  return assets;
 }
 
 function latestVersion(source: StoredSource): StoredVersion {

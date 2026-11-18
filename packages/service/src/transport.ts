@@ -15,6 +15,8 @@ import type { Duplex } from "node:stream";
 import {
   ASSET_PATH,
   AssetName,
+  FETCHED_PATH,
+  FetchedName,
   ClientMessage,
   EVENTS_PATH,
   Id,
@@ -53,6 +55,12 @@ export interface TransportOptions {
     versionId: string,
     name: string,
   ) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>;
+  /** Reads an image fetched for agent output, or returns undefined when there is none. */
+  readonly fetched: (
+    sourceId: string,
+    writer: string,
+    name: string,
+  ) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>;
 }
 
 export interface Transport {
@@ -78,6 +86,14 @@ const compiledRoutes: readonly CompiledRoute[] = Object.entries(routes).map(([na
 
 const AssetParams = Compile(Type.Object({ sourceId: Id, versionId: Id, name: AssetName }));
 const assetPattern = ASSET_PATH.split("/");
+const FetchedParams = Compile(
+  Type.Object({
+    sourceId: Id,
+    writer: Type.String({ pattern: "^[a-z0-9]{10}$" }),
+    name: FetchedName,
+  }),
+);
+const fetchedPattern = FETCHED_PATH.split("/");
 const clientMessage = Compile(ClientMessage);
 
 export async function startTransport(options: TransportOptions): Promise<Transport> {
@@ -163,6 +179,11 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       await serveAsset(request, response, assetParams);
       return;
     }
+    const fetchedParams = match(fetchedPattern, segments);
+    if (fetchedParams !== undefined) {
+      await serveAsset(request, response, fetchedParams);
+      return;
+    }
     let methodMismatch = false;
     for (const route of compiledRoutes) {
       const params = match(route.pattern, segments);
@@ -199,8 +220,8 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     ) => Promise<HandlerResult<RouteName>>;
     const result = await handler(params, body);
     log(`${route.name}: ${String(result.status)}`);
-    if (result.status === 204) {
-      response.writeHead(204).end();
+    if (!("body" in result)) {
+      response.writeHead(result.status).end();
     } else {
       sendJson(response, result.status, result.body);
     }
@@ -215,11 +236,12 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       sendJson(response, 405, { error: "badRequest" } satisfies ErrorResponse);
       return;
     }
-    if (!AssetParams.Check(params)) {
-      sendJson(response, 404, { error: "notFound" } satisfies ErrorResponse);
-      return;
+    let asset: { bytes: Uint8Array; mediaType: string } | undefined;
+    if (AssetParams.Check(params)) {
+      asset = await options.asset(params.sourceId, params.versionId, params.name);
+    } else if (FetchedParams.Check(params)) {
+      asset = await options.fetched(params.sourceId, params.writer, params.name);
     }
-    const asset = await options.asset(params.sourceId, params.versionId, params.name);
     if (asset === undefined) {
       sendJson(response, 404, { error: "notFound" } satisfies ErrorResponse);
       return;
