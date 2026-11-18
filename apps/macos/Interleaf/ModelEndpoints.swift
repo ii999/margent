@@ -166,11 +166,14 @@ enum ModelEndpoints {
         }
     }
 
-    /// The endpoints whose current origin the reader agreed to.
+    /// The endpoints whose current origin the reader agreed to. Only the first stored endpoint
+    /// with an ID counts, because it is the one whose definition the service receives.
     static func agreed() -> Set<String> {
         let agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        var seen = Set<String>()
         return Set(all().filter { endpoint in
-            endpoint.origin != nil && agreements[endpoint.id] == endpoint.origin
+            seen.insert(endpoint.id).inserted
+                && endpoint.origin != nil && agreements[endpoint.id] == endpoint.origin
         }.map(\.id))
     }
 

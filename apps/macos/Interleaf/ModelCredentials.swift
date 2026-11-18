@@ -54,9 +54,12 @@ enum ModelCredentials {
     /// structure breaks its rules as a whole, so anything that would break one, which only an
     /// outside change of the user defaults or the Keychain can cause, is left out and logged.
     static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
+        // The first stored endpoint with an ID owns it, even when it breaks another rule, as in
+        // the service and in `ModelEndpoints.agreed()`.
         var seen = Set<String>()
         let endpoints = ModelEndpoints.all().filter { endpoint in
-            let valid = endpoint.problems().isEmpty && seen.insert(endpoint.id).inserted
+            let first = seen.insert(endpoint.id).inserted
+            let valid = first && endpoint.problems().isEmpty
             if !valid {
                 logger.error("A stored model endpoint breaks the service's rules and is not used")
             }
