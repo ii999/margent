@@ -269,6 +269,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     const patchId = chip.patchId;
     if (operationId === undefined && patchId === undefined) return;
     const rect = chip.element.getBoundingClientRect();
+    // A popover in the top layer would cover the card, which is an ordinary fixed element.
+    chip.element.closest<HTMLElement>("[popover]")?.hidePopover();
     setAllowError(undefined);
     setActiveBlocked({
       kind: chip.kind,
