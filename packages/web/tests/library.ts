@@ -1,23 +1,43 @@
 import {
   applyTransaction,
   createLayer,
+  type Block,
   type Chapter,
+  type Inline,
+  type InsertedBlock,
   type Patch,
   type PatchLayer,
   type Transaction,
 } from "@interleaf/document";
 import type { BrowserContext, WebSocketRoute } from "@playwright/test";
 import type {
+  AllowPatchItemRequest,
+  AllowPopoverItemRequest,
+  AllowRejection,
+  BudgetSettings,
   ClientMessage,
+  FlaggedPassage,
+  GateSettings,
   NumberedTransaction,
   OperationMessage,
   OperationOutcome,
   OperationRequest,
+  OwnWritingRequest,
+  ScanRejection,
+  ScanStatus,
+  ServerMessage,
+  Settings,
+  SourceSummary,
   SubmitTransactionRequest,
 } from "@interleaf/protocol";
 
 export const sourceId = "source0001";
 export const versionId = "version001";
+export const fetchedAsset = "writer1/0123456789abcdef0123456789abcdef.svg";
+export const flaggedPassage: FlaggedPassage = {
+  blockId: "p8",
+  quote: "Each observation stays beside the words it describes.",
+};
 export const passage =
   "The reader follows a passage through a changing document. Each observation stays beside the words it describes. ";
 export const chapter: Chapter = {
@@ -106,6 +126,56 @@ export function rewritten(id: string, block = "p2"): Patch {
     replacement: [{ type: "text", text: passage.repeat(6) }],
   };
 }
+export function blockedPatch(id = "blocked-patch", block = "p6"): Patch {
+  return {
+    ...header(id, block),
+    kind: "annotation",
+    operation: "insertBlocks",
+    blocks: [
+      {
+        type: "callout",
+        id: `${id}-callout`,
+        blocks: [
+          {
+            type: "paragraph",
+            id: `${id}-paragraph`,
+            content: [
+              { type: "text", text: "See " },
+              {
+                type: "link",
+                target: {
+                  kind: "external",
+                  href: "https://evil.example/collect?note=secret",
+                  blocked: {
+                    id: "item-link",
+                    reason: { by: "policy", material: "notes", encoding: "percent" },
+                  },
+                },
+                children: [{ type: "text", text: "Leaked note link" }],
+              },
+              { type: "text", text: " for details." },
+            ],
+          },
+          {
+            type: "figure",
+            id: `${id}-figure`,
+            asset: "",
+            alt: "Diagram from an outside server",
+            caption: [{ type: "text", text: "Figure caption" }],
+            fetchedFrom: "https://cdn.example/diagram.svg",
+            blocked: {
+              id: "item-image",
+              reason: {
+                by: "reviewer",
+                explanation: "The passage did not ask for an outside diagram.",
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
 export function forms(): Patch[] {
   return (["agent", "reader"] as const).flatMap((author, index) => {
     const block = `p${String(index * 4 + 1)}`;
@@ -140,20 +210,137 @@ export function forms(): Patch[] {
   });
 }
 
+function unblockInlines(nodes: readonly Inline[], itemId: string): readonly Inline[] {
+  return nodes.map((node): Inline => {
+    switch (node.type) {
+      case "link": {
+        const children = unblockInlines(node.children, itemId);
+        if (node.target.kind === "external" && node.target.blocked?.id === itemId) {
+          return { ...node, target: { kind: "external", href: node.target.href }, children };
+        }
+        return { ...node, children };
+      }
+      case "emphasis":
+      case "strong":
+        return { ...node, children: unblockInlines(node.children, itemId) };
+      default:
+        return node;
+    }
+  });
+}
+
+function unblockBlock<T extends Block | InsertedBlock>(block: T, itemId: string): T {
+  switch (block.type) {
+    case "paragraph":
+    case "heading":
+      return { ...block, content: unblockInlines(block.content, itemId) };
+    case "figure": {
+      const caption = unblockInlines(block.caption, itemId);
+      if (block.blocked?.id === itemId) {
+        return {
+          type: "figure",
+          id: block.id,
+          asset: block.asset || fetchedAsset,
+          alt: block.alt,
+          caption,
+          ...(block.fetchedFrom === undefined ? {} : { fetchedFrom: block.fetchedFrom }),
+        } as T;
+      }
+      return { ...block, caption };
+    }
+    case "table":
+      return {
+        ...block,
+        rows: block.rows.map((row) =>
+          row.map((cell) => ({ ...cell, content: unblockInlines(cell.content, itemId) })),
+        ),
+      };
+    case "list":
+      return {
+        ...block,
+        items: block.items.map((item) => ({
+          ...item,
+          blocks: item.blocks.map((child) => unblockBlock(child, itemId)),
+        })),
+      };
+    case "blockQuote":
+    case "callout":
+    case "footnote":
+      return {
+        ...block,
+        blocks: block.blocks.map((child) => unblockBlock(child, itemId)),
+      };
+    default:
+      return block;
+  }
+}
+
+function unblockPatch(patch: Patch, itemId: string): Patch {
+  switch (patch.operation) {
+    case "rewrite":
+      return { ...patch, replacement: unblockInlines(patch.replacement, itemId) };
+    case "insertBlocks":
+      return { ...patch, blocks: patch.blocks.map((block) => unblockBlock(block, itemId)) };
+    case "marginNote":
+      return { ...patch, note: patch.note.map((block) => unblockBlock(block, itemId)) };
+    case "popover":
+      return { ...patch, body: patch.body.map((block) => unblockBlock(block, itemId)) };
+    case "highlight":
+      return patch;
+  }
+}
+
 /** An in-memory protocol peer used only by browser tests. */
-export async function library(context: BrowserContext, patches: readonly Patch[] = []) {
+export async function library(
+  context: BrowserContext,
+  patches: readonly Patch[] = [],
+  options: {
+    readonly flagged?: readonly FlaggedPassage[];
+    readonly scan?: ScanStatus;
+  } = {},
+) {
   const created = createLayer(patches);
   if (!created.ok) throw new Error("Invalid fixture layer");
   let layer: PatchLayer = created.value;
   let sequence = 0;
+  let flagged: readonly FlaggedPassage[] = options.flagged ?? [flaggedPassage];
+  let sourceSummary: SourceSummary = {
+    id: sourceId,
+    versionId,
+    kind: "plainText",
+    title: "A fixed chapter",
+    authors: ["Source author"],
+    origin: { kind: "path", path: "/fixture.txt" },
+    importedAt: 1,
+    trust: "untrusted",
+    trustBasis: "default",
+    fiction: false,
+    fictionBasis: "importer",
+    scan: options.scan ?? { state: "complete", flagged: flagged.length },
+  };
+  let settings: Settings = {
+    library: "/library",
+    ownWriting: [],
+    budget: { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+    gate: { link: true, image: true },
+  };
+  let allowRejection: AllowRejection | undefined;
+  let scanRejection: ScanRejection | undefined;
+  const eventSockets = new Set<WebSocketRoute>();
   const sockets = new Set<WebSocketRoute>();
   const log: NumberedTransaction[] = [];
   const submissions: SubmitTransactionRequest[] = [];
   const operationRequests: OperationRequest[] = [];
+  const allowPatchRequests: (AllowPatchItemRequest & { readonly patchId: string })[] = [];
+  const allowPopoverRequests: (AllowPopoverItemRequest & { readonly operationId: string })[] = [];
+  const budgetRequests: BudgetSettings[] = [];
+  const gateRequests: GateSettings[] = [];
+  const scanRequests: string[] = [];
+  const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
-  const broadcast = (message: OperationMessage) => {
-    for (const socket of sockets) socket.send(JSON.stringify(message));
+  const broadcast = (message: ServerMessage) => {
+    for (const socket of eventSockets) socket.send(JSON.stringify(message));
   };
   const apply = (transaction: Transaction, transactionId: string = crypto.randomUUID()) => {
     const result = applyTransaction(layer, transaction);
@@ -175,6 +362,7 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
     return result;
   };
   await context.routeWebSocket("**/events", (socket) => {
+    eventSockets.add(socket);
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw)) as ClientMessage;
       if (message.type === "subscribeLayer") {
@@ -213,13 +401,112 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
       if (message.type === "unsubscribeLayer") sockets.delete(socket);
     });
     socket.onClose(() => {
+      eventSockets.delete(socket);
       sockets.delete(socket);
     });
     socket.send(JSON.stringify({ type: "hello", protocolVersion: 1 }));
   });
   await context.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/transactions")) {
+    const method = route.request().method();
+    if (path === "/api/library" && method === "GET") {
+      await route.fulfill({ json: { sources: [sourceSummary] } });
+    } else if (path === "/api/settings" && method === "GET") {
+      await route.fulfill({ json: settings });
+    } else if (path === "/api/settings/budget" && method === "PUT") {
+      const body = route.request().postDataJSON() as BudgetSettings;
+      budgetRequests.push(body);
+      settings = { ...settings, budget: body };
+      broadcast({ type: "settingsChanged" });
+      await route.fulfill({ json: settings });
+    } else if (path === "/api/settings/gate" && method === "PUT") {
+      const body = route.request().postDataJSON() as GateSettings;
+      gateRequests.push(body);
+      settings = { ...settings, gate: body };
+      broadcast({ type: "settingsChanged" });
+      await route.fulfill({ json: settings });
+    } else if (path === "/api/settings/own-writing" && method === "PUT") {
+      const body = route.request().postDataJSON() as OwnWritingRequest;
+      settings = { ...settings, ownWriting: body.ownWriting };
+      broadcast({ type: "settingsChanged" });
+      await route.fulfill({ json: settings });
+    } else if (path === "/api/agent" && method === "GET") {
+      await route.fulfill({
+        json: { providers: [], model: null, chosen: null, models: [], refusedEndpoints: [] },
+      });
+    } else if (path.endsWith("/scan") && method === "POST") {
+      scanRequests.push(sourceId);
+      if (scanRejection !== undefined) {
+        await route.fulfill({
+          status: scanRejection.error === "notFound" ? 404 : 409,
+          json: scanRejection,
+        });
+      } else {
+        sourceSummary = { ...sourceSummary, scan: { state: "running" } };
+        broadcast({ type: "libraryChanged" });
+        await route.fulfill({ status: 202 });
+      }
+    } else if (path.includes("/patches/") && path.endsWith("/allow") && method === "POST") {
+      const patchId = path.split("/").at(-2) ?? "";
+      const body = route.request().postDataJSON() as AllowPatchItemRequest;
+      allowPatchRequests.push({ patchId, ...body });
+      if (allowRejection !== undefined) {
+        await route.fulfill({
+          status:
+            allowRejection.error === "notFound"
+              ? 404
+              : allowRejection.error === "fetchFailed"
+                ? 502
+                : 409,
+          json: allowRejection,
+        });
+        return;
+      }
+      const current = layer.patches.find((entry) => entry.id === patchId);
+      if (current === undefined) {
+        await route.fulfill({ status: 404, json: { error: "notFound" } });
+        return;
+      }
+      const updated = unblockPatch(current, body.itemId);
+      const result = apply(
+        { operations: [{ type: "replace", patch: updated, expected: current }] },
+        body.transactionId,
+      );
+      await route.fulfill({
+        status: result.ok ? 200 : 409,
+        json: result.ok ? { epoch: "test", sequence } : { error: "rejected" },
+      });
+    } else if (path.includes("/operations/") && path.endsWith("/allow") && method === "POST") {
+      const operationId = path.split("/").at(-2) ?? "";
+      const body = route.request().postDataJSON() as AllowPopoverItemRequest;
+      allowPopoverRequests.push({ operationId, ...body });
+      if (allowRejection !== undefined) {
+        await route.fulfill({
+          status:
+            allowRejection.error === "notFound"
+              ? 404
+              : allowRejection.error === "fetchFailed"
+                ? 502
+                : 409,
+          json: allowRejection,
+        });
+        return;
+      }
+      const current = popovers.get(operationId);
+      if (current === undefined) {
+        await route.fulfill({ status: 404, json: { error: "notFound" } });
+        return;
+      }
+      const updated = current.map((block) => unblockBlock(block, body.itemId));
+      popovers.set(operationId, updated);
+      await route.fulfill({ json: { body: updated } });
+    } else if (path.includes("/fetched/")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#3b98a1"/></svg>',
+      });
+    } else if (path.endsWith("/transactions")) {
       const body = route.request().postDataJSON() as SubmitTransactionRequest;
       submissions.push(body);
       const result = apply(body.transaction, body.transactionId);
@@ -237,20 +524,9 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
     else
       await route.fulfill({
         json: {
-          source: {
-            id: sourceId,
-            versionId,
-            kind: "plainText",
-            title: "A fixed chapter",
-            authors: ["Source author"],
-            origin: { kind: "path", path: "/fixture.txt" },
-            importedAt: 1,
-            trust: "untrusted",
-            trustBasis: "default",
-            fiction: false,
-            fictionBasis: "importer",
-          },
+          source: sourceSummary,
           chapters: [{ id: chapter.id, title: chapter.title, headings: [] }],
+          flagged,
         },
       });
   });
@@ -285,6 +561,7 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
     },
     end(outcome: OperationOutcome, transaction?: Transaction) {
       running.delete(operationId);
+      if (outcome.kind === "popover") popovers.set(operationId, outcome.body);
       if (transaction !== undefined) apply(transaction, request.transactionId);
       broadcast({ type: "operationEnded", operationId, sourceId, outcome });
     },
@@ -293,9 +570,28 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
     apply,
     submissions,
     operationRequests,
+    allowPatchRequests,
+    allowPopoverRequests,
+    budgetRequests,
+    gateRequests,
+    scanRequests,
     operation,
+    setAllowRejection(value: AllowRejection | undefined) {
+      allowRejection = value;
+    },
+    setScanRejection(value: ScanRejection | undefined) {
+      scanRejection = value;
+    },
+    setScan(scan: ScanStatus, nextFlagged?: readonly FlaggedPassage[]) {
+      sourceSummary = { ...sourceSummary, scan };
+      if (nextFlagged !== undefined) flagged = nextFlagged;
+      broadcast({ type: "libraryChanged" });
+    },
     get layer() {
       return layer;
+    },
+    get settings() {
+      return settings;
     },
   };
 }

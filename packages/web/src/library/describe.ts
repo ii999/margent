@@ -2,7 +2,14 @@
  * Reader-facing descriptions of sources, import errors, and import warnings.
  */
 
-import type { ImportError, ImportWarning, InputKind, SourceSummary } from "@interleaf/protocol";
+import type {
+  ImportError,
+  ImportWarning,
+  InputKind,
+  ScanStatus,
+  SourceSummary,
+} from "@interleaf/protocol";
+import { ServiceError } from "../api.js";
 import type { Translator } from "../i18n/i18n.js";
 
 export function kindLabel(t: Translator, kind: InputKind): string {
@@ -86,5 +93,36 @@ export function describeWarning(t: Translator, warning: ImportWarning): string {
       return t("importWarning.emptyChapter", { document: warning.document });
     case "unlistedFile":
       return t("importWarning.unlistedFile", { document: warning.document });
+  }
+}
+
+export function describeScanStatus(t: Translator, scan: ScanStatus): string | undefined {
+  switch (scan.state) {
+    case "notNeeded":
+      return undefined;
+    case "running":
+      return t("scan.running");
+    case "complete":
+      return scan.flagged === 0
+        ? t("scan.complete.clean")
+        : t.plural("scan.complete.flagged", scan.flagged);
+    case "failed":
+      return t("scan.failed");
+    case "notScanned":
+      return t(`scan.notScanned.${scan.reason}`);
+  }
+}
+
+export function describeScanError(t: Translator, error: unknown): string {
+  const code = error instanceof ServiceError ? error.code : undefined;
+  switch (code) {
+    case "noCredential":
+      return t("scan.error.noCredential");
+    case "notNeeded":
+      return t("scan.error.notNeeded");
+    case "notFound":
+      return t("scan.error.notFound");
+    default:
+      return t("scan.error.unavailable");
   }
 }

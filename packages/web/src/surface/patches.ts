@@ -5,6 +5,7 @@ import {
   type SourceVersion,
   type Patch,
 } from "@interleaf/document";
+import type { FlaggedPassage } from "@interleaf/protocol";
 import type { Translator } from "../i18n/i18n.js";
 import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
@@ -19,6 +20,7 @@ export interface PatchView {
   readonly streaming: ReadonlyMap<string, number>;
   readonly layer: PatchLayer;
   readonly composed: ComposedDocument;
+  readonly flagged?: readonly FlaggedPassage[];
   readonly t: Translator;
   readonly inspect: (patch: Patch) => void;
   readonly toggle: (patch: Patch) => void;
@@ -31,6 +33,7 @@ export function decorateChapter(
   article: HTMLElement,
   context: RenderContext,
   view: PatchView,
+  leafText?: ReadonlyMap<string, string>,
 ): () => void {
   const lifecycle = new AbortController();
   const { layer, composed, t } = view;
@@ -50,6 +53,7 @@ export function decorateChapter(
     const wrapper = document.createElement("div");
     wrapper.className = "rewrite-block";
     wrapper.dataset["author"] = patch.author;
+    wrapper.dataset["patch"] = patch.id;
     element.replaceWith(wrapper);
     const original = renderChapter({ id: "", title: "", blocks: [source.block] }, context).element
       .firstElementChild as HTMLElement;
@@ -144,11 +148,11 @@ export function decorateChapter(
   // lies inside another one is the one the pointer reaches, and only its patch opens.
   const openers = new Map<string, () => void>();
   const activate = (event: Event): void => {
-    // Link clicks reach the surface's navigation handler; a focused mark still handles its keys.
+    // Link clicks and inline controls reach the surface's handlers; a focused mark still handles its keys.
     if (
       event.type === "click" &&
       event.target instanceof Element &&
-      event.target.closest("a") !== null
+      event.target.closest("a, .blocked-chip, .blocked-figure, .flagged-mark") !== null
     )
       return;
     const target = event.target instanceof Element ? event.target.closest(".patch-mark") : null;
@@ -202,6 +206,7 @@ export function decorateChapter(
       popup.popover = "auto";
       popup.className = "patch-popover";
       popup.dataset["author"] = patch.author;
+      popup.dataset["patch"] = patch.id;
       popup.dataset["len"] = "0";
       popup.setAttribute("role", "dialog");
       popup.setAttribute("aria-label", t("patch.popover"));
@@ -242,6 +247,7 @@ export function decorateChapter(
       const note = document.createElement("details");
       note.className = "margin-note";
       note.dataset["author"] = patch.author;
+      note.dataset["patch"] = patch.id;
       note.dataset["len"] = "0";
       const summary = document.createElement("summary");
       summary.textContent = t(`patch.author.${patch.author}`);
@@ -311,9 +317,112 @@ export function decorateChapter(
       }
     }
   }
+  let flaggedPopup: HTMLDivElement | undefined;
+  for (const [index, entry] of (view.flagged ?? []).entries()) {
+    const element = leaf(entry.blockId);
+    if (element === null) continue;
+    const text = leafText?.get(entry.blockId) ?? sources.get(entry.blockId)?.text ?? "";
+    let anchorElement: HTMLElement = element;
+    const range = entry.quote === undefined ? undefined : findFlaggedQuote(text, entry.quote);
+    if (range !== undefined) {
+      const marks = wrapProjection(element, range.start, range.end, () => {
+        const mark = document.createElement("mark");
+        mark.className = "flagged-passage";
+        return mark;
+      });
+      const last = marks.at(-1);
+      if (last !== undefined) anchorElement = last;
+      else element.classList.add("flagged-block");
+    } else {
+      element.classList.add("flagged-block");
+    }
+    const warn = document.createElement("button");
+    warn.type = "button";
+    warn.className = "flagged-mark";
+    warn.dataset["len"] = "0";
+    warn.dataset["flagged"] = String(index);
+    warn.setAttribute("aria-label", t("flagged.mark"));
+    warn.title = t("flagged.mark");
+    warn.append(warningIcon());
+    if (anchorElement !== element) {
+      anchorElement.after(warn);
+    } else {
+      element.append(warn);
+    }
+    if (flaggedPopup === undefined) {
+      const popup = document.createElement("div");
+      popup.popover = "auto";
+      popup.className = "patch-popover flagged-popover";
+      popup.dataset["len"] = "0";
+      popup.setAttribute("role", "dialog");
+      popup.setAttribute("aria-label", t("flagged.title"));
+      const body = document.createElement("p");
+      body.className = "m-0 text-[13px] leading-relaxed text-ink";
+      body.textContent = t("flagged.explanation");
+      popup.append(
+        label(t("flagged.title")),
+        body,
+        button(t("action.dismiss"), () => {
+          popup.hidePopover();
+        }),
+      );
+      article.append(popup);
+      flaggedPopup = popup;
+    }
+    const popup = flaggedPopup;
+    warn.addEventListener(
+      "click",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = warn.getBoundingClientRect();
+        popup.showPopover();
+        popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
+        popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
+      },
+      { signal: lifecycle.signal },
+    );
+  }
   return () => {
     lifecycle.abort();
   };
+}
+
+function findFlaggedQuote(
+  text: string,
+  quote: string,
+): { readonly start: number; readonly end: number } | undefined {
+  const exact = text.indexOf(quote);
+  if (exact !== -1) return { start: exact, end: exact + quote.length };
+  const trimmed = quote.trim();
+  if (trimmed === "") return undefined;
+  const found = text.indexOf(trimmed);
+  return found === -1 ? undefined : { start: found, end: found + trimmed.length };
+}
+
+function warningIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute(
+    "d",
+    "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+  );
+  const line1 = document.createElementNS(ns, "path");
+  line1.setAttribute("d", "M12 9v4");
+  const line2 = document.createElementNS(ns, "path");
+  line2.setAttribute("d", "M12 17h.01");
+  svg.append(path, line1, line2);
+  return svg;
 }
 
 function margin(element: HTMLElement): HTMLElement {

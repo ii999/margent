@@ -647,3 +647,71 @@ body {
     animation: none;
   }
 }
+
+/* Blocked actions and passages flagged by the import scan. */
+.doc button.blocked-chip,
+.patch-popover button.blocked-chip,
+.patch-content button.blocked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  min-height: 24px;
+  margin: 0 2px;
+  border: 1px dashed var(--warn);
+  border-radius: 999px;
+  background: var(--warn-tint);
+  color: var(--warn);
+  font: 12px/1.4 var(--font-sans);
+  vertical-align: baseline;
+  cursor: pointer;
+}
+.doc .blocked-figure,
+.patch-content .blocked-figure,
+.patch-popover .blocked-figure {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 18px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--chrome);
+}
+.blocked-figure-alt {
+  font: 12px/1.4 var(--font-sans);
+  color: var(--ink2);
+}
+.flagged-passage {
+  font-family: inherit;
+  color: inherit;
+  background: var(--warn-tint);
+  border-bottom: 1.5px dashed var(--warn);
+  padding: 0 1px;
+}
+.doc .flagged-block {
+  background: var(--warn-tint);
+  border-left: 2px solid var(--warn);
+  padding: 6px 10px;
+  border-radius: 4px;
+}
+.doc button.flagged-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin: 0 0 0 4px;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  background: var(--warn-tint);
+  color: var(--warn);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.flagged-popover:popover-open {
+  display: grid;
+  gap: 8px;
+}

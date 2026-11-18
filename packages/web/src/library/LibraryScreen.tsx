@@ -23,7 +23,14 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { useT } from "../i18n/i18n.js";
 import { shell } from "../shell.js";
-import { describeImportError, describeWarning, kindLabel, originLabel } from "./describe.js";
+import {
+  describeImportError,
+  describeScanError,
+  describeScanStatus,
+  describeWarning,
+  kindLabel,
+  originLabel,
+} from "./describe.js";
 import { AddressDialog, PathDialog } from "./ImportDialogs.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 
@@ -220,18 +227,33 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
 function SourceCard({ source }: { source: SourceSummary }) {
   const t = useT();
+  const [scanError, setScanError] = useState<string | undefined>();
+  const [scanning, setScanning] = useState(false);
   const own = source.trust === "ownWriting";
+  const scanLabel = own ? undefined : describeScanStatus(t, source.scan);
+  const canScan = !own && (source.scan.state === "notScanned" || source.scan.state === "failed");
   const setTrust = (trust: "ownWriting" | "untrusted"): void => {
     void call("setSourceTrust", { sourceId: source.id }, { trust });
   };
   const setFiction = (fiction: boolean): void => {
     void call("setSourceFiction", { sourceId: source.id }, { fiction });
   };
+  const runScan = async (): Promise<void> => {
+    setScanning(true);
+    setScanError(undefined);
+    try {
+      await call("scanSource", { sourceId: source.id }, null);
+    } catch (error) {
+      setScanError(describeScanError(t, error));
+    } finally {
+      setScanning(false);
+    }
+  };
   return (
-    <li className="relative">
+    <li className="relative rounded-[10px] border border-line bg-surface p-3.5 text-left text-ink hover:border-ink3">
       <button
         type="button"
-        className="grid w-full cursor-pointer grid-cols-[56px_1fr] gap-3.5 rounded-[10px] border border-line bg-surface p-3.5 pr-10 text-left text-ink hover:border-ink3"
+        className="grid w-full cursor-pointer grid-cols-[56px_1fr] gap-3.5 pr-7 text-left text-ink"
         onClick={() => {
           navigate({ screen: "reader", sourceId: source.id });
         }}
@@ -270,8 +292,32 @@ function SourceCard({ source }: { source: SourceSummary }) {
               date: t.date(source.importedAt),
             })}
           </span>
+          {scanLabel !== undefined && (
+            <span className="mt-1 block text-[11px] text-ink2">{scanLabel}</span>
+          )}
         </span>
       </button>
+      {(canScan || scanError !== undefined) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[70px]">
+          {canScan && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={scanning}
+              onClick={() => {
+                void runScan();
+              }}
+            >
+              {t("scan.action")}
+            </Button>
+          )}
+          {scanError !== undefined && (
+            <p role="alert" className="m-0 min-w-0 flex-1 text-xs text-warn">
+              {scanError}
+            </p>
+          )}
+        </div>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -292,6 +338,15 @@ function SourceCard({ source }: { source: SourceSummary }) {
             <BookOpenIcon />
             {t("library.open")}
           </DropdownMenuItem>
+          {canScan && (
+            <DropdownMenuItem
+              onSelect={() => {
+                void runScan();
+              }}
+            >
+              {t("scan.action")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           {own ? (
             <DropdownMenuItem

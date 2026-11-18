@@ -8,6 +8,7 @@
 
 import {
   assetPath,
+  fetchedPath,
   type DocumentResponse,
   type OutlineChapter,
   type SourcePosition,
@@ -40,17 +41,21 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
-import { useT } from "../i18n/i18n.js";
+import { useT, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
+import { SettingsDialog } from "../library/SettingsDialog.js";
 import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
-import type { RenderContext } from "../surface/render.js";
+import type { BlockedChip, RenderContext } from "../surface/render.js";
 import { DocumentSurface, type ViewPosition } from "../surface/surface.js";
 import {
   AnswerPopover,
+  BlockedActionCard,
+  describeAllowError,
   OperationReport,
   RunningOperations,
   SelectionActions,
   selectionRect,
+  type ActiveBlockedItem,
   type AgentSelection,
 } from "./AgentControls.js";
 import { languageName } from "./languages.js";
@@ -74,6 +79,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const [source, setSource] = useState<SourceVersion | undefined>();
   const [selection, setSelection] = useState<AgentSelection | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
+  const [activeBlocked, setActiveBlocked] = useState<ActiveBlockedItem | undefined>();
+  const [allowError, setAllowError] = useState<string | undefined>();
+  const [allowing, setAllowing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
   const [chapterId, setChapterId] = useState<string | undefined>();
@@ -105,8 +114,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     [tracker, operationRevision],
   );
   const context = useMemo(
-    () => renderContext(sourceId, source?.id ?? "", document_?.source.language),
-    [sourceId, source?.id, document_?.source.language],
+    () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
+    [sourceId, source?.id, document_?.source.language, t],
   );
   const patchView = useMemo(
     () =>
@@ -116,6 +125,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             source,
             layer: viewLayer,
             composed,
+            ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
             streaming,
             t,
             inspect: (patch: Patch) => {
@@ -137,7 +147,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
               });
             },
           },
-    [source, composed, viewLayer, streaming, session, t],
+    [source, composed, viewLayer, document_?.flagged, streaming, session, t],
   );
   const currentView = useRef(patchView);
   currentView.current = patchView;
@@ -229,7 +239,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       setChapterId(id);
       surface.show(
         chapter,
-        renderContext(sourceId, view.source.id, document_?.source.language),
+        renderContext(sourceId, view.source.id, document_?.source.language, t),
         surface.fontSize,
         view,
       );
@@ -255,10 +265,28 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     [sourceId, openChapter],
   );
 
+  const openBlocked = useCallback((chip: BlockedChip, operationId?: string) => {
+    const patchId = chip.patchId;
+    if (operationId === undefined && patchId === undefined) return;
+    const rect = chip.element.getBoundingClientRect();
+    setAllowError(undefined);
+    setActiveBlocked({
+      kind: chip.kind,
+      itemId: chip.itemId,
+      address: chip.address,
+      reason: chip.reason,
+      target:
+        operationId !== undefined
+          ? { kind: "popover", operationId }
+          : { kind: "patch", patchId: patchId ?? "" },
+      rect: { left: rect.left, top: rect.top, bottom: rect.bottom },
+    });
+  }, []);
+
   // The surface lives as long as the screen; its callbacks read the latest functions from refs.
   const fiction = document_?.source.fiction ?? false;
-  const callbacks = useRef({ reportPosition, followLink, fiction });
-  callbacks.current = { reportPosition, followLink, fiction };
+  const callbacks = useRef({ reportPosition, followLink, openBlocked, fiction });
+  callbacks.current = { reportPosition, followLink, openBlocked, fiction };
   useEffect(() => {
     const container = containerRef.current;
     const host = hostRef.current;
@@ -274,6 +302,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       onNavigate: (blockId) => void callbacks.current.followLink(blockId),
       openExternal: (url) => {
         shell.openExternal(url);
+      },
+      onBlocked: (blocked) => {
+        callbacks.current.openBlocked(blocked);
       },
       onSelection: (selected) => {
         const view = currentView.current;
@@ -355,6 +386,20 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     };
   }, [sourceId, session]);
 
+  useEffect(
+    () =>
+      app.connection.onMessage((message) => {
+        if (message.type === "libraryChanged") {
+          void call("document", { sourceId }, null)
+            .then((response) => {
+              if (response !== null) setDocument(response);
+            })
+            .catch(() => undefined);
+        }
+      }),
+    [app.connection, sourceId],
+  );
+
   const opened = useRef(false);
   useEffect(() => {
     if (document_ === undefined || patchView === undefined || opened.current) {
@@ -405,6 +450,39 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       void flushPosition();
     };
   }, [flushPosition, session]);
+
+  const allowBlocked = async (): Promise<void> => {
+    if (activeBlocked === undefined) return;
+    setAllowing(true);
+    setAllowError(undefined);
+    try {
+      if (activeBlocked.target.kind === "patch") {
+        const versionId = session.versionId ?? source?.id;
+        if (versionId === undefined) return;
+        const transactionId = crypto.randomUUID();
+        session.expect(transactionId);
+        await call(
+          "allowPatchItem",
+          { sourceId, patchId: activeBlocked.target.patchId },
+          { versionId, transactionId, itemId: activeBlocked.itemId },
+        );
+      } else {
+        const response = await call(
+          "allowPopoverItem",
+          { operationId: activeBlocked.target.operationId },
+          { itemId: activeBlocked.itemId },
+        );
+        if (response !== null) {
+          tracker.setPopoverBody(activeBlocked.target.operationId, response.body);
+        }
+      }
+      setActiveBlocked(undefined);
+    } catch (error) {
+      setAllowError(describeAllowError(t, error));
+    } finally {
+      setAllowing(false);
+    }
+  };
 
   const clearSelection = (): void => {
     window.getSelection()?.removeAllRanges();
@@ -537,6 +615,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           onLink={(link) => {
             surfaceRef.current?.followLink(link);
           }}
+          onBlocked={(blocked) => {
+            openBlocked(blocked);
+          }}
         />
       </header>
       <div className="col-span-2">
@@ -565,8 +646,33 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             onDismiss={() => {
               tracker.dismissPopover();
             }}
+            onBlocked={(blocked, operationId) => {
+              openBlocked(blocked, operationId);
+            }}
+            onLink={(link) => {
+              surfaceRef.current?.followLink(link);
+            }}
           />
         )}
+        {activeBlocked !== undefined && (
+          <BlockedActionCard
+            item={activeBlocked}
+            error={allowError}
+            allowing={allowing}
+            onAllow={() => {
+              void allowBlocked();
+            }}
+            onOpenSettings={() => {
+              setActiveBlocked(undefined);
+              setSettingsOpen(true);
+            }}
+            onDismiss={() => {
+              setActiveBlocked(undefined);
+              setAllowError(undefined);
+            }}
+          />
+        )}
+        <SettingsDialog app={app} open={settingsOpen} onOpenChange={setSettingsOpen} />
         {session.error !== undefined && (
           <p role="alert" className="m-0 bg-warn-tint px-4 py-2 text-warn">
             {t(`patch.error.${session.error}`)}
@@ -647,10 +753,14 @@ function renderContext(
   sourceId: string,
   versionId: string,
   language: string | undefined,
+  t: Translator,
 ): RenderContext {
   return {
     assetUrl: (name) => assetPath(sourceId, versionId, name),
+    fetchedUrl: (asset) => fetchedPath(sourceId, asset),
     languageLabel: languageName,
+    blockedLinkLabel: t("gate.blockedLink"),
+    blockedImageLabel: t("gate.blockedImage"),
     ...(language === undefined ? {} : { language }),
   };
 }
