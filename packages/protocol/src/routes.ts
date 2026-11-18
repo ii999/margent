@@ -33,6 +33,8 @@ import {
   AllowPatchItemRequest,
   AllowPopoverItemRequest,
   AllowPopoverItemResponse,
+  AllowRejection,
+  ScanRejection,
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
 
@@ -268,5 +270,7 @@ export const ErrorResponse = Type.Union([
   }),
   ...TransactionRejection.anyOf,
   ...OperationRejection.anyOf,
+  ...AllowRejection.anyOf,
+  ...ScanRejection.anyOf,
 ]);
 export type ErrorResponse = Static<typeof ErrorResponse>;
