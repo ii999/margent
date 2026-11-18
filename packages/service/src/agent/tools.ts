@@ -74,7 +74,7 @@ const LocationParameters = {
 const Location = Type.Object(LocationParameters);
 const WithMarkdown = Type.Object({
   ...LocationParameters,
-  markdown: Type.String({ description: "The content, as Markdown without headings or links." }),
+  markdown: Type.String({ description: "The content, as Markdown without headings." }),
 });
 
 function tool<Schema extends TSchema>(

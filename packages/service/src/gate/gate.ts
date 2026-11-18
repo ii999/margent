@@ -243,26 +243,26 @@ function textOf(value: unknown): string {
   return textOf(value["children"]);
 }
 
-/** Collects the pending items of `content` in document order. */
+/**
+ * Collects the pending items of `content`, each after the items inside it, such as a link in the
+ * caption of an image or in the text of another link.
+ */
 function collect(content: unknown, items: Item[]): void {
   if (Array.isArray(content)) {
     for (const child of content) collect(child, items);
     return;
   }
   if (typeof content !== "object" || content === null) return;
+  for (const child of Object.values(content)) collect(child, items);
   if (isNode(content)) {
     const found = pending(content);
-    if (found !== undefined) {
-      items.push({ id: randomUUID().slice(0, 8), ...found });
-      return;
-    }
+    if (found !== undefined) items.push({ id: randomUUID().slice(0, 8), ...found });
   }
-  for (const child of Object.values(content)) collect(child, items);
 }
 
 /**
  * Replaces each pending item of `content`, in the order `collect` found them, with what `replace`
- * returns for it; `null` removes a block from its list.
+ * returns for it, after the items inside it were replaced; `null` removes a block from its list.
  */
 function transform<T>(content: T, replace: (node: Node) => Node | null): T {
   const visit = (value: unknown): unknown => {
@@ -270,8 +270,10 @@ function transform<T>(content: T, replace: (node: Node) => Node | null): T {
       return value.map(visit).filter((child) => child !== null);
     }
     if (typeof value !== "object" || value === null) return value;
-    if (isNode(value) && pending(value) !== undefined) return replace(value);
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, visit(child)]));
+    const mapped = Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [key, visit(child)]),
+    );
+    return isNode(mapped) && pending(mapped) !== undefined ? replace(mapped) : mapped;
   };
   return visit(content) as T;
 }

@@ -19,6 +19,7 @@ const WINDOW = 16;
 
 /** The text and the addresses of a node of the block model or of a patch. */
 export interface Content {
+  /** The text of each block, its inline runs joined, so that formatting divides no run of it. */
   readonly texts: string[];
   readonly addresses: string[];
 }
@@ -28,13 +29,13 @@ export interface Content {
  * is source text and not the author's own, so anchors are left out.
  */
 export function contentOf(value: unknown): Content {
-  const texts: string[] = [];
+  const blocks: string[][] = [];
   const addresses: string[] = [];
-  const visit = (node: unknown, key: string | undefined): void => {
+  const visit = (node: unknown, key: string | undefined, block: string[]): void => {
     if (key === "anchor") return;
     if (typeof node === "string") {
       if (key === "text" || key === "code" || key === "tex" || key === "alt" || key === "title") {
-        texts.push(node);
+        block.push(node);
         addresses.push(...addressesIn(node));
       } else if (key === "href" || key === "fetchedFrom") {
         addresses.push(node);
@@ -42,14 +43,33 @@ export function contentOf(value: unknown): Content {
       return;
     }
     if (Array.isArray(node)) {
-      for (const item of node) visit(item, key);
+      for (const item of node) visit(item, key, block);
       return;
     }
     if (typeof node !== "object" || node === null) return;
-    for (const [childKey, child] of Object.entries(node)) visit(child, childKey);
+    // A block or a patch begins a text of its own; an inline node continues the enclosing one.
+    let own = block;
+    if (isBlockOrPatch(node)) {
+      own = [];
+      blocks.push(own);
+    }
+    for (const [childKey, child] of Object.entries(node)) visit(child, childKey, own);
   };
-  visit(value, undefined);
-  return { texts, addresses };
+  const top: string[] = [];
+  blocks.push(top);
+  visit(value, undefined, top);
+  return {
+    texts: blocks.filter((block) => block.length > 0).map((block) => block.join("")),
+    addresses,
+  };
+}
+
+function isBlockOrPatch(node: object): boolean {
+  const record = node as Record<string, unknown>;
+  return (
+    typeof record["id"] === "string" &&
+    (typeof record["type"] === "string" || typeof record["kind"] === "string")
+  );
 }
 
 interface VersionInputs {

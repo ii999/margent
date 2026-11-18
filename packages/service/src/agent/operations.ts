@@ -78,6 +78,15 @@ export class Operations {
   readonly #popovers = new Map<string, KeptPopover>();
   /** The operations that have not ended, for tests and shutdown. */
   readonly #settled = new Set<Promise<void>>();
+  /**
+   * The number of results and allowed items of each source that may have fetched images not yet
+   * committed or kept, during which no fetched image of the source is deleted.
+   */
+  readonly #landing = new Map<string, number>();
+  /** The running deletion of unused fetched images of each source, which landing waits for. */
+  readonly #cleaning = new Map<string, Promise<void>>();
+  /** The sources whose deletion of unused fetched images waits for their landing to end. */
+  readonly #cleanupAfterLanding = new Set<string>();
 
   constructor(options: OperationsOptions) {
     this.#options = options;
@@ -225,14 +234,21 @@ export class Operations {
   ): Promise<HandlerResult<"allowPopoverItem">> {
     const popover = this.#popovers.get(operationId);
     if (popover === undefined) return { status: 404, body: { error: "notFound" } };
-    const allowed = await this.#options.gate.allow(popover.body, itemId, popover.sourceId);
-    if (!allowed.ok) {
-      return allowed.error === "notFound"
-        ? { status: 404, body: { error: "notFound" } }
-        : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
-    }
-    this.#popovers.set(operationId, { ...popover, body: allowed.content });
-    return { status: 200, body: { body: [...allowed.content] } };
+    return this.#holdingFetched(popover.sourceId, async () => {
+      const allowed = await this.#options.gate.allow(popover.body, itemId, popover.sourceId);
+      if (!allowed.ok) {
+        return allowed.error === "notFound"
+          ? { status: 404, body: { error: "notFound" } }
+          : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+      }
+      // The popover may have been dismissed or pinned while the image was fetched.
+      if (this.#popovers.get(operationId) !== popover) {
+        await this.removeUnusedFetched(popover.sourceId);
+        return { status: 409, body: { error: "rejected" } };
+      }
+      this.#popovers.set(operationId, { ...popover, body: allowed.content });
+      return { status: 200, body: { body: [...allowed.content] } };
+    });
   }
 
   /**
@@ -256,23 +272,76 @@ export class Operations {
     }
     const patch = current.layer.patches.find((candidate) => candidate.id === patchId);
     if (patch === undefined) return { status: 404, body: { error: "notFound" } };
-    const allowed = await gate.allow(patch, request.itemId, sourceId);
-    if (!allowed.ok) {
-      return allowed.error === "notFound"
-        ? { status: 404, body: { error: "notFound" } }
-        : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
-    }
-    const result = await documents.submit(sourceId, {
-      versionId: request.versionId,
-      transactionId: request.transactionId,
-      transaction: { operations: [{ type: "replace", patch: allowed.content }] },
+    return this.#holdingFetched(sourceId, async () => {
+      const allowed = await gate.allow(patch, request.itemId, sourceId);
+      if (!allowed.ok) {
+        return allowed.error === "notFound"
+          ? { status: 404, body: { error: "notFound" } }
+          : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+      }
+      // The replacement applies only to the patch as it was read: a change committed while the
+      // image was fetched rejects it.
+      const result = await documents.submit(sourceId, {
+        versionId: request.versionId,
+        transactionId: request.transactionId,
+        transaction: {
+          operations: [{ type: "replace", patch: allowed.content, expected: patch }],
+        },
+      });
+      if (result.status === 200) return result;
+      await this.removeUnusedFetched(sourceId);
+      return result.status === 409 && result.body.error === "transactionRejected"
+        ? { status: 409, body: { error: "rejected" } }
+        : result;
     });
-    if (result.status !== 200) await this.removeUnusedFetched(sourceId);
-    return result;
   }
 
-  /** Deletes this writer's fetched images of a source that nothing refers to any longer. */
+  /**
+   * Deletes this writer's fetched images of a source that nothing refers to any longer. While a
+   * result or an allowed item of the source is landing, the deletion waits until it has landed.
+   */
   async removeUnusedFetched(sourceId: string): Promise<void> {
+    if ((this.#landing.get(sourceId) ?? 0) > 0) {
+      this.#cleanupAfterLanding.add(sourceId);
+      return;
+    }
+    const previous = this.#cleaning.get(sourceId) ?? Promise.resolve();
+    const run = previous.then(() => this.#removeUnusedFetched(sourceId));
+    this.#cleaning.set(sourceId, run);
+    try {
+      await run;
+    } finally {
+      if (this.#cleaning.get(sourceId) === run) this.#cleaning.delete(sourceId);
+    }
+  }
+
+  /**
+   * Runs `work`, which may fetch images for `sourceId` and commit or keep the content that refers
+   * to them, while no unused fetched image of the source is deleted.
+   */
+  async #holdingFetched<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+    for (
+      let cleaning = this.#cleaning.get(sourceId);
+      cleaning !== undefined;
+      cleaning = this.#cleaning.get(sourceId)
+    ) {
+      await cleaning.catch(() => undefined);
+    }
+    this.#landing.set(sourceId, (this.#landing.get(sourceId) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const left = (this.#landing.get(sourceId) ?? 1) - 1;
+      if (left > 0) {
+        this.#landing.set(sourceId, left);
+      } else {
+        this.#landing.delete(sourceId);
+        if (this.#cleanupAfterLanding.delete(sourceId)) await this.removeUnusedFetched(sourceId);
+      }
+    }
+  }
+
+  async #removeUnusedFetched(sourceId: string): Promise<void> {
     const kept = new Set<string>();
     for (const popover of this.#popovers.values()) {
       if (popover.sourceId === sourceId)
@@ -339,7 +408,9 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
-        outcome = await this.#land(operation, target, completion.text);
+        outcome = await this.#holdingFetched(operation.sourceId, () =>
+          this.#land(operation, target, completion.text),
+        );
       }
     } catch (error) {
       this.#options.log(

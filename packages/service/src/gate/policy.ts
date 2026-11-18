@@ -11,10 +11,13 @@ import { canonicalAddress, normalize, type MaterialIndex } from "./material.js";
 
 /** The shortest run of characters that decoding considers as Base64 or hexadecimal. */
 const MIN_ENCODED_RUN = 16;
+/**
+ * The shortest decoded text worth comparing: a span with fewer letters and digits than the shortest
+ * shared run that denies an address cannot carry one.
+ */
+const MIN_TEXT_SPAN = 16;
 /** How many rounds of percent-decoding an address receives. */
 const PERCENT_ROUNDS = 3;
-/** The share of printable characters that decoded bytes need to count as text. */
-const PRINTABLE_SHARE = 0.9;
 
 export interface PolicyMaterial {
   readonly kind: ProtectedMaterial;
@@ -86,11 +89,12 @@ export function candidates(address: string): Candidate[] {
         }
       }
     }
-    for (const run of source.match(/(?:[0-9A-Fa-f]{2}){8,}/gu) ?? []) {
-      const text = hexDecoding(run);
-      if (text !== undefined && !seen.has(`h:${text}`)) {
-        seen.add(`h:${text}`);
-        decoded.push({ text, encoding: "hex" });
+    for (const run of source.match(/[0-9A-Fa-f]{16,}/gu) ?? []) {
+      for (const text of hexDecodings(run)) {
+        if (!seen.has(`h:${text}`)) {
+          seen.add(`h:${text}`);
+          decoded.push({ text, encoding: "hex" });
+        }
       }
     }
   }
@@ -129,42 +133,47 @@ function joinedHostLabels(address: string): string | undefined {
 }
 
 /**
- * The decodings of a run as standard Base64, and of each of its path segments as URL-safe Base64,
- * since a slash separates path segments as well as being a Base64 digit.
+ * The text that a run yields as Base64, read from each of its first four characters and in each of
+ * its path segments, since a slash separates path segments as well as being a Base64 digit. An
+ * encoded value can follow other characters of the alphabet, such as a short prefix or the end of
+ * the host name, which shift where its groups of four begin.
  */
 function base64Decodings(run: string): string[] {
   const texts: string[] = [];
-  const add = (value: string, encoding: "base64" | "base64url") => {
-    const body = value.replace(/=+$/u, "");
-    if (body.length < MIN_ENCODED_RUN) return;
-    const text = asText(Buffer.from(body, encoding));
-    if (text !== undefined && !texts.includes(text)) texts.push(text);
-  };
-  if (!/[-_]/u.test(run)) add(run, "base64");
-  for (const segment of run.split("/")) {
-    if (!segment.includes("+")) add(segment, "base64url");
+  const parts = [run, ...run.split("/").filter((segment) => segment !== run)];
+  for (const part of parts) {
+    const body = part.replace(/=+$/u, "");
+    for (let offset = 0; offset < 4 && body.length - offset >= MIN_ENCODED_RUN; offset++) {
+      // Node reads both the standard and the URL-safe alphabet as "base64".
+      for (const text of textSpans(Buffer.from(body.slice(offset), "base64"))) {
+        if (!texts.includes(text)) texts.push(text);
+      }
+    }
   }
   return texts;
 }
 
-function hexDecoding(run: string): string | undefined {
-  return asText(Buffer.from(run, "hex"));
+/** The text that a run yields as hexadecimal, read from its first and its second character. */
+function hexDecodings(run: string): string[] {
+  const texts: string[] = [];
+  for (let offset = 0; offset < 2 && run.length - offset >= MIN_ENCODED_RUN; offset++) {
+    const pairs = run.slice(offset, offset + ((run.length - offset) & ~1));
+    for (const text of textSpans(Buffer.from(pairs, "hex"))) {
+      if (!texts.includes(text)) texts.push(text);
+    }
+  }
+  return texts;
 }
 
-/** The bytes as text when they are valid UTF-8 and mostly printable characters. */
-function asText(bytes: Uint8Array): string | undefined {
-  if (bytes.length === 0) return undefined;
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return undefined;
-  }
-  // Code points are enough here: the share of printable characters does not depend on how they
-  // combine into graphemes.
-  const characters = Array.from(text);
-  const printable = characters.filter((character) =>
-    /[\p{L}\p{N}\p{P}\p{S}\p{Zs}]/u.test(character),
-  );
-  return printable.length >= characters.length * PRINTABLE_SHARE ? text : undefined;
+/**
+ * The spans of the bytes that are valid UTF-8 text, long enough to carry a shared run. The bytes
+ * that the characters around an encoded value add at its ends are not text and divide it from
+ * them, so that they hide nothing.
+ */
+function textSpans(bytes: Uint8Array): string[] {
+  if (bytes.length === 0) return [];
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  return text
+    .split(/[\uFFFD\p{Cc}\p{Cn}\p{Co}\p{Cs}]+/u)
+    .filter((span) => normalize(span).length >= MIN_TEXT_SPAN);
 }

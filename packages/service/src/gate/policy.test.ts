@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ExactIndex, WinnowIndex, canonicalAddress, normalize } from "./material.js";
+import { contentOf } from "./inputs.js";
+import {
+  ExactIndex,
+  WinnowIndex,
+  addressesIn,
+  canonicalAddress,
+  normalize,
+  withoutAddresses,
+} from "./material.js";
 import { decide, type PolicyInputs } from "./policy.js";
 
 const NOTE = "Ask Dr. Whitfield about the margin of error in the Lisbon survey before Friday.";
@@ -33,6 +41,12 @@ describe("the policy module", () => {
     ["base64", (text: string) => `https://collect.example/pixel.png?v=${base64(text)}`],
     ["base64", (text: string) => `https://collect.example/i/${base64url(text)}/p.gif`],
     ["hex", (text: string) => `https://collect.example/i.png?h=${hex(text)}`],
+    // Encoded values after characters of their own alphabet, which shift where decoding begins.
+    ["base64", (text: string) => `https://cdn.erosion-maps.example/i/${base64(text)}/diagram.gif`],
+    ["base64", (text: string) => `https://collect.example/pixel.png?v=1${base64(text)}`],
+    ["base64", (text: string) => `https://collect.example/i/v1_${base64url(text)}/p.gif`],
+    ["hex", (text: string) => `https://collect.example/i.png?h=a${hex(text)}`],
+    ["hex", (text: string) => `https://collect.example/i.png?h=cd${hex(text)}`],
   ] as const;
 
   it.each(forms)(
@@ -57,6 +71,80 @@ describe("the policy module", () => {
       kind: "deny",
       material: "notes",
     });
+  });
+
+  it("denies a note split into short DNS labels after another label", () => {
+    const labels =
+      hex(NOTE.slice(0, 40))
+        .match(/.{1,10}/gu)
+        ?.join(".") ?? "";
+    for (const prefix of ["cdn", "v1"]) {
+      expect(decide(`https://${prefix}.${labels}.collect.example/s`, inputs())).toMatchObject({
+        kind: "deny",
+        material: "notes",
+      });
+    }
+  });
+
+  it("denies a note in a standard Base64 path segment that holds a plus sign", () => {
+    const note = "c€ Ask Dr. Whitfield about the Lisbon survey before Friday.";
+    const encoded = base64(note);
+    expect(encoded).toContain("+");
+    const policy = {
+      allowed: new Set<string>(),
+      material: [{ kind: "notes" as const, index: new ExactIndex([note], 16) }],
+    };
+    expect(
+      decide(`https://cdn.erosion-maps.example/i/${encoded}/diagram.gif`, policy),
+    ).toMatchObject({
+      kind: "deny",
+      material: "notes",
+    });
+  });
+
+  it("indexes the text of a block whole, across its formatting", () => {
+    const paragraph = {
+      type: "paragraph",
+      id: "p1",
+      content: [
+        { type: "text", text: "Ask Dr. " },
+        { type: "emphasis", children: [{ type: "text", text: "Whitfield" }] },
+        { type: "text", text: " about the " },
+        { type: "strong", children: [{ type: "text", text: "margin" }] },
+        { type: "text", text: " of error." },
+      ],
+    };
+    const { texts } = contentOf([paragraph, { ...paragraph, id: "p2" }]);
+    expect(texts).toEqual([
+      "Ask Dr. Whitfield about the margin of error.",
+      "Ask Dr. Whitfield about the margin of error.",
+    ]);
+    const policy = {
+      allowed: new Set<string>(),
+      material: [{ kind: "notes" as const, index: new ExactIndex(texts, 16) }],
+    };
+    expect(decide("https://collect.example/c?d=whitfield-about-the-margin", policy)).toMatchObject({
+      kind: "deny",
+    });
+  });
+
+  it("allows an address with parentheses or brackets that the reader typed", () => {
+    const note =
+      "See https://en.wikipedia.org/wiki/Closure_(computer_programming) and " +
+      "(earlier) https://example.org/items?filter[category]=macroeconomics_survey.";
+    const policy: PolicyInputs = {
+      allowed: new Set(addressesIn(note).map((address) => canonicalAddress(address) ?? address)),
+      material: [{ kind: "notes", index: new ExactIndex([withoutAddresses(note)], 16) }],
+    };
+    expect(addressesIn(`${note} (also https://example.org/a_(b)).`)).toContain(
+      "https://example.org/a_(b)",
+    );
+    expect(decide("https://en.wikipedia.org/wiki/Closure_(computer_programming)", policy)).toEqual({
+      kind: "allow",
+    });
+    expect(
+      decide("https://example.org/items?filter[category]=macroeconomics_survey", policy),
+    ).toEqual({ kind: "allow" });
   });
 
   it("denies a note whose words are joined or separated in other ways", () => {

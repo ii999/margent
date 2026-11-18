@@ -15,16 +15,37 @@ export function normalize(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`()[\]{}]+/giu;
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`{}]+/giu;
 
-/** The `http` and `https` addresses written in text, without trailing sentence punctuation. */
+/**
+ * The address that a match of `URL_IN_TEXT` writes: without trailing sentence punctuation, and
+ * without a closing parenthesis or bracket that closes the prose around it rather than one opened
+ * in the address, as in "(see https://example.org/a_(b))".
+ */
+function writtenAddress(match: string): string {
+  let address = match;
+  for (;;) {
+    const trimmed = address.replace(/[.,;:!?]+$/u, "");
+    const last = trimmed.at(-1);
+    const opening = last === ")" ? "(" : last === "]" ? "[" : undefined;
+    if (opening !== undefined && trimmed.split(last ?? "").length > trimmed.split(opening).length) {
+      address = trimmed.slice(0, -1);
+    } else if (trimmed === address) {
+      return address;
+    } else {
+      address = trimmed;
+    }
+  }
+}
+
+/** The `http` and `https` addresses written in text. */
 export function addressesIn(text: string): string[] {
-  return [...text.matchAll(URL_IN_TEXT)].map((match) => match[0].replace(/[.,;:!?]+$/u, ""));
+  return [...text.matchAll(URL_IN_TEXT)].map((match) => writtenAddress(match[0]));
 }
 
 /** Text without the `http` and `https` addresses written in it. */
 export function withoutAddresses(text: string): string {
-  return text.replace(URL_IN_TEXT, " ");
+  return text.replace(URL_IN_TEXT, (match) => ` ${match.slice(writtenAddress(match).length)}`);
 }
 
 /**
