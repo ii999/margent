@@ -158,20 +158,41 @@ describe("operations on a selection", () => {
       pinned: false,
       enabled: true,
       createdAt: 1,
-      replacement: [{ type: "text", text: "Money left the country to earn more." }],
+      replacement: [{ type: "text", text: "Money left the country — to earn more." }],
     };
     await parts.documents.submit(sourceId, {
       versionId,
       transactionId: "rewrite",
       transaction: { operations: [{ type: "add", patch: rewrite }] },
     });
-    agent.script([fauxAssistantMessage(fauxText("It means investors sent funds overseas."))]);
-    const anchor = { blockId: blockIds[1] ?? "", transformId: "plain", quote: "Money left" };
-    await parts.operations.start(
+    const prompts: string[] = [];
+    agent.script([
+      (context) => {
+        prompts.push(JSON.stringify(context));
+        return fauxAssistantMessage(fauxText("It means investors sent funds overseas."));
+      },
+    ]);
+    const anchor = { blockId: blockIds[1] ?? "", transformId: "plain", quote: "country - to earn" };
+    const wrongText = await parts.operations.start(
       sourceId,
-      request({ action: "example", selection: { kind: "prose", anchor, text: "Money left" } }),
+      request({
+        action: "example",
+        selection: { kind: "prose", anchor, text: "country - to earn" },
+      }),
     );
+    expect(wrongText).toEqual({ status: 422, body: { error: "anchorUnresolved" } });
+    expect(agent.calls()).toBe(0);
+
+    const started = await parts.operations.start(
+      sourceId,
+      request({
+        action: "example",
+        selection: { kind: "prose", anchor, text: "country — to earn" },
+      }),
+    );
+    expect(started.status).toBe(200);
     await parts.operations.settled();
+    expect(prompts[0]).toContain("country — to earn");
     expect(ended()).toMatchObject({ outcome: { kind: "committed" } });
     const layer = await library.loadLayer(sourceId, versionId);
     expect(layer.patches.find((patch) => patch.id !== "plain")?.anchor).toEqual(anchor);
@@ -294,5 +315,15 @@ describe("operations on a selection", () => {
   it("refuses an action the selection bar does not offer for the kind of selection", async () => {
     const started = await parts.operations.start(sourceId, request({ action: "walkthrough" }));
     expect(started).toEqual({ status: 422, body: { error: "actionNotOffered" } });
+  });
+
+  it("rejects selection text outside the resolved source range before calling the model", async () => {
+    const { selection } = request();
+    const started = await parts.operations.start(
+      sourceId,
+      request({ selection: { ...selection, text: "The ledger was balanced." } }),
+    );
+    expect(started).toEqual({ status: 422, body: { error: "anchorUnresolved" } });
+    expect(agent.calls()).toBe(0);
   });
 });

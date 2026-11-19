@@ -78,6 +78,7 @@ export class Gate {
 
   /** Decides on every outside link and image in `content` and returns the content to commit. */
   async apply<T>(content: T, run: GateRun): Promise<T> {
+    run.signal.throwIfAborted();
     const items: Item[] = [];
     collect(content, items);
     if (items.length === 0) return content;
@@ -85,7 +86,7 @@ export class Gate {
     const fetched = new Map<string, string | undefined>();
     for (const item of items) {
       if (item.kind !== "image" || verdicts.get(item.id)?.allow !== true) continue;
-      const result = await this.#fetcher.fetch(run.sourceId, item.address);
+      const result = await this.#fetcher.fetch(run.sourceId, item.address, run.signal);
       if (!result.ok) this.#options.log(`an outside image was not fetched: ${result.reason}`);
       fetched.set(item.id, result.ok ? result.asset : undefined);
     }

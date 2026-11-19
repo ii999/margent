@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  createAnchor,
   indexLeafBlocks,
   resolveAnchor,
   type Anchor,
@@ -118,9 +119,15 @@ export class Operations {
       return { status: 409, body: { error: "versionMismatch", versionId: current.versionId } };
     }
     const source = await library.source(sourceId, current.versionId);
-    if (!resolveAnchor(source, current.layer, selection.anchor).ok) {
+    const range = resolveAnchor(source, current.layer, selection.anchor);
+    if (!range.ok) {
       return { status: 422, body: { error: "anchorUnresolved" } };
     }
+    const exact = createAnchor(source, current.layer, { ...selection.anchor, ...range.value });
+    if (!exact.ok || exact.value.anchor.quote !== selection.text) {
+      return { status: 422, body: { error: "anchorUnresolved" } };
+    }
+    const selectionText = exact.value.anchor.quote;
     const leaves = indexLeafBlocks(source);
     const target = leaves.get(selection.anchor.blockId)?.block;
     if (target === undefined) return { status: 422, body: { error: "anchorUnresolved" } };
@@ -154,7 +161,7 @@ export class Operations {
           request: spec.instruction(
             request.language === undefined ? {} : { language: request.language },
           ),
-          subject: selection.text,
+          subject: selectionText,
         },
         model,
         onUsage: (usage) => {
@@ -166,7 +173,7 @@ export class Operations {
       action,
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
-      targetWords: targetWords(action, selection.text),
+      targetWords: targetWords(action, selectionText),
       controller: new AbortController(),
       text: "",
     };
@@ -178,12 +185,12 @@ export class Operations {
       systemPrompt: systemPrompt(summary.title, context),
       prompt: actionPrompt({
         action,
-        selection: selection.text,
+        selection: selectionText,
         context,
         readerLanguage: request.readerLanguage,
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
-      maxTokens: maxTokens(action, selection.text),
+      maxTokens: maxTokens(action, selectionText),
       cacheKey: context.cacheKey,
     }).finally(() => {
       this.#running.delete(operation.id);
@@ -348,7 +355,7 @@ export class Operations {
         for (const asset of fetchedAssets(popover.body)) kept.add(asset);
     }
     try {
-      await this.#options.library.removeUnusedFetched(sourceId, kept);
+      await this.#options.documents.removeUnusedFetched(sourceId, kept);
     } catch (error) {
       this.#options.log(
         `unused fetched images were not removed: ${error instanceof Error ? error.message : String(error)}`,
@@ -408,15 +415,24 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
-        outcome = await this.#holdingFetched(operation.sourceId, () =>
-          this.#land(operation, target, completion.text),
-        );
+        outcome = await this.#holdingFetched(operation.sourceId, async () => {
+          try {
+            return await this.#land(operation, target, completion.text);
+          } catch (error) {
+            await this.removeUnusedFetched(operation.sourceId);
+            throw error;
+          }
+        });
       }
     } catch (error) {
-      this.#options.log(
-        `operation ${operation.action} failed: ${error instanceof Error ? error.name : "error"}`,
-      );
-      outcome = { kind: "failed", reason: "internal" };
+      if (operation.controller.signal.aborted) {
+        outcome = { kind: "cancelled" };
+      } else {
+        this.#options.log(
+          `operation ${operation.action} failed: ${error instanceof Error ? error.name : "error"}`,
+        );
+        outcome = { kind: "failed", reason: "internal" };
+      }
     }
     this.#options.broadcast({
       type: "operationEnded",
@@ -433,12 +449,14 @@ export class Operations {
     text: string,
   ): Promise<OperationOutcome> {
     const header = this.#header(operation.anchor);
+    const signal = operation.controller.signal;
     const gated = <T>(content: T): Promise<T> =>
-      this.#options.gate.apply(content, { ...operation.gate, signal: operation.controller.signal });
+      this.#options.gate.apply(content, { ...operation.gate, signal });
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
         const body = await gated(answerBlocks(text, header.id));
+        signal.throwIfAborted();
         this.#keepPopover(operation.id, {
           sourceId: operation.sourceId,
           versionId: operation.versionId,
@@ -464,11 +482,16 @@ export class Operations {
         };
         break;
     }
-    const result = await this.#options.documents.submit(operation.sourceId, {
-      versionId: operation.versionId,
-      transactionId: operation.transactionId,
-      transaction: { operations: [{ type: "add", patch }] },
-    });
+    signal.throwIfAborted();
+    const result = await this.#options.documents.submit(
+      operation.sourceId,
+      {
+        versionId: operation.versionId,
+        transactionId: operation.transactionId,
+        transaction: { operations: [{ type: "add", patch }] },
+      },
+      signal,
+    );
     if (result.status !== 200) {
       await this.removeUnusedFetched(operation.sourceId);
       return { kind: "failed", reason: "rejected" };

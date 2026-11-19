@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { applyTransaction, type PatchLayer } from "@interleaf/document";
+import { applyTransaction, type Patch, type PatchLayer } from "@interleaf/document";
 import type {
   NumberedTransaction,
   ServerMessage,
@@ -74,8 +74,10 @@ export class Documents {
   submit(
     sourceId: string,
     request: SubmitTransactionRequest,
+    signal?: AbortSignal,
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
+      signal?.throwIfAborted();
       const document = await this.#load(sourceId);
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
@@ -83,6 +85,26 @@ export class Documents {
       const applied = applyTransaction(document.layer, request.transaction);
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
+      const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
+      for (const [operationIndex, operation] of request.transaction.operations.entries()) {
+        if (operation.type === "add" || operation.type === "replace") {
+          changedContent.set(operation.patch.id, { patch: operation.patch, operationIndex });
+        } else if (operation.type === "remove") {
+          changedContent.delete(operation.patchId);
+        }
+      }
+      const unavailable = await this.library.restoreFetched(sourceId, changedContent.values());
+      signal?.throwIfAborted();
+      if (unavailable !== undefined) {
+        return {
+          status: 409,
+          body: {
+            error: "transactionRejected",
+            operationIndex: unavailable.operationIndex,
+            reason: { kind: "fetchedImageUnavailable", asset: unavailable.asset },
+          },
+        };
+      }
       await this.library.persistTransaction(
         sourceId,
         document.versionId,
@@ -106,6 +128,11 @@ export class Documents {
       });
       return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
     });
+  }
+
+  /** Runs cleanup without interleaving it with image restoration or a patch commit. */
+  removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
+    return this.#run(sourceId, () => this.library.removeUnusedFetched(sourceId, kept));
   }
 
   /**

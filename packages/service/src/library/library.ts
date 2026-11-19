@@ -15,20 +15,23 @@ import {
   type Chapter,
   type SourceVersion,
 } from "@interleaf/document";
-import type {
-  ChapterResponse,
-  DocumentResponse,
-  FlaggedPassage,
-  ImportInput,
-  ImportResponse,
-  OutlineChapter,
-  OutlineHeading,
-  ScanStatus,
-  SourcePosition,
-  SourceSummary,
-  TrustBasis,
-  TrustLevel,
+import {
+  FetchedName,
+  type ChapterResponse,
+  type DocumentResponse,
+  type FlaggedPassage,
+  type ImportInput,
+  type ImportResponse,
+  type OutlineChapter,
+  type OutlineHeading,
+  type ScanStatus,
+  type SourcePosition,
+  type SourceSummary,
+  type TrustBasis,
+  type TrustLevel,
 } from "@interleaf/protocol";
+import { Compile } from "typebox/compile";
+import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
 import { newId } from "./ids.js";
@@ -53,6 +56,7 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   avif: "image/avif",
   svg: "image/svg+xml",
 };
+const fetchedName = Compile(FetchedName);
 
 export interface LibraryOptions {
   readonly storage: LibraryStorage;
@@ -75,6 +79,8 @@ export class Library {
   readonly #versions = new Map<string, Promise<SourceVersion>>();
   /** The source versions whose scan is running, by `source/version`. */
   readonly #scanning = new Set<string>();
+  /** Images deleted from disk whose bytes may still be needed by undo or redo. */
+  readonly #deletedFetched = new Map<string, Uint8Array>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -340,6 +346,35 @@ export class Library {
     return bytes === undefined ? undefined : { bytes, mediaType };
   }
 
+  /** Restores missing files of this writer from memory for patches being added or replaced. */
+  async restoreFetched(
+    sourceId: string,
+    changes: Iterable<{ readonly patch: Patch; readonly operationIndex: number }>,
+  ): Promise<{ operationIndex: number; asset: string } | undefined> {
+    const prefix = `${this.#installation.writerId}/`;
+    const assets = new Map<string, number>();
+    for (const { patch, operationIndex } of changes) {
+      for (const asset of fetchedAssets(patch)) {
+        if (asset.startsWith(prefix) && !assets.has(asset)) assets.set(asset, operationIndex);
+      }
+    }
+    if (assets.size === 0) return undefined;
+    const present = new Set(await this.#storage.listFetched(sourceId));
+    const restore = new Map<string, Uint8Array>();
+    for (const [asset, operationIndex] of assets) {
+      const name = asset.slice(prefix.length);
+      if (!fetchedName.Check(name)) return { operationIndex, asset };
+      if (present.has(name)) continue;
+      const bytes = this.#deletedFetched.get(asset);
+      if (bytes === undefined || !name.startsWith(`${assetDigest(bytes)}.`)) {
+        return { operationIndex, asset };
+      }
+      restore.set(name, bytes);
+    }
+    for (const [name, bytes] of restore) await this.#storage.writeFetched(sourceId, name, bytes);
+    return undefined;
+  }
+
   /**
    * Deletes the images this writer fetched for a source that no patch of any of its versions and
    * none of `kept` refers to. `kept` holds the assets of popovers the reader has not dismissed.
@@ -356,7 +391,11 @@ export class Library {
     }
     const writer = this.#installation.writerId;
     for (const name of own) {
-      if (!used.has(`${writer}/${name}`)) await this.#storage.deleteFetched(sourceId, name);
+      const asset = `${writer}/${name}`;
+      if (used.has(asset)) continue;
+      const bytes = await this.#storage.readFetched(sourceId, writer, name);
+      if (bytes !== undefined) this.#deletedFetched.set(asset, bytes);
+      await this.#storage.deleteFetched(sourceId, name);
     }
   }
 
@@ -552,6 +591,7 @@ export function fetchedAssets(value: unknown): string[] {
     const record = node as Record<string, unknown>;
     if (
       record["type"] === "figure" &&
+      record["blocked"] === undefined &&
       typeof record["fetchedFrom"] === "string" &&
       typeof record["asset"] === "string" &&
       record["asset"] !== ""

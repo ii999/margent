@@ -51,7 +51,9 @@ export type RejectReason =
   /** Following the transforms the anchor depends on leads back to the patch. */
   | { readonly kind: "dependencyCycle"; readonly patchId: string }
   /** Another transform already rewrites the same text of the same block. */
-  | { readonly kind: "chainConflict"; readonly patchId: string; readonly existingId: string };
+  | { readonly kind: "chainConflict"; readonly patchId: string; readonly existingId: string }
+  /** The service could not restore an outside image in a patch being added or replaced. */
+  | { readonly kind: "fetchedImageUnavailable"; readonly asset: string };
 
 export interface TransactionError {
   /** The index of the operation that was rejected. */

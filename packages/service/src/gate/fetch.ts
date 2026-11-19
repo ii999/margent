@@ -28,10 +28,12 @@ export class ImageFetcher {
    * Fetches the image at `address` and stores it with the source. Returns its `asset`, which is
    * `<writer>/<name>`, or why it could not be fetched.
    */
-  async fetch(sourceId: string, address: string): Promise<FetchOutcome> {
+  async fetch(sourceId: string, address: string, signal?: AbortSignal): Promise<FetchOutcome> {
+    signal?.throwIfAborted();
     const canonical = canonicalAddress(address);
     if (canonical === undefined) return { ok: false, reason: "not an http or https address" };
-    const fetched = await fetchBytes(this.#fetch, canonical, LIMITS);
+    const fetched = await fetchBytes(this.#fetch, canonical, LIMITS, signal);
+    signal?.throwIfAborted();
     if (!fetched.ok) {
       return {
         ok: false,
