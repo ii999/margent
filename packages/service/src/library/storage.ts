@@ -124,6 +124,12 @@ export interface StoredPosition {
   readonly updatedAt: number;
 }
 
+export interface FetchedFiles {
+  readonly published: readonly string[];
+  /** Staging entries without the private filename prefix. */
+  readonly staged: readonly string[];
+}
+
 export interface LibraryStorage {
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
@@ -148,10 +154,16 @@ export interface LibraryStorage {
    * Returns whether it created the file. Writing a name that exists leaves the file as it is.
    */
   writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean>;
+  /** Writes a retained image under a private staging name in this writer's fetched folder. */
+  stageFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void>;
+  /** Renames a staged image into place after its patch record is stored. */
+  publishFetched(sourceId: string, name: string): Promise<void>;
+  /** Deletes a staging entry when no restore of the source is in progress. */
+  deleteStagedFetched(sourceId: string, name: string): Promise<void>;
   /** The bytes of a fetched image of any writer, or undefined when there is none. */
   readFetched(sourceId: string, writer: string, name: string): Promise<Uint8Array | undefined>;
-  /** The names of the images this writer fetched for a source. */
-  listFetched(sourceId: string): Promise<string[]>;
+  /** The published names and private staging entries of this writer's fetched files. */
+  listFetched(sourceId: string): Promise<FetchedFiles>;
   /** Deletes an image this writer fetched for a source. */
   deleteFetched(sourceId: string, name: string): Promise<void>;
 }

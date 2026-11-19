@@ -52,7 +52,7 @@ interface RunningOperation {
   readonly anchor: Anchor;
   readonly targetWords: number;
   readonly controller: AbortController;
-  persisting: boolean;
+  cancellable: boolean;
   text: string;
 }
 
@@ -88,8 +88,8 @@ export class Operations {
   readonly #landing = new Map<string, number>();
   /** The running deletion of unused fetched images of each source, which landing waits for. */
   readonly #cleaning = new Map<string, Promise<void>>();
-  /** Deferred cleanup by source, with true for cleanup requested when opening a document. */
-  readonly #cleanupAfterLanding = new Map<string, boolean>();
+  /** Sources that need cleanup after the last result or allowed item lands. */
+  readonly #cleanupAfterLanding = new Set<string>();
 
   constructor(options: OperationsOptions) {
     this.#options = options;
@@ -178,7 +178,7 @@ export class Operations {
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
       controller: new AbortController(),
-      persisting: false,
+      cancellable: true,
       text: "",
     };
     this.#running.set(operation.id, operation);
@@ -206,7 +206,7 @@ export class Operations {
 
   cancel(operationId: string): HandlerResult<"cancelOperation"> {
     const operation = this.#running.get(operationId);
-    if (operation === undefined || operation.persisting) {
+    if (!operation?.cancellable) {
       return { status: 404, body: { error: "notFound" } };
     }
     operation.controller.abort();
@@ -313,16 +313,13 @@ export class Operations {
    * Deletes this writer's fetched images of a source that nothing refers to any longer. While a
    * result or an allowed item of the source is landing, the deletion waits until it has landed.
    */
-  async removeUnusedFetched(sourceId: string, opening = false): Promise<void> {
+  async removeUnusedFetched(sourceId: string): Promise<void> {
     if ((this.#landing.get(sourceId) ?? 0) > 0) {
-      this.#cleanupAfterLanding.set(
-        sourceId,
-        opening || this.#cleanupAfterLanding.get(sourceId) === true,
-      );
+      this.#cleanupAfterLanding.add(sourceId);
       return;
     }
     const previous = this.#cleaning.get(sourceId) ?? Promise.resolve();
-    const run = previous.then(() => this.#removeUnusedFetched(sourceId, opening));
+    const run = previous.then(() => this.#removeUnusedFetched(sourceId));
     this.#cleaning.set(sourceId, run);
     try {
       await run;
@@ -355,9 +352,7 @@ export class Operations {
         this.#landing.set(sourceId, left);
       } else {
         this.#landing.delete(sourceId);
-        const opening = this.#cleanupAfterLanding.get(sourceId);
-        this.#cleanupAfterLanding.delete(sourceId);
-        if (opening !== undefined) await this.removeUnusedFetched(sourceId, opening);
+        if (this.#cleanupAfterLanding.delete(sourceId)) await this.removeUnusedFetched(sourceId);
       }
     }
   }
@@ -371,9 +366,9 @@ export class Operations {
     return kept;
   }
 
-  async #removeUnusedFetched(sourceId: string, opening: boolean): Promise<void> {
+  async #removeUnusedFetched(sourceId: string): Promise<void> {
     try {
-      await this.#options.documents.removeUnusedFetched(sourceId, opening);
+      await this.#options.documents.removeUnusedFetched(sourceId);
     } catch (error) {
       this.#options.log(
         `unused fetched images were not removed: ${error instanceof Error ? error.message : String(error)}`,
@@ -467,6 +462,7 @@ export class Operations {
       case "popover": {
         const body = await gated(answerBlocks(text, header.id));
         signal.throwIfAborted();
+        operation.cancellable = false;
         this.#keepPopover(operation.id, {
           sourceId: operation.sourceId,
           versionId: operation.versionId,
@@ -503,7 +499,7 @@ export class Operations {
       {
         signal,
         startPersistence: () => {
-          operation.persisting = true;
+          operation.cancellable = false;
         },
       },
     );

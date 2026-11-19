@@ -34,6 +34,7 @@ import { Compile } from "typebox/compile";
 import { isNotFound, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import type {
+  FetchedFiles,
   LibraryStorage,
   NewVersion,
   SourceRecord,
@@ -49,6 +50,8 @@ import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
 export const LIBRARY_FORMAT = 1;
+
+const RESTORING_PREFIX = ".restoring-";
 
 export class LibraryFormatError extends DiagnosticError {
   override readonly name = "LibraryFormatError";
@@ -260,6 +263,20 @@ export class FileStorage implements LibraryStorage {
     });
   }
 
+  stageFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void> {
+    const file = join(this.#fetchedFolder(sourceId, this.#writer), `${RESTORING_PREFIX}${name}`);
+    return writeFileAtomic(file, bytes, RESTORING_PREFIX.slice(1));
+  }
+
+  async publishFetched(sourceId: string, name: string): Promise<void> {
+    const folder = this.#fetchedFolder(sourceId, this.#writer);
+    await rename(join(folder, `${RESTORING_PREFIX}${name}`), join(folder, name));
+  }
+
+  deleteStagedFetched(sourceId: string, name: string): Promise<void> {
+    return this.deleteFetched(sourceId, `${RESTORING_PREFIX}${name}`);
+  }
+
   async readFetched(
     sourceId: string,
     writer: string,
@@ -275,10 +292,14 @@ export class FileStorage implements LibraryStorage {
     }
   }
 
-  async listFetched(sourceId: string): Promise<string[]> {
-    return (await listFolder(this.#fetchedFolder(sourceId, this.#writer))).filter(
-      (name) => !name.startsWith("."),
-    );
+  async listFetched(sourceId: string): Promise<FetchedFiles> {
+    const names = await listFolder(this.#fetchedFolder(sourceId, this.#writer));
+    return {
+      published: names.filter((name) => !name.startsWith(".")),
+      staged: names
+        .filter((name) => name.startsWith(RESTORING_PREFIX))
+        .map((name) => name.slice(RESTORING_PREFIX.length)),
+    };
   }
 
   async deleteFetched(sourceId: string, name: string): Promise<void> {

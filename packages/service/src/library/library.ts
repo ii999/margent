@@ -31,6 +31,7 @@ import {
   type TrustLevel,
 } from "@interleaf/protocol";
 import { Compile } from "typebox/compile";
+import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
@@ -47,6 +48,7 @@ import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
 const OPEN_VERSIONS = 4;
+const DELETED_FETCHED_BYTES = 256 * 1024 * 1024;
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -79,13 +81,11 @@ export class Library {
   readonly #versions = new Map<string, Promise<SourceVersion>>();
   /** The source versions whose scan is running, by `source/version`. */
   readonly #scanning = new Set<string>();
-  /** Images deleted from disk whose bytes may still be needed by undo or redo. */
+  /** Images deleted from disk whose bytes may still be needed by undo or redo, most recent last. */
   readonly #deletedFetched = new Map<string, Uint8Array>();
-  /**
-   * Tracks files that have never been committed and files removed from a patch that may still
-   * be in use by a popover or another patch.
-   */
-  readonly #fetchedState = new Map<string, "provisional" | "removedFromPatch">();
+  #deletedFetchedBytes = 0;
+  /** Newly fetched files that have yet to appear in a committed patch. */
+  readonly #provisionalFetched = new Set<string>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -336,23 +336,16 @@ export class Library {
   async storeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<string> {
     const asset = `${this.#installation.writerId}/${name}`;
     if (await this.#storage.writeFetched(sourceId, name, bytes)) {
-      this.#fetchedState.set(`${sourceId}/${asset}`, "provisional");
+      this.#provisionalFetched.add(`${sourceId}/${asset}`);
     }
     return asset;
   }
 
-  /** Records which files have a committed reference or may now be referenced by undo. */
-  trackCommittedFetched(sourceId: string, before: readonly Patch[], after: readonly Patch[]): void {
-    const prefix = `${this.#installation.writerId}/`;
-    const committed = new Set(after.flatMap(fetchedAssets));
-    for (const asset of committed) {
-      const key = `${sourceId}/${asset}`;
-      if (this.#fetchedState.get(key) === "provisional") this.#fetchedState.delete(key);
-    }
-    for (const asset of before.flatMap(fetchedAssets)) {
-      if (asset.startsWith(prefix) && !committed.has(asset)) {
-        this.#fetchedState.set(`${sourceId}/${asset}`, "removedFromPatch");
-      }
+  /** Records that these patches committed their fetched images. */
+  trackCommittedFetched(sourceId: string, patches: Iterable<Patch>): void {
+    for (const patch of patches) {
+      for (const asset of fetchedAssets(patch))
+        this.#provisionalFetched.delete(`${sourceId}/${asset}`);
     }
   }
 
@@ -369,11 +362,11 @@ export class Library {
     return bytes === undefined ? undefined : { bytes, mediaType };
   }
 
-  /** Restores missing files of this writer from memory for patches being added or replaced. */
-  async restoreFetched(
+  /** Stages missing files of this writer from memory for patches being added or replaced. */
+  async stageRestoredFetched(
     sourceId: string,
     changes: Iterable<{ readonly patch: Patch; readonly operationIndex: number }>,
-    restored: Set<string>,
+    staged: Set<string>,
   ): Promise<{ operationIndex: number; asset: string } | undefined> {
     const prefix = `${this.#installation.writerId}/`;
     const assets = new Map<string, number>();
@@ -383,7 +376,8 @@ export class Library {
       }
     }
     if (assets.size === 0) return undefined;
-    const present = new Set(await this.#storage.listFetched(sourceId));
+    const { published } = await this.#storage.listFetched(sourceId);
+    const present = new Set(published);
     const restore = new Map<string, Uint8Array>();
     for (const [asset, operationIndex] of assets) {
       const name = asset.slice(prefix.length);
@@ -396,66 +390,101 @@ export class Library {
       restore.set(name, bytes);
     }
     for (const [name, bytes] of restore) {
-      if (await this.#storage.writeFetched(sourceId, name, bytes)) restored.add(name);
+      staged.add(name);
+      await this.#storage.stageFetched(sourceId, name, bytes);
     }
     return undefined;
   }
 
-  /** Removes only files created by the failed submission, leaving their retained bytes intact. */
-  async rollbackRestoredFetched(
+  /** Makes the restored images available to readers after their patch record has been stored. */
+  async publishRestoredFetched(sourceId: string, staged: ReadonlySet<string>): Promise<void> {
+    for (const name of staged) await this.#storage.publishFetched(sourceId, name);
+  }
+
+  /** Discards stages left by failed submissions while preserving earlier committed restores. */
+  async discardUncommittedStagedFetched(sourceId: string): Promise<void> {
+    const { staged } = await this.#storage.listFetched(sourceId);
+    if (staged.length === 0) return;
+    await this.#reconcileStagedFetched(sourceId, staged, await this.#committedFetched(sourceId));
+  }
+
+  /**
+   * Finishes committed restores and removes fetched images that no stored patch or kept popover
+   * refers to. A staged image needs a stored patch reference to reach its final path.
+   */
+  async removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
+    const { published, staged } = await this.#storage.listFetched(sourceId);
+    if (published.length === 0 && staged.length === 0) return;
+    const committed = await this.#committedFetched(sourceId);
+    if (staged.length > 0) {
+      await this.#reconcileStagedFetched(sourceId, staged, committed, new Set(published));
+    }
+    const writer = this.#installation.writerId;
+    for (const name of published) {
+      const asset = `${writer}/${name}`;
+      if (committed.has(asset) || kept.has(asset)) continue;
+      const key = `${sourceId}/${asset}`;
+      const bytes = this.#provisionalFetched.has(key)
+        ? undefined
+        : await this.#storage.readFetched(sourceId, writer, name);
+      await this.#storage.deleteFetched(sourceId, name);
+      if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
+      this.#provisionalFetched.delete(key);
+    }
+  }
+
+  /** With a published inventory, also finishes restores whose final file is missing. */
+  async #reconcileStagedFetched(
     sourceId: string,
-    restored: ReadonlySet<string>,
-    kept: ReadonlySet<string>,
+    staged: readonly string[],
+    committed: ReadonlySet<string>,
+    published?: ReadonlySet<string>,
   ): Promise<void> {
-    const unused = await this.#unusedFetched(sourceId, restored, kept);
+    const writer = this.#installation.writerId;
     const results = await Promise.allSettled(
-      unused.map((name) => this.#storage.deleteFetched(sourceId, name)),
+      staged.map(async (name) => {
+        if (!fetchedName.Check(name) || !committed.has(`${writer}/${name}`)) {
+          await this.#storage.deleteStagedFetched(sourceId, name);
+        } else if (published !== undefined && !published.has(name)) {
+          await this.#storage.publishFetched(sourceId, name);
+        }
+      }),
     );
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason as unknown] : [],
     );
     if (failures.length > 0) {
-      throw new AggregateError(failures, "Restored images could not be removed.");
+      throw new DiagnosticError(
+        `Image staging cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
+        { cause: new AggregateError(failures) },
+      );
     }
   }
 
-  /**
-   * Deletes the images this writer fetched for a source that no patch of any of its versions and
-   * none of `kept` refers to. `kept` holds the assets of popovers the reader has not dismissed.
-   */
-  async removeUnusedFetched(
-    sourceId: string,
-    kept: ReadonlySet<string>,
-    opening: boolean,
-  ): Promise<void> {
-    const own = await this.#storage.listFetched(sourceId);
-    if (own.length === 0) return;
-    const writer = this.#installation.writerId;
-    for (const name of await this.#unusedFetched(sourceId, own, kept)) {
-      const key = `${sourceId}/${writer}/${name}`;
-      const state = this.#fetchedState.get(key);
-      const retain = state === "removedFromPatch" || (opening && state !== "provisional");
-      const bytes = retain ? await this.#storage.readFetched(sourceId, writer, name) : undefined;
-      await this.#storage.deleteFetched(sourceId, name);
-      if (bytes !== undefined) this.#deletedFetched.set(key, bytes);
-      this.#fetchedState.delete(key);
+  #keepDeletedFetched(key: string, bytes: Uint8Array): void {
+    const previous = this.#deletedFetched.get(key);
+    if (previous !== undefined) {
+      this.#deletedFetched.delete(key);
+      this.#deletedFetchedBytes -= previous.byteLength;
+    }
+    this.#deletedFetched.set(key, bytes);
+    this.#deletedFetchedBytes += bytes.byteLength;
+    for (const [oldest, value] of this.#deletedFetched) {
+      if (this.#deletedFetchedBytes <= DELETED_FETCHED_BYTES) break;
+      this.#deletedFetched.delete(oldest);
+      this.#deletedFetchedBytes -= value.byteLength;
     }
   }
 
-  async #unusedFetched(
-    sourceId: string,
-    candidates: Iterable<string>,
-    kept: ReadonlySet<string>,
-  ): Promise<string[]> {
+  async #committedFetched(sourceId: string): Promise<ReadonlySet<string>> {
     const source = await this.#storage.readSource(sourceId);
-    const used = new Set(kept);
+    const used = new Set<string>();
     for (const version of source?.versions ?? []) {
       for (const patch of (await this.loadLayer(sourceId, version.id)).patches) {
         for (const asset of fetchedAssets(patch)) used.add(asset);
       }
     }
-    const writer = this.#installation.writerId;
-    return [...candidates].filter((name) => !used.has(`${writer}/${name}`));
+    return used;
   }
 
   async chapter(sourceId: string, chapterId: string): Promise<ChapterResponse | undefined> {

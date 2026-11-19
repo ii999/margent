@@ -7,7 +7,7 @@ import type {
   SubmitTransactionRequest,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "./api.js";
-import { DiagnosticError } from "./diagnostics.js";
+import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
 
 interface OpenDocument {
@@ -89,22 +89,20 @@ export class Documents {
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
       const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
-      const replacedOrRemoved = new Set<string>();
       for (const [operationIndex, operation] of request.transaction.operations.entries()) {
         if (operation.type === "add" || operation.type === "replace") {
           changedContent.set(operation.patch.id, { patch: operation.patch, operationIndex });
-          if (operation.type === "replace") replacedOrRemoved.add(operation.patch.id);
         } else if (operation.type === "remove") {
           changedContent.delete(operation.patchId);
-          replacedOrRemoved.add(operation.patchId);
         }
       }
-      const restored = new Set<string>();
+      const staged = new Set<string>();
+      let persisted = false;
       try {
-        const unavailable = await this.library.restoreFetched(
+        const unavailable = await this.library.stageRestoredFetched(
           sourceId,
           changedContent.values(),
-          restored,
+          staged,
         );
         cancellation?.signal.throwIfAborted();
         if (unavailable !== undefined) {
@@ -124,48 +122,55 @@ export class Documents {
           request.transaction,
           applied.value.layer,
         );
+        persisted = true;
+        await this.library.publishRestoredFetched(sourceId, staged);
       } catch (error) {
-        if (restored.size > 0) {
+        const failure = persisted
+          ? new DiagnosticError(
+              `The patch record for source ${sourceId} was stored, but restored images could not be published: ${describeError(error)}`,
+              { cause: error },
+            )
+          : error;
+        if (!persisted && staged.size > 0) {
           try {
-            await this.library.rollbackRestoredFetched(
-              sourceId,
-              restored,
-              this.keptFetched(sourceId),
-            );
-          } catch (rollbackError) {
+            await this.library.discardUncommittedStagedFetched(sourceId);
+          } catch (discardError) {
             throw new DiagnosticError(
-              "The transaction failed and its restored images could not be rolled back.",
-              { cause: new AggregateError([error, rollbackError]) },
+              `An error occurred during the transaction (${describeError(failure)}). Its staged images could not be removed (${describeError(discardError)}).`,
+              { cause: new AggregateError([failure, discardError]) },
             );
           }
         }
-        throw error;
+        throw failure;
+      } finally {
+        // The persistent layer has committed even if publishing an image fails.
+        if (persisted) {
+          this.library.trackCommittedFetched(
+            sourceId,
+            [...changedContent.values()].map(({ patch }) => patch),
+          );
+          document.layer = applied.value.layer;
+          const transaction = {
+            sequence: ++document.sequence,
+            transactionId: request.transactionId,
+            transaction: request.transaction,
+          };
+          document.recent.push(transaction);
+          if (document.recent.length > 1000) document.recent.shift();
+          this.broadcast({
+            type: "layerTransaction",
+            sourceId,
+            versionId: document.versionId,
+            epoch: document.epoch,
+            transaction,
+          });
+        }
       }
-      this.library.trackCommittedFetched(
-        sourceId,
-        document.layer.patches.filter((patch) => replacedOrRemoved.has(patch.id)),
-        [...changedContent.values()].map(({ patch }) => patch),
-      );
-      document.layer = applied.value.layer;
-      const transaction = {
-        sequence: ++document.sequence,
-        transactionId: request.transactionId,
-        transaction: request.transaction,
-      };
-      document.recent.push(transaction);
-      if (document.recent.length > 1000) document.recent.shift();
-      this.broadcast({
-        type: "layerTransaction",
-        sourceId,
-        versionId: document.versionId,
-        epoch: document.epoch,
-        transaction,
-      });
       return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
     });
   }
 
-  /** Stores an image without letting a concurrent restoration roll back the same file. */
+  /** Serializes new fetches with restores and cleanup for the same source. */
   storeFetched(
     sourceId: string,
     name: string,
@@ -179,9 +184,9 @@ export class Documents {
   }
 
   /** Runs cleanup without interleaving it with image restoration or a patch commit. */
-  removeUnusedFetched(sourceId: string, opening: boolean): Promise<void> {
+  removeUnusedFetched(sourceId: string): Promise<void> {
     return this.#run(sourceId, () =>
-      this.library.removeUnusedFetched(sourceId, this.keptFetched(sourceId), opening),
+      this.library.removeUnusedFetched(sourceId, this.keptFetched(sourceId)),
     );
   }
 
