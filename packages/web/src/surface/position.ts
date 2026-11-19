@@ -68,8 +68,15 @@ export function rangeAt(leaf: HTMLElement, offset: number): Range {
   return range;
 }
 
-/** The projection offset of a selection endpoint, excluding controls and formula markup. */
-export function offsetAt(leaf: HTMLElement, node: Node, offset: number): number {
+/** The projected selection includes the full TeX of a formula selected in the view. */
+export function selectionOffsets(leaf: HTMLElement, range: Range): { start: number; end: number } {
+  return {
+    start: offsetAt(leaf, range.startContainer, range.startOffset, "start"),
+    end: offsetAt(leaf, range.endContainer, range.endOffset, "end"),
+  };
+}
+
+function offsetAt(leaf: HTMLElement, node: Node, offset: number, edge: "start" | "end"): number {
   const endpoint = document.createRange();
   endpoint.setStart(node, offset);
   endpoint.collapse(true);
@@ -79,7 +86,12 @@ export function offsetAt(leaf: HTMLElement, node: Node, offset: number): number 
       count += offset;
       return true;
     }
-    if (current.contains(node)) return true;
+    if (current.contains(node)) {
+      if (edge === "end" && current instanceof HTMLElement && current.classList.contains("math")) {
+        count += Number(current.dataset["len"]);
+      }
+      return true;
+    }
     const range = document.createRange();
     range.selectNode(current);
     if (range.compareBoundaryPoints(Range.END_TO_START, endpoint) >= 0) return true;

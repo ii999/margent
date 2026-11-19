@@ -17,7 +17,7 @@ import {
 } from "@interleaf/document";
 import katex from "katex";
 import { HeightEstimator } from "./estimate.js";
-import { lineTopAt, offsetAt } from "./position.js";
+import { lineTopAt, selectionOffsets } from "./position.js";
 import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 
@@ -457,8 +457,7 @@ export class DocumentSurface {
     this.#focusedBlock = blockId;
     this.#options.onSelection?.({
       blockId,
-      start: offsetAt(start, range.startContainer, range.startOffset),
-      end: offsetAt(start, range.endContainer, range.endOffset),
+      ...selectionOffsets(start, range),
       ...(transformId === undefined ? {} : { transformId }),
     });
   };

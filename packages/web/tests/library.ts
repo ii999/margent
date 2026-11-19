@@ -295,10 +295,12 @@ export async function library(
   context: BrowserContext,
   patches: readonly Patch[] = [],
   options: {
+    readonly chapter?: Chapter;
     readonly flagged?: readonly FlaggedPassage[];
     readonly scan?: ScanStatus;
   } = {},
 ) {
+  const fixtureChapter = options.chapter ?? chapter;
   const created = createLayer(patches);
   if (!created.ok) throw new Error("Invalid fixture layer");
   let layer: PatchLayer = created.value;
@@ -520,12 +522,13 @@ export async function library(
       operationRequests.push(route.request().postDataJSON() as OperationRequest);
       await route.fulfill({ json: { operationId: `op${String(operationRequests.length)}` } });
     } else if (path.endsWith("/position")) await route.fulfill({ status: 204 });
-    else if (path.includes("/chapters/")) await route.fulfill({ json: { versionId, chapter } });
-    else
+    else if (path.includes("/chapters/")) {
+      await route.fulfill({ json: { versionId, chapter: fixtureChapter } });
+    } else
       await route.fulfill({
         json: {
           source: sourceSummary,
-          chapters: [{ id: chapter.id, title: chapter.title, headings: [] }],
+          chapters: [{ id: fixtureChapter.id, title: fixtureChapter.title, headings: [] }],
           flagged,
         },
       });
