@@ -137,7 +137,7 @@ export function createHandlers(parts: Parts): Handlers {
 
     document: async (params) => {
       const document = await library.document(params.sourceId, DESKTOP_DEVICE);
-      if (document !== undefined) await operations.removeUnusedFetched(params.sourceId);
+      if (document !== undefined) await operations.removeUnusedFetched(params.sourceId, true);
       return document === undefined ? NOT_FOUND : { status: 200, body: document };
     },
 

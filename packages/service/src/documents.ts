@@ -7,6 +7,7 @@ import type {
   SubmitTransactionRequest,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "./api.js";
+import { DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
 
 interface OpenDocument {
@@ -30,6 +31,8 @@ export class Documents {
    */
   onSubscribed: (sourceId: string, deliver: (message: ServerMessage) => void) => void = () =>
     undefined;
+  /** Provides the current popover references when the source queue checks which files are unused. */
+  keptFetched: (sourceId: string) => ReadonlySet<string> = () => new Set();
 
   constructor(
     readonly library: Library,
@@ -74,10 +77,10 @@ export class Documents {
   submit(
     sourceId: string,
     request: SubmitTransactionRequest,
-    signal?: AbortSignal,
+    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
-      signal?.throwIfAborted();
+      cancellation?.signal.throwIfAborted();
       const document = await this.#load(sourceId);
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
@@ -86,30 +89,62 @@ export class Documents {
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
       const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
+      const replacedOrRemoved = new Set<string>();
       for (const [operationIndex, operation] of request.transaction.operations.entries()) {
         if (operation.type === "add" || operation.type === "replace") {
           changedContent.set(operation.patch.id, { patch: operation.patch, operationIndex });
+          if (operation.type === "replace") replacedOrRemoved.add(operation.patch.id);
         } else if (operation.type === "remove") {
           changedContent.delete(operation.patchId);
+          replacedOrRemoved.add(operation.patchId);
         }
       }
-      const unavailable = await this.library.restoreFetched(sourceId, changedContent.values());
-      signal?.throwIfAborted();
-      if (unavailable !== undefined) {
-        return {
-          status: 409,
-          body: {
-            error: "transactionRejected",
-            operationIndex: unavailable.operationIndex,
-            reason: { kind: "fetchedImageUnavailable", asset: unavailable.asset },
-          },
-        };
+      const restored = new Set<string>();
+      try {
+        const unavailable = await this.library.restoreFetched(
+          sourceId,
+          changedContent.values(),
+          restored,
+        );
+        cancellation?.signal.throwIfAborted();
+        if (unavailable !== undefined) {
+          return {
+            status: 409,
+            body: {
+              error: "transactionRejected",
+              operationIndex: unavailable.operationIndex,
+              reason: { kind: "fetchedImageUnavailable", asset: unavailable.asset },
+            },
+          };
+        }
+        cancellation?.startPersistence();
+        await this.library.persistTransaction(
+          sourceId,
+          document.versionId,
+          request.transaction,
+          applied.value.layer,
+        );
+      } catch (error) {
+        if (restored.size > 0) {
+          try {
+            await this.library.rollbackRestoredFetched(
+              sourceId,
+              restored,
+              this.keptFetched(sourceId),
+            );
+          } catch (rollbackError) {
+            throw new DiagnosticError(
+              "The transaction failed and its restored images could not be rolled back.",
+              { cause: new AggregateError([error, rollbackError]) },
+            );
+          }
+        }
+        throw error;
       }
-      await this.library.persistTransaction(
+      this.library.trackCommittedFetched(
         sourceId,
-        document.versionId,
-        request.transaction,
-        applied.value.layer,
+        document.layer.patches.filter((patch) => replacedOrRemoved.has(patch.id)),
+        [...changedContent.values()].map(({ patch }) => patch),
       );
       document.layer = applied.value.layer;
       const transaction = {
@@ -130,9 +165,24 @@ export class Documents {
     });
   }
 
+  /** Stores an image without letting a concurrent restoration roll back the same file. */
+  storeFetched(
+    sourceId: string,
+    name: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    return this.#run(sourceId, () => {
+      signal?.throwIfAborted();
+      return this.library.storeFetched(sourceId, name, bytes);
+    });
+  }
+
   /** Runs cleanup without interleaving it with image restoration or a patch commit. */
-  removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
-    return this.#run(sourceId, () => this.library.removeUnusedFetched(sourceId, kept));
+  removeUnusedFetched(sourceId: string, opening: boolean): Promise<void> {
+    return this.#run(sourceId, () =>
+      this.library.removeUnusedFetched(sourceId, this.keptFetched(sourceId), opening),
+    );
   }
 
   /**

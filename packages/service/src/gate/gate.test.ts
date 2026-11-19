@@ -10,7 +10,12 @@ import {
   type PatchLayer,
   type Transaction,
 } from "@interleaf/document";
-import { fetchedPath, type OperationRequest, type ServerMessage } from "@interleaf/protocol";
+import {
+  fetchedPath,
+  routes,
+  type OperationRequest,
+  type ServerMessage,
+} from "@interleaf/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SECRET_COOKIE_NAME } from "../access.js";
 import { createHandlers, DESKTOP_DEVICE, type Parts } from "../api.js";
@@ -18,7 +23,7 @@ import { FLAGGED_MARK } from "../agent/context.js";
 import { HybridClock } from "../library/clock.js";
 import { FileStorage } from "../library/file-storage.js";
 import { Installation } from "../library/installation.js";
-import { Library } from "../library/library.js";
+import { fetchedAssets, Library } from "../library/library.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
 import { startTransport, type Transport } from "../transport.js";
 
@@ -32,6 +37,7 @@ const SECRET = "0123456789abcdef".repeat(4);
 
 let folder: string;
 let library: Library;
+let storage: FileStorage;
 let installation: Installation;
 let sourceId: string;
 let versionId: string;
@@ -47,11 +53,13 @@ let transport: Transport | undefined;
 let holdFetch: Promise<void> | undefined;
 
 const fetchImage: typeof globalThis.fetch = async (input, init) => {
-  fetched.push(input instanceof Request ? input.url : input.toString());
+  const url = input instanceof Request ? input.url : input.toString();
+  fetched.push(url);
   fetchSignal = init?.signal;
   await holdFetch;
+  const image = url.endsWith("/second.png") ? new Uint8Array([...PNG, 5]) : PNG;
   return outsideAvailable
-    ? new Response(PNG, { headers: { "content-type": "image/png" } })
+    ? new Response(image, { headers: { "content-type": "image/png" } })
     : new Response(null, { status: 503 });
 };
 
@@ -66,7 +74,7 @@ async function importText(name: string, text: string): Promise<{ id: string; ver
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "interleaf-gate-"));
   installation = await Installation.open(folder);
-  const storage = new FileStorage(installation.settings.library, installation.writerId);
+  storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
   library = new Library({ storage, installation, clock: new HybridClock() });
   const current = await importText("current.txt", CURRENT_TEXT);
@@ -110,6 +118,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await parts.operations.settled();
   await parts.scanner.settled();
+  vi.restoreAllMocks();
   await transport?.close();
   await rm(folder, { recursive: true, force: true });
 });
@@ -200,7 +209,7 @@ function submit(transactionId: string, transaction: Transaction) {
   );
 }
 
-async function fetchFromService(asset: string): Promise<Response> {
+async function fetchFromService(path: string, options: RequestInit = {}): Promise<Response> {
   transport ??= await startTransport({
     secret: SECRET,
     webRoot: folder,
@@ -209,22 +218,25 @@ async function fetchFromService(asset: string): Promise<Response> {
     asset: (id, version, name) => library.asset(id, version, name),
     fetched: (id, writer, name) => library.fetched(id, writer, name),
   });
-  return fetch(`http://127.0.0.1:${String(transport.port)}${fetchedPath(sourceId, asset)}`, {
-    headers: { Cookie: `${SECRET_COOKIE_NAME}=${SECRET}` },
+  const headers = new Headers(options.headers);
+  headers.set("Cookie", `${SECRET_COOKIE_NAME}=${SECRET}`);
+  return fetch(`http://127.0.0.1:${String(transport.port)}${path}`, {
+    ...options,
+    headers,
   });
 }
 
-async function expectMissingImage(asset: string): Promise<void> {
-  const response = await fetchFromService(asset);
+async function expectMissingImage(asset: string, id = sourceId): Promise<void> {
+  const response = await fetchFromService(fetchedPath(id, asset));
   expect(response.status).toBe(404);
   await response.body?.cancel();
 }
 
-async function expectImageBytes(asset: string): Promise<void> {
-  const response = await fetchFromService(asset);
+async function expectImageBytes(asset: string, bytes: Uint8Array = PNG): Promise<void> {
+  const response = await fetchFromService(fetchedPath(sourceId, asset));
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("image/png");
-  expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG);
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
 }
 
 async function removeImagePatch(patch: Patch): Promise<Transaction> {
@@ -422,6 +434,176 @@ describe("undo and redo for fetched images", () => {
     expect(fetched).toEqual([address]);
   });
 
+  it.each(["a later image write", "the patch record write"])(
+    "rolls back an undo when %s fails and keeps its images available for retry",
+    async (failure) => {
+      await library.setTrust(sourceId, "ownWriting");
+      const first = "https://img.example/first.png";
+      const second = "https://img.example/second.png";
+      const patch = await run(`![first](${first})\n\n![second](${second})`);
+      const [firstAsset, secondAsset] = fetchedAssets(patch);
+      if (firstAsset === undefined || secondAsset === undefined) {
+        throw new Error("Expected two fetched images.");
+      }
+      const undo = await removeImagePatch(patch);
+      const error = new Error("Injected write failure.");
+      const write = storage.writeFetched.bind(storage);
+      const fault =
+        failure === "a later image write"
+          ? vi.spyOn(storage, "writeFetched").mockImplementation(async (id, name, bytes) => {
+              if (secondAsset.endsWith(`/${name}`)) throw error;
+              return write(id, name, bytes);
+            })
+          : vi.spyOn(storage, "appendRecord").mockRejectedValueOnce(error);
+
+      const response = await fetchFromService(
+        routes.submitTransaction.path.replace(":sourceId", sourceId),
+        {
+          method: routes.submitTransaction.method,
+          headers: { "Content-Type": "application/json" },
+          body: json({ versionId, transactionId: "failed-undo", transaction: undo }),
+        },
+      );
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "internal" });
+      fault.mockRestore();
+      expect(await parts.documents.current(sourceId)).toEqual({
+        versionId,
+        layer: { patches: [] },
+      });
+      expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+      expect(
+        messages.some(
+          (message) =>
+            message.type === "layerTransaction" &&
+            message.transaction.transactionId === "failed-undo",
+        ),
+      ).toBe(false);
+      await expectMissingImage(firstAsset);
+      await expectMissingImage(secondAsset);
+
+      expect((await submit("retry-undo", undo)).status).toBe(200);
+      await expectImageBytes(firstAsset);
+      await expectImageBytes(secondAsset, new Uint8Array([...PNG, 5]));
+      expect(fetched).toEqual([first, second]);
+    },
+  );
+
+  it("rolls back an image restored by a submission cancelled before persistence", async () => {
+    await library.setTrust(sourceId, "ownWriting");
+    const patch = await run("![diagram](https://img.example/interrupted-restore.png)");
+    const asset = imageIn(patch).asset;
+    const undo = await removeImagePatch(patch);
+    const controller = new AbortController();
+    const cancelled = new Error("Cancelled before persistence.");
+    const write = storage.writeFetched.bind(storage);
+    vi.spyOn(storage, "writeFetched").mockImplementationOnce(async (...args) => {
+      const created = await write(...args);
+      controller.abort(cancelled);
+      return created;
+    });
+    await expect(
+      parts.documents.submit(
+        sourceId,
+        { versionId, transactionId: "cancelled-undo", transaction: undo },
+        {
+          signal: controller.signal,
+          startPersistence: () => {
+            throw new Error("Persistence began after cancellation.");
+          },
+        },
+      ),
+    ).rejects.toBe(cancelled);
+    expect(await parts.documents.current(sourceId)).toEqual({ versionId, layer: { patches: [] } });
+    await expectMissingImage(asset);
+    expect((await submit("retry-undo", undo)).status).toBe(200);
+    await expectImageBytes(asset);
+  });
+
+  it("does not restore an image from another source's deleted patches", async () => {
+    await library.setTrust(sourceId, "ownWriting");
+    const patch = await run("![diagram](https://img.example/other-source.png)");
+    const asset = imageIn(patch).asset;
+    await removeImagePatch(patch);
+    const other = await importText("unrelated.txt", "An unrelated document.");
+    const [otherBlock] = indexLeafBlocks(await library.source(other.id, other.versionId)).keys();
+    const result = await createHandlers(parts).submitTransaction(
+      { sourceId: other.id },
+      {
+        versionId: other.versionId,
+        transactionId: "other-source",
+        transaction: {
+          operations: [
+            {
+              type: "add",
+              patch: {
+                ...patch,
+                anchor: { blockId: otherBlock ?? "", quote: "An unrelated document" },
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(result).toEqual({
+      status: 409,
+      body: {
+        error: "transactionRejected",
+        operationIndex: 0,
+        reason: { kind: "fetchedImageUnavailable", asset },
+      },
+    });
+    expect((await library.loadLayer(other.id, other.versionId)).patches).toEqual([]);
+    await expectMissingImage(asset, other.id);
+  });
+
+  it("does not retain an image from a dismissed popover", async () => {
+    await library.setTrust(sourceId, "ownWriting");
+    const operation = request({
+      action: "meaning",
+      selection: {
+        kind: "word",
+        anchor: { blockId: blockIds[1] ?? "", quote: "Capital" },
+        text: "Capital",
+      },
+    });
+    agent.script([fauxAssistantMessage(fauxText("![image](https://img.example/popover.png)"))]);
+    const handlers = createHandlers(parts);
+    const started = await handlers.startOperation({ sourceId }, operation);
+    if (started.status !== 200 || started.body === null)
+      throw new Error("The popover did not start.");
+    const { operationId } = started.body;
+    await parts.operations.settled();
+    const ended = messages.at(-1);
+    if (ended?.type !== "operationEnded" || ended.outcome.kind !== "popover") {
+      throw new Error("The image did not land in a popover.");
+    }
+    const { body } = ended.outcome;
+    const [asset] = fetchedAssets(body);
+    if (asset === undefined) throw new Error("The popover had no fetched image.");
+    await expectImageBytes(asset);
+    expect(await handlers.dismissPopover({ operationId }, null)).toEqual({ status: 204 });
+    await expectMissingImage(asset);
+
+    const patch: Patch = {
+      ...highlightAt(operation.selection.anchor),
+      kind: "annotation",
+      operation: "popover",
+      body,
+    };
+    expect(await submit("add-dismissed-popover", { operations: [{ type: "add", patch }] })).toEqual(
+      {
+        status: 409,
+        body: {
+          error: "transactionRejected",
+          operationIndex: 0,
+          reason: { kind: "fetchedImageUnavailable", asset },
+        },
+      },
+    );
+    await expectMissingImage(asset);
+  });
+
   it("rejects restoration after a restart without fetching the image again", async () => {
     await library.setTrust(sourceId, "ownWriting");
     const address = "https://img.example/before-restart.png";
@@ -518,6 +700,48 @@ describe("agent output without untrusted content", () => {
     expect(await library.fetched(sourceId, asset?.[1] ?? "", asset?.[2] ?? "")).toMatchObject({
       mediaType: "image/png",
     });
+  });
+
+  it("answers not found to cancellation during the patch record write and commits the operation", async () => {
+    await library.setTrust(sourceId, "ownWriting");
+    let release: (() => void) | undefined;
+    let writing = false;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const append = storage.appendRecord.bind(storage);
+    vi.spyOn(storage, "appendRecord").mockImplementationOnce(async (...args) => {
+      writing = true;
+      await held;
+      await append(...args);
+    });
+    agent.script([fauxAssistantMessage(fauxText("The exchange rate continued to fall."))]);
+    const started = await createHandlers(parts).startOperation({ sourceId }, request());
+    try {
+      if (started.status !== 200 || started.body === null) {
+        throw new Error("The operation did not start.");
+      }
+      const { operationId } = started.body;
+      await vi.waitFor(() => {
+        expect(writing).toBe(true);
+      });
+      const result = await fetchFromService(
+        routes.cancelOperation.path.replace(":operationId", operationId),
+        { method: routes.cancelOperation.method },
+      );
+      expect(result.status).toBe(404);
+      expect(await result.json()).toEqual({ error: "notFound" });
+      release?.();
+      await parts.operations.settled();
+      expect(messages.at(-1)).toMatchObject({
+        type: "operationEnded",
+        operationId,
+        outcome: { kind: "committed" },
+      });
+      expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+    } finally {
+      release?.();
+    }
   });
 
   it.each(["background", "meaning"] as const)(

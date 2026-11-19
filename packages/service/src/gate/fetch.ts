@@ -3,7 +3,7 @@
 
 import { AssetStore } from "../import/assets.js";
 import { fetchBytes, type FetchLimits } from "../import/network.js";
-import type { Library } from "../library/library.js";
+import type { Documents } from "../documents.js";
 import { canonicalAddress } from "./material.js";
 
 const LIMITS: FetchLimits = {
@@ -16,11 +16,14 @@ export type FetchOutcome =
   { readonly ok: true; readonly asset: string } | { readonly ok: false; readonly reason: string };
 
 export class ImageFetcher {
-  readonly #library: Library;
+  readonly #documents: Documents;
   readonly #fetch: typeof globalThis.fetch;
 
-  constructor(options: { readonly library: Library; readonly fetch?: typeof globalThis.fetch }) {
-    this.#library = options.library;
+  constructor(options: {
+    readonly documents: Documents;
+    readonly fetch?: typeof globalThis.fetch;
+  }) {
+    this.#documents = options.documents;
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -53,7 +56,7 @@ export class ImageFetcher {
     if (stored === undefined) return { ok: false, reason: "the image was not kept" };
     return {
       ok: true,
-      asset: await this.#library.storeFetched(sourceId, stored.name, stored.bytes),
+      asset: await this.#documents.storeFetched(sourceId, stored.name, stored.bytes, signal),
     };
   }
 }

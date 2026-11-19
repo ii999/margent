@@ -92,6 +92,7 @@ export function createParts(
   });
   const gate = new Gate({
     library,
+    documents,
     installation,
     runtime: agent.runtime,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),

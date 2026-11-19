@@ -143,7 +143,7 @@ export const routes = {
     SourceParams,
     OperationRequest,
   ),
-  /** Cancels a running operation. An operation that already ended is not found. */
+  /** Cancels an operation before its patch starts persisting. Later cancellation returns 404. */
   cancelOperation: route<"POST", typeof OperationParams, typeof NoBody, null>(
     "POST",
     "/api/operations/:operationId/cancel",

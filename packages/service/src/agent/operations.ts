@@ -26,6 +26,7 @@ import {
   type ServerMessage,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "../api.js";
+import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
@@ -51,6 +52,7 @@ interface RunningOperation {
   readonly anchor: Anchor;
   readonly targetWords: number;
   readonly controller: AbortController;
+  persisting: boolean;
   text: string;
 }
 
@@ -86,14 +88,15 @@ export class Operations {
   readonly #landing = new Map<string, number>();
   /** The running deletion of unused fetched images of each source, which landing waits for. */
   readonly #cleaning = new Map<string, Promise<void>>();
-  /** The sources whose deletion of unused fetched images waits for their landing to end. */
-  readonly #cleanupAfterLanding = new Set<string>();
+  /** Deferred cleanup by source, with true for cleanup requested when opening a document. */
+  readonly #cleanupAfterLanding = new Map<string, boolean>();
 
   constructor(options: OperationsOptions) {
     this.#options = options;
     options.documents.onSubscribed = (sourceId, deliver) => {
       this.#replay(sourceId, deliver);
     };
+    options.documents.keptFetched = (sourceId) => this.#keptFetched(sourceId);
   }
 
   async start(
@@ -175,6 +178,7 @@ export class Operations {
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
       controller: new AbortController(),
+      persisting: false,
       text: "",
     };
     this.#running.set(operation.id, operation);
@@ -202,7 +206,9 @@ export class Operations {
 
   cancel(operationId: string): HandlerResult<"cancelOperation"> {
     const operation = this.#running.get(operationId);
-    if (operation === undefined) return { status: 404, body: { error: "notFound" } };
+    if (operation === undefined || operation.persisting) {
+      return { status: 404, body: { error: "notFound" } };
+    }
     operation.controller.abort();
     return { status: 204 };
   }
@@ -307,13 +313,16 @@ export class Operations {
    * Deletes this writer's fetched images of a source that nothing refers to any longer. While a
    * result or an allowed item of the source is landing, the deletion waits until it has landed.
    */
-  async removeUnusedFetched(sourceId: string): Promise<void> {
+  async removeUnusedFetched(sourceId: string, opening = false): Promise<void> {
     if ((this.#landing.get(sourceId) ?? 0) > 0) {
-      this.#cleanupAfterLanding.add(sourceId);
+      this.#cleanupAfterLanding.set(
+        sourceId,
+        opening || this.#cleanupAfterLanding.get(sourceId) === true,
+      );
       return;
     }
     const previous = this.#cleaning.get(sourceId) ?? Promise.resolve();
-    const run = previous.then(() => this.#removeUnusedFetched(sourceId));
+    const run = previous.then(() => this.#removeUnusedFetched(sourceId, opening));
     this.#cleaning.set(sourceId, run);
     try {
       await run;
@@ -337,25 +346,34 @@ export class Operations {
     this.#landing.set(sourceId, (this.#landing.get(sourceId) ?? 0) + 1);
     try {
       return await work();
+    } catch (error) {
+      await this.removeUnusedFetched(sourceId);
+      throw error;
     } finally {
       const left = (this.#landing.get(sourceId) ?? 1) - 1;
       if (left > 0) {
         this.#landing.set(sourceId, left);
       } else {
         this.#landing.delete(sourceId);
-        if (this.#cleanupAfterLanding.delete(sourceId)) await this.removeUnusedFetched(sourceId);
+        const opening = this.#cleanupAfterLanding.get(sourceId);
+        this.#cleanupAfterLanding.delete(sourceId);
+        if (opening !== undefined) await this.removeUnusedFetched(sourceId, opening);
       }
     }
   }
 
-  async #removeUnusedFetched(sourceId: string): Promise<void> {
+  #keptFetched(sourceId: string): ReadonlySet<string> {
     const kept = new Set<string>();
     for (const popover of this.#popovers.values()) {
       if (popover.sourceId === sourceId)
         for (const asset of fetchedAssets(popover.body)) kept.add(asset);
     }
+    return kept;
+  }
+
+  async #removeUnusedFetched(sourceId: string, opening: boolean): Promise<void> {
     try {
-      await this.#options.documents.removeUnusedFetched(sourceId, kept);
+      await this.#options.documents.removeUnusedFetched(sourceId, opening);
     } catch (error) {
       this.#options.log(
         `unused fetched images were not removed: ${error instanceof Error ? error.message : String(error)}`,
@@ -415,24 +433,16 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
-        outcome = await this.#holdingFetched(operation.sourceId, async () => {
-          try {
-            return await this.#land(operation, target, completion.text);
-          } catch (error) {
-            await this.removeUnusedFetched(operation.sourceId);
-            throw error;
-          }
-        });
+        outcome = await this.#holdingFetched(operation.sourceId, () =>
+          this.#land(operation, target, completion.text),
+        );
       }
     } catch (error) {
-      if (operation.controller.signal.aborted) {
-        outcome = { kind: "cancelled" };
-      } else {
-        this.#options.log(
-          `operation ${operation.action} failed: ${error instanceof Error ? error.name : "error"}`,
-        );
-        outcome = { kind: "failed", reason: "internal" };
+      const cancelled = operation.controller.signal.aborted;
+      if (!cancelled || error instanceof DiagnosticError) {
+        this.#options.log(`operation ${operation.action} failed: ${describeError(error)}`);
       }
+      outcome = cancelled ? { kind: "cancelled" } : { kind: "failed", reason: "internal" };
     }
     this.#options.broadcast({
       type: "operationEnded",
@@ -490,7 +500,12 @@ export class Operations {
         transactionId: operation.transactionId,
         transaction: { operations: [{ type: "add", patch }] },
       },
-      signal,
+      {
+        signal,
+        startPersistence: () => {
+          operation.persisting = true;
+        },
+      },
     );
     if (result.status !== 200) {
       await this.removeUnusedFetched(operation.sourceId);

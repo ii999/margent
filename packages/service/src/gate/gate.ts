@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import type { Blocked, BlockedReason } from "@interleaf/document";
 import type { GatedKind } from "@interleaf/protocol";
 import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
+import type { Documents } from "../documents.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
 import { ImageFetcher } from "./fetch.js";
@@ -27,6 +28,7 @@ export const OUTSIDE_IMAGE = "outside:";
 
 export interface GateOptions {
   readonly library: Library;
+  readonly documents: Documents;
   readonly installation: Installation;
   readonly runtime: AgentRuntime;
   readonly fetch?: typeof globalThis.fetch;
@@ -71,7 +73,7 @@ export class Gate {
     this.#options = options;
     this.#inputs = new GateInputs(options.library);
     this.#fetcher = new ImageFetcher({
-      library: options.library,
+      documents: options.documents,
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     });
   }

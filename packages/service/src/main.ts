@@ -67,7 +67,7 @@ async function run(): Promise<void> {
     log,
     handlers: (broadcast) => {
       const documents = new Documents(library, broadcast);
-      const gate = new Gate({ library, installation, runtime, log });
+      const gate = new Gate({ library, documents, installation, runtime, log });
       operations = new Operations({
         library,
         documents,

@@ -145,9 +145,9 @@ export interface LibraryStorage {
   appendUsage(record: UsageRecord): Promise<void>;
   /**
    * Stores an image that this writer fetched for agent output in a source, named by its content.
-   * Writing a name that exists leaves the file as it is.
+   * Returns whether it created the file. Writing a name that exists leaves the file as it is.
    */
-  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void>;
+  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean>;
   /** The bytes of a fetched image of any writer, or undefined when there is none. */
   readFetched(sourceId: string, writer: string, name: string): Promise<Uint8Array | undefined>;
   /** The names of the images this writer fetched for a source. */

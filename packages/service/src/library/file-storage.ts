@@ -136,7 +136,7 @@ export class FileStorage implements LibraryStorage {
   readonly #root: string;
   readonly #writer: string;
   /** The latest change to each file of this writer, which the next change waits for. */
-  readonly #writes = new Map<string, Promise<void>>();
+  readonly #writes = new Map<string, Promise<unknown>>();
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -250,12 +250,13 @@ export class FileStorage implements LibraryStorage {
     }
   }
 
-  async writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void> {
+  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean> {
     const file = join(this.#fetchedFolder(sourceId, this.#writer), name);
-    await this.#serialized(file, async () => {
-      if (await exists(file)) return;
+    return this.#serialized(file, async () => {
+      if (await exists(file)) return false;
       await mkdir(dirname(file), { recursive: true });
       await writeFileAtomic(file, bytes);
+      return true;
     });
   }
 
@@ -477,13 +478,13 @@ export class FileStorage implements LibraryStorage {
   }
 
   /** Runs the changes to one file of this writer one after another. */
-  async #serialized(file: string, change: () => Promise<void>): Promise<void> {
+  async #serialized<T>(file: string, change: () => Promise<T>): Promise<T> {
     const next = (this.#writes.get(file) ?? Promise.resolve()).then(change);
     this.#writes.set(
       file,
       next.catch(() => undefined),
     );
-    await next;
+    return next;
   }
 
   #sourceFolder(sourceId: string): string {

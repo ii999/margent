@@ -163,6 +163,7 @@ async function main(): Promise<void> {
     const documents = new Documents(library, broadcast);
     const gate = new RecordingGate({
       library,
+      documents,
       installation,
       runtime,
       log,
