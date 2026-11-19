@@ -187,7 +187,14 @@ enum ModelEndpoints {
     /// Stores the endpoint and, when given, its key. The agreement to the endpoint's origin is
     /// recorded before the key, so that a stored key always has one; a changed origin without
     /// agreement removes the earlier agreement, and the key is not used until the reader agrees.
+    /// When the origin changes together with the key, the earlier key is removed first, so that a
+    /// replacement the Keychain refuses, or an interruption, never leaves the earlier origin's key
+    /// paired with the new origin.
     static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
+        let previous = all().first { $0.id == endpoint.id }
+        if key != nil, let previous, previous.origin != endpoint.origin {
+            try ModelCredentials.remove(for: endpoint.id)
+        }
         var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
         if agreeing, let origin = endpoint.origin {
             agreements[endpoint.id] = origin
