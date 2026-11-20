@@ -317,7 +317,15 @@ enum ModelEndpoints {
         let defaults = UserDefaults.standard
         do {
             if let data = defaults.data(forKey: settingsKey) {
-                return try JSONDecoder().decode(Settings.self, from: data)
+                var settings = try JSONDecoder().decode(Settings.self, from: data)
+                // An endpoint's key account is its ID, or its ID with a suffix; any other account,
+                // which only an outside change of the user defaults can store, could name another
+                // provider's key. Such an endpoint gets an account without a key instead.
+                for (id, account) in settings.keyAccounts where !ownsAccount(id, account) {
+                    logger.error("A stored endpoint names a key account that is not its own; its key is not used")
+                    settings.keyAccounts[id] = "\(id).unbound"
+                }
+                return settings
             }
             var settings = Settings()
             if let data = defaults.data(forKey: earlierKeys.endpoints) {
@@ -337,6 +345,15 @@ enum ModelEndpoints {
             logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
             throw .endpoints
         }
+    }
+
+    /// Whether `account` is one the endpoint `id` can own: its ID, a replacement item named after
+    /// it, or the account without a key that earlier storage leads to.
+    private static func ownsAccount(_ id: String, _ account: String) -> Bool {
+        guard account.hasPrefix(id) else { return false }
+        let suffix = account.dropFirst(id.count)
+        return suffix.isEmpty || suffix == ".unbound"
+            || suffix.wholeMatch(of: /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil
     }
 
     private static func write(_ settings: Settings) throws(CredentialError) {

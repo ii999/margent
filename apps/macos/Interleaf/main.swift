@@ -5,6 +5,17 @@ import AppKit
 signal(SIGPIPE, SIG_IGN)
 
 let application = NSApplication.shared
-let delegate = AppDelegate()
-application.delegate = delegate
-application.run()
+
+// The lock comes before the delegate, whose windows read the model settings.
+switch SingleInstance.acquire() {
+case .acquired:
+    let delegate = AppDelegate()
+    application.delegate = delegate
+    application.run()
+case .held:
+    SingleInstance.activateRunningCopy()
+    exit(EXIT_SUCCESS)
+case .failed(let reason):
+    SingleInstance.showFailure(reason)
+    exit(EXIT_FAILURE)
+}

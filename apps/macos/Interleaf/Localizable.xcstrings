@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "alert.lockFailed.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf couldn’t open its lock file in %1$@, which keeps a second copy of the app from changing your model providers at the same time. Check that the folder exists and that you can write to it, then open Interleaf again.\n\n%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf 无法打开 %1$@ 中的锁文件。该文件可防止另一个 Interleaf 副本同时更改你的模型提供商。请检查该文件夹是否存在且你有写入权限，然后重新打开 Interleaf。\n\n%2$@"
+          }
+        }
+      }
+    },
+    "alert.lockFailed.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf can’t start"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf 无法启动"
+          }
+        }
+      }
+    },
     "alert.quit": {
       "extractionState": "manual",
       "localizations": {
