@@ -109,11 +109,13 @@ export function Composer({
   send,
   focus = false,
   closesOnSend = false,
+  disabled = false,
 }: {
   label: string;
   send: (text: string) => Promise<void>;
   focus?: boolean;
   closesOnSend?: boolean;
+  disabled?: boolean;
 }) {
   const t = useT();
   const id = useId();
@@ -126,7 +128,7 @@ export function Composer({
       className="chat-compose"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !text.trim()) return;
+        if (disabled || busy || !text.trim()) return;
         setBusy(true);
         setError("");
         const submitted = edits.current;
@@ -151,13 +153,14 @@ export function Composer({
         autoFocus={focus}
         maxLength={8000}
         value={text}
+        disabled={disabled}
         readOnly={busy && closesOnSend}
         onChange={(event) => {
           edits.current++;
           setText(event.target.value);
         }}
       />
-      <Button type="submit" size="sm" disabled={busy || !text.trim()}>
+      <Button type="submit" size="sm" disabled={disabled || busy || !text.trim()}>
         {t("chat.send")}
       </Button>
       {error && <p role="alert">{error}</p>}
@@ -217,12 +220,14 @@ export function Conversation({
   id,
   reader,
   thread = false,
+  replyDisabled,
   onClose,
   preview,
 }: {
   id: string;
   reader: ChatReader;
   thread?: boolean;
+  replyDisabled: boolean;
   onClose: (id: string) => void;
   preview?: { messageId: string; card: ReactNode } | undefined;
 }) {
@@ -373,6 +378,7 @@ export function Conversation({
       )}
       <Composer
         label={t("chat.reply")}
+        disabled={replyDisabled}
         send={async (message) => {
           const position = reader.position();
           await call(

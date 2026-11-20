@@ -128,6 +128,62 @@ test("a passage question survives a reload and continues beside its passage", as
   await expect(thread).toHaveCount(0);
 });
 
+test("a pending passage thread shows its question and enables replies after anchoring", async ({
+  page,
+  context,
+}) => {
+  const id = crypto.randomUUID();
+  const patchId = crypto.randomUUID();
+  const question = "A question waiting for its passage.";
+  const peer = await library(context, [
+    {
+      ...header(patchId, "p2", "reader"),
+      author: "reader",
+      kind: "annotation",
+      operation: "conversation",
+      trigger: { kind: "conversation" },
+      conversationId: id,
+    },
+  ]);
+  peer.conversations.set(id, {
+    id,
+    scope: "passage",
+    patchId,
+    messages: [{ id: "first", role: "reader", text: question, createdAt: 1 }],
+  });
+  let pending = true;
+  await page.route(`**/api/sources/${sourceId}/conversations`, (route) =>
+    route.fulfill({
+      json: {
+        conversations: [
+          {
+            id,
+            scope: "passage",
+            patchId,
+            title: question,
+            createdAt: 1,
+            updatedAt: 1,
+            messageCount: 1,
+            ...(pending ? { passagePending: true } : {}),
+          },
+        ],
+      },
+    }),
+  );
+  await open(page);
+  const thread = page.locator("[data-thread]");
+  await expect(thread).toContainText(question);
+  const reply = thread.getByRole("textbox", { name: "Reply" });
+  await expect(reply).toBeDisabled();
+
+  pending = false;
+  peer.changeChat(id);
+  await expect(reply).toBeEnabled();
+  await reply.fill("A follow-up after anchoring.");
+  await thread.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(thread).toContainText("A follow-up after anchoring.");
+});
+
 test("tool navigation goes to the sending window, with an inline preview and a precise return", async ({
   page,
   context,

@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -257,6 +266,46 @@ it("merges writers' messages and erases each writer's log when it receives the d
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("erases incomplete and unrecognized bytes from a writer log delivered after deletion", async () => {
+  agent.script([fauxAssistantMessage("First answer."), fauxAssistantMessage("Peer answer.")]);
+  const { conversationId } = await start("First question.");
+  await parts.conversations.settled();
+  const peer = await openPeer();
+  const params = { sourceId, conversationId };
+  expect(
+    await peer.handlers.sendConversationMessage(params, { versionId, message: "Peer question." }),
+  ).toMatchObject({ status: 200 });
+  await peer.parts.conversations.settled();
+
+  const directory = recordFolder(conversationId);
+  const peerLog = join(directory, `${peer.peer.writerId}.jsonl`);
+  const transcript = await readFile(peerLog, "utf8");
+  const partial = transcript.slice(0, transcript.indexOf("\n"));
+  expect(partial).toContain("Peer question.");
+  await rename(peerLog, join(folder, "held-peer.jsonl"));
+  expect(await createHandlers(parts).deleteConversation(params, null)).toEqual({ status: 204 });
+  const detail = () => peer.handlers.getConversation(params, null);
+  expect(await detail()).toMatchObject({ status: 404 });
+  await expect(readFile(peerLog)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await mkdir(directory, { recursive: true });
+  await writeFile(peerLog, partial);
+  const staged = "staged.png";
+  const peerStorage = new FileStorage(installation.settings.library, peer.peer.writerId);
+  await peerStorage.stageFetched(sourceId, staged, new Uint8Array([1]));
+  expect(await peer.library.fetched(sourceId, peer.peer.writerId, staged)).toBeUndefined();
+  expect(await readFile(peerLog, "utf8")).toBe(partial);
+
+  expect(await detail()).toMatchObject({ status: 404 });
+  const marker = await readFile(peerLog, "utf8");
+  expect(marker.split("\n")).toEqual([expect.any(String), ""]);
+  expect(JSON.parse(marker)).toMatchObject({ kind: "deleted", writer: peer.peer.writerId });
+
+  await writeFile(peerLog, `${marker}{"kind":"unknown","text":"A late record."}\n`);
+  expect(await detail()).toMatchObject({ status: 404 });
+  expect(await readFile(peerLog, "utf8")).toBe(marker);
+});
+
 it("keeps a foreign tombstone when the creator's log has yet to arrive", async () => {
   agent.script([fauxAssistantMessage("An answer.")]);
   const { conversationId } = await start("A question.");
@@ -449,6 +498,72 @@ it("lets an in-progress passage start finish after a concurrent read", async () 
       messages: [
         { text: "A passage question still being anchored." },
         { text: "An anchored answer." },
+      ],
+    },
+  });
+});
+
+it("refuses a peer reply until the creator records that the passage is anchored", async () => {
+  agent.script([fauxAssistantMessage("Creator answer."), fauxAssistantMessage("Peer answer.")]);
+  const peer = await openPeer();
+  const anchoring = hold();
+  const resume = hold();
+  const append = storage.appendConversation.bind(storage);
+  vi.spyOn(storage, "appendConversation").mockImplementation(async (...args) => {
+    if (args[2].some(({ kind }) => kind === "anchored")) {
+      anchoring.resolve();
+      await resume.promise;
+    }
+    return append(...args);
+  });
+  const list = () => peer.handlers.listConversations({ sourceId }, null);
+  const starting = start("A passage question.", passage);
+  try {
+    await Promise.race([anchoring.promise, starting]);
+    const [conversationId] = await storage.conversationIds(sourceId);
+    if (!conversationId) throw new Error("Expected the pending passage conversation.");
+    const params = { sourceId, conversationId };
+    const directory = recordFolder(conversationId);
+    const creatorLog = join(directory, `${installation.writerId}.jsonl`);
+    const original = await readFile(creatorLog, "utf8");
+
+    expect(await list()).toMatchObject({
+      status: 200,
+      body: { conversations: [{ id: conversationId, scope: "passage", passagePending: true }] },
+    });
+    expect(await peer.handlers.getConversation(params, null)).toMatchObject({
+      status: 200,
+      body: { messages: [{ text: "A passage question." }] },
+    });
+    expect(
+      await peer.handlers.sendConversationMessage(params, { versionId, message: "Too early." }),
+    ).toEqual({ status: 409, body: { error: "busy" } });
+    expect(await readdir(directory)).toEqual([`${installation.writerId}.jsonl`]);
+    expect(await readFile(creatorLog, "utf8")).toBe(original);
+    expect(agent.calls()).toBe(0);
+  } finally {
+    resume.resolve();
+    await starting;
+  }
+
+  const { conversationId } = await starting;
+  const params = { sourceId, conversationId };
+  await parts.conversations.settled();
+  const anchored = await list();
+  if (anchored.status !== 200) throw new Error("Expected the anchored passage conversation.");
+  expect(anchored.body?.conversations[0]?.passagePending).toBeUndefined();
+  expect(
+    await peer.handlers.sendConversationMessage(params, { versionId, message: "Ready now." }),
+  ).toMatchObject({ status: 200 });
+  await peer.parts.conversations.settled();
+  expect(await peer.handlers.getConversation(params, null)).toMatchObject({
+    status: 200,
+    body: {
+      messages: [
+        { text: "A passage question." },
+        { text: "Creator answer." },
+        { text: "Ready now." },
+        { text: "Peer answer." },
       ],
     },
   });

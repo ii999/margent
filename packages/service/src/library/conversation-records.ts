@@ -17,6 +17,10 @@ export function conversationOf(
 ): StoredConversation | undefined {
   const started = records.find((record) => record.kind === "started");
   if (started === undefined || records.some((record) => record.kind === "deleted")) return;
+  const passagePending =
+    started.scope === "passage" &&
+    started.pending === true &&
+    !records.some((record) => record.kind === "anchored" && record.writer === started.writer);
 
   const messages = new Map<string, ConversationMessage>();
   for (const record of records) {
@@ -84,6 +88,7 @@ export function conversationOf(
       id,
       scope: started.scope,
       ...(started.patchId === undefined ? {} : { patchId: started.patchId }),
+      ...(passagePending ? { passagePending: true } : {}),
       title: titleOf(firstReader?.text ?? ""),
       createdAt: started.time,
       updatedAt: ordered.reduce(

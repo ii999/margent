@@ -79,7 +79,6 @@ type DeletionMarker = Extract<StampedConversationRecord, { kind: "deleted" }>;
 interface ObservedDeletion {
   record?: ConversationDeletion;
   marker?: DeletionMarker;
-  needsErasure: boolean;
   erasing?: Promise<void>;
 }
 
@@ -181,28 +180,19 @@ export class Library {
     }: { id: string; records: readonly StampedConversationRecord[]; starting: boolean },
     layer: ReturnType<typeof conversationLayer>,
   ): StoredConversation | undefined {
-    const started = records.find((record) => record.kind === "started");
-    const patchId = started?.patchId;
-    if (patchId !== undefined && layer.removed.has(patchId)) this.#observeDeletion(sourceId, id);
-    if (
-      started?.scope === "passage" &&
-      started.pending === true &&
-      started.writer === this.#installation.writerId &&
-      !records.some((record) => record.kind === "anchored" && record.writer === started.writer)
-    ) {
-      if (starting) return;
+    if (this.isConversationDeleted(sourceId, id)) return;
+    const conversation = conversationOf(id, records);
+    if (conversation === undefined) return;
+    const { patchId, passagePending, scope } = conversation.summary;
+    if (patchId !== undefined && layer.removed.has(patchId)) {
       this.#observeDeletion(sourceId, id);
-    }
-    const deletion = this.#deletedConversations.get(sourceId)?.get(id);
-    if (deletion !== undefined) {
-      if (records.some((record) => record.kind !== "deleted")) deletion.needsErasure = true;
       return;
     }
-    const conversation = conversationOf(id, records);
-    if (
-      conversation?.summary.scope === "passage" &&
-      (patchId === undefined || !layer.present.has(patchId))
-    )
+    if (passagePending && conversation.created.writer === this.#installation.writerId) {
+      if (!starting) this.#observeDeletion(sourceId, id);
+      return;
+    }
+    if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
       return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };
     return conversation;
   }
@@ -278,7 +268,7 @@ export class Library {
       Object.assign(existing, evidence);
       return existing;
     }
-    const deletion = { ...evidence, needsErasure: true };
+    const deletion = { ...evidence };
     deleted.set(id, deletion);
     this.#deletedConversations.set(sourceId, deleted);
     this.onConversationDeleted(sourceId, id);
@@ -288,9 +278,10 @@ export class Library {
   async #maintainConversationDeletions(sourceId: string): Promise<void> {
     const deleted = this.#deletedConversations.get(sourceId);
     if (deleted === undefined) return;
+    const present = new Set(await this.#storage.conversationIds(sourceId));
     await Promise.all(
       [...deleted]
-        .filter(([, deletion]) => deletion.needsErasure)
+        .filter(([id, deletion]) => deletion.record === undefined || present.has(id))
         .map(([id, deletion]) => this.#eraseObservedConversation(sourceId, id, deletion)),
     );
   }
@@ -310,7 +301,6 @@ export class Library {
           this.#observeConversationRecord(sourceId, id, record);
         },
       );
-      deletion.needsErasure = false;
     })().finally(() => {
       delete deletion.erasing;
     }));

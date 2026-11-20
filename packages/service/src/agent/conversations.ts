@@ -317,7 +317,8 @@ export class Conversations {
       const stored = await library.conversation(sourceId, id);
       if (stored === undefined || library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       const active = this.#active.get(id);
-      if (active?.waiting !== undefined) return { status: 409, body: { error: "busy" } };
+      if (stored.summary.passagePending || active?.waiting !== undefined)
+        return { status: 409, body: { error: "busy" } };
       const anchor = passagePatch(stored, current.layer.patches)?.anchor;
       const prepared = await this.#prepare(sourceId, request, anchor, current);
       if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;

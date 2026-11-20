@@ -104,6 +104,12 @@ function readConversationLine(line: string): StampedConversationRecord | undefin
   }
   return conversationLine.Check(value) ? value : undefined;
 }
+
+interface ConversationLog {
+  readonly records: readonly StampedConversationRecord[];
+  readonly erased: boolean;
+}
+
 const RecordLine = Compile(
   Type.Union([
     Type.Object({
@@ -393,24 +399,24 @@ export class FileStorage implements LibraryStorage {
     sourceId: string,
     id: string,
     observe?: (record: StampedConversationRecord) => void,
-  ): Promise<Map<string, StampedConversationRecord[]>> {
+  ): Promise<Map<string, ConversationLog>> {
     const folder = this.#conversationFolder(sourceId, id);
-    const logs = new Map<string, StampedConversationRecord[]>();
+    const logs = new Map<string, ConversationLog>();
     for (const name of await listFolder(folder)) {
       const writer = name.slice(0, -6);
       if (!name.endsWith(".jsonl") || !ID_PATTERN.test(writer)) continue;
       const text = await readTextIfExists(join(folder, name));
       if (text === undefined) continue;
-      const records = text
-        .split("\n")
-        .slice(0, -1)
-        .flatMap((line) => {
-          const record = readConversationLine(line);
-          if (record?.writer !== writer) return [];
-          observe?.(record);
-          return [record];
-        });
-      logs.set(writer, records);
+      const lines = text.split("\n");
+      const tail = lines.pop();
+      const records = lines.flatMap((line) => {
+        const record = readConversationLine(line);
+        if (record?.writer !== writer) return [];
+        observe?.(record);
+        return [record];
+      });
+      const erased = tail === "" && lines.length === 1 && records[0]?.kind === "deleted";
+      logs.set(writer, { records, erased });
     }
     return logs;
   }
@@ -423,7 +429,7 @@ export class FileStorage implements LibraryStorage {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
       const logs = await this.#conversationLogs(sourceId, id, options?.observe);
-      const records = [...logs.values()].flat().sort(compareStamped);
+      const records = [...logs.values()].flatMap(({ records }) => records).sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
       if (deletion !== undefined && options?.maintain !== false)
         await this.#eraseConversation(folder, logs, deletion);
@@ -441,7 +447,7 @@ export class FileStorage implements LibraryStorage {
     return this.#serialized(folder, async () => {
       if (options?.canAppend() === false) return false;
       const logs = await this.#conversationLogs(sourceId, id, options?.observe);
-      const stored = [...logs.values()].flat();
+      const stored = [...logs.values()].flatMap(({ records }) => records);
       if (stored.some((record) => record.kind === "deleted")) return false;
       const starting = records[0]?.kind === "started";
       if (starting === stored.some((record) => record.kind === "started")) return false;
@@ -483,15 +489,13 @@ export class FileStorage implements LibraryStorage {
 
   async #eraseConversation(
     folder: string,
-    logs: Map<string, StampedConversationRecord[]>,
+    logs: Map<string, ConversationLog>,
     deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
   ): Promise<void> {
-    const erased = (records: readonly StampedConversationRecord[]) =>
-      records.length === 1 && records[0]?.kind === "deleted";
     const own = logs.get(this.#writer);
-    const replacesLiveLog = own?.some((record) => record.kind !== "deleted") === true;
+    const replacesLiveLog = own?.records.some((record) => record.kind !== "deleted") === true;
     if (
-      (own !== undefined && !erased(own)) ||
+      (own !== undefined && !own.erased) ||
       (deletion.writer === this.#writer && own === undefined && logs.size > 0)
     ) {
       const tombstone = { ...deletion, writer: this.#writer };
@@ -499,9 +503,9 @@ export class FileStorage implements LibraryStorage {
         join(folder, `${this.#writer}.jsonl`),
         `${JSON.stringify(tombstone)}\n`,
       );
-      logs.set(this.#writer, [tombstone]);
+      logs.set(this.#writer, { records: [tombstone], erased: true });
     }
-    const allErased = [...logs.values()].every(erased);
+    const allErased = [...logs.values()].every(({ erased }) => erased);
     if (replacesLiveLog && allErased) this.#pendingConversationFolderRemovals.add(folder);
     if (this.#pendingConversationFolderRemovals.has(folder)) {
       if (allErased) await rm(folder, { recursive: true, force: true });

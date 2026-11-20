@@ -768,6 +768,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       id={id}
       reader={chatReader}
       thread={thread}
+      replyDisabled={chats.entries?.find((entry) => entry.id === id)?.passagePending === true}
       onClose={closeConversation}
       preview={
         preview?.conversationId === id && preview.messageId

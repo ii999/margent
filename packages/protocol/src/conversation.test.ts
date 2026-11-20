@@ -170,6 +170,8 @@ describe("conversation protocol", () => {
       messageCount: 2,
     };
     expect(list.Check({ conversations: [summary] })).toBe(true);
+    const passage = { ...summary, scope: "passage", patchId: "patch-1" };
+    expect(list.Check({ conversations: [{ ...passage, passagePending: true }] })).toBe(true);
     expect(list.Check({ conversations: [{ ...summary, title: "a".repeat(81) }] })).toBe(false);
     expect(list.Check({ conversations: [{ ...summary, messageCount: -1 }] })).toBe(false);
     const error = Compile(ErrorResponse);

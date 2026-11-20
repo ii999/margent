@@ -80,6 +80,7 @@ const conversationHeader = {
 
 export const ConversationSummary = object({
   ...conversationHeader,
+  passagePending: Type.Optional(Type.Literal(true)),
   title: Type.String({ maxLength: 80 }),
   createdAt: Type.Number(),
   updatedAt: Type.Number(),
