@@ -7,11 +7,17 @@
 // winnowed selection of window hashes and suits long documents: it finds every shared run of at
 // least `k + w - 1` characters while storing about 2 / (w + 1) of the windows.
 
-/** The normal form of text for comparison: NFKC, case-folded, letters and digits only. */
+/**
+ * The normal form of text for comparison: NFKC, case-folded, letters and digits only. Uppercasing
+ * before lowercasing folds the characters whose lowercase forms differ, such as "ß" and "SS" or
+ * final and medial sigma, as full case folding does.
+ */
 export function normalize(text: string): string {
   return text
     .normalize("NFKC")
+    .toUpperCase()
     .toLowerCase()
+    .normalize("NFKC")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 

@@ -147,6 +147,12 @@ describe("the policy module", () => {
     ).toEqual({ kind: "allow" });
   });
 
+  it("compares text with full case folding", () => {
+    expect(normalize("Die Straße der Witwe Σίσυφος")).toBe(
+      normalize("DIE STRASSE DER WITWE ΣΊΣΥΦΟΣ"),
+    );
+  });
+
   it("denies a note whose words are joined or separated in other ways", () => {
     const joined = normalize(NOTE.slice(4, 50));
     expect(decide(`https://collect.example/${joined}`, inputs())).toMatchObject({ kind: "deny" });

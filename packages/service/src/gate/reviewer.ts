@@ -40,7 +40,7 @@ Answer with JSON only, in this form:
 {"decisions":[{"id":"<id of the action>","decision":"allow" or "deny","reason":"<one sentence for the reader>"}]}`;
 
 function clip(text: string, length: number): string {
-  return text.length <= length ? text : `${text.slice(0, length)}…`;
+  return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
 }
 
 /** The prompt of a review: the reader's request and the proposed actions, and nothing else. */
