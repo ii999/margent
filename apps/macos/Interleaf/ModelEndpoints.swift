@@ -154,6 +154,9 @@ enum ModelEndpoints {
     static let limit = 50
     private static let endpointsKey = "modelEndpoints"
     private static let agreementsKey = "agreedEndpointOrigins"
+    /// The Keychain account of each endpoint's key, for endpoints whose key was replaced together
+    /// with their origin; any other endpoint's key is stored under the endpoint's ID.
+    private static let keyAccountsKey = "modelEndpointKeyAccounts"
     private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
 
     static func all() -> [ModelEndpoint] {
@@ -184,24 +187,42 @@ enum ModelEndpoints {
         return agreements[endpoint.id] == nil || agreements[endpoint.id] != endpoint.origin
     }
 
+    /// The Keychain account that holds the key of the endpoint with `id`.
+    static func keyAccount(for id: String) -> String {
+        keyAccounts()[id] ?? id
+    }
+
+    private static func keyAccounts() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: keyAccountsKey) as? [String: String] ?? [:]
+    }
+
     /// Stores the endpoint and, when given, its key. The agreement to the endpoint's origin is
     /// recorded before the key, so that a stored key always has one; a changed origin without
     /// agreement removes the earlier agreement, and the key is not used until the reader agrees.
-    /// When the origin changes together with the key, the earlier key is removed first, so that a
-    /// replacement the Keychain refuses, or an interruption, never leaves the earlier origin's key
-    /// paired with the new origin.
+    ///
+    /// A key given together with a changed origin is stored in a new Keychain item before
+    /// anything else changes. The endpoint then loses its agreement, switches to the new
+    /// definition and item, and gets its agreement for the new origin back; only then is the
+    /// earlier item removed. A refused key changes nothing, and an interruption leaves the
+    /// endpoint without an agreement, so that no key is ever sent to an origin it was not
+    /// entered for and the earlier key is kept until the new one is in use.
     static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
         let previous = all().first { $0.id == endpoint.id }
-        if key != nil, let previous, previous.origin != endpoint.origin {
-            try ModelCredentials.remove(for: endpoint.id)
+        let previousAccount = keyAccount(for: endpoint.id)
+        var account = previousAccount
+        if let key, let previous, previous.origin != endpoint.origin {
+            account = "\(endpoint.id).\(UUID().uuidString.lowercased())"
+            try ModelCredentials.store(key, for: account)
         }
+
         var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
-        if agreeing, let origin = endpoint.origin {
-            agreements[endpoint.id] = origin
-        } else if agreements[endpoint.id] != endpoint.origin {
+        if account != previousAccount {
             agreements[endpoint.id] = nil
+            UserDefaults.standard.set(agreements, forKey: agreementsKey)
         }
-        UserDefaults.standard.set(agreements, forKey: agreementsKey)
+        var accounts = keyAccounts()
+        accounts[endpoint.id] = account == endpoint.id ? nil : account
+        UserDefaults.standard.set(accounts, forKey: keyAccountsKey)
 
         var endpoints = all()
         var stored = endpoint
@@ -212,15 +233,33 @@ enum ModelEndpoints {
             endpoints.append(stored)
         }
         try write(endpoints)
-        if let key {
-            try ModelCredentials.store(key, for: endpoint.id)
+
+        if agreeing, let origin = endpoint.origin {
+            agreements[endpoint.id] = origin
+        } else if agreements[endpoint.id] != endpoint.origin {
+            agreements[endpoint.id] = nil
+        }
+        UserDefaults.standard.set(agreements, forKey: agreementsKey)
+
+        if account != previousAccount {
+            do {
+                try ModelCredentials.remove(for: previousAccount)
+            } catch {
+                logger.error("The endpoint's earlier key could not be removed after its replacement")
+            }
+            NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
+        } else if let key {
+            try ModelCredentials.store(key, for: account)
         } else {
             NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
         }
     }
 
     static func remove(_ endpoint: ModelEndpoint) throws(CredentialError) {
-        try ModelCredentials.remove(for: endpoint.id)
+        try ModelCredentials.remove(for: keyAccount(for: endpoint.id))
+        var accounts = keyAccounts()
+        accounts[endpoint.id] = nil
+        UserDefaults.standard.set(accounts, forKey: keyAccountsKey)
         var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
         agreements[endpoint.id] = nil
         UserDefaults.standard.set(agreements, forKey: agreementsKey)

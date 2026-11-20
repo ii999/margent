@@ -69,8 +69,12 @@ enum ModelCredentials {
         let builtIn = agreed.filter { $0.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,49}/) != nil }
         let agreed = builtIn.union(ModelEndpoints.agreed().intersection(endpointIDs))
         var credentials: [String: String] = [:]
-        for provider in providersWithCredential().intersection(agreed) {
-            guard let key = key(for: provider) else { continue }
+        let accounts = providersWithCredential()
+        for provider in agreed {
+            // An endpoint whose key was replaced together with its origin keeps it in an item of
+            // its own; every other key is stored under the provider's or endpoint's ID.
+            let account = endpointIDs.contains(provider) ? ModelEndpoints.keyAccount(for: provider) : provider
+            guard accounts.contains(account), let key = key(for: account) else { continue }
             guard !key.isEmpty, key.utf16.count <= maximumKeyLength else {
                 logger.error("A stored model credential is longer than the service takes and is not used")
                 continue

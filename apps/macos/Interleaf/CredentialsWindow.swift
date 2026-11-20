@@ -167,7 +167,7 @@ private struct CredentialsView: View {
         .sheet(item: $model.editing) { draft in
             EndpointForm(
                 draft: draft,
-                hasStoredKey: draft.endpoint.map { model.withCredential.contains($0.id) } ?? false,
+                hasStoredKey: draft.endpoint.map { model.withCredential.contains(ModelEndpoints.keyAccount(for: $0.id)) } ?? false,
                 onSave: { endpoint, key, agreeing in model.save(endpoint, key: key, agreeing: agreeing) },
                 onCancel: { model.editing = nil }
             )
@@ -284,7 +284,7 @@ private struct EndpointList: View {
     }
 
     private func status(of endpoint: ModelEndpoint) -> String {
-        let state = !model.withCredential.contains(endpoint.id)
+        let state = !model.withCredential.contains(ModelEndpoints.keyAccount(for: endpoint.id))
             ? "credentials.none"
             : model.agreedEndpoints.contains(endpoint.id) ? "credentials.stored" : "credentials.endpoint.unagreed"
         return "\(endpoint.baseUrl) · \(Localized.string(state))"
