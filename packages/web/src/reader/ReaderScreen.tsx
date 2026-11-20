@@ -9,6 +9,7 @@
 import {
   assetPath,
   fetchedPath,
+  selectionKind,
   type DocumentResponse,
   type OutlineChapter,
   type SourcePosition,
@@ -61,7 +62,6 @@ import {
 import { languageName } from "./languages.js";
 import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
-import { selectionKind } from "./selection-kind.js";
 
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
@@ -323,7 +323,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         setSelection({
           anchor,
           text: anchor.quote,
-          kind: selectionKind(view.source, anchor, callbacks.current.fiction),
+          kind: selectionKind(view.source, view.layer, anchor, callbacks.current.fiction),
         });
       },
     });

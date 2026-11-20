@@ -6,4 +6,5 @@ export * from "./gate.js";
 export * from "./layer.js";
 export * from "./library.js";
 export * from "./routes.js";
+export * from "./selection-kind.js";
 export * from "./settings.js";

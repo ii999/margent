@@ -1,4 +1,9 @@
-import type { SourceVersion } from "@interleaf/document";
+import {
+  createAnchor,
+  createLayer,
+  type PatchLayer,
+  type SourceVersion,
+} from "@interleaf/document";
 import { describe, expect, it } from "vitest";
 import { selectionKind } from "./selection-kind.js";
 
@@ -27,8 +32,19 @@ const source: SourceVersion = {
   ],
 };
 
+const empty = createLayer([]);
+if (!empty.ok) throw new Error("An empty layer is valid.");
+const layer: PatchLayer = empty.value;
+
 const kind = (blockId: string, quote: string, fiction = false) =>
-  selectionKind(source, { blockId, quote }, fiction);
+  selectionKind(source, layer, { blockId, quote }, fiction);
+
+/** The kind of the selection from `start` to `end` of a block's source text. */
+const kindAt = (version: SourceVersion, blockId: string, start: number, end: number) => {
+  const created = createAnchor(version, layer, { blockId, start, end });
+  if (!created.ok) throw new Error(`No anchor for ${String(start)}–${String(end)}.`);
+  return selectionKind(version, layer, created.value.anchor, false);
+};
 
 describe("selection kinds", () => {
   it("recognizes code and formulas by their block or inline node", () => {
@@ -49,5 +65,34 @@ describe("selection kinds", () => {
     expect(kind("p", "Elizabeth Bennet", true)).toBe("character");
     expect(kind("p", "Elizabeth Bennet")).toBe("prose");
     expect(kind("p", "called map() on the list", true)).toBe("prose");
+  });
+
+  it("tells inline code from an inline formula with the same text by position", () => {
+    const version: SourceVersion = {
+      id: "v",
+      chapters: [
+        {
+          id: "c",
+          title: "C",
+          blocks: [
+            {
+              type: "paragraph",
+              id: "p",
+              content: [
+                { type: "text", text: "Let " },
+                { type: "inlineCode", text: "n" },
+                { type: "text", text: " count items, where " },
+                { type: "inlineFormula", tex: "n" },
+                { type: "text", text: " is large." },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    // "Let n count items, where n is large."
+    expect(kindAt(version, "p", 4, 5)).toBe("code");
+    expect(kindAt(version, "p", 25, 26)).toBe("formula");
+    expect(kindAt(version, "p", 6, 11)).toBe("word");
   });
 });
