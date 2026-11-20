@@ -55,17 +55,18 @@ enum SingleInstance {
             .activate()
     }
 
-    /// Tells the reader that the app cannot start because its lock is unavailable.
+    /// Tells the reader that the app cannot start because its lock is unavailable. Without the
+    /// lock no setting may be read, so the alert is in the system's language.
     static func showFailure(_ reason: String) {
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = Localized.string("alert.lockFailed.title")
-        alert.informativeText = Localized.string(
+        alert.messageText = Localized.systemString("alert.lockFailed.title")
+        alert.informativeText = Localized.systemString(
             "alert.lockFailed.body",
             URL.applicationSupportDirectory.appending(path: "Interleaf").path,
             reason
         )
-        alert.addButton(withTitle: Localized.string("alert.quit"))
+        alert.addButton(withTitle: Localized.systemString("alert.quit"))
         alert.runModal()
     }
 }
