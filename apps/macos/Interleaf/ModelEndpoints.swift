@@ -148,15 +148,19 @@ private extension Character {
 }
 
 /// The endpoints the reader added, the origin of each endpoint's base URL that the reader agreed
-/// to, and the Keychain account of each endpoint's key.
+/// to, the Keychain account of each endpoint's key, and the accounts of replaced keys.
 ///
-/// The three are one value in the user defaults, so that a save that the system interrupts leaves
+/// They are one value in the user defaults, so that a save that the system interrupts leaves
 /// either the earlier or the new revision of an endpoint, and never a key paired with an origin
-/// it was not entered for. Keychain items that no stored endpoint uses are removed at the next
-/// launch, once the saved revision has been read back.
+/// it was not entered for. Only a key that a saved revision lists as replaced is ever removed from
+/// the Keychain apart from removing its endpoint, so a key that another running copy of the app
+/// has just stored is never taken for an unused one.
 enum ModelEndpoints {
     /// The most endpoints the service takes.
     static let limit = 50
+    /// How long a replaced key stays in the Keychain: long enough for the system to have written
+    /// the revision that replaced it to disk, so that no surviving revision can still name it.
+    static let retirementDelay: TimeInterval = 10 * 60
     private static let settingsKey = "modelEndpointSettings"
     /// Where the definitions, agreements, and key accounts were stored before they became one
     /// value; `load` reads them while the value is missing, and `write` removes them.
@@ -172,10 +176,18 @@ enum ModelEndpoints {
         /// The Keychain account of the key, by endpoint ID, for endpoints whose key was replaced
         /// together with their origin; any other endpoint's key is stored under its ID.
         var keyAccounts: [String: String] = [:]
+        /// The accounts of keys that were replaced together with their origin, which no endpoint
+        /// of this revision uses, and when they were replaced.
+        var replaced: [ReplacedKey]?
 
         func keyAccount(for id: String) -> String {
             keyAccounts[id] ?? id
         }
+    }
+
+    private struct ReplacedKey: Codable {
+        let account: String
+        let at: Date
     }
 
     static func all() -> [ModelEndpoint] {
@@ -209,10 +221,10 @@ enum ModelEndpoints {
     /// the earlier agreement, and the key is not used until the reader agrees.
     ///
     /// A key given together with a changed origin is stored in a new Keychain item before the
-    /// endpoint's revision, which names that item, is written; the earlier item stays until the
-    /// next launch. A refused key changes nothing, and an interrupted save leaves the earlier
-    /// revision with its key. A key for an unchanged origin replaces the stored one in place after
-    /// the revision is written, so that a stored key always has its agreement.
+    /// endpoint's revision, which names that item and lists the earlier one as replaced, is
+    /// written. A refused key changes nothing, and an interrupted save leaves the earlier revision
+    /// with its key. A key for an unchanged origin replaces the stored one in place after the
+    /// revision is written, so that a stored key always has its agreement.
     static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
         var settings = try load()
         let previous = settings.endpoints.first { $0.id == endpoint.id }
@@ -221,6 +233,7 @@ enum ModelEndpoints {
         if let key, let previous, previous.origin != endpoint.origin {
             account = "\(endpoint.id).\(UUID().uuidString.lowercased())"
             try ModelCredentials.store(key, for: account)
+            settings.replaced = (settings.replaced ?? []) + [ReplacedKey(account: previousAccount, at: Date())]
         }
 
         var stored = endpoint
@@ -245,6 +258,8 @@ enum ModelEndpoints {
         }
     }
 
+    /// Removes the endpoint with its key, and the keys it replaced earlier once their delay has
+    /// passed; the others are removed by a later launch.
     static func remove(_ endpoint: ModelEndpoint) throws(CredentialError) {
         var settings = try load()
         try ModelCredentials.remove(for: settings.keyAccount(for: endpoint.id))
@@ -252,21 +267,32 @@ enum ModelEndpoints {
         settings.agreements[endpoint.id] = nil
         settings.keyAccounts[endpoint.id] = nil
         try write(settings)
+        removeReplacedKeys()
         NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
     }
 
-    /// Removes the Keychain items of endpoint keys that no stored endpoint uses: an earlier key
-    /// replaced together with its origin, a replacement whose revision was not saved, and a key
-    /// whose removal the Keychain refused before. Called once at launch, before the service
-    /// receives any key.
-    static func removeUnusedKeys() {
-        guard let settings = try? load() else { return }
+    /// Removes the Keychain items of keys that the saved revision lists as replaced at least
+    /// `retirementDelay` ago, and keeps the others listed, together with those whose removal the
+    /// Keychain refused. Called at launch, before the service receives any key.
+    static func removeReplacedKeys() {
+        guard var settings = try? load(), let replaced = settings.replaced, !replaced.isEmpty else { return }
         let used = Set(settings.endpoints.map { settings.keyAccount(for: $0.id) })
-        for account in ModelCredentials.providersWithCredential()
-        where account.wholeMatch(of: /endpoint-[0-9a-f]{12}(\.[0-9a-f-]{36})?/) != nil && !used.contains(account) {
-            // `remove` logs a refusal; the next launch tries again.
-            try? ModelCredentials.remove(for: account)
+        let now = Date()
+        var kept: [ReplacedKey] = []
+        for key in replaced where !used.contains(key.account) {
+            if now.timeIntervalSince(key.at) < retirementDelay {
+                kept.append(key)
+                continue
+            }
+            do {
+                try ModelCredentials.remove(for: key.account)
+            } catch {
+                kept.append(key)
+            }
         }
+        guard kept.count != replaced.count else { return }
+        settings.replaced = kept.isEmpty ? nil : kept
+        try? write(settings)
     }
 
     private static func load() throws(CredentialError) -> Settings {
@@ -280,7 +306,14 @@ enum ModelEndpoints {
                 settings.endpoints = try JSONDecoder().decode([ModelEndpoint].self, from: data)
             }
             settings.agreements = defaults.dictionary(forKey: earlierKeys.agreements) as? [String: String] ?? [:]
-            settings.keyAccounts = defaults.dictionary(forKey: earlierKeys.keyAccounts) as? [String: String] ?? [:]
+            // The earlier values were written one at a time, so an interrupted replacement of a key
+            // together with its origin can have left the new key's account beside the earlier
+            // definition. Such an endpoint gets an account without a key, and both items stay in the
+            // Keychain, so that the reader enters the key again for the origin the window shows.
+            let earlierAccounts = defaults.dictionary(forKey: earlierKeys.keyAccounts) as? [String: String] ?? [:]
+            for id in earlierAccounts.keys {
+                settings.keyAccounts[id] = "\(id).unbound"
+            }
             return settings
         } catch {
             logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
