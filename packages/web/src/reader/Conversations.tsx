@@ -45,23 +45,47 @@ export function useConversationList(sourceId: string, connection: Connection) {
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const missing = useRef(new Set<string>());
+  const generation = useRef(0);
   const remove = useCallback((id: string) => {
+    generation.current++;
     missing.current.add(id);
     setEntries((previous) => previous?.filter((entry) => entry.id !== id));
     setReload((value) => value + 1);
   }, []);
   useEffect(() => {
-    let generation = 0;
     const refresh = async () => {
-      const request = ++generation;
+      const request = ++generation.current;
       try {
         const result = await call("listConversations", { sourceId }, null);
-        if (generation === request && result) {
-          setEntries(result.conversations.filter((entry) => !missing.current.has(entry.id)));
-          setError(false);
-        }
+        if (generation.current !== request || !result) return;
+        const visible = () =>
+          result.conversations.filter((entry) => !missing.current.has(entry.id));
+        setEntries(visible());
+        setError(false);
+        await Promise.all(
+          result.conversations
+            .filter(({ id }) => missing.current.has(id))
+            .map(async ({ id }) => {
+              try {
+                const detail = await call(
+                  "getConversation",
+                  { sourceId, conversationId: id },
+                  null,
+                );
+                if (generation.current !== request || !detail) return;
+                missing.current.delete(id);
+                setEntries(visible());
+              } catch (cause) {
+                if (
+                  generation.current === request &&
+                  !(cause instanceof ServiceError && cause.status === 404)
+                )
+                  setError(true);
+              }
+            }),
+        );
       } catch {
-        if (generation === request) setError(true);
+        if (generation.current === request) setError(true);
       }
     };
     void refresh();
@@ -73,7 +97,7 @@ export function useConversationList(sourceId: string, connection: Connection) {
         void refresh();
     });
     return () => {
-      generation++;
+      generation.current++;
       events();
     };
   }, [connection, sourceId, reload]);
@@ -209,6 +233,7 @@ export function Conversation({
   const [expanded, setExpanded] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
   useEffect(() => {
     let generation = 0;
     let streamRevision = 0;
@@ -220,6 +245,7 @@ export function Conversation({
         const response = await call("getConversation", { sourceId, conversationId: id }, null);
         if (generation === request && response) {
           setData(response);
+          setRefreshError("");
           if (revision === streamRevision) setStream(response.running);
         }
       } catch (cause) {
@@ -230,7 +256,7 @@ export function Conversation({
           setStream(undefined);
           onClose(id);
         } else {
-          setError(chatError(t, cause));
+          setRefreshError(chatError(t, cause));
         }
       }
     };
@@ -356,7 +382,7 @@ export function Conversation({
           );
         }}
       />
-      {error && <p role="alert">{error}</p>}
+      {(error || refreshError) && <p role="alert">{error || refreshError}</p>}
       <Button
         size="sm"
         variant="ghost"

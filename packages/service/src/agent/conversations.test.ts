@@ -385,33 +385,136 @@ it("erases a passage start when the patch commit is refused or throws before sto
   expect(agent.calls()).toBe(0);
 });
 
-it("keeps a failed start when the patch committed before the error", async () => {
+it("erases a passage start and its committed patch if anchoring was interrupted", async () => {
   const commit = parts.documents.commit.bind(parts.documents);
   const failure = new Error("The patch commit response could not be delivered.");
+  let conversationId: string | undefined;
   vi.spyOn(parts.documents, "commit").mockImplementationOnce(async (...args) => {
     await commit(...args);
+    const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
+    if (patch?.operation === "conversation") conversationId = patch.conversationId;
     throw failure;
   });
   await expect(start("A committed passage question.", passage)).rejects.toThrow(failure);
   await createService();
-  expect(await createHandlers(parts).listConversations({ sourceId }, null)).toMatchObject({
+  expect(await createHandlers(parts).listConversations({ sourceId }, null)).toEqual({
     status: 200,
-    body: { conversations: [{ title: "A committed passage question.", messageCount: 1 }] },
+    body: { conversations: [] },
   });
-  expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+  expect(conversationId).toBeDefined();
+  expect(await storage.readRecords(sourceId)).toContainEqual(
+    expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+  );
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
 });
 
 it("erases an interrupted passage start on the next read by the writer that began it", async () => {
   const conversationId = randomUUID();
   expect(
     await library.recordConversation(sourceId, conversationId, [
-      { kind: "started", scope: "passage", patchId: randomUUID() },
+      { kind: "started", scope: "passage", patchId: randomUUID(), pending: true },
       { kind: "message", id: randomUUID(), role: "reader", text: "An interrupted question." },
     ]),
   ).toBe(true);
   await createService();
   expect(await get(conversationId)).toMatchObject({ status: 404 });
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await storage.readRecords(sourceId)).toContainEqual(
+    expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+  );
+});
+
+it("lets an in-progress passage start finish after a concurrent read", async () => {
+  agent.script([fauxAssistantMessage("An anchored answer.")]);
+  const entered = hold();
+  const resume = hold();
+  const commit = parts.documents.commit.bind(parts.documents);
+  vi.spyOn(parts.documents, "commit").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await resume.promise;
+    return commit(...args);
+  });
+  const starting = start("A passage question still being anchored.", passage);
+  try {
+    await entered.promise;
+    expect(await library.conversations(sourceId)).toEqual([]);
+  } finally {
+    resume.resolve();
+  }
+  const { conversationId } = await starting;
+  await parts.conversations.settled();
+  expect(await get(conversationId)).toMatchObject({
+    status: 200,
+    body: {
+      messages: [
+        { text: "A passage question still being anchored." },
+        { text: "An anchored answer." },
+      ],
+    },
+  });
+});
+
+it("keeps a legacy local passage conversation whose patch is not visible", async () => {
+  const conversationId = randomUUID();
+  await library.recordConversation(sourceId, conversationId, [
+    { kind: "started", scope: "passage", patchId: randomUUID() },
+    { kind: "message", id: randomUUID(), role: "reader", text: "A legacy passage question." },
+  ]);
+  expect(await get(conversationId)).toMatchObject({
+    status: 200,
+    body: { passageUnavailable: true, messages: [{ text: "A legacy passage question." }] },
+  });
+});
+
+it("keeps an answered passage when a pruned writer log arrives before its successor", async () => {
+  agent.script([fauxAssistantMessage("The original answer.")]);
+  const { conversationId } = await start("The original question.", passage);
+  await parts.conversations.settled();
+  const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
+  if (patch?.operation !== "conversation") throw new Error("Expected the passage patch.");
+  const first = await openPeer();
+  const second = await openPeer(await Installation.open(join(folder, "second-peer")));
+  const setEnabled = async (parts: Parts, enabled: boolean) => {
+    const previous = (await parts.documents.current(sourceId))?.layer.patches[0];
+    if (previous?.operation !== "conversation") throw new Error("Expected the passage patch.");
+    return parts.documents.submit(sourceId, {
+      versionId,
+      transactionId: randomUUID(),
+      transaction: {
+        operations: [{ type: "replace", patch: { ...previous, enabled }, expected: previous }],
+      },
+    });
+  };
+  expect((await setEnabled(first.parts, false)).status).toBe(200);
+  expect((await library.loadLayer(sourceId, versionId)).patches[0]?.enabled).toBe(false);
+  expect((await setEnabled(second.parts, true)).status).toBe(200);
+  expect((await first.library.loadLayer(sourceId, versionId)).patches[0]?.enabled).toBe(true);
+  const successor = join(
+    installation.settings.library,
+    "sources",
+    sourceId,
+    "records",
+    `${second.peer.writerId}.jsonl`,
+  );
+  const undelivered = join(folder, "undelivered.jsonl");
+  await rename(successor, undelivered);
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  expect(await get(conversationId)).toMatchObject({
+    status: 200,
+    body: {
+      passageUnavailable: true,
+      messages: [{ text: "The original question." }, { text: "The original answer." }],
+    },
+  });
+  const list = () => createHandlers(parts).listConversations({ sourceId }, null);
+  expect(await list()).toMatchObject({
+    body: { conversations: [{ id: conversationId, passageUnavailable: true, messageCount: 2 }] },
+  });
+  await rename(undelivered, successor);
+  const restored = await list();
+  if (restored.status !== 200) throw new Error("Expected the restored list.");
+  expect(restored.body?.conversations).toMatchObject([{ id: conversationId, messageCount: 2 }]);
+  expect(restored.body?.conversations[0]).not.toHaveProperty("passageUnavailable");
 });
 
 it("shows a passage conversation when its records arrive after its patch", async () => {
@@ -812,6 +915,154 @@ it.each(["local", "foreign"] as const)(
       false,
     );
     expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  },
+);
+
+it.each([
+  "another conversation",
+  "reader patches",
+  "a failed detail read",
+  "a failed erasure",
+] as const)(
+  "cancels the conversation named by a deletion observed while reading %s",
+  async (read) => {
+    agent.script([fauxAssistantMessage("Another answer.")]);
+    const other = await start("Another question.");
+    await parts.conversations.settled();
+    const response = hold();
+    agent.script([
+      async () => {
+        await response.promise;
+        return fauxAssistantMessage("Answer after deletion.");
+      },
+    ]);
+    const { conversationId, messageId } = await start("A question in progress.");
+    const writer = "writer0002";
+    const peer = new FileStorage(installation.settings.library, writer);
+    const stamp = { writer, time: Date.now() + 100, counter: 0 };
+    const directory = recordFolder(conversationId);
+    const unsynced = join(folder, "unsynced-conversation");
+    try {
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(2);
+      });
+      const queued = await send(conversationId, "A question waiting.");
+      if (queued.status !== 200 || queued.body === null)
+        throw new Error("Expected a queued reply.");
+      const before = events.length;
+      if (read === "a failed detail read") {
+        await peer.eraseConversation(sourceId, conversationId, { kind: "deleted", ...stamp });
+        const failure = new Error("The source records are unavailable.");
+        const sourceRecords = vi.spyOn(storage, "readRecords").mockRejectedValueOnce(failure);
+        await expect(get(conversationId)).rejects.toThrow(failure);
+        sourceRecords.mockRestore();
+      } else {
+        await peer.appendRecord(sourceId, {
+          kind: "conversationDeleted",
+          conversationId,
+          ...stamp,
+        });
+        if (read === "another conversation") {
+          expect(await get(other.conversationId)).toMatchObject({ status: 200 });
+        } else if (read === "reader patches") {
+          await rename(directory, unsynced);
+          await library.readerPatches(sourceId);
+        } else {
+          const failure = new Error("The conversation log could not be erased.");
+          const erase = vi.spyOn(storage, "eraseConversation").mockRejectedValueOnce(failure);
+          await expect(library.readerPatches(sourceId)).rejects.toThrow(failure);
+          erase.mockRestore();
+        }
+      }
+      const terminal = [messageId, queued.body.messageId].map((messageId) => ({
+        type: "conversationEnded",
+        conversationId,
+        messageId,
+        outcome: { kind: "cancelled" },
+      }));
+      expect(events.slice(before)).toEqual([
+        ...terminal,
+        { type: "conversationChanged", sourceId, conversationId },
+      ]);
+      expect(parts.conversations.cancel(conversationId)).toMatchObject({ status: 404 });
+      if (read === "reader patches") await rename(unsynced, directory);
+      expect(await get(conversationId)).toMatchObject({ status: 404 });
+      await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+      response.resolve();
+      await parts.conversations.settled();
+      expect(events.slice(before)).toEqual([
+        ...terminal,
+        { type: "conversationChanged", sourceId, conversationId },
+      ]);
+      expect(agent.calls()).toBe(2);
+    } finally {
+      response.resolve();
+    }
+  },
+);
+
+it.each(["completes", "fails"] as const)(
+  "rejects an idle reply if a read-only request observes deletion before preparation %s",
+  async (preparation) => {
+    agent.script([fauxAssistantMessage("An answer before deletion.")]);
+    const { conversationId } = await start("An idle conversation.");
+    await parts.conversations.settled();
+    const entered = hold();
+    const resume = hold();
+    const flagged = library.flagged.bind(library);
+    const prepare = vi.spyOn(library, "flagged").mockImplementationOnce(async (...args) => {
+      const result = await flagged(...args);
+      entered.resolve();
+      await resume.promise;
+      if (preparation === "fails") throw new Error("Could not finish loading the source.");
+      return result;
+    });
+    const append = vi.spyOn(storage, "appendConversation");
+    const erase = vi.spyOn(storage, "eraseConversation");
+    const filename = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+    const transcript = await readFile(filename, "utf8");
+    const staged = "pending.png";
+    await storage.stageFetched(sourceId, staged, new Uint8Array([1, 2, 3]));
+    const reply = createHandlers(parts).sendConversationMessage(
+      { sourceId, conversationId },
+      {
+        versionId,
+        message: "This reply must stay off disk.",
+        position: { chapterId: "current", blockId: "present", offset: 0 },
+      },
+    );
+    try {
+      await entered.promise;
+      const writer = "writer0002";
+      await new FileStorage(installation.settings.library, writer).appendRecord(sourceId, {
+        kind: "conversationDeleted",
+        conversationId,
+        writer,
+        time: Date.now() + 100,
+        counter: 0,
+      });
+      const before = events.length;
+      const writeSource = vi.spyOn(storage, "appendRecord");
+      expect(await library.fetched(sourceId, installation.writerId, staged)).toBeUndefined();
+      expect(events.slice(before)).toEqual([
+        { type: "conversationChanged", sourceId, conversationId },
+      ]);
+      expect(await readFile(filename, "utf8")).toBe(transcript);
+      expect(writeSource).not.toHaveBeenCalled();
+      expect(erase).not.toHaveBeenCalled();
+      resume.resolve();
+      expect(await reply).toEqual({ status: 404, body: { error: "notFound" } });
+      expect(append).not.toHaveBeenCalled();
+      expect(await readFile(filename, "utf8")).toBe(transcript);
+      expect(agent.calls()).toBe(1);
+      expect(events.slice(before)).toEqual([
+        { type: "conversationChanged", sourceId, conversationId },
+      ]);
+    } finally {
+      resume.resolve();
+      await reply;
+      prepare.mockRestore();
+    }
   },
 );
 

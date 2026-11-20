@@ -261,6 +261,9 @@ test("a second window preserves a chat on a failed refresh and closes it when it
   await expect(panel.getByText("A streamed answer.")).toBeVisible();
   await expect(panel.getByRole("textbox", { name: "Reply" })).toBeVisible();
   await other.unroute(detail);
+  peer.changeChat(id);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByText("A conversation to remove.")).toBeVisible();
 
   await page.getByRole("button", { name: "Delete conversation" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete conversation" }).click();
@@ -272,7 +275,7 @@ test("a second window preserves a chat on a failed refresh and closes it when it
   await expect(panel.getByRole("textbox", { name: "Reply" })).toHaveCount(0);
 });
 
-test("a missing passage conversation disappears on reload while its patch and list entry are still present", async ({
+test("a missing passage conversation returns once its detail becomes available again", async ({
   page,
   context,
 }) => {
@@ -285,12 +288,15 @@ test("a missing passage conversation disappears on reload while its patch and li
     window.getSelection()?.addRange(range);
   });
   await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await page.getByLabel("Ask", { exact: true }).fill("A passage question to remove.");
+  const question = "A passage question to restore.";
+  await page.getByLabel("Ask", { exact: true }).fill(question);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const thread = page.locator("[data-thread]");
-  await expect(thread).toContainText("A passage question to remove.");
+  await expect(thread).toContainText(question);
   const id = [...peer.conversations.keys()][0];
   if (!id) throw new Error("Missing conversation");
+  const stored = peer.conversations.get(id);
+  if (!stored) throw new Error("Missing conversation detail");
   peer.conversations.delete(id);
 
   const missing = page.waitForResponse(
@@ -300,7 +306,12 @@ test("a missing passage conversation disappears on reload while its patch and li
   await missing;
   await expect(thread).toHaveCount(0);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
-  await expect(page.getByText("A passage question to remove.")).toHaveCount(0);
+  const panel = page.getByRole("complementary", { name: "Chat" });
+  await expect(panel.getByText(question)).toHaveCount(0);
+  peer.conversations.set(id, stored);
+  peer.changeChat(id);
+  await expect(panel.getByText(question)).toBeVisible();
+  await expect(thread).toContainText(question);
 });
 
 test("an unavailable passage is described in the chat list and its margin thread is hidden", async ({

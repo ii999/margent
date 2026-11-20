@@ -162,9 +162,11 @@ export class Conversations {
 
   get(sourceId: string, id: string): Promise<HandlerResult<"getConversation">> {
     return this.#withSource(sourceId, async () => {
-      const stored = await this.#options.library.conversation(sourceId, id);
+      const { library, documents } = this.#options;
+      const stored = await library.conversation(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
-      const current = await this.#options.documents.current(sourceId);
+      const current = await documents.current(sourceId);
+      if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       const { summary, messages } = stored;
       const active = this.#active.get(id);
       const turn = active?.deleted === false && !active.turn.finished ? active.turn : undefined;
@@ -239,7 +241,7 @@ export class Conversations {
       const started: ConversationRecord = {
         kind: "started",
         scope: request.scope.kind,
-        ...(patch === undefined ? {} : { patchId: patch.id }),
+        ...(patch === undefined ? {} : { patchId: patch.id, pending: true }),
       };
       const seedRecord: AgentRecord[] =
         seed === undefined
@@ -260,23 +262,33 @@ export class Conversations {
             ...seedRecord,
             readerRecord(turn),
           ]);
-          if (!saved) throw new Error("The new conversation ID is already in use.");
+          if (!saved && !library.isConversationDeleted(sourceId, id))
+            throw new Error("The new conversation ID is already in use.");
+          return saved;
         };
-        if (patch === undefined) await record();
-        else {
+        if (patch === undefined) {
+          if (!(await record())) return NOT_FOUND;
+        } else {
           const result = await library.startPassage(sourceId, id, async () => {
-            await record();
-            return documents.commit(sourceId, {
+            if (!(await record())) return NOT_FOUND;
+            const commit = await documents.commit(sourceId, {
               versionId: current.versionId,
               transactionId: randomUUID(),
               transaction: { operations: [{ type: "add", patch }] },
             });
+            if (commit.status !== 200) {
+              await library.eraseConversation(sourceId, id);
+              return commit;
+            }
+            if (!(await library.recordConversation(sourceId, id, [{ kind: "anchored" }]))) {
+              if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
+              throw new Error("The passage conversation disappeared before it could be anchored.");
+            }
+            return commit;
           });
-          if (result.status !== 200) {
-            await library.discardConversation(sourceId, id);
-            return result;
-          }
+          if (result.status !== 200) return result;
         }
+        if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
         this.#changed(sourceId, id);
         this.#launch(
           sourceId,
@@ -296,33 +308,42 @@ export class Conversations {
     request: SendConversationMessageRequest,
     clientId?: string,
   ): Promise<HandlerResult<"sendConversationMessage">> {
-    return this.#withSource(sourceId, async () => {
-      const { library, documents } = this.#options;
+    const { library, documents } = this.#options;
+    return this.#withSource<HandlerResult<"sendConversationMessage">>(sourceId, async () => {
+      if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       const current = await documents.current(sourceId);
-      if (current === undefined) return NOT_FOUND;
+      if (current === undefined || library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       if (current.versionId !== request.versionId) return versionMismatch(current.versionId);
       const stored = await library.conversation(sourceId, id);
-      if (stored === undefined) return NOT_FOUND;
+      if (stored === undefined || library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       const active = this.#active.get(id);
       if (active?.waiting !== undefined) return { status: 409, body: { error: "busy" } };
       const anchor = passagePatch(stored, current.layer.patches)?.anchor;
       const prepared = await this.#prepare(sourceId, request, anchor, current);
+      if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       if ("status" in prepared) return prepared;
       const turn = newTurn(request, clientId);
       if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
-        await library.conversation(sourceId, id);
-        this.#forget(sourceId, id);
+        if (!library.isConversationDeleted(sourceId, id)) {
+          await library.conversation(sourceId, id);
+          this.#forget(sourceId, id);
+        }
         return NOT_FOUND;
       }
+      if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       this.#changed(sourceId, id);
-      if (active?.deleted === true) {
-        this.#ended(active, { kind: "cancelled" }, turn);
-      } else if (active !== undefined) {
+      if (active !== undefined) {
         active.waiting = turn;
       } else {
         this.#launch(sourceId, id, turn, prepared, stored.history);
       }
       return { status: 200, body: { messageId: turn.id } };
+    }).catch((error: unknown) => {
+      if (!library.isConversationDeleted(sourceId, id)) throw error;
+      this.#options.log(
+        `conversation reply could not finish after deletion: ${this.#options.credentials.redact(describeError(error))}`,
+      );
+      return NOT_FOUND;
     });
   }
 
@@ -357,6 +378,7 @@ export class Conversations {
       if (message?.role !== "agent") return NOT_FOUND;
       return operations.holdingFetched(sourceId, async () => {
         const allowed = await gate.allow(message.body, itemId, sourceId);
+        if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
         if (!allowed.ok)
           return allowed.error === "notFound"
             ? NOT_FOUND
@@ -370,6 +392,7 @@ export class Conversations {
           ]))
         )
           return NOT_FOUND;
+        if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
         this.#changed(sourceId, id);
         return { status: 200, body: { body: allowed.content } };
       });
@@ -551,12 +574,15 @@ export class Conversations {
             turn.cancellable = false;
             const records = [result.record, ...result.compactions];
             if (!(await library.recordConversation(sourceId, id, records))) {
-              await library.conversation(sourceId, id);
-              this.#forget(sourceId, id);
+              if (!library.isConversationDeleted(sourceId, id)) {
+                await library.conversation(sourceId, id);
+                this.#forget(sourceId, id);
+              }
               return;
             }
+            if (library.isConversationDeleted(sourceId, id)) return;
             const saved = await library.conversation(sourceId, id);
-            if (saved === undefined) {
+            if (library.isConversationDeleted(sourceId, id) || saved === undefined) {
               this.#ended(active, { kind: "cancelled" });
               this.#dispose(id);
               return;
@@ -599,6 +625,7 @@ export class Conversations {
                 current,
               )
             : versionMismatch(current.versionId);
+        if (library.isConversationDeleted(sourceId, id)) return;
         if ("status" in prepared) {
           const reason = prepared.body.error === "noCredential" ? "noCredential" : "internal";
           this.#ended(active, { kind: "failed", reason });
@@ -901,6 +928,7 @@ function passagePatch(
   stored: StoredConversation,
   patches: readonly Patch[] | undefined,
 ): ConversationPatch | undefined {
+  if (stored.summary.passageUnavailable) return;
   return patches?.find(
     (patch): patch is ConversationPatch =>
       patch.operation === "conversation" &&

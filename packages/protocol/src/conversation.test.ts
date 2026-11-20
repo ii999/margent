@@ -145,6 +145,8 @@ describe("conversation protocol", () => {
     expect(response.Check({ ...header, messages: [{ ...reply, body: [{}] }] })).toBe(false);
     for (const record of [
       { kind: "started", scope: "passage", patchId: "patch-1" },
+      { kind: "started", scope: "passage", patchId: "patch-1", pending: true },
+      { kind: "anchored" },
       { kind: "message", ...reader },
       { kind: "message", ...agent },
       { kind: "messageChanged", id: agent.id, body: agent.body },

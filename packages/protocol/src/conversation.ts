@@ -134,7 +134,9 @@ export const ConversationRecord = Type.Union([
     kind: Type.Literal("started"),
     scope: ScopeKind,
     patchId: Type.Optional(PatchId),
+    pending: Type.Optional(Type.Literal(true)),
   }),
+  object({ kind: Type.Literal("anchored") }),
   object({ kind: Type.Literal("message"), ...readerMessage }),
   object({ kind: Type.Literal("message"), ...agentMessage }),
   object({

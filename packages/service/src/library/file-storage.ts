@@ -171,6 +171,8 @@ export class FileStorage implements LibraryStorage {
   readonly #writer: string;
   /** The latest change to each file of this writer, which the next change waits for. */
   readonly #writes = new Map<string, Promise<unknown>>();
+  /** Folders whose logs this writer erased but whose removal may need to be retried. */
+  readonly #pendingConversationFolderRemovals = new Set<string>();
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -390,6 +392,7 @@ export class FileStorage implements LibraryStorage {
   async #conversationLogs(
     sourceId: string,
     id: string,
+    observe?: (record: StampedConversationRecord) => void,
   ): Promise<Map<string, StampedConversationRecord[]>> {
     const folder = this.#conversationFolder(sourceId, id);
     const logs = new Map<string, StampedConversationRecord[]>();
@@ -403,7 +406,9 @@ export class FileStorage implements LibraryStorage {
         .slice(0, -1)
         .flatMap((line) => {
           const record = readConversationLine(line);
-          return record?.writer === writer ? [record] : [];
+          if (record?.writer !== writer) return [];
+          observe?.(record);
+          return [record];
         });
       logs.set(writer, records);
     }
@@ -413,11 +418,11 @@ export class FileStorage implements LibraryStorage {
   async readConversation(
     sourceId: string,
     id: string,
-    options?: { readonly maintain?: boolean },
+    options?: Parameters<LibraryStorage["readConversation"]>[2],
   ): Promise<StampedConversationRecord[]> {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
-      const logs = await this.#conversationLogs(sourceId, id);
+      const logs = await this.#conversationLogs(sourceId, id, options?.observe);
       const records = [...logs.values()].flat().sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
       if (deletion !== undefined && options?.maintain !== false)
@@ -430,22 +435,33 @@ export class FileStorage implements LibraryStorage {
     sourceId: string,
     id: string,
     records: readonly StampedConversationRecord[],
+    options?: Parameters<LibraryStorage["appendConversation"]>[3],
   ): Promise<boolean> {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
-      const logs = await this.#conversationLogs(sourceId, id);
+      if (options?.canAppend() === false) return false;
+      const logs = await this.#conversationLogs(sourceId, id, options?.observe);
       const stored = [...logs.values()].flat();
       if (stored.some((record) => record.kind === "deleted")) return false;
       const starting = records[0]?.kind === "started";
       if (starting === stored.some((record) => record.kind === "started")) return false;
+      if (options?.canAppend() === false) return false;
       await mkdir(folder, { recursive: true });
       const file = join(folder, `${this.#writer}.jsonl`);
       const lines = records.map((record) => `${JSON.stringify(record)}\n`).join("");
       if (starting) {
+        if (options?.canAppend() === false) return false;
         await writeFileAtomic(file, lines);
       } else {
         const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
-        await appendFile(file, prefix + lines);
+        if (options?.canAppend() === false) return false;
+        const handle = await open(file, "a");
+        try {
+          if (options?.canAppend() === false) return false;
+          await handle.appendFile(prefix + lines);
+        } finally {
+          await handle.close();
+        }
       }
       return true;
     });
@@ -455,11 +471,13 @@ export class FileStorage implements LibraryStorage {
     sourceId: string,
     id: string,
     deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
+    observe?: (record: StampedConversationRecord) => void,
   ): Promise<void> {
     const folder = this.#conversationFolder(sourceId, id);
     await this.#serialized(folder, async () => {
-      const logs = await this.#conversationLogs(sourceId, id);
-      if (logs.size > 0) await this.#eraseConversation(folder, logs, deletion);
+      const logs = await this.#conversationLogs(sourceId, id, observe);
+      if (logs.size > 0 || this.#pendingConversationFolderRemovals.has(folder))
+        await this.#eraseConversation(folder, logs, deletion);
     });
   }
 
@@ -474,7 +492,7 @@ export class FileStorage implements LibraryStorage {
     const replacesLiveLog = own?.some((record) => record.kind !== "deleted") === true;
     if (
       (own !== undefined && !erased(own)) ||
-      (deletion.writer === this.#writer && own === undefined)
+      (deletion.writer === this.#writer && own === undefined && logs.size > 0)
     ) {
       const tombstone = { ...deletion, writer: this.#writer };
       await writeFileAtomic(
@@ -483,8 +501,12 @@ export class FileStorage implements LibraryStorage {
       );
       logs.set(this.#writer, [tombstone]);
     }
-    if (replacesLiveLog && [...logs.values()].every(erased))
-      await rm(folder, { recursive: true, force: true });
+    const allErased = [...logs.values()].every(erased);
+    if (replacesLiveLog && allErased) this.#pendingConversationFolderRemovals.add(folder);
+    if (this.#pendingConversationFolderRemovals.has(folder)) {
+      if (allErased) await rm(folder, { recursive: true, force: true });
+      this.#pendingConversationFolderRemovals.delete(folder);
+    }
   }
 
   #conversationFolder(sourceId: string, id?: string): string {
@@ -494,7 +516,7 @@ export class FileStorage implements LibraryStorage {
 
   async readRecords(
     sourceId: string,
-    options?: { readonly maintain?: boolean },
+    options?: Parameters<LibraryStorage["readRecords"]>[1],
   ): Promise<SourceRecord[]> {
     const folder = join(this.#sourceFolder(sourceId), "records");
     const records: SourceRecord[] = [];
@@ -509,6 +531,7 @@ export class FileStorage implements LibraryStorage {
       for (const line of lines) {
         const record = parseRecord(line);
         if (record !== undefined) {
+          options?.observe?.(record);
           records.push(record);
         }
       }
