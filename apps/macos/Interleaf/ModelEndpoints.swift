@@ -147,108 +147,98 @@ private extension Character {
     }
 }
 
-/// The endpoints the reader added, and the origin of each endpoint's base URL that the reader
-/// agreed to the notice for.
+/// The endpoints the reader added, the origin of each endpoint's base URL that the reader agreed
+/// to, and the Keychain account of each endpoint's key.
+///
+/// The three are one value in the user defaults, so that a save that the system interrupts leaves
+/// either the earlier or the new revision of an endpoint, and never a key paired with an origin
+/// it was not entered for. Keychain items that no stored endpoint uses are removed at the next
+/// launch, once the saved revision has been read back.
 enum ModelEndpoints {
     /// The most endpoints the service takes.
     static let limit = 50
-    private static let endpointsKey = "modelEndpoints"
-    private static let agreementsKey = "agreedEndpointOrigins"
-    /// The Keychain account of each endpoint's key, for endpoints whose key was replaced together
-    /// with their origin; any other endpoint's key is stored under the endpoint's ID.
-    private static let keyAccountsKey = "modelEndpointKeyAccounts"
+    private static let settingsKey = "modelEndpointSettings"
+    /// Where the definitions, agreements, and key accounts were stored before they became one
+    /// value; `load` reads them while the value is missing, and `write` removes them.
+    private static let earlierKeys = (
+        endpoints: "modelEndpoints", agreements: "agreedEndpointOrigins", keyAccounts: "modelEndpointKeyAccounts"
+    )
     private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
 
-    static func all() -> [ModelEndpoint] {
-        guard let data = UserDefaults.standard.data(forKey: endpointsKey) else { return [] }
-        do {
-            return try JSONDecoder().decode([ModelEndpoint].self, from: data)
-        } catch {
-            logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
-            return []
+    private struct Settings: Codable {
+        var endpoints: [ModelEndpoint] = []
+        /// The agreed origin, by endpoint ID.
+        var agreements: [String: String] = [:]
+        /// The Keychain account of the key, by endpoint ID, for endpoints whose key was replaced
+        /// together with their origin; any other endpoint's key is stored under its ID.
+        var keyAccounts: [String: String] = [:]
+
+        func keyAccount(for id: String) -> String {
+            keyAccounts[id] ?? id
         }
+    }
+
+    static func all() -> [ModelEndpoint] {
+        (try? load())?.endpoints ?? []
     }
 
     /// The endpoints whose current origin the reader agreed to. Only the first stored endpoint
     /// with an ID counts, because it is the one whose definition the service receives.
     static func agreed() -> Set<String> {
-        let agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
+        guard let settings = try? load() else { return [] }
         var seen = Set<String>()
-        return Set(all().filter { endpoint in
+        return Set(settings.endpoints.filter { endpoint in
             seen.insert(endpoint.id).inserted
-                && endpoint.origin != nil && agreements[endpoint.id] == endpoint.origin
+                && endpoint.origin != nil && settings.agreements[endpoint.id] == endpoint.origin
         }.map(\.id))
     }
 
     /// Whether storing `endpoint` needs the reader's agreement: it is new, or its origin differs
     /// from the one the reader agreed to.
     static func needsAgreement(_ endpoint: ModelEndpoint) -> Bool {
-        let agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
-        return agreements[endpoint.id] == nil || agreements[endpoint.id] != endpoint.origin
+        let agreed = (try? load())?.agreements[endpoint.id]
+        return agreed == nil || agreed != endpoint.origin
     }
 
     /// The Keychain account that holds the key of the endpoint with `id`.
     static func keyAccount(for id: String) -> String {
-        keyAccounts()[id] ?? id
+        (try? load())?.keyAccount(for: id) ?? id
     }
 
-    private static func keyAccounts() -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: keyAccountsKey) as? [String: String] ?? [:]
-    }
-
-    /// Stores the endpoint and, when given, its key. The agreement to the endpoint's origin is
-    /// recorded before the key, so that a stored key always has one; a changed origin without
-    /// agreement removes the earlier agreement, and the key is not used until the reader agrees.
+    /// Stores the endpoint and, when given, its key. A changed origin without agreement removes
+    /// the earlier agreement, and the key is not used until the reader agrees.
     ///
-    /// A key given together with a changed origin is stored in a new Keychain item before
-    /// anything else changes. The endpoint then loses its agreement, switches to the new
-    /// definition and item, and gets its agreement for the new origin back; only then is the
-    /// earlier item removed. A refused key changes nothing, and an interruption leaves the
-    /// endpoint without an agreement, so that no key is ever sent to an origin it was not
-    /// entered for and the earlier key is kept until the new one is in use.
+    /// A key given together with a changed origin is stored in a new Keychain item before the
+    /// endpoint's revision, which names that item, is written; the earlier item stays until the
+    /// next launch. A refused key changes nothing, and an interrupted save leaves the earlier
+    /// revision with its key. A key for an unchanged origin replaces the stored one in place after
+    /// the revision is written, so that a stored key always has its agreement.
     static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
-        let previous = all().first { $0.id == endpoint.id }
-        let previousAccount = keyAccount(for: endpoint.id)
+        var settings = try load()
+        let previous = settings.endpoints.first { $0.id == endpoint.id }
+        let previousAccount = settings.keyAccount(for: endpoint.id)
         var account = previousAccount
         if let key, let previous, previous.origin != endpoint.origin {
             account = "\(endpoint.id).\(UUID().uuidString.lowercased())"
             try ModelCredentials.store(key, for: account)
         }
 
-        var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
-        if account != previousAccount {
-            agreements[endpoint.id] = nil
-            UserDefaults.standard.set(agreements, forKey: agreementsKey)
-        }
-        var accounts = keyAccounts()
-        accounts[endpoint.id] = account == endpoint.id ? nil : account
-        UserDefaults.standard.set(accounts, forKey: keyAccountsKey)
-
-        var endpoints = all()
         var stored = endpoint
         stored.name = endpoint.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let index = endpoints.firstIndex(where: { $0.id == endpoint.id }) {
-            endpoints[index] = stored
+        if let index = settings.endpoints.firstIndex(where: { $0.id == endpoint.id }) {
+            settings.endpoints[index] = stored
         } else {
-            endpoints.append(stored)
+            settings.endpoints.append(stored)
         }
-        try write(endpoints)
-
+        settings.keyAccounts[endpoint.id] = account == endpoint.id ? nil : account
         if agreeing, let origin = endpoint.origin {
-            agreements[endpoint.id] = origin
-        } else if agreements[endpoint.id] != endpoint.origin {
-            agreements[endpoint.id] = nil
+            settings.agreements[endpoint.id] = origin
+        } else if settings.agreements[endpoint.id] != endpoint.origin {
+            settings.agreements[endpoint.id] = nil
         }
-        UserDefaults.standard.set(agreements, forKey: agreementsKey)
+        try write(settings)
 
-        if account != previousAccount {
-            do {
-                try ModelCredentials.remove(for: previousAccount)
-            } catch {
-                logger.error("The endpoint's earlier key could not be removed after its replacement")
-            }
-            NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
-        } else if let key {
+        if let key, account == previousAccount {
             try ModelCredentials.store(key, for: account)
         } else {
             NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
@@ -256,20 +246,54 @@ enum ModelEndpoints {
     }
 
     static func remove(_ endpoint: ModelEndpoint) throws(CredentialError) {
-        try ModelCredentials.remove(for: keyAccount(for: endpoint.id))
-        var accounts = keyAccounts()
-        accounts[endpoint.id] = nil
-        UserDefaults.standard.set(accounts, forKey: keyAccountsKey)
-        var agreements = UserDefaults.standard.dictionary(forKey: agreementsKey) as? [String: String] ?? [:]
-        agreements[endpoint.id] = nil
-        UserDefaults.standard.set(agreements, forKey: agreementsKey)
-        try write(all().filter { $0.id != endpoint.id })
+        var settings = try load()
+        try ModelCredentials.remove(for: settings.keyAccount(for: endpoint.id))
+        settings.endpoints.removeAll { $0.id == endpoint.id }
+        settings.agreements[endpoint.id] = nil
+        settings.keyAccounts[endpoint.id] = nil
+        try write(settings)
         NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
     }
 
-    private static func write(_ endpoints: [ModelEndpoint]) throws(CredentialError) {
+    /// Removes the Keychain items of endpoint keys that no stored endpoint uses: an earlier key
+    /// replaced together with its origin, a replacement whose revision was not saved, and a key
+    /// whose removal the Keychain refused before. Called once at launch, before the service
+    /// receives any key.
+    static func removeUnusedKeys() {
+        guard let settings = try? load() else { return }
+        let used = Set(settings.endpoints.map { settings.keyAccount(for: $0.id) })
+        for account in ModelCredentials.providersWithCredential()
+        where account.wholeMatch(of: /endpoint-[0-9a-f]{12}(\.[0-9a-f-]{36})?/) != nil && !used.contains(account) {
+            // `remove` logs a refusal; the next launch tries again.
+            try? ModelCredentials.remove(for: account)
+        }
+    }
+
+    private static func load() throws(CredentialError) -> Settings {
+        let defaults = UserDefaults.standard
         do {
-            UserDefaults.standard.set(try JSONEncoder().encode(endpoints), forKey: endpointsKey)
+            if let data = defaults.data(forKey: settingsKey) {
+                return try JSONDecoder().decode(Settings.self, from: data)
+            }
+            var settings = Settings()
+            if let data = defaults.data(forKey: earlierKeys.endpoints) {
+                settings.endpoints = try JSONDecoder().decode([ModelEndpoint].self, from: data)
+            }
+            settings.agreements = defaults.dictionary(forKey: earlierKeys.agreements) as? [String: String] ?? [:]
+            settings.keyAccounts = defaults.dictionary(forKey: earlierKeys.keyAccounts) as? [String: String] ?? [:]
+            return settings
+        } catch {
+            logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
+            throw .endpoints
+        }
+    }
+
+    private static func write(_ settings: Settings) throws(CredentialError) {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: settingsKey)
+            for key in [earlierKeys.endpoints, earlierKeys.agreements, earlierKeys.keyAccounts] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
         } catch {
             logger.error("The model endpoints could not be stored: \(error.localizedDescription, privacy: .public)")
             throw .endpoints
