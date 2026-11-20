@@ -18,6 +18,8 @@ import type { FlaggedRecord } from "../library/storage.js";
 const MAX_PART_CHARACTERS = 40_000;
 /** The share of the model's context window that one part may take. */
 const PART_SHARE = 0.25;
+/** The characters a continuation of a long block repeats from the end of the previous piece. */
+const CONTINUATION_OVERLAP = 200;
 /** Characters per token, for the part limit derived from the context window. */
 const CHARACTERS_PER_TOKEN = 3;
 const MAX_FLAGGED_PER_PART = 50;
@@ -127,7 +129,7 @@ export class Scanner {
       Math.floor(model.contextWindow * PART_SHARE * CHARACTERS_PER_TOKEN),
     );
     const flagged: FlaggedRecord[] = [];
-    for (const part of parts(source, limit)) {
+    for (const part of scanParts(source, limit)) {
       const completion = await runtime.complete({
         model,
         systemPrompt: SCAN_SYSTEM_PROMPT,
@@ -170,7 +172,7 @@ export class Scanner {
 }
 
 /** The document's leaf blocks rendered with their IDs, in parts of at most `limit` characters. */
-function parts(
+export function scanParts(
   source: SourceVersion,
   limit: number,
 ): { readonly text: string; readonly blockIds: ReadonlySet<string> }[] {
@@ -188,7 +190,6 @@ function parts(
       // boundary is read whole in one of them.
       push();
       const prefix = `[${block.id}] (continued) `;
-      const overlap = Math.min(200, Math.floor(limit / 10));
       let start = 0;
       while (start < rendered.length) {
         const head = start === 0 ? "" : prefix;
@@ -197,7 +198,7 @@ function parts(
         current.blockIds.add(block.id);
         push();
         if (end === rendered.length) break;
-        start = Math.max(start + 1, end - overlap);
+        start = Math.max(start + 1, end - CONTINUATION_OVERLAP);
       }
       continue;
     }

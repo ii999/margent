@@ -140,7 +140,7 @@ function parseAnswer(
  * three backticks or tildes, and a closing line of the same character at least as long.
  */
 function fencedContent(text: string): string | undefined {
-  const lines = text.split("\n");
+  const lines = text.split(/\r\n?|\n/u);
   const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(lines[0] ?? "");
   if (opening === null || lines.length < 2) return undefined;
   const [, fence = "", info = ""] = opening;
