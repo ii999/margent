@@ -1,0 +1,337 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { Block } from "@interleaf/document";
+import type {
+  ConversationResponse,
+  ConversationSummary,
+  SourcePosition,
+} from "@interleaf/protocol";
+import { call, ServiceError } from "../api.js";
+import type { Connection } from "../connection.js";
+import { renderMath } from "../surface/surface.js";
+import { Button } from "../components/ui/button.js";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../components/ui/dialog.js";
+import { useT, type Translator } from "../i18n/i18n.js";
+import {
+  readBlockedChip,
+  renderChapter,
+  type RenderContext,
+  type BlockedChip,
+} from "../surface/render.js";
+
+export function chatError(t: Translator, error: unknown) {
+  const code = error instanceof ServiceError ? error.code : undefined;
+  if (code === "versionMismatch") return t("gate.error.versionMismatch");
+  if (
+    code === "noCredential" ||
+    code === "busy" ||
+    code === "anchorUnresolved" ||
+    code === "notFound"
+  )
+    return t(`chat.error.${code}`);
+  return t("chat.error.unavailable");
+}
+
+export function useConversationList(sourceId: string, connection: Connection) {
+  const [entries, setEntries] = useState<ConversationSummary[]>([]);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let generation = 0;
+    const refresh = async () => {
+      const request = ++generation;
+      try {
+        const result = await call("listConversations", { sourceId }, null);
+        if (generation === request && result) {
+          setEntries(result.conversations);
+          setError(false);
+        }
+      } catch {
+        if (generation === request) setError(true);
+      }
+    };
+    void refresh();
+    const events = connection.onMessage((event) => {
+      if (
+        (event.type === "conversationChanged" && event.sourceId === sourceId) ||
+        event.type === "hello"
+      )
+        void refresh();
+    });
+    return () => {
+      generation++;
+      events();
+    };
+  }, [connection, sourceId]);
+  return { entries, error };
+}
+
+export function Composer({
+  label,
+  send,
+  focus = false,
+}: {
+  label: string;
+  send: (text: string) => Promise<void>;
+  focus?: boolean;
+}) {
+  const t = useT();
+  const id = useId();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <form
+      className="chat-compose"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || !text.trim()) return;
+        setBusy(true);
+        setError("");
+        void send(text.trim())
+          .then(
+            () => {
+              setText("");
+            },
+            (cause: unknown) => {
+              setError(chatError(t, cause));
+            },
+          )
+          .finally(() => {
+            setBusy(false);
+          });
+      }}
+    >
+      <label htmlFor={id}>{label}</label>
+      <textarea
+        id={id}
+        autoFocus={focus}
+        maxLength={8000}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+        }}
+      />
+      <Button type="submit" size="sm" disabled={busy || !text.trim()}>
+        {t("chat.send")}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
+export function Blocks({
+  blocks,
+  context,
+  onLink,
+  onBlocked,
+}: {
+  blocks: readonly Block[];
+  context: RenderContext;
+  onLink: (link: HTMLAnchorElement) => void;
+  onBlocked?: (chip: BlockedChip) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const rendered = renderChapter({ id: "", title: "", blocks }, context).element;
+    for (const node of rendered.querySelectorAll("[data-block], [data-leaf]")) {
+      node.removeAttribute("data-block");
+      node.removeAttribute("data-leaf");
+    }
+    for (const element of rendered.querySelectorAll<HTMLElement>(".math")) renderMath(element);
+    ref.current?.replaceChildren(...rendered.childNodes);
+  }, [context, blocks]);
+  return (
+    <div
+      className="patch-content"
+      ref={ref}
+      onClick={(event) => {
+        if (!(event.target instanceof Element)) return;
+        const chip = readBlockedChip(event.target);
+        const link = event.target.closest("a");
+        if (!chip && !link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (chip) onBlocked?.(chip);
+        else if (link) onLink(link);
+      }}
+    />
+  );
+}
+
+export interface ChatReader {
+  sourceId: string;
+  versionId: string;
+  connection: Connection;
+  context: RenderContext;
+  position: () => SourcePosition | undefined;
+  onLink: (link: HTMLAnchorElement) => void;
+  onBlocked: (chip: BlockedChip, conversationId: string, messageId: string) => void;
+}
+export function Conversation({
+  id,
+  reader,
+  thread = false,
+  onDelete,
+  preview,
+}: {
+  id: string;
+  reader: ChatReader;
+  thread?: boolean;
+  onDelete: () => void;
+  preview?: { messageId: string; card: ReactNode } | undefined;
+}) {
+  const t = useT();
+  const { sourceId, connection } = reader;
+  const [data, setData] = useState<ConversationResponse>();
+  const [stream, setStream] = useState<ConversationResponse["running"]>();
+  const [expanded, setExpanded] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let generation = 0;
+    let streamRevision = 0;
+    const refresh = async () => {
+      const request = ++generation;
+      const revision = streamRevision;
+      try {
+        const response = await call("getConversation", { sourceId, conversationId: id }, null);
+        if (generation === request && response) {
+          setData(response);
+          if (revision === streamRevision) setStream(response.running);
+        }
+      } catch (cause) {
+        if (request === generation) setError(chatError(t, cause));
+      }
+    };
+    void refresh();
+    const stop = connection.onMessage((event) => {
+      if (event.type === "hello") {
+        void refresh();
+        return;
+      }
+      if (!("conversationId" in event) || event.conversationId !== id) return;
+      if (event.type === "conversationChanged") void refresh();
+      if (event.type === "conversationOutput") {
+        streamRevision++;
+        setStream((previous) => ({
+          messageId: event.messageId,
+          text:
+            (previous?.messageId === event.messageId ? previous.text : "").slice(0, event.offset) +
+            event.text,
+        }));
+      }
+      if (event.type === "conversationEnded") {
+        streamRevision++;
+        setStream(undefined);
+        if (event.outcome.kind === "failed")
+          setError(
+            t(
+              event.outcome.reason === "noCredential"
+                ? "chat.error.noCredential"
+                : "chat.error.answer",
+            ),
+          );
+        void refresh();
+      }
+    });
+    return () => {
+      generation++;
+      stop();
+    };
+  }, [connection, sourceId, id, t]);
+  const perform = (action: () => Promise<unknown>) => {
+    setError("");
+    void action().catch((cause: unknown) => {
+      setError(chatError(t, cause));
+    });
+  };
+  const messages = data?.messages ?? [];
+  const shown = thread && !expanded ? messages.slice(-2) : messages;
+  return (
+    <section className="conversation" aria-label={t("patch.conversation")}>
+      {thread && messages.length > 2 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={() => {
+            setExpanded(!expanded);
+          }}
+        >
+          {t(expanded ? "chat.collapse" : "chat.expand")}
+        </Button>
+      )}
+      {shown.map((message) => (
+        <div key={message.id} className="chat-message" data-author={message.role}>
+          <strong>{t(`patch.author.${message.role}`)}</strong>
+          {message.role === "reader" ? (
+            <p>{message.text}</p>
+          ) : (
+            <Blocks
+              blocks={message.body}
+              context={reader.context}
+              onLink={reader.onLink}
+              onBlocked={(chip) => {
+                reader.onBlocked(chip, id, message.id);
+              }}
+            />
+          )}
+          {message.id === preview?.messageId && preview.card}
+        </div>
+      ))}
+      {stream && (
+        <div className="chat-message" data-author="agent" aria-live="polite">
+          {stream.text || t("agent.waiting")}
+        </div>
+      )}
+      {preview && !shown.some((m) => m.id === preview.messageId) && preview.card}
+      {stream && (
+        <Button
+          size="sm"
+          onClick={() => {
+            perform(() => call("cancelConversation", { conversationId: id }, null));
+          }}
+        >
+          {t("chat.stop")}
+        </Button>
+      )}
+      <Composer
+        label={t("chat.reply")}
+        send={async (message) => {
+          const position = reader.position();
+          await call(
+            "sendConversationMessage",
+            { sourceId, conversationId: id },
+            { versionId: reader.versionId, message, ...(position && { position }) },
+          );
+        }}
+      />
+      {error && <p role="alert">{error}</p>}
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          setConfirm(true);
+        }}
+      >
+        {t("chat.delete")}
+      </Button>
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent closeLabel={t("action.close")}>
+          <DialogTitle>{t("chat.delete")}</DialogTitle>
+          <DialogDescription>{t("chat.confirm")}</DialogDescription>
+          <Button
+            onClick={() => {
+              perform(async () => {
+                await call("deleteConversation", { sourceId, conversationId: id }, null);
+                setConfirm(false);
+                onDelete();
+              });
+            }}
+          >
+            {t("chat.delete")}
+          </Button>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

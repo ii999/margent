@@ -172,6 +172,7 @@ export function AnswerPopover({
   popover,
   context,
   onPin,
+  onFollow,
   onDismiss,
   onBlocked,
   onLink,
@@ -179,6 +180,7 @@ export function AnswerPopover({
   popover: PopoverState;
   context: RenderContext;
   onPin: () => void;
+  onFollow: () => void;
   onDismiss: () => void;
   onBlocked?: (blocked: BlockedChip, operationId: string) => void;
   onLink?: (link: HTMLAnchorElement) => void;
@@ -242,6 +244,11 @@ export function AnswerPopover({
         />
       )}
       <div className="flex gap-2">
+        {popover.body !== undefined && (
+          <Button size="sm" onClick={onFollow}>
+            {t("chat.follow")}
+          </Button>
+        )}
         <Button size="sm" disabled={popover.body === undefined} onClick={onPin}>
           {t("patch.pin")}
         </Button>
@@ -260,6 +267,7 @@ export interface ActiveBlockedItem {
   readonly address: string;
   readonly reason: BlockedReason;
   readonly target:
+    | { readonly kind: "conversation"; readonly conversationId: string; readonly messageId: string }
     | { readonly kind: "patch"; readonly patchId: string }
     | { readonly kind: "popover"; readonly operationId: string };
   readonly rect: { readonly left: number; readonly top: number; readonly bottom: number };

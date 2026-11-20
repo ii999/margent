@@ -534,6 +534,66 @@ body {
   pointer-events: none;
   margin: 0 !important;
 }
+.chat-panel {
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  padding: 14px;
+}
+.chat-compose,
+.conversation {
+  display: grid;
+  gap: 0.5rem;
+}
+.chat-compose textarea {
+  min-height: 3.25em;
+  resize: vertical;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0.45rem;
+  background: var(--surface);
+}
+.chat-compose button,
+.conversation > button {
+  justify-self: start;
+}
+.chat-list-item {
+  display: block;
+  width: 100%;
+  text-align: start;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.chat-list-item small {
+  display: block;
+}
+.chat-message {
+  color: var(--author-color);
+  overflow-wrap: anywhere;
+}
+.chat-message > p {
+  white-space: pre-wrap;
+}
+.chat-question.selection-actions {
+  z-index: 45;
+  width: min(440px, 90vw);
+  align-items: flex-start;
+}
+.chat-question form {
+  flex: 1;
+}
+.location-preview {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0.5rem 0;
+  padding: 0.8rem;
+  width: min(100%, 34rem);
+}
+.location-preview .patch-content {
+  font-size: 0.9em;
+}
 .selection-actions {
   position: fixed;
   z-index: 40;

@@ -25,6 +25,9 @@ export interface PatchView {
   readonly inspect: (patch: Patch) => void;
   readonly toggle: (patch: Patch) => void;
   readonly pin: (patch: Patch) => void;
+  readonly threadHost: (id: string) => HTMLElement | undefined;
+  readonly threads: (hosts: Map<string, HTMLElement>) => void;
+  readonly follow: (patch: Patch) => void;
   readonly dismiss: (patch: Patch) => void;
 }
 
@@ -35,6 +38,16 @@ export function decorateChapter(
   view: PatchView,
   leafText?: ReadonlyMap<string, string>,
 ): () => void {
+  const hosts = new Map<string, HTMLElement>();
+  const addFollow = (element: Element, patch: Patch) => {
+    if (patch.author === "agent")
+      element.append(
+        button(view.t("chat.follow"), () => {
+          element.closest<HTMLElement>("[popover]")?.hidePopover();
+          view.follow(patch);
+        }),
+      );
+  };
   const lifecycle = new AbortController();
   const { layer, composed, t } = view;
   const byId = new Map(layer.patches.map((patch) => [patch.id, patch]));
@@ -234,12 +247,30 @@ export function decorateChapter(
           view.inspect(patch);
         }),
       );
+      addFollow(popup, patch);
       article.append(popup);
       open = () => {
         const rect = (first ?? element).getBoundingClientRect();
         popup.showPopover();
         popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
         popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
+      };
+    }
+    if (decoration.type === "conversation") {
+      const host = view.threadHost(decoration.conversationId) ?? document.createElement("div");
+      const details = host.closest("details") ?? document.createElement("details");
+      details.className = "margin-note";
+      details.dataset["author"] = "reader";
+      details.dataset["len"] = "0";
+      const summary = document.createElement("summary");
+      summary.textContent = t("patch.conversation");
+      host.dataset["thread"] = decoration.conversationId;
+      hosts.set(decoration.conversationId, host);
+      details.replaceChildren(summary, host);
+      margin(element).append(details);
+      open = () => {
+        details.open = true;
+        host.querySelector("textarea")?.focus();
       };
     }
     openers.set(patch.id, open);
@@ -267,6 +298,7 @@ export function decorateChapter(
           view.inspect(patch);
         }),
       );
+      addFollow(note, patch);
       margin(element).append(note);
     }
   }
@@ -308,6 +340,7 @@ export function decorateChapter(
           element.setAttribute("aria-label", t("patch.author.agent"));
         } else if (element !== null) {
           element.classList.add("inserted-block");
+          addFollow(element, patch);
           element.append(
             button(t("patch.editDetails"), () => {
               view.inspect(patch);
@@ -383,6 +416,7 @@ export function decorateChapter(
       { signal: lifecycle.signal },
     );
   }
+  view.threads(hosts);
   return () => {
     lifecycle.abort();
   };

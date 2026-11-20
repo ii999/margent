@@ -1,4 +1,7 @@
 import {
+  blockText,
+  childBlocks,
+  isLeafBlock,
   type InsertBlocksPatch,
   type RewritePatch,
   applyTransaction,
@@ -18,6 +21,10 @@ import type {
   AllowRejection,
   BudgetSettings,
   ClientMessage,
+  ConversationResponse,
+  ConversationSummary,
+  StartConversationRequest,
+  SendConversationMessageRequest,
   FlaggedPassage,
   GateSettings,
   NumberedTransaction,
@@ -299,11 +306,13 @@ export async function library(
   patches: readonly Patch[] = [],
   options: {
     readonly chapter?: Chapter;
+    readonly otherChapters?: readonly Chapter[];
     readonly flagged?: readonly FlaggedPassage[];
     readonly scan?: ScanStatus;
   } = {},
 ) {
   const fixtureChapter = options.chapter ?? chapter;
+  const chapters = [fixtureChapter, ...(options.otherChapters ?? [])];
   const created = createLayer(patches);
   if (!created.ok) throw new Error("Invalid fixture layer");
   let layer: PatchLayer = created.value;
@@ -335,6 +344,22 @@ export async function library(
   const sockets = new Set<WebSocketRoute>();
   const log: NumberedTransaction[] = [];
   const submissions: SubmitTransactionRequest[] = [];
+  const conversations = new Map<string, ConversationResponse>();
+  const summaries = new Map<string, ConversationSummary>();
+  const senders = new Map<string, string>();
+  const waiting = new Map<
+    string,
+    { messageId: string; reader: ConversationResponse["messages"][number] }
+  >();
+  const advance = (chat: ConversationResponse) => {
+    const next = waiting.get(chat.id);
+    if (next) {
+      chat.messages.push(next.reader);
+      chat.running = { messageId: next.messageId, text: "" };
+      waiting.delete(chat.id);
+    } else delete chat.running;
+  };
+  const chatRequests: StartConversationRequest[] = [];
   const operationRequests: OperationRequest[] = [];
   const allowPatchRequests: (AllowPatchItemRequest & { readonly patchId: string })[] = [];
   const allowPopoverRequests: (AllowPopoverItemRequest & { readonly operationId: string })[] = [];
@@ -366,55 +391,200 @@ export async function library(
       );
     return result;
   };
-  await context.routeWebSocket("**/events", (socket) => {
-    eventSockets.add(socket);
-    socket.onMessage((raw) => {
-      const message = JSON.parse(String(raw)) as ClientMessage;
-      if (message.type === "subscribeLayer") {
-        sockets.add(socket);
-        if (message.after?.epoch === "test")
-          socket.send(
-            JSON.stringify({
-              type: "layerTransactions",
-              sourceId,
-              versionId,
-              epoch: "test",
-              transactions: log.filter((entry) => entry.sequence > (message.after?.sequence ?? 0)),
-            }),
-          );
-        else
-          socket.send(
-            JSON.stringify({
-              type: "layerSnapshot",
-              snapshot: { sourceId, versionId, epoch: "test", sequence, layer },
-            }),
-          );
-        for (const [operationId, operation] of running) {
-          socket.send(JSON.stringify(operation.started));
-          if (operation.text !== "")
+  await context.routeWebSocket(
+    (url) => url.pathname === "/events",
+    (socket) => {
+      eventSockets.add(socket);
+      socket.onMessage((raw) => {
+        const message = JSON.parse(String(raw)) as ClientMessage;
+        if (message.type === "subscribeLayer") {
+          sockets.add(socket);
+          if (message.after?.epoch === "test")
             socket.send(
               JSON.stringify({
-                type: "operationOutput",
-                operationId,
+                type: "layerTransactions",
                 sourceId,
-                offset: 0,
-                text: operation.text,
+                versionId,
+                epoch: "test",
+                transactions: log.filter(
+                  (entry) => entry.sequence > (message.after?.sequence ?? 0),
+                ),
               }),
             );
+          else
+            socket.send(
+              JSON.stringify({
+                type: "layerSnapshot",
+                snapshot: { sourceId, versionId, epoch: "test", sequence, layer },
+              }),
+            );
+          for (const chat of conversations.values())
+            if (chat.running)
+              socket.send(
+                JSON.stringify({
+                  type: "conversationOutput",
+                  conversationId: chat.id,
+                  messageId: chat.running.messageId,
+                  offset: 0,
+                  text: chat.running.text,
+                }),
+              );
+          for (const [operationId, operation] of running) {
+            socket.send(JSON.stringify(operation.started));
+            if (operation.text !== "")
+              socket.send(
+                JSON.stringify({
+                  type: "operationOutput",
+                  operationId,
+                  sourceId,
+                  offset: 0,
+                  text: operation.text,
+                }),
+              );
+          }
         }
-      }
-      if (message.type === "unsubscribeLayer") sockets.delete(socket);
-    });
-    socket.onClose(() => {
-      eventSockets.delete(socket);
-      sockets.delete(socket);
-    });
-    socket.send(JSON.stringify({ type: "hello", protocolVersion: 1 }));
-  });
+        if (message.type === "unsubscribeLayer") sockets.delete(socket);
+      });
+      socket.onClose(() => {
+        eventSockets.delete(socket);
+        sockets.delete(socket);
+      });
+      socket.send(JSON.stringify({ type: "hello", protocolVersion: 1 }));
+    },
+  );
   await context.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
-    if (path === "/api/library" && method === "GET") {
+    const conversationsPath = `/api/sources/${sourceId}/conversations`;
+    const chatId = path.split("/")[5] ?? "";
+    const chat = conversations.get(chatId);
+    const changed = (id: string) => {
+      broadcast({ type: "conversationChanged", sourceId, conversationId: id });
+    };
+    if (path === conversationsPath && method === "GET") {
+      await route.fulfill({
+        json: { conversations: [...summaries.values()].sort((a, b) => b.updatedAt - a.updatedAt) },
+      });
+    } else if (path === conversationsPath && method === "POST") {
+      const body = route.request().postDataJSON() as StartConversationRequest;
+      chatRequests.push(body);
+      const id = crypto.randomUUID(),
+        messageId = crypto.randomUUID(),
+        createdAt = Date.now();
+      const patchId = crypto.randomUUID();
+      if (body.scope.kind === "passage")
+        apply({
+          operations: [
+            {
+              type: "add",
+              patch: {
+                ...header(patchId, "p2", "reader"),
+                author: "reader",
+                anchor: body.scope.anchor,
+                operation: "conversation",
+                kind: "annotation",
+                trigger: { kind: "conversation" },
+                conversationId: id,
+              },
+            },
+          ],
+        });
+      const chat: ConversationResponse = {
+        id,
+        scope: body.scope.kind,
+        ...(body.scope.kind === "passage" && { patchId }),
+        messages: [{ id: crypto.randomUUID(), role: "reader", text: body.message, createdAt }],
+        running: { messageId, text: "" },
+      };
+      if (body.seed) {
+        const seed = body.seed;
+        const patch =
+          seed.kind === "patch" ? layer.patches.find((p) => p.id === seed.patchId) : undefined;
+        const blocks =
+          seed.kind === "operation"
+            ? popovers.get(seed.operationId)
+            : patch?.operation === "popover"
+              ? patch.body
+              : patch?.operation === "insertBlocks"
+                ? patch.blocks
+                : patch?.operation === "marginNote"
+                  ? patch.note
+                  : undefined;
+        if (!blocks) throw new Error("Missing seed result");
+        const plain = (block: Block): string =>
+          isLeafBlock(block) ? blockText(block) : childBlocks(block).map(plain).join("\n");
+        chat.messages.unshift({
+          id: crypto.randomUUID(),
+          role: "agent",
+          text: blocks.map(plain).join("\n"),
+          body: [...blocks],
+          createdAt,
+        });
+      }
+      conversations.set(id, chat);
+      summaries.set(id, {
+        ...chat,
+        title: body.message.slice(0, 80),
+        createdAt,
+        updatedAt: createdAt,
+        messageCount: 1,
+      });
+      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      changed(id);
+      await route.fulfill({ json: { conversationId: id, messageId } });
+    } else if (chat && method === "GET") {
+      await route.fulfill({ json: chat });
+    } else if (chat && path.endsWith("/messages") && method === "POST") {
+      const body = route.request().postDataJSON() as SendConversationMessageRequest;
+      const messageId = crypto.randomUUID();
+      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      if (waiting.has(chat.id)) {
+        await route.fulfill({ status: 409, json: { error: "busy" } });
+        return;
+      }
+      const reader = {
+        id: crypto.randomUUID(),
+        role: "reader" as const,
+        text: body.message,
+        createdAt: Date.now(),
+      };
+      if (chat.running) waiting.set(chat.id, { messageId, reader });
+      else {
+        chat.messages.push(reader);
+        chat.running = { messageId, text: "" };
+      }
+      changed(chat.id);
+      await route.fulfill({ json: { messageId } });
+    } else if (chat && path.endsWith("/allow") && method === "POST") {
+      const msg = chat.messages.find((m) => m.id === path.split("/").at(-2));
+      if (msg?.role !== "agent") throw new Error("Missing agent message");
+      const { itemId } = route.request().postDataJSON() as { itemId: string };
+      msg.body = msg.body.map((b) => unblockBlock(b, itemId));
+      changed(chat.id);
+      await route.fulfill({ json: { body: msg.body } });
+    } else if (chat && method === "DELETE") {
+      const patch = layer.patches.find((p) => p.id === chat.patchId);
+      if (patch) apply({ operations: [{ type: "remove", patchId: patch.id, expected: patch }] });
+      conversations.delete(chat.id);
+      summaries.delete(chat.id);
+      changed(chat.id);
+      await route.fulfill({ status: 204 });
+    } else if (path.startsWith("/api/conversations/") && path.endsWith("/cancel")) {
+      const chat = conversations.get(path.split("/")[3] ?? "");
+      if (chat?.running) {
+        broadcast({
+          type: "conversationEnded",
+          conversationId: chat.id,
+          messageId: chat.running.messageId,
+          outcome: { kind: "cancelled" },
+        });
+        advance(chat);
+        changed(chat.id);
+      }
+      await route.fulfill({ status: 204 });
+    } else if (path.startsWith(conversationsPath + "/")) {
+      await route.fulfill({ status: 404, json: { error: "notFound" } });
+    } else if (path === "/api/library" && method === "GET") {
       await route.fulfill({ json: { sources: [sourceSummary] } });
     } else if (path === "/api/settings" && method === "GET") {
       await route.fulfill({ json: settings });
@@ -526,12 +696,14 @@ export async function library(
       await route.fulfill({ json: { operationId: `op${String(operationRequests.length)}` } });
     } else if (path.endsWith("/position")) await route.fulfill({ status: 204 });
     else if (path.includes("/chapters/")) {
-      await route.fulfill({ json: { versionId, chapter: fixtureChapter } });
+      await route.fulfill({
+        json: { versionId, chapter: chapters.find((ch) => ch.id === path.split("/").at(-1)) },
+      });
     } else
       await route.fulfill({
         json: {
           source: sourceSummary,
-          chapters: [{ id: fixtureChapter.id, title: fixtureChapter.title, headings: [] }],
+          chapters: chapters.map((ch) => ({ id: ch.id, title: ch.title, headings: [] })),
           flagged,
         },
       });
@@ -576,6 +748,57 @@ export async function library(
     apply,
     submissions,
     operationRequests,
+    chatRequests,
+    conversations,
+    chatOutput(id: string, text: string) {
+      const running = conversations.get(id)?.running;
+      if (!running) throw new Error("No answer running");
+      broadcast({
+        type: "conversationOutput",
+        conversationId: id,
+        messageId: running.messageId,
+        offset: running.text.length,
+        text,
+      });
+      running.text += text;
+    },
+    answerChat(id: string, body: Block[]) {
+      const chat = conversations.get(id);
+      if (!chat?.running) throw new Error("No answer running");
+      const message = {
+        id: chat.running.messageId,
+        role: "agent" as const,
+        text: chat.running.text,
+        body,
+        createdAt: Date.now(),
+      };
+      chat.messages.push(message);
+      advance(chat);
+      broadcast({
+        type: "conversationEnded",
+        conversationId: id,
+        messageId: message.id,
+        outcome: { kind: "answered", message },
+      });
+      broadcast({ type: "conversationChanged", conversationId: id, sourceId });
+    },
+    navigate(id: string, kind: "preview" | "jump", blockId: string) {
+      const run = conversations.get(id)?.running;
+      if (!run) throw new Error("No answer running");
+      const sender = senders.get(run.messageId);
+      if (!sender) throw new Error("Missing client header");
+      for (const socket of sockets)
+        if (new URL(socket.url()).searchParams.get("clientId") === sender)
+          socket.send(
+            JSON.stringify({
+              type: "navigate",
+              conversationId: id,
+              messageId: run.messageId,
+              kind,
+              target: { blockId },
+            }),
+          );
+    },
     allowPatchRequests,
     allowPopoverRequests,
     budgetRequests,

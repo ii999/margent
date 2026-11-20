@@ -352,6 +352,7 @@ test("marked links navigate on click and their focused marks open on Enter and S
   const internal = page.locator('.patch-mark[data-patch="internal-link"]');
   const external = page.locator('.patch-mark[data-patch="external-link"]');
   await internal.click();
+  await page.getByRole("button", { name: "Go to passage" }).click();
   await expect(page.locator('[data-block="p40"]')).toBeInViewport();
   expect(await page.evaluate(() => location.hash)).toBe(route);
   await expect(dialog).toHaveCount(0);

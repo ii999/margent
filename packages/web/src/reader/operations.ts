@@ -45,6 +45,7 @@ export interface RunningOperation {
 
 /** A popover of this window: streaming, or ended and waiting for the reader to pin or dismiss. */
 export interface PopoverState {
+  readonly anchor: Anchor;
   readonly operationId: string;
   readonly action: Action;
   readonly text: string;
@@ -189,6 +190,7 @@ export class OperationTracker {
         if (mine && message.form === "popover") {
           const rect = this.#rects.get(message.transactionId);
           this.popover = {
+            anchor: message.anchor,
             operationId: message.operationId,
             action: message.action,
             text: "",

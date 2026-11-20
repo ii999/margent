@@ -25,6 +25,17 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Anchor } from "@interleaf/document";
+import { indexLocations, historyFor, remember, takeBookmark } from "./locations.js";
+import type { ConversationSeed } from "@interleaf/protocol";
+import {
+  Blocks,
+  Composer,
+  Conversation,
+  useConversationList,
+  type ChatReader,
+} from "./Conversations.js";
 import { call } from "../api.js";
 import {
   DEFAULT_TEXT_SIZE,
@@ -74,9 +85,33 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const t = useT();
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
   const tracker = useMemo(() => new OperationTracker(sourceId), [sourceId]);
+  const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
+  const hostsRef = useRef(threadHosts);
+  const [threadToOpen, setThreadToOpen] = useState<string>();
+  useEffect(() => {
+    const details = threadToOpen && threadHosts.get(threadToOpen)?.closest("details");
+    if (details) {
+      details.open = true;
+      details.scrollIntoView({ block: "nearest" });
+      setThreadToOpen(undefined);
+    }
+  }, [threadToOpen, threadHosts]);
+  const [draft, setDraft] = useState<{ anchor: Anchor; seed?: ConversationSeed }>();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [activeChat, setActiveChat] = useState<string>();
+  const [newChat, setNewChat] = useState(false);
+  const chats = useConversationList(sourceId, app.connection);
+  const [preview, setPreview] = useState<{
+    blockId: string;
+    origin?: HTMLElement;
+    conversationId?: string;
+    messageId?: string;
+  }>();
+  const [history, setHistory] = useState(() => historyFor(sourceId));
   const [revision, setRevision] = useState(0);
   const [operationRevision, setOperationRevision] = useState(0);
   const [source, setSource] = useState<SourceVersion | undefined>();
+  const locations = useMemo(() => indexLocations(source), [source]);
   const [selection, setSelection] = useState<AgentSelection | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
   const [activeBlocked, setActiveBlocked] = useState<ActiveBlockedItem | undefined>();
@@ -127,6 +162,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             composed,
             ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
             streaming,
+            threadHost: (id: string) => hostsRef.current.get(id),
+            threads: (hosts: Map<string, HTMLElement>) => {
+              hostsRef.current = hosts;
+              setThreadHosts(hosts);
+            },
+            follow: (patch: Patch) => {
+              setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
+            },
             t,
             inspect: (patch: Patch) => {
               setInspected(patch.id);
@@ -178,6 +221,17 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     });
     const unlisten = app.connection.onMessage((message) => {
       tracker.receive(message);
+      if (message.type === "navigate") {
+        if (message.kind === "jump") callbacks.current.jump(message.target.blockId);
+        else {
+          callbacks.current.revealChat(message.conversationId);
+          setPreview({
+            blockId: message.target.blockId,
+            conversationId: message.conversationId,
+            messageId: message.messageId,
+          });
+        }
+      }
     });
     return () => {
       window.clearTimeout(timer);
@@ -265,6 +319,67 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     [sourceId, openChapter],
   );
 
+  const position = () => {
+    const top = surfaceRef.current?.topPosition();
+    return top && chapterRef.current ? { chapterId: chapterRef.current, ...top } : undefined;
+  };
+  const jump = (blockId: string) => {
+    const chapter = locations.get(blockId)?.chapter;
+    if (!chapter || !source) return;
+    const current = position();
+    if (current) {
+      const location = locations.get(current.blockId);
+      setHistory(
+        remember(
+          sourceId,
+          current,
+          surfaceRef.current?.screenOffset(current),
+          source,
+          session.layer,
+          location?.siblings[location.index],
+        ),
+      );
+    }
+    setPreview(undefined);
+    openChapter(chapter.id, { blockId, offset: 0 }, true);
+  };
+  const previewLink = (blockId: string, link: HTMLAnchorElement) => {
+    if (link.closest(".location-preview")) {
+      setPreview((current) => current && { ...current, blockId });
+      return;
+    }
+    const host = document.createElement("div");
+    host.dataset["len"] = "0";
+    const owner =
+      link.closest(".chat-message, .answer-popover, .patch-popover, .margin-note") ??
+      link.closest("[data-leaf], [data-block]");
+    if (!owner) return;
+    if (owner.matches(".answer-popover,.patch-popover")) owner.append(host);
+    else
+      (owner.closest(".patch-row") && !owner.closest(".patch-margin")
+        ? owner.closest(".patch-row")
+        : owner
+      )?.after(host);
+    setPreview({ blockId, origin: host });
+  };
+  const origin = preview?.origin;
+  useEffect(
+    () => () => {
+      origin?.remove();
+    },
+    [origin],
+  );
+  useEffect(() => {
+    if (!preview) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreview(undefined);
+    };
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("keydown", close);
+    };
+  }, [preview]);
+
   const openBlocked = useCallback((chip: BlockedChip, operationId?: string) => {
     const patchId = chip.patchId;
     if (operationId === undefined && patchId === undefined) return;
@@ -287,8 +402,34 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   // The surface lives as long as the screen; its callbacks read the latest functions from refs.
   const fiction = document_?.source.fiction ?? false;
-  const callbacks = useRef({ reportPosition, followLink, openBlocked, fiction });
-  callbacks.current = { reportPosition, followLink, openBlocked, fiction };
+  const revealChat = (id: string) => {
+    const thread = hostsRef.current.get(id)?.closest("details");
+    if (thread) {
+      thread.open = true;
+    } else {
+      setChatOpen(true);
+      setActiveChat(id);
+      setNewChat(false);
+    }
+  };
+  const callbacks = useRef({
+    reportPosition,
+    followLink,
+    openBlocked,
+    fiction,
+    previewLink,
+    jump,
+    revealChat,
+  });
+  callbacks.current = {
+    reportPosition,
+    followLink,
+    openBlocked,
+    fiction,
+    previewLink,
+    jump,
+    revealChat,
+  };
   useEffect(() => {
     const container = containerRef.current;
     const host = hostRef.current;
@@ -300,6 +441,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       host,
       onPosition: (position) => {
         callbacks.current.reportPosition(position);
+      },
+      onPreview: (id, link) => {
+        callbacks.current.previewLink(id, link);
       },
       onNavigate: (blockId) => void callbacks.current.followLink(blockId),
       openExternal: (url) => {
@@ -468,6 +612,13 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           { sourceId, patchId: activeBlocked.target.patchId },
           { versionId, transactionId, itemId: activeBlocked.itemId },
         );
+      } else if (activeBlocked.target.kind === "conversation") {
+        const { conversationId, messageId } = activeBlocked.target;
+        await call(
+          "allowConversationItem",
+          { sourceId, conversationId, messageId },
+          { itemId: activeBlocked.itemId },
+        );
       } else {
         const response = await call(
           "allowPopoverItem",
@@ -516,6 +667,95 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     clearSelection();
   };
 
+  const startChat = async (
+    message: string,
+    passage?: { anchor: Anchor; seed?: ConversationSeed },
+  ) => {
+    if (!source) throw new Error("The source is unavailable");
+    const top = position();
+    const response = await call(
+      "startConversation",
+      { sourceId },
+      {
+        versionId: source.id,
+        scope: passage ? { kind: "passage", anchor: passage.anchor } : { kind: "global" },
+        message,
+        ...(passage?.seed && { seed: passage.seed }),
+        ...(top && { position: top }),
+      },
+    );
+    if (!response) throw new Error("Missing conversation");
+    if (passage) {
+      if (passage.seed?.kind === "operation") tracker.dismissPopover();
+      setDraft(undefined);
+      clearSelection();
+      setThreadToOpen(response.conversationId);
+    } else {
+      setActiveChat(response.conversationId);
+      setNewChat(false);
+    }
+  };
+  const chatReader: ChatReader = {
+    sourceId,
+    versionId: source?.id ?? "",
+    connection: app.connection,
+    context,
+    position,
+    onLink: (link) => surfaceRef.current?.followLink(link),
+    onBlocked: (chip, conversationId, messageId) => {
+      const { left, top, bottom } = chip.element.getBoundingClientRect();
+      setAllowError(undefined);
+      setActiveBlocked({
+        ...chip,
+        target: { kind: "conversation", conversationId, messageId },
+        rect: { left, top, bottom },
+      });
+    },
+  };
+  const target = preview && locations.get(preview.blockId);
+  const card = preview && target && (
+    <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
+      <strong>{target.chapter.title}</strong>
+      <Blocks
+        blocks={target.siblings.slice(Math.max(0, target.index - 1), target.index + 2)}
+        context={context}
+        onLink={chatReader.onLink}
+      />
+      <Button
+        size="sm"
+        onClick={() => {
+          jump(preview.blockId);
+        }}
+      >
+        {t("chat.go")}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          setPreview(undefined);
+        }}
+      >
+        {t("action.close")}
+      </Button>
+    </aside>
+  );
+  const conversation = (id: string, thread: boolean) => (
+    <Conversation
+      key={id}
+      id={id}
+      reader={chatReader}
+      thread={thread}
+      onDelete={() => {
+        setActiveChat(undefined);
+      }}
+      preview={
+        preview?.conversationId === id && preview.messageId
+          ? { messageId: preview.messageId, card }
+          : undefined
+      }
+    />
+  );
   const chapters = document_?.chapters ?? [];
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
   const previous = index > 0 ? chapters[index - 1] : undefined;
@@ -532,8 +772,11 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   };
 
   return (
-    <div className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)]">
-      <header className="col-span-2 flex h-12 min-w-0 items-center gap-1.5 border-b border-line bg-chrome px-3">
+    <div
+      style={{ gridTemplateColumns: chatOpen ? "auto minmax(0,1fr) min(34vw,380px)" : undefined }}
+      className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)]"
+    >
+      <header className="col-span-full flex h-12 min-w-0 items-center gap-1.5 border-b border-line bg-chrome px-3">
         <Button
           variant="ghost"
           size="sm"
@@ -586,6 +829,33 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         >
           <PlusIcon />
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-pressed={chatOpen}
+          onClick={() => {
+            setChatOpen(!chatOpen);
+          }}
+        >
+          {t("chat.panel")}
+        </Button>
+        {history.length > 0 && (
+          <Button
+            size="sm"
+            onClick={() => {
+              const last = history.at(-1);
+              if (!last || !source) return;
+              const position = takeBookmark(last, source, session.layer);
+              setPreview(undefined);
+              openChapter(position.chapterId, position);
+              if (last.screenOffset !== undefined)
+                surfaceRef.current?.restoreOffset(position, last.screenOffset);
+              setHistory(historyFor(sourceId));
+            }}
+          >
+            {t("chat.back")}
+          </Button>
+        )}
         <ThemeMenu
           preferences={app.preferences}
           setPreferences={app.setPreferences}
@@ -603,26 +873,55 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 .map(([id]) => id),
             )
           }
-          selected={selection?.anchor}
+          selected={draft ? undefined : selection?.anchor}
           inspected={inspected}
           onInspect={setInspected}
           onClearSelection={clearSelection}
           selectionActions={
             selection === undefined ? undefined : (
-              <SelectionActions selection={selection} onAction={startOperation} />
+              <>
+                <SelectionActions selection={selection} onAction={startOperation} />
+                <Button
+                  onClick={() => {
+                    setDraft({ anchor: selection.anchor });
+                  }}
+                >
+                  {t("chat.ask")}
+                </Button>
+              </>
             )
           }
           submit={(transaction) => session.change(transaction)}
           context={context}
           onLink={(link) => {
-            surfaceRef.current?.followLink(link);
+            surfaceRef.current?.followLink(link, false);
           }}
           onBlocked={(blocked) => {
             openBlocked(blocked);
           }}
         />
       </header>
-      <div className="col-span-2">
+      <div className="col-span-full">
+        {draft && (
+          <div className="selection-actions chat-question" key={JSON.stringify(draft)}>
+            <Composer
+              focus
+              label={t(draft.seed ? "chat.follow" : "chat.ask")}
+              send={(message) => startChat(message, draft)}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setDraft(undefined);
+              }}
+            >
+              {t("action.close")}
+            </Button>
+          </div>
+        )}
+        {preview?.origin && createPortal(card, preview.origin)}
+        {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
         <ConnectionNotice state={app.connectionState} />
         {/* Over the document rather than above it, so that it never moves the text. */}
         <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
@@ -640,6 +939,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           <AnswerPopover
             popover={tracker.popover}
             context={context}
+            onFollow={() => {
+              const answer = tracker.popover;
+              if (answer)
+                setDraft({
+                  anchor: answer.anchor,
+                  seed: { kind: "operation", operationId: answer.operationId },
+                });
+            }}
             onPin={() => {
               void tracker.pin((transactionId) => {
                 session.expect(transactionId);
@@ -747,6 +1054,81 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           </div>
         )}
       </div>
+      {chatOpen && (
+        <aside className="chat-panel" aria-label={t("chat.panel")}>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setNewChat(true);
+                setActiveChat(undefined);
+              }}
+            >
+              {t("chat.new")}
+            </Button>
+            {(newChat || activeChat) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setNewChat(false);
+                  setActiveChat(undefined);
+                }}
+              >
+                {t("chat.list")}
+              </Button>
+            )}
+          </div>
+          {newChat ? (
+            <Composer focus label={t("chat.question")} send={(message) => startChat(message)} />
+          ) : activeChat ? (
+            conversation(activeChat, false)
+          ) : (
+            <>
+              {chats.error && <p role="alert">{t("chat.error.unavailable")}</p>}
+              {chats.entries.map((entry) => {
+                const patch = session.layer.patches.find((p) => p.id === entry.patchId);
+                const openEntry = async () => {
+                  if (
+                    entry.scope === "global" ||
+                    !patch ||
+                    ["collapsed", "detached"].includes(
+                      composed?.patches.get(patch.id)?.status ?? "",
+                    )
+                  ) {
+                    setActiveChat(entry.id);
+                    return;
+                  }
+
+                  const ch = locations.get(patch.anchor.blockId)?.chapter;
+                  if (
+                    !patch.enabled &&
+                    !(await session.change({
+                      operations: [{ type: "setEnabled", patchId: patch.id, enabled: true }],
+                    }))
+                  )
+                    return;
+                  if (ch) openChapter(ch.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
+                  setChatOpen(false);
+                  setThreadToOpen(entry.id);
+                };
+                return (
+                  <button
+                    className="chat-list-item"
+                    key={entry.id}
+                    onClick={() => {
+                      void openEntry();
+                    }}
+                  >
+                    {patch?.anchor.quote ?? entry.title}
+                    {patch && <small>{entry.title}</small>}
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

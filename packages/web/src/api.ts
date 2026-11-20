@@ -13,6 +13,8 @@ import {
   type RouteResponse,
 } from "@interleaf/protocol";
 
+export const clientId = crypto.randomUUID();
+
 /** A request that the service answered with an error status. */
 export class ServiceError extends Error {
   override readonly name = "ServiceError";
@@ -41,7 +43,15 @@ export async function call<Name extends RouteName>(
     credentials: "same-origin",
     ...(body === null
       ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      : {
+          headers: {
+            "Content-Type": "application/json",
+            ...((name === "startConversation" || name === "sendConversationMessage") && {
+              "X-Interleaf-Client": clientId,
+            }),
+          },
+          body: JSON.stringify(body),
+        }),
   });
   if (response.status === 204) {
     return null;
