@@ -402,13 +402,20 @@ export class FileStorage implements LibraryStorage {
     return logs;
   }
 
-  async readConversation(sourceId: string, id: string): Promise<StampedConversationRecord[]> {
+  async readConversation(
+    sourceId: string,
+    id: string,
+    options?: { readonly maintain?: boolean; readonly onDeleted?: () => void },
+  ): Promise<StampedConversationRecord[]> {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
       const logs = await this.#conversationLogs(sourceId, id);
       const records = [...logs.values()].flat().sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
-      if (deletion !== undefined) await this.#eraseConversation(folder, logs, deletion);
+      if (deletion !== undefined) {
+        options?.onDeleted?.();
+        if (options?.maintain !== false) await this.#eraseConversation(folder, logs, deletion);
+      }
       return records;
     });
   }
@@ -458,6 +465,7 @@ export class FileStorage implements LibraryStorage {
     const erased = (records: readonly StampedConversationRecord[]) =>
       records.length === 1 && records[0]?.kind === "deleted";
     const own = logs.get(this.#writer);
+    const replacesLiveLog = own?.some((record) => record.kind !== "deleted") === true;
     if (
       (own !== undefined && !erased(own)) ||
       (deletion.writer === this.#writer && own === undefined)
@@ -469,7 +477,8 @@ export class FileStorage implements LibraryStorage {
       );
       logs.set(this.#writer, [tombstone]);
     }
-    if ([...logs.values()].every(erased)) await rm(folder, { recursive: true, force: true });
+    if (replacesLiveLog && [...logs.values()].every(erased))
+      await rm(folder, { recursive: true, force: true });
   }
 
   #conversationFolder(sourceId: string, id?: string): string {

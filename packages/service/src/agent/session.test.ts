@@ -87,7 +87,7 @@ describe("agent sessions", () => {
         layer = applied.value.layer;
         return Promise.resolve({ ok: true });
       },
-      showPopover: () => undefined,
+      showPopover: () => false,
       gate: (content) => Promise.resolve(content),
       now: () => 1,
     });
@@ -174,7 +174,7 @@ describe("agent sessions", () => {
       visible: () => true,
       view: () => ({}),
       commit: () => Promise.resolve({ ok: true }),
-      showPopover: () => undefined,
+      showPopover: () => false,
       gate: (content) => Promise.resolve(content),
       now: () => 1,
     });

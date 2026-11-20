@@ -49,7 +49,7 @@ export interface ToolContext {
    */
   readonly gate: <T>(content: T) => Promise<T>;
   /** Shows a temporary popover to the reader. */
-  readonly showPopover: (anchor: Anchor, body: readonly Block[], text: string) => void;
+  readonly showPopover: (anchor: Anchor, body: readonly Block[], text: string) => boolean;
   readonly navigate?: (kind: "preview" | "jump", blockId: string) => boolean;
   readonly now: () => number;
 }
@@ -351,12 +351,14 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       async (parameters) => {
         const located = await locate(parameters);
         if (!located.ok) return located.result;
-        context.showPopover(
+        const shown = context.showPopover(
           located.anchor,
           await context.gate(answerBlocks(parameters.markdown, randomUUID(), hasLocation)),
           parameters.markdown,
         );
-        return { text: "Shown." };
+        return shown
+          ? { text: "Shown." }
+          : { text: "The reader's window is no longer showing this source.", isError: true };
       },
     ),
     ...(context.navigate === undefined

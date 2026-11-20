@@ -58,7 +58,7 @@ export function reviewPrompt(request: ReaderRequest, items: readonly ReviewItem[
 }
 
 export interface ReviewOptions {
-  readonly runtime: AgentRuntime;
+  readonly complete: AgentRuntime["complete"];
   readonly model: { readonly provider: string; readonly id: string };
   readonly signal: AbortSignal;
   readonly onUsage: (usage: CallUsage) => void;
@@ -73,7 +73,7 @@ export async function review(
   items: readonly ReviewItem[],
   options: ReviewOptions,
 ): Promise<ReviewOutcome> {
-  const completion = await options.runtime.complete({
+  const completion = await options.complete({
     model: options.model,
     systemPrompt: REVIEWER_SYSTEM_PROMPT,
     prompt: reviewPrompt(request, items),

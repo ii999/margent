@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -130,6 +130,19 @@ function ended(messageId: string): ConversationOutcome | undefined {
   return event?.type === "conversationEnded" ? event.outcome : undefined;
 }
 
+function hold() {
+  let release: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    promise,
+    resolve: () => {
+      release?.();
+    },
+  };
+}
+
 it("restores an anchored conversation and lets only the conversation route delete it", async () => {
   agent.script([fauxAssistantMessage("It is a metal.")]);
   const { conversationId, messageId } = await start("What is this substance?", passage);
@@ -231,6 +244,90 @@ it("merges writers' messages and erases each writer's log when it receives the d
   expect(JSON.parse(tombstone)).toMatchObject({ kind: "deleted", writer: installation.writerId });
   await other.readConversation(sourceId, conversationId);
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps a foreign tombstone when the creator's log has yet to arrive", async () => {
+  agent.script([fauxAssistantMessage("An answer.")]);
+  const { conversationId } = await start("A question.");
+  await parts.conversations.settled();
+  const writer = "writer0002";
+  const other = new FileStorage(installation.settings.library, writer);
+  await other.eraseConversation(sourceId, conversationId, {
+    kind: "deleted",
+    writer,
+    time: Date.now() + 100,
+    counter: 0,
+  });
+  const directory = recordFolder(conversationId);
+  const creatorLog = join(directory, `${installation.writerId}.jsonl`);
+  const pending = join(folder, "creator.jsonl");
+  await rename(creatorLog, pending);
+  const observerStorage = new FileStorage(installation.settings.library, "writer0003");
+  const observer = new Library({
+    storage: observerStorage,
+    installation,
+    clock: new HybridClock(),
+  });
+  expect(await observer.conversation(sourceId, conversationId)).toBeUndefined();
+  expect(await readdir(directory)).toEqual([`${writer}.jsonl`]);
+  await rename(pending, creatorLog);
+  expect(await observer.conversations(sourceId)).toEqual([]);
+  expect(await storage.readConversation(sourceId, conversationId)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ kind: "deleted", writer })]),
+  );
+  await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each(["records", "versions"] as const)(
+  "keeps a passage conversation while its source %s are still syncing",
+  async (missing) => {
+    agent.script([fauxAssistantMessage("A preserved answer.")]);
+    const { conversationId } = await start("A passage question.", passage);
+    await parts.conversations.settled();
+    const sourceFolder = join(installation.settings.library, "sources", sourceId);
+    const existing = join(sourceFolder, missing);
+    const pending = join(folder, missing);
+    await rename(existing, pending);
+    await createService();
+    const list = () => createHandlers(parts).listConversations({ sourceId }, null);
+    expect(await list()).toMatchObject({
+      status: 200,
+      body: { conversations: [{ id: conversationId, scope: "passage", passageUnavailable: true }] },
+    });
+    expect(await get(conversationId)).toMatchObject({
+      status: 200,
+      body: {
+        passageUnavailable: true,
+        messages: [{ text: "A passage question." }, { text: "A preserved answer." }],
+      },
+    });
+    await rename(pending, existing);
+    await parts.conversations.open(sourceId, true);
+    const restored = await list();
+    if (restored.status !== 200) throw new Error("Expected the synced conversation.");
+    expect(restored.body?.conversations[0]?.passageUnavailable).toBeUndefined();
+    expect(restored.body?.conversations[0]?.messageCount).toBe(2);
+  },
+);
+
+it("shows a passage conversation when its records arrive after its patch", async () => {
+  agent.script([fauxAssistantMessage("A synced answer.")]);
+  const { conversationId } = await start("A synced question.", passage);
+  await parts.conversations.settled();
+  const directory = recordFolder(conversationId);
+  const pending = join(folder, "conversation");
+  await rename(directory, pending);
+  await createService();
+  const list = () => createHandlers(parts).listConversations({ sourceId }, null);
+  expect(await list()).toEqual({ status: 200, body: { conversations: [] } });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toMatchObject([
+    { operation: "conversation", conversationId },
+  ]);
+  await rename(pending, directory);
+  expect(await list()).toMatchObject({
+    status: 200,
+    body: { conversations: [{ id: conversationId, scope: "passage", messageCount: 2 }] },
+  });
 });
 
 it("erases a passage's records when its externally removed patch is next opened", async () => {
@@ -416,6 +513,175 @@ it("queues one reply, refuses a second waiting reply, and keeps the cancelled re
   });
 });
 
+it("stores a queued reply before acknowledging it and restores it unanswered", async () => {
+  const held = hold();
+  agent.script([
+    async () => {
+      await held.promise;
+      return fauxAssistantMessage("Unfinished answer.");
+    },
+  ]);
+  const previous = parts.conversations;
+  const { conversationId, messageId } = await start("First question.");
+  try {
+    await vi.waitFor(() => {
+      expect(agent.calls()).toBe(1);
+    });
+    const queued = await send(conversationId, "Stored reply.");
+    if (queued.status !== 200 || queued.body === null) throw new Error("Expected a queued reply.");
+    const reopenedLibrary = new Library({ storage, installation, clock: new HybridClock() });
+    const restarted = await createScriptedAgent({});
+    const restartedParts = createParts(reopenedLibrary, installation, () => undefined, restarted);
+    const handlers = createHandlers(restartedParts);
+    expect(await handlers.getConversation({ sourceId, conversationId }, null)).toMatchObject({
+      status: 200,
+      body: {
+        messages: [
+          { role: "reader", text: "First question.", answerId: messageId },
+          { role: "reader", text: "Stored reply.", answerId: queued.body.messageId },
+        ],
+      },
+    });
+    expect(restarted.calls()).toBe(0);
+    previous.cancelAll();
+    held.resolve();
+    await previous.settled();
+    let prompt = "";
+    restarted.script([
+      (context) => {
+        prompt = JSON.stringify(context.messages);
+        return fauxAssistantMessage("A fresh answer.");
+      },
+    ]);
+    expect(
+      (
+        await handlers.sendConversationMessage(
+          { sourceId, conversationId },
+          { versionId, message: "Try a fresh question." },
+        )
+      ).status,
+    ).toBe(200);
+    await restartedParts.conversations.settled();
+    expect(prompt.match(/Stored reply\./gu)).toHaveLength(1);
+    expect(await handlers.getConversation({ sourceId, conversationId }, null)).toMatchObject({
+      body: {
+        messages: [
+          { text: "First question." },
+          { text: "Stored reply." },
+          { text: "Try a fresh question." },
+          { text: "A fresh answer." },
+        ],
+      },
+    });
+    restartedParts.conversations.cancelAll();
+  } finally {
+    held.resolve();
+  }
+});
+
+it("orders queued and synced messages around their own answers and restores the merged history", async () => {
+  const held = hold();
+  let nextPrompt = "";
+  agent.script([
+    async () => {
+      await held.promise;
+      return fauxAssistantMessage("First answer.");
+    },
+    (context) => {
+      nextPrompt = JSON.stringify(context.messages);
+      return fauxAssistantMessage("Queued answer.");
+    },
+  ]);
+  const { conversationId } = await start("First question.");
+  try {
+    await vi.waitFor(() => {
+      expect(agent.calls()).toBe(1);
+    });
+    const writer = "writer0002";
+    await new FileStorage(installation.settings.library, writer).appendConversation(
+      sourceId,
+      conversationId,
+      [
+        {
+          kind: "message",
+          role: "reader",
+          id: "synced",
+          text: "A synced question.",
+          writer,
+          time: Date.now() + 100,
+          counter: 0,
+        },
+      ],
+    );
+    expect(await get(conversationId)).toMatchObject({
+      body: { messages: [{ text: "First question." }, { text: "A synced question." }] },
+    });
+    expect((await send(conversationId, "Queued question.")).status).toBe(200);
+  } finally {
+    held.resolve();
+  }
+  await parts.conversations.settled();
+  expect(nextPrompt).toMatch(/First question.*First answer.*A synced question.*Queued question/su);
+  expect(await get(conversationId)).toMatchObject({
+    body: {
+      messages: [
+        { text: "First question." },
+        { text: "First answer." },
+        { text: "A synced question." },
+        { text: "Queued question." },
+        { text: "Queued answer." },
+      ],
+    },
+  });
+});
+
+it("aborts the active and queued turns before tools run when a read observes a foreign deletion", async () => {
+  const held = hold();
+  agent.script([
+    async () => {
+      await held.promise;
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("highlight", { blockId: "present", quote: "Mercury" }),
+          fauxToolCall("jump_to_location", { blockId: "present" }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    },
+  ]);
+  const { conversationId, messageId } = await start("First question.");
+  try {
+    await vi.waitFor(() => {
+      expect(agent.calls()).toBe(1);
+    });
+    expect((await send(conversationId, "Queued question.")).status).toBe(200);
+    const writer = "writer0002";
+    await new FileStorage(installation.settings.library, writer).eraseConversation(
+      sourceId,
+      conversationId,
+      {
+        kind: "deleted",
+        writer,
+        time: Date.now() + 100,
+        counter: 0,
+      },
+    );
+    expect(await get(conversationId)).toMatchObject({ status: 404 });
+    const replayed: ServerMessage[] = [];
+    parts.conversations.replay(sourceId, (event) => replayed.push(event));
+    expect(replayed).toEqual([]);
+  } finally {
+    held.resolve();
+  }
+  await parts.conversations.settled();
+  expect(ended(messageId)).toEqual({ kind: "cancelled" });
+  expect(agent.calls()).toBe(1);
+  expect(events.some(({ type }) => type === "conversationOutput" || type === "navigate")).toBe(
+    false,
+  );
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+});
+
 it("replays an answer from offset zero to a subscriber that arrives during the stream", async () => {
   await createService({ tokensPerSecond: 40 });
   const text =
@@ -457,10 +723,35 @@ it("keeps the compaction summary and continues after compaction and restart", as
   await parts.conversations.settled();
   const stored = await library.conversation(sourceId, conversationId);
   expect(stored?.messages[0]).toMatchObject({ compacted: true });
-  expect(stored?.history[0]).toEqual({ role: "summary", text: summary });
+  expect(stored?.history[0]).toMatchObject({ role: "summary", text: summary });
+  const writer = "writer0002";
+  await new FileStorage(installation.settings.library, writer).appendConversation(
+    sourceId,
+    conversationId,
+    [
+      {
+        kind: "message",
+        role: "reader",
+        id: "synced",
+        text: "An earlier synced message.",
+        writer,
+        time: 1,
+        counter: 0,
+      },
+    ],
+  );
+  const merged = await get(conversationId);
+  if (merged.status !== 200) throw new Error("Expected the merged conversation.");
+  expect(merged.body?.messages.find(({ id }) => id === "synced")).toEqual({
+    id: "synced",
+    role: "reader",
+    text: "An earlier synced message.",
+    createdAt: 1,
+  });
   await send(conversationId, "Continue after compaction.");
   await parts.conversations.settled();
   expect(prompts.at(-1)).toContain(summary);
+  expect(prompts.at(-1)).toContain("An earlier synced message.");
   parts.conversations.cancelAll();
   await createService({ contextWindow: 1024 });
   agent.script(Array.from({ length: 6 }, () => answer));
@@ -581,6 +872,7 @@ it("protects prior conversation text across sources and allows an item in a stor
 });
 
 it("delivers navigation to the sender and answer events to the source's subscribers", async () => {
+  await writeSource(otherSource);
   const secret = "0123456789abcdef".repeat(4);
   const Cookie = `interleaf_secret=${secret}`;
   let servedParts: Parts | undefined;
@@ -588,8 +880,8 @@ it("delivers navigation to the sender and answer events to the source's subscrib
     secret,
     webRoot: folder,
     log: (message) => logs.push(message),
-    handlers: (broadcast, navigate) => {
-      servedParts = createParts(library, installation, broadcast, agent, { navigate });
+    handlers: (broadcast, sendToWindow) => {
+      servedParts = createParts(library, installation, broadcast, agent, { sendToWindow });
       return createHandlers(servedParts);
     },
     asset: () => Promise.resolve(undefined),
@@ -627,11 +919,13 @@ it("delivers navigation to the sender and answer events to the source's subscrib
           fauxToolCall("show_location", { blockId: "definition" }),
           fauxToolCall("jump_to_location", { blockId: "present" }),
           fauxToolCall("show_location", { blockId: "missing" }),
+          fauxToolCall("show_popover", { ...passage.anchor, markdown: "A temporary note." }),
         ],
         { stopReason: "toolUse" },
       ),
       (context) => {
         expect(JSON.stringify(context.messages)).toContain("Nearby heading IDs: heading");
+        expect(JSON.stringify(context.messages)).toContain("Shown.");
         return fauxAssistantMessage("See [the definition](#definition).");
       },
     ]);
@@ -661,11 +955,75 @@ it("delivers navigation to the sender and answer events to the source's subscrib
       expect(unrelated.messages.at(-1)).toEqual({ type: "pong", id: "barrier" });
     });
     expect(sender.messages.filter(({ type }) => type === "navigate")).toEqual([
-      { type: "navigate", ...ids, kind: "preview", target: { blockId: "definition" } },
-      { type: "navigate", ...ids, kind: "jump", target: { blockId: "present" } },
+      { type: "navigate", ...ids, sourceId, kind: "preview", target: { blockId: "definition" } },
+      { type: "navigate", ...ids, sourceId, kind: "jump", target: { blockId: "present" } },
     ]);
     expect(subscriber.messages.some(({ type }) => type === "navigate")).toBe(false);
     expect(unrelated.messages.map(({ type }) => type)).toEqual(["hello", "pong"]);
+    const popover = sender.messages.find((event) => event.type === "conversationPopover");
+    expect(popover).toMatchObject({ sourceId, anchor: passage.anchor });
+    if (popover?.type !== "conversationPopover")
+      throw new Error("Expected a conversation popover.");
+    expect(subscriber.messages.some(({ type }) => type === "conversationPopover")).toBe(false);
+    const pin = await createHandlers(servedParts ?? parts).pinPopover(
+      { operationId: popover.operationId },
+      { transactionId: "pin-conversation-tool" },
+    );
+    expect(pin.status).toBe(200);
+    expect((await library.loadLayer(sourceId, versionId)).patches).toMatchObject([
+      { operation: "popover", pinned: true, trigger: { kind: "conversation" } },
+    ]);
+
+    const moving = hold();
+    agent.script([
+      async () => {
+        await moving.promise;
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("jump_to_location", { blockId: "present" }),
+            fauxToolCall("show_popover", { ...passage.anchor, markdown: "An undeliverable note." }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+      (context) => {
+        const results = context.messages.filter((message) => message.role === "toolResult");
+        expect(results).toHaveLength(2);
+        expect(results.every((result) => result.isError)).toBe(true);
+        return fauxAssistantMessage("See [the passage](#present).");
+      },
+    ]);
+    let switchedIds: { messageId: string };
+    try {
+      const switched = await post("sender");
+      expect(switched.status).toBe(200);
+      switchedIds = (await switched.json()) as { messageId: string };
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(3);
+      });
+      sender.socket.send(JSON.stringify({ type: "unsubscribeLayer", sourceId }));
+      sender.socket.send(JSON.stringify({ type: "subscribeLayer", sourceId: otherSource }));
+      await vi.waitFor(() => {
+        expect(
+          sender.messages.find(
+            (event) => event.type === "layerSnapshot" && event.snapshot.sourceId === otherSource,
+          ),
+        ).toBeDefined();
+      });
+    } finally {
+      moving.resolve();
+    }
+    await servedParts?.conversations.settled();
+    await vi.waitFor(() => {
+      expect(
+        subscriber.messages.find(
+          (event) =>
+            event.type === "conversationEnded" && event.messageId === switchedIds.messageId,
+        ),
+      ).toMatchObject({ outcome: { kind: "answered" } });
+    });
+    expect(sender.messages.filter(({ type }) => type === "navigate")).toHaveLength(2);
+    expect(sender.messages.filter(({ type }) => type === "conversationPopover")).toHaveLength(1);
   } finally {
     for (const socket of sockets) socket.terminate();
     servedParts?.conversations.cancelAll();

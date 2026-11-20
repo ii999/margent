@@ -41,10 +41,8 @@ export const CLIENT_ID_QUERY = "clientId";
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 
 export type Broadcast = (message: ServerMessage, sourceId?: string) => void;
-export type Navigate = (
-  clientId: string,
-  message: Extract<ConversationEvent, { type: "navigate" }>,
-) => boolean;
+export type WindowEvent = Extract<ConversationEvent, { type: "navigate" | "conversationPopover" }>;
+export type SendToWindow = (clientId: string, message: WindowEvent) => boolean;
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -58,7 +56,7 @@ export interface TransportOptions {
   /** Defaults to 0, which lets the operating system choose a free port. */
   readonly port?: number;
   /** Creates the route handlers once the transport can broadcast events. */
-  readonly handlers: (broadcast: Broadcast, navigate: Navigate) => Handlers;
+  readonly handlers: (broadcast: Broadcast, sendToWindow: SendToWindow) => Handlers;
   /** Reads an asset of a source version, or returns undefined when there is none. */
   readonly asset: (
     sourceId: string,
@@ -158,17 +156,21 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       }
     }
   };
-  const navigate: Navigate = (clientId, message) => {
+  const sendToWindow: SendToWindow = (clientId, message) => {
     let delivered = false;
     for (const [client, subscription] of subscriptions) {
-      if (subscription.clientId === clientId && client.readyState === 1) {
+      if (
+        subscription.clientId === clientId &&
+        subscription.subscribed.has(message.sourceId) &&
+        client.readyState === 1
+      ) {
         send(client, message);
         delivered = true;
       }
     }
     return delivered;
   };
-  const handlers = options.handlers(broadcast, navigate);
+  const handlers = options.handlers(broadcast, sendToWindow);
   const securityHeaders = headersFor(port);
 
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {

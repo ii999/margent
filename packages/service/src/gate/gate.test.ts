@@ -834,8 +834,36 @@ describe("undo and redo for fetched images", () => {
           ? readRecords(id, options)
           : Promise.reject(new Error("The volume is read-only.")),
       );
+    const conversationId = "89f3fb49-365e-4c2d-8309-93b1cefe4b63";
+    expect(
+      await library.recordConversation(sourceId, conversationId, [
+        { kind: "started", scope: "global" },
+        { kind: "message", id: "unrelated", role: "reader", text: "An unrelated conversation." },
+      ]),
+    ).toBe(true);
+    const writerId = "writer0002";
+    await new FileStorage(installation.settings.library, writerId).eraseConversation(
+      sourceId,
+      conversationId,
+      {
+        kind: "deleted",
+        writer: writerId,
+        time: Date.now() + 100,
+        counter: 0,
+      },
+    );
+    const readConversation = storage.readConversation.bind(storage);
+    const unwritableConversations = vi
+      .spyOn(storage, "readConversation")
+      .mockImplementation((id, conversation, options) =>
+        options?.maintain === false
+          ? readConversation(id, conversation, options)
+          : Promise.reject(new Error("The volume is read-only.")),
+      );
     await expectImageBytes(asset);
+    expect(await storage.conversationIds(sourceId)).toEqual([conversationId]);
     unwritable.mockRestore();
+    unwritableConversations.mockRestore();
 
     const cleanup = await submitFromService("pin-after-publication-failure", {
       operations: [{ type: "setPinned", patchId: patch.id, pinned: true }],

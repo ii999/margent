@@ -21,6 +21,7 @@ import {
   offersAction,
   selectionKind,
   type Action,
+  type ConversationEvent,
   type LandingForm,
   type OperationOutcome,
   type OperationRequest,
@@ -533,26 +534,21 @@ export class Operations {
     return popover?.sourceId === sourceId && popover.versionId === versionId ? popover : undefined;
   }
 
-  showConversationPopover(popover: KeptPopover): void {
+  showConversationPopover(
+    popover: KeptPopover,
+    deliver: (event: Extract<ConversationEvent, { type: "conversationPopover" }>) => boolean,
+  ): boolean {
     const operationId = randomUUID();
-    this.#keepPopover(operationId, { ...popover, trigger: "conversation" });
-    this.#options.broadcast({
-      type: "operationStarted",
+    const delivered = deliver({
+      type: "conversationPopover",
       operationId,
       sourceId: popover.sourceId,
-      versionId: popover.versionId,
-      transactionId: randomUUID(),
-      action: "background",
-      form: "popover",
       anchor: popover.anchor,
-      targetWords: targetWords("background", popover.text),
+      body: [...popover.body],
     });
-    this.#options.broadcast({
-      type: "operationEnded",
-      operationId,
-      sourceId: popover.sourceId,
-      outcome: { kind: "popover", body: [...popover.body] },
-    });
+    if (!delivered) return false;
+    this.#keepPopover(operationId, { ...popover, trigger: "conversation" });
+    return true;
   }
 
   #header(anchor: Anchor, trigger: "readerAction" | "conversation" = "readerAction") {

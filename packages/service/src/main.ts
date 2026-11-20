@@ -67,7 +67,7 @@ async function run(): Promise<void> {
     webRoot: config.webRoot,
     ...(config.port === undefined ? {} : { port: config.port }),
     log,
-    handlers: (broadcast, navigate) => {
+    handlers: (broadcast, sendToWindow) => {
       const documents = new Documents(library, broadcast, log);
       const gate = new Gate({ library, documents, installation, runtime, log });
       operations = new Operations({
@@ -89,7 +89,7 @@ async function run(): Promise<void> {
         gate,
         operations,
         broadcast,
-        navigate,
+        sendToWindow,
         log,
       });
       scanner = new Scanner({ library, installation, runtime, settings: agent, broadcast, log });

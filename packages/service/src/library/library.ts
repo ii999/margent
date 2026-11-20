@@ -108,18 +108,45 @@ export class Library {
     return layerOf(await this.#observeRecords(sourceId), versionId);
   }
 
-  async conversation(sourceId: string, id: string): Promise<StoredConversation | undefined> {
-    const records = await this.#storage.readConversation(sourceId, id);
+  onConversationDeleted: (sourceId: string, id: string) => void = () => undefined;
+
+  async conversation(
+    sourceId: string,
+    id: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<StoredConversation | undefined> {
+    const records = await this.#storage.readConversation(sourceId, id, {
+      ...options,
+      onDeleted: () => {
+        this.onConversationDeleted(sourceId, id);
+      },
+    });
     for (const record of records) this.#clock.observe(record);
     return conversationOf(id, records);
   }
 
-  async conversations(sourceId: string): Promise<StoredConversation[]> {
+  async conversations(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<StoredConversation[]> {
     const ids = await this.#storage.conversationIds(sourceId);
-    const conversations = await Promise.all(ids.map((id) => this.conversation(sourceId, id)));
+    const conversations = await Promise.all(
+      ids.map((id) => this.conversation(sourceId, id, options)),
+    );
     return conversations
       .filter((conversation) => conversation !== undefined)
       .sort((a, b) => compareStamped(b.created, a.created));
+  }
+
+  async removedPatches(sourceId: string): Promise<ReadonlySet<string>> {
+    const records = await this.#observeRecords(sourceId);
+    return new Set(
+      records.flatMap((record) =>
+        record.kind === "patches"
+          ? record.states.flatMap(({ patchId, patch }) => (patch === null ? [patchId] : []))
+          : [],
+      ),
+    );
   }
 
   async recordConversation(
@@ -606,7 +633,7 @@ export class Library {
         for (const asset of fetchedAssets(patch)) used.add(asset);
       }
     }
-    for (const { messages } of await this.conversations(sourceId)) {
+    for (const { messages } of await this.conversations(sourceId, options)) {
       for (const message of messages) {
         if (message.role === "agent") {
           for (const asset of fetchedAssets(message.body)) used.add(asset);

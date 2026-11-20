@@ -26,6 +26,7 @@ export interface PatchView {
   readonly toggle: (patch: Patch) => void;
   readonly pin: (patch: Patch) => void;
   readonly threadHost: (id: string) => HTMLElement | undefined;
+  readonly visibleThreads: ReadonlySet<string>;
   readonly threads: (hosts: Map<string, HTMLElement>) => void;
   readonly follow: (patch: Patch) => void;
   readonly dismiss: (patch: Patch) => void;
@@ -191,6 +192,8 @@ export function decorateChapter(
     .reverse()
     .sort((a, b) => b.range.end - b.range.start - (a.range.end - a.range.start));
   for (const decoration of decorations) {
+    if (decoration.type === "conversation" && !view.visibleThreads.has(decoration.conversationId))
+      continue;
     const element = leaf(decoration.blockId);
     const patch = byId.get(decoration.patchId);
     if (element === null || patch === undefined) continue;

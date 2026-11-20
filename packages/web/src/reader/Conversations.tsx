@@ -1,4 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Block } from "@interleaf/document";
 import type {
   ConversationResponse,
@@ -32,7 +40,7 @@ export function chatError(t: Translator, error: unknown) {
 }
 
 export function useConversationList(sourceId: string, connection: Connection) {
-  const [entries, setEntries] = useState<ConversationSummary[]>([]);
+  const [entries, setEntries] = useState<ConversationSummary[]>();
   const [error, setError] = useState(false);
   useEffect(() => {
     let generation = 0;
@@ -68,14 +76,17 @@ export function Composer({
   label,
   send,
   focus = false,
+  closesOnSend = false,
 }: {
   label: string;
   send: (text: string) => Promise<void>;
   focus?: boolean;
+  closesOnSend?: boolean;
 }) {
   const t = useT();
   const id = useId();
   const [text, setText] = useState("");
+  const edits = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -86,10 +97,11 @@ export function Composer({
         if (busy || !text.trim()) return;
         setBusy(true);
         setError("");
+        const submitted = edits.current;
         void send(text.trim())
           .then(
             () => {
-              setText("");
+              if (edits.current === submitted) setText("");
             },
             (cause: unknown) => {
               setError(chatError(t, cause));
@@ -103,10 +115,13 @@ export function Composer({
       <label htmlFor={id}>{label}</label>
       <textarea
         id={id}
+        name="message"
         autoFocus={focus}
         maxLength={8000}
         value={text}
+        readOnly={busy && closesOnSend}
         onChange={(event) => {
+          edits.current++;
           setText(event.target.value);
         }}
       />
@@ -245,7 +260,23 @@ export function Conversation({
     });
   };
   const messages = data?.messages ?? [];
-  const shown = thread && !expanded ? messages.slice(-2) : messages;
+  const streamingReader =
+    stream &&
+    messages.find((message) => message.role === "reader" && message.answerId === stream.messageId);
+  const shown =
+    thread && !expanded
+      ? messages.filter(
+          (message, index) => index >= messages.length - 2 || message === streamingReader,
+        )
+      : messages;
+  const streamingAnswer = stream && (
+    <>
+      <div className="chat-message" data-author="agent" aria-live="polite">
+        {stream.text || t("agent.waiting")}
+      </div>
+      {preview?.messageId === stream.messageId && preview.card}
+    </>
+  );
   return (
     <section className="conversation" aria-label={t("patch.conversation")}>
       {thread && messages.length > 2 && (
@@ -261,29 +292,31 @@ export function Conversation({
         </Button>
       )}
       {shown.map((message) => (
-        <div key={message.id} className="chat-message" data-author={message.role}>
-          <strong>{t(`patch.author.${message.role}`)}</strong>
-          {message.role === "reader" ? (
-            <p>{message.text}</p>
-          ) : (
-            <Blocks
-              blocks={message.body}
-              context={reader.context}
-              onLink={reader.onLink}
-              onBlocked={(chip) => {
-                reader.onBlocked(chip, id, message.id);
-              }}
-            />
-          )}
-          {message.id === preview?.messageId && preview.card}
-        </div>
+        <Fragment key={message.id}>
+          <div className="chat-message" data-author={message.role}>
+            <strong>{t(`patch.author.${message.role}`)}</strong>
+            {message.role === "reader" ? (
+              <p>{message.text}</p>
+            ) : (
+              <Blocks
+                blocks={message.body}
+                context={reader.context}
+                onLink={reader.onLink}
+                onBlocked={(chip) => {
+                  reader.onBlocked(chip, id, message.id);
+                }}
+              />
+            )}
+            {message.id === preview?.messageId && preview.card}
+          </div>
+          {message === streamingReader && streamingAnswer}
+        </Fragment>
       ))}
-      {stream && (
-        <div className="chat-message" data-author="agent" aria-live="polite">
-          {stream.text || t("agent.waiting")}
-        </div>
-      )}
-      {preview && !shown.some((m) => m.id === preview.messageId) && preview.card}
+      {streamingReader === undefined && streamingAnswer}
+      {preview &&
+        stream?.messageId !== preview.messageId &&
+        !shown.some((m) => m.id === preview.messageId) &&
+        preview.card}
       {stream && (
         <Button
           size="sm"

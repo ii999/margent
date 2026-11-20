@@ -101,6 +101,12 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const [activeChat, setActiveChat] = useState<string>();
   const [newChat, setNewChat] = useState(false);
   const chats = useConversationList(sourceId, app.connection);
+  const threadIds = chats.entries
+    ?.filter((entry) => entry.scope === "passage" && !entry.passageUnavailable)
+    .map(({ id }) => id)
+    .sort()
+    .join(",");
+  const visibleThreads = useMemo(() => new Set(threadIds?.split(",")), [threadIds]);
   const [preview, setPreview] = useState<{
     blockId: string;
     origin?: HTMLElement;
@@ -162,6 +168,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             composed,
             ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
             streaming,
+            visibleThreads,
             threadHost: (id: string) => hostsRef.current.get(id),
             threads: (hosts: Map<string, HTMLElement>) => {
               hostsRef.current = hosts;
@@ -190,7 +197,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
               });
             },
           },
-    [source, composed, viewLayer, document_?.flagged, streaming, session, t],
+    [source, composed, viewLayer, document_?.flagged, streaming, visibleThreads, session, t],
   );
   const currentView = useRef(patchView);
   currentView.current = patchView;
@@ -221,7 +228,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     });
     const unlisten = app.connection.onMessage((message) => {
       tracker.receive(message);
-      if (message.type === "navigate") {
+      if (message.type === "navigate" && message.sourceId === sourceId) {
         if (message.kind === "jump") callbacks.current.jump(message.target.blockId);
         else {
           callbacks.current.revealChat(message.conversationId);
@@ -238,7 +245,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       unsubscribe();
       unlisten();
     };
-  }, [app.connection, tracker]);
+  }, [app.connection, sourceId, tracker]);
 
   const flushPosition = useCallback(async () => {
     const waiting = pending.current;
@@ -906,6 +913,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           <div className="selection-actions chat-question" key={JSON.stringify(draft)}>
             <Composer
               focus
+              closesOnSend
               label={t(draft.seed ? "chat.follow" : "chat.ask")}
               send={(message) => startChat(message, draft)}
             />
@@ -1080,27 +1088,37 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             )}
           </div>
           {newChat ? (
-            <Composer focus label={t("chat.question")} send={(message) => startChat(message)} />
+            <Composer
+              focus
+              closesOnSend
+              label={t("chat.question")}
+              send={(message) => startChat(message)}
+            />
           ) : activeChat ? (
             conversation(activeChat, false)
           ) : (
             <>
               {chats.error && <p role="alert">{t("chat.error.unavailable")}</p>}
-              {chats.entries.map((entry) => {
-                const patch = session.layer.patches.find((p) => p.id === entry.patchId);
+              {chats.entries?.map((entry) => {
+                const patch = entry.passageUnavailable
+                  ? undefined
+                  : session.layer.patches.find(
+                      (patch) =>
+                        patch.id === entry.patchId &&
+                        patch.operation === "conversation" &&
+                        patch.conversationId === entry.id,
+                    );
+                const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
+                const status = patch && composed?.patches.get(patch.id)?.status;
+                const unavailable =
+                  entry.scope === "passage" &&
+                  (!chapter || status === "collapsed" || status === "detached");
                 const openEntry = async () => {
-                  if (
-                    entry.scope === "global" ||
-                    !patch ||
-                    ["collapsed", "detached"].includes(
-                      composed?.patches.get(patch.id)?.status ?? "",
-                    )
-                  ) {
+                  if (!patch || unavailable) {
                     setActiveChat(entry.id);
                     return;
                   }
 
-                  const ch = locations.get(patch.anchor.blockId)?.chapter;
                   if (
                     !patch.enabled &&
                     !(await session.change({
@@ -1108,7 +1126,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                     }))
                   )
                     return;
-                  if (ch) openChapter(ch.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
+                  if (chapter)
+                    openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
                   setChatOpen(false);
                   setThreadToOpen(entry.id);
                 };
@@ -1120,8 +1139,12 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                       void openEntry();
                     }}
                   >
-                    {patch?.anchor.quote ?? entry.title}
-                    {patch && <small>{entry.title}</small>}
+                    {unavailable ? entry.title : (patch?.anchor.quote ?? entry.title)}
+                    {unavailable ? (
+                      <small>{t("chat.passageUnavailable")}</small>
+                    ) : (
+                      patch && <small>{entry.title}</small>
+                    )}
                   </button>
                 );
               })}

@@ -19,7 +19,6 @@ export function conversationOf(
   if (started === undefined || records.some((record) => record.kind === "deleted")) return;
 
   const messages = new Map<string, ConversationMessage>();
-  let compaction: { summary: string; keptFrom: string } | undefined;
   for (const record of records) {
     switch (record.kind) {
       case "message": {
@@ -27,7 +26,13 @@ export function conversationOf(
         const message = { id, text, createdAt };
         messages.set(
           id,
-          role === "reader" ? { ...message, role } : { ...message, role, body: record.body },
+          role === "reader"
+            ? {
+                ...message,
+                role,
+                ...(record.answerId === undefined ? {} : { answerId: record.answerId }),
+              }
+            : { ...message, role, body: record.body },
         );
         break;
       }
@@ -36,17 +41,43 @@ export function conversationOf(
         if (message?.role === "agent") messages.set(record.id, { ...message, body: record.body });
         break;
       }
-      case "compacted":
-        if (messages.has(record.keptFrom)) compaction = record;
-        break;
     }
   }
-  const ordered = [...messages.values()];
+  // A queued or synced reader message can be stamped before the preceding answer.
+  const linked = new Map<string, string>();
+  for (const message of messages.values()) {
+    if (message.role !== "reader" || message.answerId === undefined) continue;
+    const answer = messages.get(message.answerId);
+    if (answer?.role === "agent" && !linked.has(answer.id)) linked.set(answer.id, message.id);
+  }
+  const ordered = [...messages.values()].flatMap((message) => {
+    if (linked.has(message.id)) return [];
+    if (
+      message.role === "reader" &&
+      message.answerId !== undefined &&
+      linked.get(message.answerId) === message.id
+    ) {
+      const answer = messages.get(message.answerId);
+      if (answer !== undefined) return [message, answer];
+    }
+    return [message];
+  });
+  const compaction = records.findLast(
+    (record): record is Extract<StampedConversationRecord, { kind: "compacted" }> =>
+      record.kind === "compacted" && messages.has(record.keptFrom),
+  );
   const firstReader = ordered.find((message) => message.role === "reader");
-  const keptIndex =
-    compaction === undefined
-      ? 0
-      : ordered.findIndex((message) => message.id === compaction.keptFrom);
+  const summarized = new Set(
+    compaction?.summarizedIds ??
+      (compaction === undefined
+        ? []
+        : ordered
+            .slice(
+              0,
+              ordered.findIndex(({ id }) => id === compaction.keptFrom),
+            )
+            .map(({ id }) => id)),
+  );
   return {
     created: started,
     summary: {
@@ -55,15 +86,29 @@ export function conversationOf(
       ...(started.patchId === undefined ? {} : { patchId: started.patchId }),
       title: titleOf(firstReader?.text ?? ""),
       createdAt: started.time,
-      updatedAt: ordered.at(-1)?.createdAt ?? started.time,
+      updatedAt: ordered.reduce(
+        (latest, message) => Math.max(latest, message.createdAt),
+        started.time,
+      ),
       messageCount: ordered.length,
     },
-    messages: ordered.map((message, index) =>
-      index < keptIndex ? { ...message, compacted: true } : message,
+    messages: ordered.map((message) =>
+      summarized.has(message.id) ? { ...message, compacted: true } : message,
     ),
     history: [
-      ...(compaction === undefined ? [] : [{ role: "summary" as const, text: compaction.summary }]),
-      ...ordered.slice(keptIndex).map(({ id, role, text }) => ({ id, role, text })),
+      ...(compaction === undefined
+        ? []
+        : [
+            {
+              role: "summary" as const,
+              text: compaction.summary,
+              keptFrom: compaction.keptFrom,
+              summarizedIds: [...summarized],
+            },
+          ]),
+      ...ordered
+        .filter(({ id }) => !summarized.has(id))
+        .map(({ id, role, text }) => ({ id, role, text })),
     ],
   };
 }

@@ -75,6 +75,7 @@ const conversationHeader = {
   id: ConversationId,
   scope: ScopeKind,
   patchId: Type.Optional(PatchId),
+  passageUnavailable: Type.Optional(Type.Literal(true)),
 };
 
 export const ConversationSummary = object({
@@ -96,6 +97,7 @@ const readerMessage = {
   id: ConversationMessageId,
   role: Type.Literal("reader"),
   text: ReaderText,
+  answerId: Type.Optional(ConversationMessageId),
 };
 
 const agentMessage = {
@@ -144,6 +146,7 @@ export const ConversationRecord = Type.Union([
     kind: Type.Literal("compacted"),
     summary: Type.String(),
     keptFrom: ConversationMessageId,
+    summarizedIds: Type.Optional(Type.Array(ConversationMessageId)),
   }),
   object({ kind: Type.Literal("deleted") }),
 ]);
@@ -189,9 +192,17 @@ export const ConversationEvent = Type.Union([
   }),
   object({
     type: Type.Literal("navigate"),
+    sourceId: Id,
     ...answer,
     kind: Type.Union([Type.Literal("preview"), Type.Literal("jump")]),
     target: object({ blockId: Type.String({ minLength: 1 }) }),
+  }),
+  object({
+    type: Type.Literal("conversationPopover"),
+    sourceId: Id,
+    operationId: Type.String({ minLength: 1, maxLength: 100 }),
+    anchor: AnchorSchema,
+    body: Type.Array(BlockSchema),
   }),
 ]);
 export type ConversationEvent = Static<typeof ConversationEvent>;

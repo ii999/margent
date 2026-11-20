@@ -13,6 +13,7 @@
   "chat.go": "前往段落",
   "chat.back": "返回",
   "chat.preview": "段落预览",
+  "chat.passageUnavailable": "段落对话 · 段落不可用",
   "chat.expand": "展开完整对话",
   "chat.collapse": "显示最近一次问答",
   "chat.error.unavailable": "无法加载或更新对话。请检查连接后重试。",

@@ -25,6 +25,7 @@ import type { Gate, GateRun } from "../gate/gate.js";
 import { contentOf } from "../gate/inputs.js";
 import type { StoredConversation } from "../library/conversation-records.js";
 import type { Library } from "../library/library.js";
+import type { SendToWindow, WindowEvent } from "../transport.js";
 import type { AgentSettings } from "./agent.js";
 import { assembleContext, readableBlocks } from "./context.js";
 import type { Credentials } from "./credentials.js";
@@ -36,13 +37,13 @@ import {
   ProviderError,
   type AgentRuntime,
   type CallUsage,
+  type HistoryEntry,
   type ModelInfo,
   type ReadingSession,
 } from "./runtime.js";
 import { createReadingTools } from "./tools.js";
 
-type NavigateEvent = Extract<ConversationEvent, { type: "navigate" }>;
-type ChangedEvent = Exclude<ConversationEvent, NavigateEvent>;
+type ChangedEvent = Exclude<ConversationEvent, WindowEvent>;
 type AgentRecord = Extract<ConversationRecord, { kind: "message"; role: "agent" }>;
 type CompactionRecord = Extract<ConversationRecord, { kind: "compacted" }>;
 
@@ -55,7 +56,7 @@ export interface ConversationOptions {
   readonly gate: Gate;
   readonly operations: Operations;
   readonly broadcast: (message: ChangedEvent, sourceId: string) => void;
-  readonly navigate: (clientId: string, message: NavigateEvent) => boolean;
+  readonly sendToWindow: SendToWindow;
   readonly log: (message: string) => void;
 }
 
@@ -114,6 +115,9 @@ export class Conversations {
 
   constructor(options: ConversationOptions) {
     this.#options = options;
+    options.library.onConversationDeleted = (sourceId, id) => {
+      this.#forget(sourceId, id);
+    };
   }
 
   /** Replays the current answer to a new subscriber in the same event turn as its layer snapshot. */
@@ -133,19 +137,24 @@ export class Conversations {
   /** Opens the records with the source and erases passages whose patches another writer removed. */
   open(sourceId: string, refreshClosed = false): Promise<void> {
     return this.#withSource(sourceId, async () => {
-      const current = await this.#options.documents.current(sourceId, refreshClosed);
-      if (current !== undefined) await this.#existing(sourceId, current.layer.patches);
+      await this.#options.documents.current(sourceId, refreshClosed);
+      await this.#existing(sourceId);
     });
   }
 
   list(sourceId: string): Promise<HandlerResult<"listConversations">> {
     return this.#withSource(sourceId, async () => {
       const current = await this.#options.documents.current(sourceId);
-      if (current === undefined) return NOT_FOUND;
-      const conversations = await this.#existing(sourceId, current.layer.patches);
+      const conversations = await this.#existing(sourceId);
+      if (current === undefined && conversations.length === 0) return NOT_FOUND;
       return {
         status: 200,
-        body: { conversations: conversations.map(({ summary }) => summary) },
+        body: {
+          conversations: conversations.map((conversation) => ({
+            ...conversation.summary,
+            ...passageStatus(conversation, current?.layer.patches),
+          })),
+        },
       };
     });
   }
@@ -154,6 +163,7 @@ export class Conversations {
     return this.#withSource(sourceId, async () => {
       const stored = await this.#get(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
+      const current = await this.#options.documents.current(sourceId);
       const { summary, messages } = stored;
       const active = this.#active.get(id);
       const turn = active?.deleted === false && !active.turn.finished ? active.turn : undefined;
@@ -163,6 +173,7 @@ export class Conversations {
           id,
           scope: summary.scope,
           ...(summary.patchId === undefined ? {} : { patchId: summary.patchId }),
+          ...passageStatus(stored, current?.layer.patches),
           messages,
           ...(turn === undefined ? {} : { running: { messageId: turn.id, text: turn.text } }),
         },
@@ -283,7 +294,7 @@ export class Conversations {
       const current = await documents.current(sourceId);
       if (current === undefined) return NOT_FOUND;
       if (current.versionId !== request.versionId) return versionMismatch(current.versionId);
-      const stored = await this.#get(sourceId, id, current.layer.patches);
+      const stored = await this.#get(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
       const active = this.#active.get(id);
       if (active?.waiting !== undefined) return { status: 409, body: { error: "busy" } };
@@ -291,12 +302,14 @@ export class Conversations {
       const prepared = await this.#prepare(sourceId, request, anchor, current);
       if ("status" in prepared) return prepared;
       const turn = newTurn(request, clientId);
+      if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
+        this.#forget(sourceId, id);
+        return NOT_FOUND;
+      }
+      this.#changed(sourceId, id);
       if (active !== undefined) {
         active.waiting = turn;
       } else {
-        if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)])))
-          return NOT_FOUND;
-        this.#changed(sourceId, id);
         this.#launch(sourceId, id, turn, prepared, stored.history);
       }
       return { status: 200, body: { messageId: turn.id } };
@@ -312,13 +325,12 @@ export class Conversations {
 
   delete(sourceId: string, id: string): Promise<HandlerResult<"deleteConversation">> {
     return this.#withSource(sourceId, async () => {
-      const { library, documents, operations } = this.#options;
+      const { documents, operations } = this.#options;
       const current = await documents.current(sourceId);
-      if (current === undefined) return NOT_FOUND;
-      const stored = await library.conversation(sourceId, id);
+      const stored = await this.#get(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
-      const patch = passagePatch(stored, current.layer.patches);
-      if (patch !== undefined) {
+      const patch = passagePatch(stored, current?.layer.patches);
+      if (current !== undefined && patch !== undefined) {
         const result = await documents.commit(sourceId, {
           versionId: current.versionId,
           transactionId: randomUUID(),
@@ -388,30 +400,25 @@ export class Conversations {
     return work;
   }
 
-  async #existing(sourceId: string, patches: readonly Patch[]): Promise<StoredConversation[]> {
+  async #existing(sourceId: string): Promise<StoredConversation[]> {
     const stored = await this.#options.library.conversations(sourceId);
+    if (!stored.some(({ summary }) => summary.scope === "passage")) return stored;
+    const removed = await this.#options.library.removedPatches(sourceId);
     const found: StoredConversation[] = [];
     for (const conversation of stored) {
-      if (
-        conversation.summary.scope === "passage" &&
-        passagePatch(conversation, patches) === undefined
-      ) {
+      const { patchId } = conversation.summary;
+      if (patchId !== undefined && removed.has(patchId)) {
         await this.#erase(sourceId, conversation.summary.id);
       } else found.push(conversation);
     }
     return found;
   }
 
-  async #get(
-    sourceId: string,
-    id: string,
-    patches?: readonly Patch[],
-  ): Promise<StoredConversation | undefined> {
-    const { library, documents } = this.#options;
-    const layer = patches ?? (await documents.current(sourceId))?.layer.patches;
-    if (layer === undefined) return;
+  async #get(sourceId: string, id: string): Promise<StoredConversation | undefined> {
+    const { library } = this.#options;
     const stored = await library.conversation(sourceId, id);
-    if (stored?.summary.scope === "passage" && passagePatch(stored, layer) === undefined) {
+    const patchId = stored?.summary.patchId;
+    if (patchId !== undefined && (await library.removedPatches(sourceId)).has(patchId)) {
       await this.#erase(sourceId, id);
       return;
     }
@@ -419,13 +426,19 @@ export class Conversations {
   }
 
   async #erase(sourceId: string, id: string): Promise<void> {
-    const active = this.#active.get(id);
-    if (active !== undefined) {
-      active.deleted = true;
-      active.turn.controller.abort();
-    } else this.#dispose(id);
+    this.#forget(sourceId, id);
     await this.#options.library.eraseConversation(sourceId, id);
     this.#changed(sourceId, id);
+  }
+
+  #forget(sourceId: string, id: string): void {
+    const active = this.#active.get(id);
+    if (active?.sourceId === sourceId) {
+      active.deleted = true;
+      active.turn.controller.abort();
+      active.waiting?.controller.abort();
+    }
+    if (this.#sessions.get(id)?.state.active.sourceId === sourceId) this.#dispose(id);
   }
 
   #changed(sourceId: string, conversationId: string): void {
@@ -557,6 +570,7 @@ export class Conversations {
             turn.cancellable = false;
             const records = [result.record, ...result.compactions];
             if (!(await library.recordConversation(sourceId, id, records))) {
+              this.#forget(sourceId, id);
               this.#ended(active, { kind: "cancelled" });
               this.#dispose(id);
               return;
@@ -567,7 +581,6 @@ export class Conversations {
               this.#dispose(id);
               return;
             }
-            result.live.historyKey = historyKey(saved.history);
             const message = saved.messages.find(
               (message) => message.role === "agent" && message.id === turn.id,
             );
@@ -590,18 +603,12 @@ export class Conversations {
         delete active.waiting;
         active.turn = waiting;
         const current = await documents.current(sourceId);
-        const stored =
-          current === undefined ? undefined : await this.#get(sourceId, id, current.layer.patches);
-        if (
-          current === undefined ||
-          stored === undefined ||
-          !(await library.recordConversation(sourceId, id, [readerRecord(waiting)]))
-        ) {
+        const stored = await this.#get(sourceId, id);
+        if (current === undefined || stored === undefined || waiting.controller.signal.aborted) {
           this.#ended(active, { kind: "cancelled" });
           this.#active.delete(id);
           return;
         }
-        this.#changed(sourceId, id);
         if (this.#stopping) waiting.controller.abort();
         const prepared =
           current.versionId === waiting.request.versionId
@@ -619,7 +626,12 @@ export class Conversations {
           this.#dispose(id);
           return;
         }
-        return { prepared, history: stored.history };
+        return {
+          prepared,
+          history: stored.history.filter(
+            (entry) => entry.role === "summary" || entry.id !== waiting.readerId,
+          ),
+        };
       });
     }
     if (active.deleted || this.#stopping) this.#dispose(id);
@@ -632,7 +644,7 @@ export class Conversations {
     history: StoredConversation["history"],
   ): Promise<
     | Extract<ConversationOutcome, { kind: "failed" | "cancelled" }>
-    | { record: AgentRecord; compactions: CompactionRecord[]; live: LiveSession }
+    | { record: AgentRecord; compactions: CompactionRecord[] }
   > {
     const { sourceId, id, turn } = active;
     const signal = turn.controller.signal;
@@ -640,6 +652,7 @@ export class Conversations {
     try {
       signal.throwIfAborted();
       const { live, fresh } = await this.#session(active, prepared, history);
+      signal.throwIfAborted();
       const unsubscribe = live.session.subscribe((event) => {
         if (signal.aborted) return;
         if (event.type === "text") {
@@ -677,12 +690,19 @@ export class Conversations {
       if (text.trim() === "") throw new ProviderError("The model returned no text.");
       const body = await this.#options.gate.apply(
         answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
-        this.#gateRun(active, prepared),
+        this.#gateRun(active, prepared, live.session),
       );
+      signal.throwIfAborted();
+      const consumed: HistoryEntry[] = [
+        ...history,
+        { id: turn.readerId, role: "reader", text: turn.request.message },
+        { id: turn.id, role: "agent", text },
+      ];
+      const storedCompactions = applyCompactions(consumed, compactions);
+      live.historyKey = historyKey(consumed);
       return {
         record: { kind: "message", id: turn.id, role: "agent", text, body },
-        compactions,
-        live,
+        compactions: storedCompactions,
       };
     } catch (error) {
       if (signal.aborted) return { kind: "cancelled" };
@@ -762,18 +782,27 @@ export class Conversations {
           ? { ok: true }
           : { ok: false, reason: "The source or the passage changed." };
       },
-      gate: (content) => gate.apply(content, this.#gateRun(state.active, state.prepared)),
+      gate: (content) => gate.apply(content, this.#gateRun(state.active, state.prepared, session)),
       showPopover: (anchor, body, text) => {
-        state.active.turn.controller.signal.throwIfAborted();
-        operations.showConversationPopover({ sourceId, versionId: source.id, anchor, body, text });
+        const { turn } = state.active;
+        turn.controller.signal.throwIfAborted();
+        const { clientId } = turn;
+        return (
+          clientId !== undefined &&
+          operations.showConversationPopover(
+            { sourceId, versionId: source.id, anchor, body, text },
+            (event) => this.#options.sendToWindow(clientId, event),
+          )
+        );
       },
       navigate: (kind, blockId) => {
         const { turn } = state.active;
         turn.controller.signal.throwIfAborted();
         return (
           turn.clientId !== undefined &&
-          this.#options.navigate(turn.clientId, {
+          this.#options.sendToWindow(turn.clientId, {
             type: "navigate",
+            sourceId,
             conversationId: id,
             messageId: turn.id,
             kind,
@@ -792,6 +821,10 @@ export class Conversations {
         this.#recordUsage(sourceId, operation, usage);
       },
     });
+    if (active.turn.controller.signal.aborted) {
+      session.dispose();
+      active.turn.controller.signal.throwIfAborted();
+    }
     const live = {
       session,
       versionId: source.id,
@@ -818,13 +851,13 @@ export class Conversations {
         type: "conversationEnded",
         conversationId: active.id,
         messageId: active.turn.id,
-        outcome,
+        outcome: active.turn.controller.signal.aborted ? { kind: "cancelled" } : outcome,
       },
       active.sourceId,
     );
   }
 
-  #gateRun(active: Active, prepared: Prepared): GateRun {
+  #gateRun(active: Active, prepared: Prepared, session: ReadingSession): GateRun {
     return {
       sourceId: active.sourceId,
       inContext: new Set([active.sourceId]),
@@ -835,6 +868,7 @@ export class Conversations {
       },
       signal: active.turn.controller.signal,
       model: prepared.model,
+      complete: (request) => session.complete(request),
       onUsage: (usage) => {
         this.#recordUsage(active.sourceId, "review", usage);
       },
@@ -874,19 +908,49 @@ function newTurn(request: SendConversationMessageRequest, clientId: string | und
 }
 
 function readerRecord(turn: Turn): ConversationRecord {
-  return { kind: "message", id: turn.readerId, role: "reader", text: turn.request.message };
+  return {
+    kind: "message",
+    id: turn.readerId,
+    role: "reader",
+    text: turn.request.message,
+    answerId: turn.id,
+  };
 }
 
 function passagePatch(
   stored: StoredConversation,
-  patches: readonly Patch[],
+  patches: readonly Patch[] | undefined,
 ): ConversationPatch | undefined {
-  return patches.find(
+  return patches?.find(
     (patch): patch is ConversationPatch =>
       patch.operation === "conversation" &&
       patch.id === stored.summary.patchId &&
       patch.conversationId === stored.summary.id,
   );
+}
+
+function passageStatus(stored: StoredConversation, patches: readonly Patch[] | undefined) {
+  return stored.summary.scope === "passage" && passagePatch(stored, patches) === undefined
+    ? { passageUnavailable: true as const }
+    : {};
+}
+
+function applyCompactions(history: HistoryEntry[], records: readonly CompactionRecord[]) {
+  const applied: CompactionRecord[] = [];
+  for (const record of records) {
+    const index = history.findIndex(
+      (entry) => entry.role !== "summary" && entry.id === record.keptFrom,
+    );
+    if (index === -1) continue;
+    const summarizedIds = history.slice(0, index).flatMap((entry) => {
+      if (entry.role === "summary") return entry.summarizedIds ?? [];
+      return entry.id === undefined ? [] : [entry.id];
+    });
+    const { summary, keptFrom } = record;
+    history.splice(0, index, { role: "summary", text: summary, keptFrom, summarizedIds });
+    applied.push({ ...record, summarizedIds });
+  }
+  return applied;
 }
 
 function historyKey(history: StoredConversation["history"]): string {

@@ -175,8 +175,24 @@ describe("conversation protocol", () => {
       expect(schema.Check({ type: "conversationEnded", ...answer, outcome })).toBe(true);
     }
     const target = { blockId: "p1" };
-    expect(schema.Check({ type: "navigate", ...answer, kind: "preview", target })).toBe(true);
-    expect(schema.Check({ type: "navigate", ...answer, kind: "jump", target })).toBe(true);
-    expect(schema.Check({ type: "navigate", ...answer, kind: "jump", target: {} })).toBe(false);
+    expect(schema.Check({ type: "navigate", ...answer, sourceId, kind: "preview", target })).toBe(
+      true,
+    );
+    expect(schema.Check({ type: "navigate", ...answer, sourceId, kind: "jump", target })).toBe(
+      true,
+    );
+    expect(schema.Check({ type: "navigate", ...answer, kind: "jump", target })).toBe(false);
+    expect(schema.Check({ type: "navigate", ...answer, sourceId, kind: "jump", target: {} })).toBe(
+      false,
+    );
+    expect(
+      schema.Check({
+        type: "conversationPopover",
+        sourceId,
+        operationId: "popover-1",
+        anchor: { blockId: "p1", quote: "The passage" },
+        body: [],
+      }),
+    ).toBe(true);
   });
 });

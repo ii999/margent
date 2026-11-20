@@ -13,6 +13,7 @@
   "chat.go": "Go to passage",
   "chat.back": "Back",
   "chat.preview": "Passage preview",
+  "chat.passageUnavailable": "Passage conversation · Passage unavailable",
   "chat.expand": "Show full conversation",
   "chat.collapse": "Show last exchange",
   "chat.error.unavailable": "The conversation could not be loaded or updated. Check the connection and try again.",

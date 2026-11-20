@@ -132,7 +132,14 @@ export interface FetchedFiles {
 
 export interface LibraryStorage {
   conversationIds(sourceId: string): Promise<string[]>;
-  readConversation(sourceId: string, id: string): Promise<StampedConversationRecord[]>;
+  readConversation(
+    sourceId: string,
+    id: string,
+    options?: {
+      readonly maintain?: boolean;
+      readonly onDeleted?: () => void;
+    },
+  ): Promise<StampedConversationRecord[]>;
   appendConversation(
     sourceId: string,
     id: string,

@@ -67,7 +67,12 @@ export interface ReadingTool<Parameters = unknown> {
 
 export type HistoryEntry =
   | { readonly id?: string; readonly role: "reader" | "agent"; readonly text: string }
-  | { readonly role: "summary"; readonly text: string };
+  | {
+      readonly role: "summary";
+      readonly text: string;
+      readonly keptFrom?: string;
+      readonly summarizedIds?: readonly string[];
+    };
 
 export interface SessionOptions {
   readonly model: { readonly provider: string; readonly id: string };
@@ -95,6 +100,8 @@ export interface ReadingSession {
   subscribe(listener: (event: SessionEvent) => void): () => void;
   /** The text of the agent's last answer. */
   lastAnswer(): string;
+  /** Completes an isolated request with the model and credential snapshot of the current turn. */
+  complete(request: CompletionRequest): Promise<CompletionOutcome>;
   abort(): Promise<void>;
   dispose(): void;
 }

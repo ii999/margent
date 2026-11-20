@@ -46,7 +46,8 @@ export interface AgentSelection {
   readonly kind: SelectionKind;
 }
 
-export function actionLabel(t: Translator, action: Action): string {
+export function actionLabel(t: Translator, action: Action | "conversation"): string {
+  if (action === "conversation") return t("patch.popover");
   return t(`agent.action.${action}`);
 }
 

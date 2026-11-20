@@ -236,37 +236,7 @@ export class PiRuntime implements AgentRuntime {
         return { kind: "failed", message: error.message };
       throw error;
     }
-    const model = this.#piModel(request.model);
-    const stream = this.#runtime.streamSimple(
-      model,
-      {
-        systemPrompt: request.systemPrompt,
-        messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
-      },
-      {
-        maxTokens: Math.min(request.maxTokens, model.maxTokens),
-        signal: request.signal,
-        sessionId: request.cacheKey,
-        timeoutMs: 120_000,
-      },
-    );
-    for await (const event of stream) {
-      if (event.type === "text_delta") request.onText(event.delta);
-    }
-    const message = await stream.result();
-    const usage = callUsage(message);
-    switch (message.stopReason) {
-      case "aborted":
-        return { kind: "cancelled", usage };
-      case "error":
-        return {
-          kind: "failed",
-          message: message.errorMessage ?? "The provider ended the request with an error.",
-          usage,
-        };
-      default:
-        return { kind: "completed", text: textOf(message), usage };
-    }
+    return complete(this.#runtime, this.#piModel(request.model), request);
   }
 
   async startSession(options: SessionOptions): Promise<ReadingSession> {
@@ -477,12 +447,50 @@ export class PiRuntime implements AgentRuntime {
         return () => listeners.delete(listener);
       },
       lastAnswer: () => lastAnswer,
+      complete: (request) => complete(runtime, current.model, request),
       abort: () => session.abort(),
       dispose: () => {
         listeners.clear();
         session.dispose();
       },
     };
+  }
+}
+
+async function complete(
+  runtime: ModelRuntime,
+  model: Model<Api>,
+  request: CompletionRequest,
+): Promise<CompletionOutcome> {
+  const stream = runtime.streamSimple(
+    model,
+    {
+      systemPrompt: request.systemPrompt,
+      messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
+    },
+    {
+      maxTokens: Math.min(request.maxTokens, model.maxTokens),
+      signal: request.signal,
+      sessionId: request.cacheKey,
+      timeoutMs: 120_000,
+    },
+  );
+  for await (const event of stream) {
+    if (event.type === "text_delta") request.onText(event.delta);
+  }
+  const message = await stream.result();
+  const usage = callUsage(message);
+  switch (message.stopReason) {
+    case "aborted":
+      return { kind: "cancelled", usage };
+    case "error":
+      return {
+        kind: "failed",
+        message: message.errorMessage ?? "The provider ended the request with an error.",
+        usage,
+      };
+    default:
+      return { kind: "completed", text: textOf(message), usage };
   }
 }
 

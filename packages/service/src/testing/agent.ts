@@ -17,7 +17,7 @@ import { Gate } from "../gate/gate.js";
 import { Scanner } from "../gate/scan.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
-import type { Broadcast, Navigate } from "../transport.js";
+import type { Broadcast, SendToWindow } from "../transport.js";
 
 export const SCRIPTED_PROVIDER = "scripted";
 export const SCRIPTED_MODEL = "scripted-reader";
@@ -77,16 +77,16 @@ export async function createScriptedAgent(options: {
   };
 }
 
-/** The parts behind the service's handlers, with the scripted agent. */
+/** The parts behind the service's handlers for tests with an in-process runtime. */
 export function createParts(
   library: Library,
   installation: Installation,
   broadcast: Broadcast,
-  agent: ScriptedAgent,
+  agent: Pick<ScriptedAgent, "runtime" | "credentials">,
   options: {
     readonly fetch?: typeof globalThis.fetch;
     readonly log?: (message: string) => void;
-    readonly navigate?: Navigate;
+    readonly sendToWindow?: SendToWindow;
   } = {},
 ): Parts {
   const log = options.log ?? (() => undefined);
@@ -131,7 +131,7 @@ export function createParts(
     gate,
     operations,
     broadcast,
-    navigate: options.navigate ?? (() => false),
+    sendToWindow: options.sendToWindow ?? (() => false),
     log,
   });
   return {

@@ -151,9 +151,13 @@ test("tool navigation goes to the sending window, with an inline preview and a p
     el.scrollTop = 427;
   });
   const top = await scroll.evaluate((el) => el.scrollTop);
-  peer.navigate(id, "preview", "p39");
   const card = page.getByRole("complementary", { name: "Passage preview" });
+  peer.navigate(id, "preview", "p39");
   await expect(card).toContainText("38.");
+  await expect(card).toContainText("40.");
+  peer.navigate(id, "jump", "p33", "source0002");
+  peer.chatOutput(id, "Still checking the passage.");
+  await expect(page.getByText("Still checking the passage.")).toBeVisible();
   await expect(card).toContainText("40.");
   await expect(other.getByRole("complementary", { name: "Passage preview" })).toHaveCount(0);
   expect(await scroll.evaluate((el) => el.scrollTop)).toEqual(top);
@@ -176,4 +180,111 @@ test("tool navigation goes to the sending window, with an inline preview and a p
   peer.navigate(id, "preview", "p5");
   await expect(other.getByRole("complementary", { name: "Passage preview" })).toContainText("5.");
   await expect(card).toHaveCount(0);
+});
+
+test("a reply sent during an answer preserves edits made while the send is pending", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("textbox", { name: "Question" }).fill("First question.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const reply = page.getByRole("textbox", { name: "Reply" });
+  await expect(reply).toBeVisible();
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  const path = `**/conversations/${id}/messages`;
+  const requested = page.waitForRequest(path);
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(path, async (route) => {
+    await pending;
+    await route.fallback();
+  });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  try {
+    await reply.fill("Queued question.");
+    await send.click();
+    await requested;
+    await reply.fill("A newer draft.");
+    await expect(send).toBeDisabled();
+  } finally {
+    release?.();
+  }
+  await expect(send).toBeEnabled();
+  await expect(reply).toHaveValue("A newer draft.");
+  peer.chatOutput(id, "First answer in progress.");
+  await expect(page.locator(".chat-message")).toHaveText([
+    /First question/u,
+    "First answer in progress.",
+    /Queued question/u,
+  ]);
+});
+
+test("an unavailable passage is described in the chat list and its margin thread is hidden", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.locator('[data-block="p2"]').evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByLabel("Ask", { exact: true }).fill("A question about the observation.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const thread = page.locator("[data-thread]");
+  await expect(thread).toHaveCount(1);
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  peer.losePassage(id);
+  await expect(thread).toHaveCount(0);
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  const entry = page.getByRole("button", { name: /Passage unavailable/u });
+  await expect(entry).toContainText("A question about the observation.");
+  await entry.click();
+  await expect(page.getByRole("complementary", { name: "Chat" })).toContainText(
+    "A question about the observation.",
+  );
+});
+
+test("a conversation popover appears in the sender's window and can be pinned", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("textbox", { name: "Question" }).fill("Show a note.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Reply" })).toBeVisible();
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  const other = await context.newPage();
+  await open(other);
+  const popoverId = "conversation-popover-test";
+  await page.route(`**/operations/${popoverId}/pin`, (route) =>
+    route.fulfill({ json: { epoch: "test", sequence: 0 } }),
+  );
+  peer.conversationPopover(id, popoverId, [
+    { id: "note", type: "paragraph", content: [{ type: "text", text: "A temporary note." }] },
+  ]);
+  const popover = page.getByRole("dialog", { name: "Popover" });
+  await expect(popover).toContainText("A temporary note.");
+  await expect(other.getByRole("dialog", { name: "Popover" })).toHaveCount(0);
+  const requested = page.waitForRequest((request) =>
+    request.url().endsWith(`/operations/${popoverId}/pin`),
+  );
+  await popover.getByRole("button", { name: "Pin" }).click();
+  expect((await requested).method()).toBe("POST");
+  await expect(popover).toHaveCount(0);
 });

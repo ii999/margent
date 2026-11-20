@@ -347,15 +347,11 @@ export async function library(
   const conversations = new Map<string, ConversationResponse>();
   const summaries = new Map<string, ConversationSummary>();
   const senders = new Map<string, string>();
-  const waiting = new Map<
-    string,
-    { messageId: string; reader: ConversationResponse["messages"][number] }
-  >();
+  const waiting = new Map<string, string>();
   const advance = (chat: ConversationResponse) => {
     const next = waiting.get(chat.id);
     if (next) {
-      chat.messages.push(next.reader);
-      chat.running = { messageId: next.messageId, text: "" };
+      chat.running = { messageId: next, text: "" };
       waiting.delete(chat.id);
     } else delete chat.running;
   };
@@ -493,7 +489,15 @@ export async function library(
         id,
         scope: body.scope.kind,
         ...(body.scope.kind === "passage" && { patchId }),
-        messages: [{ id: crypto.randomUUID(), role: "reader", text: body.message, createdAt }],
+        messages: [
+          {
+            id: crypto.randomUUID(),
+            role: "reader",
+            text: body.message,
+            createdAt,
+            answerId: messageId,
+          },
+        ],
         running: { messageId, text: "" },
       };
       if (body.seed) {
@@ -547,12 +551,11 @@ export async function library(
         role: "reader" as const,
         text: body.message,
         createdAt: Date.now(),
+        answerId: messageId,
       };
-      if (chat.running) waiting.set(chat.id, { messageId, reader });
-      else {
-        chat.messages.push(reader);
-        chat.running = { messageId, text: "" };
-      }
+      chat.messages.push(reader);
+      if (chat.running) waiting.set(chat.id, messageId);
+      else chat.running = { messageId, text: "" };
       changed(chat.id);
       await route.fulfill({ json: { messageId } });
     } else if (chat && path.endsWith("/allow") && method === "POST") {
@@ -772,7 +775,10 @@ export async function library(
         body,
         createdAt: Date.now(),
       };
-      chat.messages.push(message);
+      const reader = chat.messages.findIndex(
+        (entry) => entry.role === "reader" && entry.answerId === message.id,
+      );
+      chat.messages.splice(reader < 0 ? chat.messages.length : reader + 1, 0, message);
       advance(chat);
       broadcast({
         type: "conversationEnded",
@@ -782,7 +788,7 @@ export async function library(
       });
       broadcast({ type: "conversationChanged", conversationId: id, sourceId });
     },
-    navigate(id: string, kind: "preview" | "jump", blockId: string) {
+    navigate(id: string, kind: "preview" | "jump", blockId: string, fromSource = sourceId) {
       const run = conversations.get(id)?.running;
       if (!run) throw new Error("No answer running");
       const sender = senders.get(run.messageId);
@@ -792,12 +798,37 @@ export async function library(
           socket.send(
             JSON.stringify({
               type: "navigate",
+              sourceId: fromSource,
               conversationId: id,
               messageId: run.messageId,
               kind,
               target: { blockId },
             }),
           );
+    },
+    conversationPopover(id: string, operationId: string, body: Block[]) {
+      const messageId = conversations.get(id)?.running?.messageId;
+      const sender = messageId && senders.get(messageId);
+      if (!sender) throw new Error("Missing client header");
+      for (const socket of sockets)
+        if (new URL(socket.url()).searchParams.get("clientId") === sender) {
+          const event: ServerMessage = {
+            type: "conversationPopover",
+            sourceId,
+            operationId,
+            anchor: { blockId: "p2", quote: "observation" },
+            body,
+          };
+          socket.send(JSON.stringify(event));
+        }
+    },
+    losePassage(id: string) {
+      const summary = summaries.get(id);
+      const conversation = conversations.get(id);
+      if (!summary || !conversation) throw new Error("Expected a passage conversation.");
+      summary.passageUnavailable = true;
+      conversation.passageUnavailable = true;
+      broadcast({ type: "conversationChanged", conversationId: id, sourceId });
     },
     allowPatchRequests,
     allowPopoverRequests,
