@@ -37,6 +37,7 @@ export class Documents {
   constructor(
     readonly library: Library,
     readonly broadcast: (message: ServerMessage) => void,
+    readonly log: (message: string) => void = () => undefined,
   ) {}
 
   /** The current version of a source and its layer, or undefined for an unknown source. */
@@ -97,7 +98,6 @@ export class Documents {
         }
       }
       const staged = new Set<string>();
-      let persisted = false;
       try {
         const unavailable = await this.library.stageRestoredFetched(
           sourceId,
@@ -120,53 +120,50 @@ export class Documents {
           sourceId,
           document.versionId,
           request.transaction,
+          document.layer,
           applied.value.layer,
         );
-        persisted = true;
-        await this.library.publishRestoredFetched(sourceId, staged);
       } catch (error) {
-        const failure = persisted
-          ? new DiagnosticError(
-              `The patch record for source ${sourceId} was stored, but restored images could not be published: ${describeError(error)}`,
-              { cause: error },
-            )
-          : error;
-        if (!persisted && staged.size > 0) {
+        if (staged.size > 0) {
           try {
             await this.library.discardUncommittedStagedFetched(sourceId);
           } catch (discardError) {
             throw new DiagnosticError(
-              `An error occurred during the transaction (${describeError(failure)}). Its staged images could not be removed (${describeError(discardError)}).`,
-              { cause: new AggregateError([failure, discardError]) },
+              `An error occurred during the transaction (${describeError(error)}). Its staged images could not be removed (${describeError(discardError)}).`,
+              { cause: new AggregateError([error, discardError]) },
             );
           }
         }
-        throw failure;
-      } finally {
-        // The persistent layer has committed even if publishing an image fails.
-        if (persisted) {
-          this.library.trackCommittedFetched(
-            sourceId,
-            [...changedContent.values()].map(({ patch }) => patch),
-          );
-          document.layer = applied.value.layer;
-          const transaction = {
-            sequence: ++document.sequence,
-            transactionId: request.transactionId,
-            transaction: request.transaction,
-          };
-          document.recent.push(transaction);
-          if (document.recent.length > 1000) document.recent.shift();
-          this.broadcast({
-            type: "layerTransaction",
-            sourceId,
-            versionId: document.versionId,
-            epoch: document.epoch,
-            transaction,
-          });
-        }
+        throw error;
       }
-      return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
+
+      this.library.trackCommittedFetched(
+        sourceId,
+        [...changedContent.values()].map(({ patch }) => patch),
+      );
+      try {
+        await this.library.publishRestoredFetched(sourceId, staged);
+      } catch (error) {
+        this.log(
+          `restored images for source ${sourceId} could not be published: ${describeError(error)}`,
+        );
+      }
+      document.layer = applied.value.layer;
+      const transaction = {
+        sequence: ++document.sequence,
+        transactionId: request.transactionId,
+        transaction: request.transaction,
+      };
+      document.recent.push(transaction);
+      if (document.recent.length > 1000) document.recent.shift();
+      this.broadcast({
+        type: "layerTransaction",
+        sourceId,
+        versionId: document.versionId,
+        epoch: document.epoch,
+        transaction,
+      });
+      return { status: 200, body: { epoch: document.epoch, sequence: transaction.sequence } };
     });
   }
 

@@ -86,6 +86,8 @@ export class Library {
   #deletedFetchedBytes = 0;
   /** Newly fetched files that have yet to appear in a committed patch. */
   readonly #provisionalFetched = new Set<string>();
+  /** Committed stages and removed references whose files may still be staged, by source. */
+  readonly #committedStaged = new Map<string, Set<string>>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -119,6 +121,7 @@ export class Library {
     sourceId: string,
     versionId: string,
     transaction: Transaction,
+    previous: PatchLayer,
     layer: PatchLayer,
   ): Promise<void> {
     const touched = new Map<string, boolean>();
@@ -132,6 +135,13 @@ export class Library {
         touched.get(id) === true || operation.type === "remove" || operation.type === "replace",
       );
     }
+    // A transaction can remove a restored image left staged by a previous run of the service.
+    const ownPrefix = `${this.#installation.writerId}/`;
+    const removedReferences = previous.patches
+      .filter((patch) => touched.get(patch.id) === true)
+      .flatMap(fetchedAssets)
+      .filter((asset) => asset.startsWith(ownPrefix))
+      .map((asset) => asset.slice(ownPrefix.length));
     await this.#storage.appendRecord(sourceId, {
       kind: "patches",
       versionId,
@@ -143,6 +153,7 @@ export class Library {
         patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
       })),
     });
+    if (removedReferences.length > 0) this.#rememberCommittedStages(sourceId, removedReferences);
   }
 
   /** The latest state of every patch the reader authored in any version of a source. */
@@ -359,7 +370,15 @@ export class Library {
       return undefined;
     }
     const bytes = await this.#storage.readFetched(sourceId, writer, name);
-    return bytes === undefined ? undefined : { bytes, mediaType };
+    if (bytes !== undefined) return { bytes, mediaType };
+    const staged = await this.#storage.readStagedFetched(sourceId, writer, name);
+    if (staged !== undefined) {
+      const committed = await this.#committedFetched(sourceId);
+      return committed.has(`${writer}/${name}`) ? { bytes: staged, mediaType } : undefined;
+    }
+    // The atomic rename may have moved the file between the two reads.
+    const published = await this.#storage.readFetched(sourceId, writer, name);
+    return published === undefined ? undefined : { bytes: published, mediaType };
   }
 
   /** Stages missing files of this writer from memory for patches being added or replaced. */
@@ -376,13 +395,19 @@ export class Library {
       }
     }
     if (assets.size === 0) return undefined;
-    const { published } = await this.#storage.listFetched(sourceId);
+    const { published, staged: staging } = await this.#storage.listFetched(sourceId);
     const present = new Set(published);
+    const pending = new Set(staging);
+    let committed: ReadonlySet<string> | undefined;
     const restore = new Map<string, Uint8Array>();
     for (const [asset, operationIndex] of assets) {
       const name = asset.slice(prefix.length);
       if (!fetchedName.Check(name)) return { operationIndex, asset };
       if (present.has(name)) continue;
+      if (pending.has(name)) {
+        committed ??= await this.#committedFetched(sourceId);
+        if (committed.has(asset)) continue;
+      }
       const bytes = this.#deletedFetched.get(`${sourceId}/${asset}`);
       if (bytes === undefined || !name.startsWith(`${assetDigest(bytes)}.`)) {
         return { operationIndex, asset };
@@ -396,15 +421,31 @@ export class Library {
     return undefined;
   }
 
-  /** Makes the restored images available to readers after their patch record has been stored. */
+  /** Publishes stages created by a transaction whose patch record has been stored. */
   async publishRestoredFetched(sourceId: string, staged: ReadonlySet<string>): Promise<void> {
-    for (const name of staged) await this.#storage.publishFetched(sourceId, name);
+    if (staged.size === 0) return;
+    const remembered = this.#rememberCommittedStages(sourceId, staged);
+    for (const name of staged) {
+      await this.#storage.publishFetched(sourceId, name);
+      remembered.delete(name);
+    }
+    if (remembered.size === 0) this.#committedStaged.delete(sourceId);
+  }
+
+  #rememberCommittedStages(sourceId: string, names: Iterable<string>): Set<string> {
+    const remembered = this.#committedStaged.get(sourceId) ?? new Set<string>();
+    for (const name of names) remembered.add(name);
+    this.#committedStaged.set(sourceId, remembered);
+    return remembered;
   }
 
   /** Discards stages left by failed submissions while preserving earlier committed restores. */
   async discardUncommittedStagedFetched(sourceId: string): Promise<void> {
     const { staged } = await this.#storage.listFetched(sourceId);
-    if (staged.length === 0) return;
+    if (staged.length === 0) {
+      this.#committedStaged.delete(sourceId);
+      return;
+    }
     await this.#reconcileStagedFetched(sourceId, staged, await this.#committedFetched(sourceId));
   }
 
@@ -414,6 +455,7 @@ export class Library {
    */
   async removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
     const { published, staged } = await this.#storage.listFetched(sourceId);
+    if (staged.length === 0) this.#committedStaged.delete(sourceId);
     if (published.length === 0 && staged.length === 0) return;
     const committed = await this.#committedFetched(sourceId);
     if (staged.length > 0) {
@@ -441,18 +483,32 @@ export class Library {
     published?: ReadonlySet<string>,
   ): Promise<void> {
     const writer = this.#installation.writerId;
-    const results = await Promise.allSettled(
-      staged.map(async (name) => {
-        if (!fetchedName.Check(name) || !committed.has(`${writer}/${name}`)) {
+    const remembered = this.#committedStaged.get(sourceId);
+    const pending = new Set<string>();
+    const failures: unknown[] = [];
+    for (const name of staged) {
+      const asset = `${writer}/${name}`;
+      const key = `${sourceId}/${asset}`;
+      const referenced = fetchedName.Check(name) && committed.has(asset);
+      const wasCommitted = referenced || remembered?.has(name) === true;
+      try {
+        if (referenced) {
+          if (published === undefined || published.has(name)) pending.add(name);
+          else await this.#storage.publishFetched(sourceId, name);
+        } else {
+          const bytes = wasCommitted
+            ? await this.#storage.readStagedFetched(sourceId, writer, name)
+            : undefined;
           await this.#storage.deleteStagedFetched(sourceId, name);
-        } else if (published !== undefined && !published.has(name)) {
-          await this.#storage.publishFetched(sourceId, name);
+          if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
         }
-      }),
-    );
-    const failures = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason as unknown] : [],
-    );
+      } catch (error) {
+        if (wasCommitted) pending.add(name);
+        failures.push(error);
+      }
+    }
+    if (pending.size === 0) this.#committedStaged.delete(sourceId);
+    else this.#committedStaged.set(sourceId, pending);
     if (failures.length > 0) {
       throw new DiagnosticError(
         `Image staging cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,

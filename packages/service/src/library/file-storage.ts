@@ -277,6 +277,14 @@ export class FileStorage implements LibraryStorage {
     return this.deleteFetched(sourceId, `${RESTORING_PREFIX}${name}`);
   }
 
+  readStagedFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined> {
+    return this.readFetched(sourceId, writer, `${RESTORING_PREFIX}${name}`);
+  }
+
   async readFetched(
     sourceId: string,
     writer: string,

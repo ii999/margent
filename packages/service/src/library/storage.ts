@@ -162,6 +162,12 @@ export interface LibraryStorage {
   deleteStagedFetched(sourceId: string, name: string): Promise<void>;
   /** The bytes of a fetched image of any writer, or undefined when there is none. */
   readFetched(sourceId: string, writer: string, name: string): Promise<Uint8Array | undefined>;
+  /** The bytes of a staged restore of any writer, or undefined when there is none. */
+  readStagedFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined>;
   /** The published names and private staging entries of this writer's fetched files. */
   listFetched(sourceId: string): Promise<FetchedFiles>;
   /** Deletes an image this writer fetched for a source. */

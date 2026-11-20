@@ -82,9 +82,13 @@ export function createParts(
   installation: Installation,
   broadcast: (message: ServerMessage) => void,
   agent: ScriptedAgent,
-  options: { readonly fetch?: typeof globalThis.fetch } = {},
+  options: {
+    readonly fetch?: typeof globalThis.fetch;
+    readonly log?: (message: string) => void;
+  } = {},
 ): Parts {
-  const documents = new Documents(library, broadcast);
+  const log = options.log ?? (() => undefined);
+  const documents = new Documents(library, broadcast, log);
   const settings = new AgentSettings({
     runtime: agent.runtime,
     credentials: agent.credentials,
@@ -96,7 +100,7 @@ export function createParts(
     installation,
     runtime: agent.runtime,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    log: () => undefined,
+    log,
   });
   const operations = new Operations({
     library,
@@ -106,7 +110,7 @@ export function createParts(
     credentials: agent.credentials,
     gate,
     broadcast,
-    log: () => undefined,
+    log,
   });
   const scanner = new Scanner({
     library,
@@ -114,7 +118,7 @@ export function createParts(
     runtime: agent.runtime,
     settings,
     broadcast,
-    log: () => undefined,
+    log,
   });
   return { library, installation, documents, agent: settings, operations, scanner, broadcast };
 }

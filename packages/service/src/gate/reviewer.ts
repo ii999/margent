@@ -108,12 +108,11 @@ export async function review(
 function parseAnswer(
   text: string,
 ): Map<string, { decision: "allow" | "deny"; reason: string }> | undefined {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end <= start) return undefined;
+  const trimmed = text.trim();
+  const fenced = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/u.exec(trimmed);
   let value: unknown;
   try {
-    value = JSON.parse(text.slice(start, end + 1));
+    value = JSON.parse(fenced?.[2] ?? trimmed);
   } catch {
     return undefined;
   }
@@ -122,10 +121,16 @@ function parseAnswer(
   if (!Array.isArray(list)) return undefined;
   const decisions = new Map<string, { decision: "allow" | "deny"; reason: string }>();
   for (const entry of list) {
-    if (typeof entry !== "object" || entry === null) continue;
+    if (typeof entry !== "object" || entry === null) return undefined;
     const { id, decision, reason } = entry as Record<string, unknown>;
-    if (typeof id !== "string" || (decision !== "allow" && decision !== "deny")) continue;
-    decisions.set(id, { decision, reason: typeof reason === "string" ? reason : "" });
+    if (
+      typeof id !== "string" ||
+      (decision !== "allow" && decision !== "deny") ||
+      typeof reason !== "string"
+    ) {
+      return undefined;
+    }
+    decisions.set(id, { decision, reason });
   }
   return decisions;
 }

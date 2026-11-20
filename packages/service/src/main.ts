@@ -66,7 +66,7 @@ async function run(): Promise<void> {
     ...(config.port === undefined ? {} : { port: config.port }),
     log,
     handlers: (broadcast) => {
-      const documents = new Documents(library, broadcast);
+      const documents = new Documents(library, broadcast, log);
       const gate = new Gate({ library, documents, installation, runtime, log });
       operations = new Operations({
         library,
