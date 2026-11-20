@@ -1,4 +1,6 @@
 import {
+  type InsertBlocksPatch,
+  type RewritePatch,
   applyTransaction,
   createLayer,
   type Block,
@@ -98,7 +100,7 @@ export function header(id: string, block = "p2", author: "agent" | "reader" = "a
     createdAt: 1,
   };
 }
-export function inserted(id: string, block = "p2"): Patch {
+export function inserted(id: string, block = "p2"): InsertBlocksPatch {
   return {
     ...header(id, block),
     kind: "annotation",
@@ -118,7 +120,7 @@ export function inserted(id: string, block = "p2"): Patch {
     ],
   };
 }
-export function rewritten(id: string, block = "p2"): Patch {
+export function rewritten(id: string, block = "p2"): RewritePatch {
   return {
     ...header(id, block),
     kind: "transform",
@@ -177,7 +179,7 @@ export function blockedPatch(id = "blocked-patch", block = "p6"): Patch {
   };
 }
 export function forms(): Patch[] {
-  return (["agent", "reader"] as const).flatMap((author, index) => {
+  return (["agent", "reader"] as const).flatMap((author, index): Patch[] => {
     const block = `p${String(index * 4 + 1)}`;
     const body = [
       {
@@ -286,6 +288,7 @@ function unblockPatch(patch: Patch, itemId: string): Patch {
     case "popover":
       return { ...patch, body: patch.body.map((block) => unblockBlock(block, itemId)) };
     case "highlight":
+    case "conversation":
       return patch;
   }
 }

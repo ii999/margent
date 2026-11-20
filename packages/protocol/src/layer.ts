@@ -24,7 +24,7 @@ import type {
   Transaction,
 } from "@interleaf/document";
 import { Type, type Static, type TSchema } from "typebox";
-import { Id } from "./library.js";
+import { ConversationId, Id } from "./library.js";
 
 const STRICT = { additionalProperties: false } as const;
 
@@ -202,6 +202,14 @@ export const PatchSchema = Type.Unsafe<Patch>(
       kind: Type.Literal("annotation"),
       operation: Type.Literal("popover"),
       body: Type.Array(BlockSchema),
+    }),
+    object({
+      ...header,
+      kind: Type.Literal("annotation"),
+      operation: Type.Literal("conversation"),
+      author: Type.Literal("reader"),
+      trigger: object({ kind: Type.Literal("conversation") }),
+      conversationId: ConversationId,
     }),
   ]),
 );

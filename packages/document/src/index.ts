@@ -54,6 +54,7 @@ export type {
   AnnotationPatch,
   Author,
   Composed,
+  ConversationPatch,
   HighlightPatch,
   InsertBlocksPatch,
   MarginNotePatch,
@@ -79,7 +80,7 @@ export type {
   Transaction,
   TransactionError,
 } from "./transaction.js";
-export { applyTransaction } from "./transaction.js";
+export { applyClientTransaction, applyTransaction } from "./transaction.js";
 
 export type {
   BlockMapping,

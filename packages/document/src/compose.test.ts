@@ -41,6 +41,30 @@ function displayedBlock(composed: ComposedDocument, id: string): LeafBlock<Compo
 }
 
 describe("compose", () => {
+  it("places a passage conversation on its anchor and hides it when switched off", () => {
+    const source = sourceOf(["p", "alpha beta"]);
+    const patch = {
+      ...highlight("thread", { blockId: "p", quote: "beta" }),
+      operation: "conversation",
+      author: "reader",
+      trigger: { kind: "conversation" },
+      conversationId: "chat",
+    } as const;
+    expect(compose(source, layerOf(patch)).decorations).toEqual([
+      {
+        type: "conversation",
+        conversationId: "chat",
+        patchId: "thread",
+        origin: { author: "reader", patchId: "thread" },
+        blockId: "p",
+        range: { start: 6, end: 10 },
+      },
+    ]);
+    const hidden = compose(source, layerOf({ ...patch, enabled: false }));
+    expect(hidden.decorations).toEqual([]);
+    expect(hidden.patches.get(patch.id)).toEqual({ status: "off" });
+  });
+
   it("equals the source with an empty layer", () => {
     fc.assert(
       fc.property(sourceArb, (source) => {

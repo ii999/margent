@@ -1,0 +1,197 @@
+import { Type, type Static, type TSchema } from "typebox";
+import { SourcePosition } from "./document.js";
+import { AnchorSchema, BlockSchema } from "./layer.js";
+import { ConversationId, Id } from "./library.js";
+
+function object<Properties extends Record<string, TSchema>>(properties: Properties) {
+  return Type.Object(properties, { additionalProperties: false });
+}
+
+export const ConversationMessageId = Type.String({ minLength: 1, maxLength: 200 });
+const PatchId = Type.String({ minLength: 1, maxLength: 200 });
+const ReaderText = Type.String({ minLength: 1, maxLength: 8000 });
+const ScopeKind = Type.Union([Type.Literal("passage"), Type.Literal("global")]);
+
+export const ConversationScope = Type.Union([
+  object({ kind: Type.Literal("passage"), anchor: AnchorSchema }),
+  object({ kind: Type.Literal("global") }),
+]);
+export type ConversationScope = Static<typeof ConversationScope>;
+
+/** An agent result to include as the first message of a passage conversation. */
+export const ConversationSeed = Type.Union([
+  object({
+    kind: Type.Literal("operation"),
+    operationId: Type.String({ minLength: 1, maxLength: 100 }),
+  }),
+  object({ kind: Type.Literal("patch"), patchId: PatchId }),
+]);
+export type ConversationSeed = Static<typeof ConversationSeed>;
+
+export const StartConversationRequest = object({
+  versionId: Id,
+  scope: ConversationScope,
+  message: ReaderText,
+  seed: Type.Optional(ConversationSeed),
+  position: Type.Optional(SourcePosition),
+});
+export type StartConversationRequest = Static<typeof StartConversationRequest>;
+
+export const StartConversationResponse = object({
+  conversationId: ConversationId,
+  messageId: ConversationMessageId,
+});
+export type StartConversationResponse = Static<typeof StartConversationResponse>;
+
+export const SendConversationMessageRequest = object({
+  versionId: Id,
+  message: ReaderText,
+  position: Type.Optional(SourcePosition),
+});
+export type SendConversationMessageRequest = Static<typeof SendConversationMessageRequest>;
+
+export const SendConversationMessageResponse = object({ messageId: ConversationMessageId });
+export type SendConversationMessageResponse = Static<typeof SendConversationMessageResponse>;
+
+export const AllowConversationItemRequest = object({
+  itemId: Type.String({ minLength: 1, maxLength: 200 }),
+});
+export type AllowConversationItemRequest = Static<typeof AllowConversationItemRequest>;
+
+export const AllowConversationItemResponse = object({ body: Type.Array(BlockSchema) });
+export type AllowConversationItemResponse = Static<typeof AllowConversationItemResponse>;
+
+/** Why a conversation message was refused before any model call. */
+export const ConversationRejection = Type.Union([
+  object({ error: Type.Literal("noCredential") }),
+  object({ error: Type.Literal("versionMismatch"), versionId: Id }),
+  object({ error: Type.Literal("anchorUnresolved") }),
+  object({ error: Type.Literal("notFound") }),
+  object({ error: Type.Literal("busy") }),
+]);
+export type ConversationRejection = Static<typeof ConversationRejection>;
+
+const conversationHeader = {
+  id: ConversationId,
+  scope: ScopeKind,
+  patchId: Type.Optional(PatchId),
+};
+
+export const ConversationSummary = object({
+  ...conversationHeader,
+  title: Type.String({ maxLength: 80 }),
+  createdAt: Type.Number(),
+  updatedAt: Type.Number(),
+  messageCount: Type.Integer({ minimum: 0 }),
+});
+export type ConversationSummary = Static<typeof ConversationSummary>;
+
+/** The source's passage and global conversations, newest first. */
+export const ListConversationsResponse = object({
+  conversations: Type.Array(ConversationSummary),
+});
+export type ListConversationsResponse = Static<typeof ListConversationsResponse>;
+
+const readerMessage = {
+  id: ConversationMessageId,
+  role: Type.Literal("reader"),
+  text: ReaderText,
+};
+
+const agentMessage = {
+  id: ConversationMessageId,
+  role: Type.Literal("agent"),
+  text: Type.String(),
+  body: Type.Array(BlockSchema),
+};
+
+const messageMetadata = {
+  createdAt: Type.Number(),
+  /** The session has summarized this message. It remains visible to the reader. */
+  compacted: Type.Optional(Type.Literal(true)),
+};
+
+const AgentConversationMessage = object({ ...agentMessage, ...messageMetadata });
+
+export const ConversationMessage = Type.Union([
+  object({ ...readerMessage, ...messageMetadata }),
+  AgentConversationMessage,
+]);
+export type ConversationMessage = Static<typeof ConversationMessage>;
+
+export const ConversationResponse = object({
+  ...conversationHeader,
+  messages: Type.Array(ConversationMessage),
+  running: Type.Optional(object({ messageId: ConversationMessageId, text: Type.String() })),
+});
+export type ConversationResponse = Static<typeof ConversationResponse>;
+
+/** The payload of one record in a writer's conversation log, before clock and writer metadata. */
+export const ConversationRecord = Type.Union([
+  object({
+    kind: Type.Literal("started"),
+    scope: ScopeKind,
+    patchId: Type.Optional(PatchId),
+  }),
+  object({ kind: Type.Literal("message"), ...readerMessage }),
+  object({ kind: Type.Literal("message"), ...agentMessage }),
+  object({
+    kind: Type.Literal("messageChanged"),
+    id: ConversationMessageId,
+    body: Type.Array(BlockSchema),
+  }),
+  object({
+    kind: Type.Literal("compacted"),
+    summary: Type.String(),
+    keptFrom: ConversationMessageId,
+  }),
+  object({ kind: Type.Literal("deleted") }),
+]);
+export type ConversationRecord = Static<typeof ConversationRecord>;
+
+export const ConversationOutcome = Type.Union([
+  object({ kind: Type.Literal("answered"), message: AgentConversationMessage }),
+  object({
+    kind: Type.Literal("failed"),
+    reason: Type.Union([
+      Type.Literal("noCredential"),
+      Type.Literal("provider"),
+      Type.Literal("internal"),
+    ]),
+    message: Type.Optional(Type.String()),
+  }),
+  object({ kind: Type.Literal("cancelled") }),
+]);
+export type ConversationOutcome = Static<typeof ConversationOutcome>;
+
+const answer = {
+  conversationId: ConversationId,
+  messageId: ConversationMessageId,
+};
+
+/** Conversation events carried by the events connection. */
+export const ConversationEvent = Type.Union([
+  object({
+    type: Type.Literal("conversationChanged"),
+    sourceId: Id,
+    conversationId: ConversationId,
+  }),
+  object({
+    type: Type.Literal("conversationOutput"),
+    ...answer,
+    offset: Type.Integer({ minimum: 0 }),
+    text: Type.String(),
+  }),
+  object({
+    type: Type.Literal("conversationEnded"),
+    ...answer,
+    outcome: ConversationOutcome,
+  }),
+  object({
+    type: Type.Literal("navigate"),
+    ...answer,
+    kind: Type.Union([Type.Literal("preview"), Type.Literal("jump")]),
+    target: object({ blockId: Type.String({ minLength: 1 }) }),
+  }),
+]);
+export type ConversationEvent = Static<typeof ConversationEvent>;

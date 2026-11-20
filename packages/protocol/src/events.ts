@@ -4,6 +4,7 @@
 
 import { Type, type Static } from "typebox";
 import { OperationMessage } from "./agent.js";
+import { ConversationEvent } from "./conversation.js";
 import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 
 export const EVENTS_PATH = "/events";
@@ -20,6 +21,7 @@ export const ServerMessage = Type.Union([
   Type.Object({ type: Type.Literal("agentChanged") }),
   ...LayerMessage.anyOf,
   ...OperationMessage.anyOf,
+  ...ConversationEvent.anyOf,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
 

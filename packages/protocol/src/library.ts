@@ -7,6 +7,9 @@ import { Type, type Static } from "typebox";
 /** The ID of a source or a source version: ten lowercase letters and digits. */
 export const Id = Type.String({ pattern: "^[a-z0-9]{10}$" });
 
+/** A conversation ID is one directory segment in the library. */
+export const ConversationId = Type.String({ pattern: "^[a-zA-Z0-9_-]{1,200}$" });
+
 /** The kinds of input that stage 1 imports. */
 export const InputKind = Type.Union([
   Type.Literal("epub"),

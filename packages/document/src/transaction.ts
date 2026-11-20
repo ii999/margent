@@ -53,7 +53,9 @@ export type RejectReason =
   /** Another transform already rewrites the same text of the same block. */
   | { readonly kind: "chainConflict"; readonly patchId: string; readonly existingId: string }
   /** The service could not restore an outside image in a patch being added or replaced. */
-  | { readonly kind: "fetchedImageUnavailable"; readonly asset: string };
+  | { readonly kind: "fetchedImageUnavailable"; readonly asset: string }
+  /** A client transaction tried to create, remove, or edit a conversation patch. */
+  | { readonly kind: "conversationPatch"; readonly patchId: string };
 
 export interface TransactionError {
   /** The index of the operation that was rejected. */
@@ -116,12 +118,28 @@ function insertSorted(patches: readonly Patch[], patch: Patch): Patch[] {
 
 type Step = Result<{ patches: Patch[]; inverse: PatchOperation }, RejectReason>;
 
-function applyOperation(patches: Patch[], operation: PatchOperation): Step {
+function applyOperation(
+  patches: Patch[],
+  operation: PatchOperation,
+  clientSubmission: boolean,
+): Step {
   const patchId =
     operation.type === "add" || operation.type === "replace"
       ? operation.patch.id
       : operation.patchId;
   const current = patches.find((patch) => patch.id === patchId);
+  if (clientSubmission && operation.type !== "setEnabled") {
+    const proposed =
+      operation.type === "add" || operation.type === "replace" ? operation.patch : undefined;
+    if (
+      (current?.operation === "conversation" || proposed?.operation === "conversation") &&
+      (operation.type !== "replace" ||
+        current?.operation !== "conversation" ||
+        !deepEqual({ ...current, enabled: operation.patch.enabled }, operation.patch))
+    ) {
+      return err({ kind: "conversationPatch", patchId });
+    }
+  }
   if (operation.type === "add") {
     if (current !== undefined) return err({ kind: "duplicatePatch", patchId });
     if (normalizedQuoteIsEmpty(operation.patch.anchor.quote)) {
@@ -183,11 +201,27 @@ export function applyTransaction(
   layer: PatchLayer,
   transaction: Transaction,
 ): Result<AppliedTransaction, TransactionError> {
+  return applyLayerTransaction(layer, transaction, false);
+}
+
+/** Applies a client submission. The service owns conversation patches and their records. */
+export function applyClientTransaction(
+  layer: PatchLayer,
+  transaction: Transaction,
+): Result<AppliedTransaction, TransactionError> {
+  return applyLayerTransaction(layer, transaction, true);
+}
+
+function applyLayerTransaction(
+  layer: PatchLayer,
+  transaction: Transaction,
+  clientSubmission: boolean,
+): Result<AppliedTransaction, TransactionError> {
   let patches = [...layer.patches];
   const inverses: PatchOperation[] = [];
   const touched = new Map<string, number>();
   for (const [operationIndex, operation] of transaction.operations.entries()) {
-    const step = applyOperation(patches, operation);
+    const step = applyOperation(patches, operation, clientSubmission);
     if (!step.ok) return err({ operationIndex, reason: step.error });
     patches = step.value.patches;
     inverses.unshift(step.value.inverse);

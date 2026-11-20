@@ -80,6 +80,7 @@
   "patch.popover": "浮窗",
   "patch.insertBlocks": "插入块",
   "patch.rewrite": "改写",
+  "patch.conversation": "对话",
   "patch.author.agent": "智能体",
   "patch.author.reader": "你",
   "patch.origin": "原文",

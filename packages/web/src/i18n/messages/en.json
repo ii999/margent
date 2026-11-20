@@ -80,6 +80,7 @@
   "patch.popover": "Popover",
   "patch.insertBlocks": "Inserted block",
   "patch.rewrite": "Rewrite",
+  "patch.conversation": "Conversation",
   "patch.author.agent": "Agent",
   "patch.author.reader": "You",
   "patch.origin": "Original",
