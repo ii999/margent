@@ -109,10 +109,9 @@ function parseAnswer(
   text: string,
 ): Map<string, { decision: "allow" | "deny"; reason: string }> | undefined {
   const trimmed = text.trim();
-  const fenced = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/u.exec(trimmed);
   let value: unknown;
   try {
-    value = JSON.parse(fenced?.[2] ?? trimmed);
+    value = JSON.parse(fencedContent(trimmed) ?? trimmed);
   } catch {
     return undefined;
   }
@@ -130,7 +129,23 @@ function parseAnswer(
     ) {
       return undefined;
     }
+    if (decisions.has(id)) return undefined;
     decisions.set(id, { decision, reason });
   }
   return decisions;
+}
+
+/**
+ * The content of `text` when it is exactly one Markdown code fence: an opening line of at least
+ * three backticks or tildes, and a closing line of the same character at least as long.
+ */
+function fencedContent(text: string): string | undefined {
+  const lines = text.split("\n");
+  const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(lines[0] ?? "");
+  if (opening === null || lines.length < 2) return undefined;
+  const [, fence = "", info = ""] = opening;
+  if (fence.startsWith("`") && info.includes("`")) return undefined;
+  const closing = /^ {0,3}(`+|~+)[ \t]*$/u.exec(lines[lines.length - 1] ?? "")?.[1] ?? "";
+  if (closing.length < fence.length || !closing.startsWith(fence)) return undefined;
+  return lines.slice(1, -1).join("\n");
 }

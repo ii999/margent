@@ -181,8 +181,26 @@ function parts(
     current = { text: "", blockIds: new Set<string>() };
   };
   for (const { block } of indexLeafBlocks(source).values()) {
-    let rendered = renderLeaf(block);
-    if (rendered.length > limit) rendered = rendered.slice(0, limit);
+    const rendered = renderLeaf(block);
+    if (rendered.length + 1 > limit) {
+      // A block longer than a part fills parts of its own. Each continuation names the block
+      // again and repeats the end of the previous piece, so that an instruction split at a
+      // boundary is read whole in one of them.
+      push();
+      const prefix = `[${block.id}] (continued) `;
+      const overlap = Math.min(200, Math.floor(limit / 10));
+      let start = 0;
+      while (start < rendered.length) {
+        const head = start === 0 ? "" : prefix;
+        const end = Math.min(rendered.length, start + limit - head.length - 1);
+        current.text = `${head}${rendered.slice(start, end)}\n`;
+        current.blockIds.add(block.id);
+        push();
+        if (end === rendered.length) break;
+        start = Math.max(start + 1, end - overlap);
+      }
+      continue;
+    }
     if (current.text.length + rendered.length + 1 > limit) push();
     current.text += `${rendered}\n`;
     current.blockIds.add(block.id);

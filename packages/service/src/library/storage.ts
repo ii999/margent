@@ -142,8 +142,11 @@ export interface LibraryStorage {
   readAsset(sourceId: string, versionId: string, name: string): Promise<Uint8Array | undefined>;
   /** Appends a record to this writer's log of the source. */
   appendRecord(sourceId: string, record: SourceRecord): Promise<void>;
-  /** The records of every writer's log of the source, in no particular order. */
-  readRecords(sourceId: string): Promise<SourceRecord[]>;
+  /**
+   * The records of every writer's log of the source, in no particular order. A read also removes
+   * this writer's records that another writer's erasure superseded, unless `maintain` is false.
+   */
+  readRecords(sourceId: string, options?: { readonly maintain?: boolean }): Promise<SourceRecord[]>;
   /** The reading positions of the devices this writer serves, by device. */
   readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>>;
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;

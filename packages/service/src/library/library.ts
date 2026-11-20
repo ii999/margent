@@ -103,18 +103,7 @@ export class Library {
   }
 
   async loadLayer(sourceId: string, versionId: string): Promise<PatchLayer> {
-    const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
-    const patches = new Map<string, Patch>();
-    for (const record of records) {
-      if (record.kind !== "patches" || record.versionId !== versionId) continue;
-      for (const state of record.states) {
-        if (state.patch === null) patches.delete(state.patchId);
-        else patches.set(state.patchId, state.patch);
-      }
-    }
-    const layer = createLayer([...patches.values()]);
-    if (!layer.ok) throw new Error("The stored layer has duplicate patch IDs.");
-    return layer.value;
+    return layerOf(await this.#observeRecords(sourceId), versionId);
   }
 
   async persistTransaction(
@@ -373,7 +362,9 @@ export class Library {
     if (bytes !== undefined) return { bytes, mediaType };
     const staged = await this.#storage.readStagedFetched(sourceId, writer, name);
     if (staged !== undefined) {
-      const committed = await this.#committedFetched(sourceId);
+      // Serving reads the records without the log maintenance that writes, so that a failing
+      // write elsewhere in the source cannot hide a committed image.
+      const committed = await this.#committedFetched(sourceId, { maintain: false });
       return committed.has(`${writer}/${name}`) ? { bytes: staged, mediaType } : undefined;
     }
     // The atomic rename may have moved the file between the two reads.
@@ -407,6 +398,19 @@ export class Library {
       if (pending.has(name)) {
         committed ??= await this.#committedFetched(sourceId);
         if (committed.has(asset)) continue;
+        // A stage that a stored patch referred to keeps its bytes until cleanup moves them to
+        // memory, so a restore before that cleanup takes them from the stage.
+        if (this.#committedStaged.get(sourceId)?.has(name) === true) {
+          const bytes = await this.#storage.readStagedFetched(
+            sourceId,
+            this.#installation.writerId,
+            name,
+          );
+          if (bytes !== undefined && name.startsWith(`${assetDigest(bytes)}.`)) {
+            staged.add(name);
+            continue;
+          }
+        }
       }
       const bytes = this.#deletedFetched.get(`${sourceId}/${asset}`);
       if (bytes === undefined || !name.startsWith(`${assetDigest(bytes)}.`)) {
@@ -458,20 +462,37 @@ export class Library {
     if (staged.length === 0) this.#committedStaged.delete(sourceId);
     if (published.length === 0 && staged.length === 0) return;
     const committed = await this.#committedFetched(sourceId);
+    // A stage that cannot be finished or removed does not keep unrelated images on disk.
+    const failures: unknown[] = [];
     if (staged.length > 0) {
-      await this.#reconcileStagedFetched(sourceId, staged, committed, new Set(published));
+      try {
+        await this.#reconcileStagedFetched(sourceId, staged, committed, new Set(published));
+      } catch (error) {
+        failures.push(error);
+      }
     }
     const writer = this.#installation.writerId;
     for (const name of published) {
       const asset = `${writer}/${name}`;
       if (committed.has(asset) || kept.has(asset)) continue;
       const key = `${sourceId}/${asset}`;
-      const bytes = this.#provisionalFetched.has(key)
-        ? undefined
-        : await this.#storage.readFetched(sourceId, writer, name);
-      await this.#storage.deleteFetched(sourceId, name);
-      if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
-      this.#provisionalFetched.delete(key);
+      try {
+        const bytes = this.#provisionalFetched.has(key)
+          ? undefined
+          : await this.#storage.readFetched(sourceId, writer, name);
+        await this.#storage.deleteFetched(sourceId, name);
+        if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
+        this.#provisionalFetched.delete(key);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      throw new DiagnosticError(
+        `Image cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
+        { cause: new AggregateError(failures) },
+      );
     }
   }
 
@@ -532,11 +553,16 @@ export class Library {
     }
   }
 
-  async #committedFetched(sourceId: string): Promise<ReadonlySet<string>> {
+  async #committedFetched(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<ReadonlySet<string>> {
     const source = await this.#storage.readSource(sourceId);
     const used = new Set<string>();
-    for (const version of source?.versions ?? []) {
-      for (const patch of (await this.loadLayer(sourceId, version.id)).patches) {
+    if (source === undefined) return used;
+    const records = await this.#observeRecords(sourceId, options);
+    for (const version of source.versions) {
+      for (const patch of layerOf(records, version.id).patches) {
         for (const asset of fetchedAssets(patch)) used.add(asset);
       }
     }
@@ -684,8 +710,11 @@ export class Library {
   }
 
   /** Reads every writer's records of a source and advances the clock past them. */
-  async #observeRecords(sourceId: string): Promise<SourceRecord[]> {
-    const records = await this.#storage.readRecords(sourceId);
+  async #observeRecords(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<SourceRecord[]> {
+    const records = await this.#storage.readRecords(sourceId, options);
     for (const record of records) {
       this.#clock.observe(record);
     }
@@ -776,4 +805,19 @@ function containsBlock(blocks: readonly Block[], blockId: string): boolean {
     (block) =>
       block.id === blockId || (!isLeafBlock(block) && containsBlock(childBlocks(block), blockId)),
   );
+}
+
+/** The patch layer of a source version that `records` store. */
+function layerOf(records: readonly SourceRecord[], versionId: string): PatchLayer {
+  const patches = new Map<string, Patch>();
+  for (const record of [...records].sort(compareStamped)) {
+    if (record.kind !== "patches" || record.versionId !== versionId) continue;
+    for (const state of record.states) {
+      if (state.patch === null) patches.delete(state.patchId);
+      else patches.set(state.patchId, state.patch);
+    }
+  }
+  const layer = createLayer([...patches.values()]);
+  if (!layer.ok) throw new Error("The stored layer has duplicate patch IDs.");
+  return layer.value;
 }

@@ -347,7 +347,10 @@ export class FileStorage implements LibraryStorage {
     });
   }
 
-  async readRecords(sourceId: string): Promise<SourceRecord[]> {
+  async readRecords(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<SourceRecord[]> {
     const folder = join(this.#sourceFolder(sourceId), "records");
     const records: SourceRecord[] = [];
     for (const name of await listFolder(folder)) {
@@ -365,6 +368,7 @@ export class FileStorage implements LibraryStorage {
         }
       }
     }
+    if (options?.maintain === false) return records;
     // Records of this writer that a later erasure in any writer's log superseded hold content the
     // reader deleted, and leave this writer's log now.
     const erasures = erasuresOf(records);
