@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -42,6 +43,13 @@ export function chatError(t: Translator, error: unknown) {
 export function useConversationList(sourceId: string, connection: Connection) {
   const [entries, setEntries] = useState<ConversationSummary[]>();
   const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+  const missing = useRef(new Set<string>());
+  const remove = useCallback((id: string) => {
+    missing.current.add(id);
+    setEntries((previous) => previous?.filter((entry) => entry.id !== id));
+    setReload((value) => value + 1);
+  }, []);
   useEffect(() => {
     let generation = 0;
     const refresh = async () => {
@@ -49,7 +57,7 @@ export function useConversationList(sourceId: string, connection: Connection) {
       try {
         const result = await call("listConversations", { sourceId }, null);
         if (generation === request && result) {
-          setEntries(result.conversations);
+          setEntries(result.conversations.filter((entry) => !missing.current.has(entry.id)));
           setError(false);
         }
       } catch {
@@ -68,8 +76,8 @@ export function useConversationList(sourceId: string, connection: Connection) {
       generation++;
       events();
     };
-  }, [connection, sourceId]);
-  return { entries, error };
+  }, [connection, sourceId, reload]);
+  return { entries, error, remove };
 }
 
 export function Composer({
@@ -185,13 +193,13 @@ export function Conversation({
   id,
   reader,
   thread = false,
-  onDelete,
+  onClose,
   preview,
 }: {
   id: string;
   reader: ChatReader;
   thread?: boolean;
-  onDelete: () => void;
+  onClose: (id: string) => void;
   preview?: { messageId: string; card: ReactNode } | undefined;
 }) {
   const t = useT();
@@ -204,6 +212,7 @@ export function Conversation({
   useEffect(() => {
     let generation = 0;
     let streamRevision = 0;
+    let missing = false;
     const refresh = async () => {
       const request = ++generation;
       const revision = streamRevision;
@@ -214,11 +223,20 @@ export function Conversation({
           if (revision === streamRevision) setStream(response.running);
         }
       } catch (cause) {
-        if (request === generation) setError(chatError(t, cause));
+        if (request !== generation) return;
+        if (cause instanceof ServiceError && cause.status === 404) {
+          missing = true;
+          setData(undefined);
+          setStream(undefined);
+          onClose(id);
+        } else {
+          setError(chatError(t, cause));
+        }
       }
     };
     void refresh();
     const stop = connection.onMessage((event) => {
+      if (missing) return;
       if (event.type === "hello") {
         void refresh();
         return;
@@ -252,7 +270,7 @@ export function Conversation({
       generation++;
       stop();
     };
-  }, [connection, sourceId, id, t]);
+  }, [connection, sourceId, id, onClose, t]);
   const perform = (action: () => Promise<unknown>) => {
     setError("");
     void action().catch((cause: unknown) => {
@@ -357,7 +375,7 @@ export function Conversation({
               perform(async () => {
                 await call("deleteConversation", { sourceId, conversationId: id }, null);
                 setConfirm(false);
-                onDelete();
+                onClose(id);
               });
             }}
           >

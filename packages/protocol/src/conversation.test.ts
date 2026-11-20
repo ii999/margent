@@ -12,7 +12,7 @@ import {
 
 const sourceId = "abcdefghij";
 const versionId = "jihgfedcba";
-const conversationId = "chat-1";
+const conversationId = "89f3fb49-365e-4c2d-8309-93b1cefe4b63";
 const anchor = { blockId: "p1", quote: "alpha" };
 const reader = { id: "reader-1", role: "reader", text: "What does alpha mean?" };
 const agent = {
@@ -103,6 +103,29 @@ describe("conversation protocol", () => {
     expect(allowParams.Check({ sourceId, conversationId, messageId: agent.id })).toBe(true);
     expect(allowParams.Check({ sourceId, conversationId })).toBe(false);
     expect(Compile(routes.allowConversationItem.body).Check({ itemId: "image-1" })).toBe(true);
+  });
+
+  it("accepts only the generated lowercase UUID spelling as a route's conversation ID", () => {
+    for (const route of [
+      routes.getConversation,
+      routes.sendConversationMessage,
+      routes.cancelConversation,
+      routes.deleteConversation,
+      routes.allowConversationItem,
+    ]) {
+      const params = Object.fromEntries(
+        Object.keys(route.params.properties).map((key) => [
+          key,
+          { sourceId, conversationId, messageId: agent.id }[
+            key as "sourceId" | "conversationId" | "messageId"
+          ],
+        ]),
+      );
+      const schema = Compile(route.params);
+      expect(schema.Check(params)).toBe(true);
+      for (const invalid of [conversationId.toUpperCase(), "chat-1", `${conversationId}\n`])
+        expect(schema.Check({ ...params, conversationId: invalid })).toBe(false);
+    }
   });
 
   it("validates message shapes in conversations and their logs", () => {

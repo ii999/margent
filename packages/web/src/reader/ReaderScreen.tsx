@@ -101,6 +101,21 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const [activeChat, setActiveChat] = useState<string>();
   const [newChat, setNewChat] = useState(false);
   const chats = useConversationList(sourceId, app.connection);
+  const removeChat = chats.remove;
+  const closeConversation = useCallback(
+    (id: string) => {
+      setActiveChat((current) => (current === id ? undefined : current));
+      setThreadToOpen((current) => (current === id ? undefined : current));
+      setPreview((current) => (current?.conversationId === id ? undefined : current));
+      setActiveBlocked((current) =>
+        current?.target.kind === "conversation" && current.target.conversationId === id
+          ? undefined
+          : current,
+      );
+      removeChat(id);
+    },
+    [removeChat],
+  );
   const threadIds = chats.entries
     ?.filter((entry) => entry.scope === "passage" && !entry.passageUnavailable)
     .map(({ id }) => id)
@@ -753,9 +768,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       id={id}
       reader={chatReader}
       thread={thread}
-      onDelete={() => {
-        setActiveChat(undefined);
-      }}
+      onClose={closeConversation}
       preview={
         preview?.conversationId === id && preview.messageId
           ? { messageId: preview.messageId, card }

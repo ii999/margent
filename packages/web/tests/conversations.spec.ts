@@ -226,6 +226,83 @@ test("a reply sent during an answer preserves edits made while the send is pendi
   ]);
 });
 
+test("a second window preserves a chat on a failed refresh and closes it when it is deleted", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  const newChat = async (question: string) => {
+    await page.getByRole("button", { name: "New chat" }).click();
+    await page.getByRole("textbox", { name: "Question" }).fill(question);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Reply" })).toBeVisible();
+  };
+  await newChat("A conversation to keep.");
+  await newChat("A conversation to remove.");
+  const id = [...peer.conversations.keys()].at(-1);
+  if (!id) throw new Error("Missing conversation");
+  const other = await context.newPage();
+  await open(other);
+  await other.getByRole("button", { name: "Chat", exact: true }).click();
+  await other.getByRole("button", { name: "A conversation to remove.", exact: true }).click();
+  peer.chatOutput(id, "A streamed answer.");
+  const panel = other.getByRole("complementary", { name: "Chat" });
+  await expect(panel.getByText("A streamed answer.")).toBeVisible();
+
+  const detail = `**/conversations/${id}`;
+  await other.route(detail, (route) =>
+    route.fulfill({ status: 502, json: { error: "fetchFailed" } }),
+  );
+  peer.changeChat(id);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("A conversation to remove.")).toBeVisible();
+  await expect(panel.getByText("A streamed answer.")).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "Reply" })).toBeVisible();
+  await other.unroute(detail);
+
+  await page.getByRole("button", { name: "Delete conversation" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete conversation" }).click();
+  await expect(
+    panel.getByRole("button", { name: "A conversation to keep.", exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("A conversation to remove.")).toHaveCount(0);
+  await expect(panel.getByText("A streamed answer.")).toHaveCount(0);
+  await expect(panel.getByRole("textbox", { name: "Reply" })).toHaveCount(0);
+});
+
+test("a missing passage conversation disappears on reload while its patch and list entry are still present", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.locator('[data-block="p2"]').evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByLabel("Ask", { exact: true }).fill("A passage question to remove.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const thread = page.locator("[data-thread]");
+  await expect(thread).toContainText("A passage question to remove.");
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  peer.conversations.delete(id);
+
+  const missing = page.waitForResponse(
+    (response) => response.url().endsWith(`/conversations/${id}`) && response.status() === 404,
+  );
+  await page.reload();
+  await missing;
+  await expect(thread).toHaveCount(0);
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(page.getByText("A passage question to remove.")).toHaveCount(0);
+});
+
 test("an unavailable passage is described in the chat list and its margin thread is hidden", async ({
   page,
   context,

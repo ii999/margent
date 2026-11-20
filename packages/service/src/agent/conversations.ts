@@ -117,6 +117,7 @@ export class Conversations {
     this.#options = options;
     options.library.onConversationDeleted = (sourceId, id) => {
       this.#forget(sourceId, id);
+      if (options.documents.observeConversationDeletion(sourceId, id)) this.#changed(sourceId, id);
     };
   }
 
@@ -138,14 +139,14 @@ export class Conversations {
   open(sourceId: string, refreshClosed = false): Promise<void> {
     return this.#withSource(sourceId, async () => {
       await this.#options.documents.current(sourceId, refreshClosed);
-      await this.#existing(sourceId);
+      await this.#options.library.conversations(sourceId);
     });
   }
 
   list(sourceId: string): Promise<HandlerResult<"listConversations">> {
     return this.#withSource(sourceId, async () => {
       const current = await this.#options.documents.current(sourceId);
-      const conversations = await this.#existing(sourceId);
+      const conversations = await this.#options.library.conversations(sourceId);
       if (current === undefined && conversations.length === 0) return NOT_FOUND;
       return {
         status: 200,
@@ -161,7 +162,7 @@ export class Conversations {
 
   get(sourceId: string, id: string): Promise<HandlerResult<"getConversation">> {
     return this.#withSource(sourceId, async () => {
-      const stored = await this.#get(sourceId, id);
+      const stored = await this.#options.library.conversation(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
       const current = await this.#options.documents.current(sourceId);
       const { summary, messages } = stored;
@@ -253,20 +254,26 @@ export class Conversations {
               },
             ];
       return operations.holdingFetched(sourceId, async () => {
-        const saved = await library.recordConversation(sourceId, id, [
-          started,
-          ...seedRecord,
-          readerRecord(turn),
-        ]);
-        if (!saved) throw new Error("The new conversation ID is already in use.");
-        if (patch !== undefined) {
-          const result = await documents.commit(sourceId, {
-            versionId: current.versionId,
-            transactionId: randomUUID(),
-            transaction: { operations: [{ type: "add", patch }] },
+        const record = async () => {
+          const saved = await library.recordConversation(sourceId, id, [
+            started,
+            ...seedRecord,
+            readerRecord(turn),
+          ]);
+          if (!saved) throw new Error("The new conversation ID is already in use.");
+        };
+        if (patch === undefined) await record();
+        else {
+          const result = await library.startPassage(sourceId, id, async () => {
+            await record();
+            return documents.commit(sourceId, {
+              versionId: current.versionId,
+              transactionId: randomUUID(),
+              transaction: { operations: [{ type: "add", patch }] },
+            });
           });
           if (result.status !== 200) {
-            await library.eraseConversation(sourceId, id);
+            await library.discardConversation(sourceId, id);
             return result;
           }
         }
@@ -294,7 +301,7 @@ export class Conversations {
       const current = await documents.current(sourceId);
       if (current === undefined) return NOT_FOUND;
       if (current.versionId !== request.versionId) return versionMismatch(current.versionId);
-      const stored = await this.#get(sourceId, id);
+      const stored = await library.conversation(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
       const active = this.#active.get(id);
       if (active?.waiting !== undefined) return { status: 409, body: { error: "busy" } };
@@ -303,11 +310,14 @@ export class Conversations {
       if ("status" in prepared) return prepared;
       const turn = newTurn(request, clientId);
       if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
+        await library.conversation(sourceId, id);
         this.#forget(sourceId, id);
         return NOT_FOUND;
       }
       this.#changed(sourceId, id);
-      if (active !== undefined) {
+      if (active?.deleted === true) {
+        this.#ended(active, { kind: "cancelled" }, turn);
+      } else if (active !== undefined) {
         active.waiting = turn;
       } else {
         this.#launch(sourceId, id, turn, prepared, stored.history);
@@ -325,20 +335,10 @@ export class Conversations {
 
   delete(sourceId: string, id: string): Promise<HandlerResult<"deleteConversation">> {
     return this.#withSource(sourceId, async () => {
-      const { documents, operations } = this.#options;
-      const current = await documents.current(sourceId);
-      const stored = await this.#get(sourceId, id);
+      const { library, operations } = this.#options;
+      const stored = await library.conversation(sourceId, id);
       if (stored === undefined) return NOT_FOUND;
-      const patch = passagePatch(stored, current?.layer.patches);
-      if (current !== undefined && patch !== undefined) {
-        const result = await documents.commit(sourceId, {
-          versionId: current.versionId,
-          transactionId: randomUUID(),
-          transaction: { operations: [{ type: "remove", patchId: patch.id }] },
-        });
-        if (result.status !== 200) return result;
-      }
-      await this.#erase(sourceId, id);
+      await library.eraseConversation(sourceId, id);
       await operations.removeUnusedFetched(sourceId);
       return { status: 204 };
     });
@@ -352,7 +352,7 @@ export class Conversations {
   ): Promise<HandlerResult<"allowConversationItem">> {
     return this.#withSource(sourceId, async () => {
       const { library, gate, operations } = this.#options;
-      const stored = await this.#get(sourceId, id);
+      const stored = await library.conversation(sourceId, id);
       const message = stored?.messages.find(({ id }) => id === messageId);
       if (message?.role !== "agent") return NOT_FOUND;
       return operations.holdingFetched(sourceId, async () => {
@@ -390,7 +390,7 @@ export class Conversations {
     }
   }
 
-  #withSource<T>(sourceId: string, action: () => Promise<T>): Promise<T> {
+  #withSource<T>(sourceId: string, action: () => T | Promise<T>): Promise<T> {
     const work = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
     const barrier = work.catch(() => undefined);
     this.#queues.set(sourceId, barrier);
@@ -400,43 +400,17 @@ export class Conversations {
     return work;
   }
 
-  async #existing(sourceId: string): Promise<StoredConversation[]> {
-    const stored = await this.#options.library.conversations(sourceId);
-    if (!stored.some(({ summary }) => summary.scope === "passage")) return stored;
-    const removed = await this.#options.library.removedPatches(sourceId);
-    const found: StoredConversation[] = [];
-    for (const conversation of stored) {
-      const { patchId } = conversation.summary;
-      if (patchId !== undefined && removed.has(patchId)) {
-        await this.#erase(sourceId, conversation.summary.id);
-      } else found.push(conversation);
-    }
-    return found;
-  }
-
-  async #get(sourceId: string, id: string): Promise<StoredConversation | undefined> {
-    const { library } = this.#options;
-    const stored = await library.conversation(sourceId, id);
-    const patchId = stored?.summary.patchId;
-    if (patchId !== undefined && (await library.removedPatches(sourceId)).has(patchId)) {
-      await this.#erase(sourceId, id);
-      return;
-    }
-    return stored;
-  }
-
-  async #erase(sourceId: string, id: string): Promise<void> {
-    this.#forget(sourceId, id);
-    await this.#options.library.eraseConversation(sourceId, id);
-    this.#changed(sourceId, id);
-  }
-
   #forget(sourceId: string, id: string): void {
     const active = this.#active.get(id);
     if (active?.sourceId === sourceId) {
       active.deleted = true;
       active.turn.controller.abort();
-      active.waiting?.controller.abort();
+      this.#ended(active, { kind: "cancelled" });
+      if (active.waiting !== undefined) {
+        active.waiting.controller.abort();
+        this.#ended(active, { kind: "cancelled" }, active.waiting);
+        delete active.waiting;
+      }
     }
     if (this.#sessions.get(id)?.state.active.sourceId === sourceId) this.#dispose(id);
   }
@@ -532,13 +506,20 @@ export class Conversations {
     const active: Active = { sourceId, id, turn, deleted: false };
     this.#active.set(id, active);
     const work = this.#drive(active, prepared, history)
-      .catch((error: unknown) => {
-        this.#options.log(
-          `conversation processing failed: ${this.#options.credentials.redact(describeError(error))}`,
-        );
-        this.#ended(active, { kind: "failed", reason: "internal" });
-        this.#dispose(active.id);
-      })
+      .catch((error: unknown) =>
+        this.#withSource(sourceId, () => {
+          this.#options.log(
+            `conversation processing failed: ${this.#options.credentials.redact(describeError(error))}`,
+          );
+          const outcome = { kind: "failed", reason: "internal" } as const;
+          this.#ended(active, outcome);
+          if (active.waiting !== undefined) this.#ended(active, outcome, active.waiting);
+          if (this.#active.get(id) === active) {
+            this.#active.delete(id);
+            this.#dispose(id);
+          }
+        }),
+      )
       .finally(() => {
         if (this.#active.get(id) === active) this.#active.delete(id);
         this.#settled.delete(work);
@@ -570,9 +551,8 @@ export class Conversations {
             turn.cancellable = false;
             const records = [result.record, ...result.compactions];
             if (!(await library.recordConversation(sourceId, id, records))) {
+              await library.conversation(sourceId, id);
               this.#forget(sourceId, id);
-              this.#ended(active, { kind: "cancelled" });
-              this.#dispose(id);
               return;
             }
             const saved = await library.conversation(sourceId, id);
@@ -603,7 +583,7 @@ export class Conversations {
         delete active.waiting;
         active.turn = waiting;
         const current = await documents.current(sourceId);
-        const stored = await this.#get(sourceId, id);
+        const stored = await library.conversation(sourceId, id);
         if (current === undefined || stored === undefined || waiting.controller.signal.aborted) {
           this.#ended(active, { kind: "cancelled" });
           this.#active.delete(id);
@@ -842,16 +822,16 @@ export class Conversations {
     this.#sessions.delete(id);
   }
 
-  #ended(active: Active, outcome: ConversationOutcome): void {
-    if (active.turn.finished) return;
-    active.turn.finished = true;
-    active.turn.cancellable = false;
+  #ended(active: Active, outcome: ConversationOutcome, turn = active.turn): void {
+    if (turn.finished) return;
+    turn.finished = true;
+    turn.cancellable = false;
     this.#options.broadcast(
       {
         type: "conversationEnded",
         conversationId: active.id,
-        messageId: active.turn.id,
-        outcome: active.turn.controller.signal.aborted ? { kind: "cancelled" } : outcome,
+        messageId: turn.id,
+        outcome: turn.controller.signal.aborted ? { kind: "cancelled" } : outcome,
       },
       active.sourceId,
     );

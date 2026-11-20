@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -210,6 +211,16 @@ function recordFolder(conversationId: string): string {
   return join(installation.settings.library, "sources", sourceId, "conversations", conversationId);
 }
 
+async function openPeer(existing?: Installation) {
+  const peerFolder = join(folder, "peer");
+  await mkdir(peerFolder, { recursive: true });
+  const peer = existing ?? (await Installation.open(peerFolder));
+  const storage = new FileStorage(installation.settings.library, peer.writerId);
+  const library = new Library({ storage, installation: peer, clock: new HybridClock() });
+  const parts = createParts(library, peer, (event) => events.push(event), agent);
+  return { peer, library, parts, handlers: createHandlers(parts) };
+}
+
 it("merges writers' messages and erases each writer's log when it receives the deletion", async () => {
   agent.script([fauxAssistantMessage("An answer.")]);
   const { conversationId } = await start("First question.");
@@ -288,13 +299,13 @@ it.each(["records", "versions"] as const)(
     const existing = join(sourceFolder, missing);
     const pending = join(folder, missing);
     await rename(existing, pending);
-    await createService();
-    const list = () => createHandlers(parts).listConversations({ sourceId }, null);
+    const peer = await openPeer();
+    const list = () => peer.handlers.listConversations({ sourceId }, null);
     expect(await list()).toMatchObject({
       status: 200,
       body: { conversations: [{ id: conversationId, scope: "passage", passageUnavailable: true }] },
     });
-    expect(await get(conversationId)).toMatchObject({
+    expect(await peer.handlers.getConversation({ sourceId, conversationId }, null)).toMatchObject({
       status: 200,
       body: {
         passageUnavailable: true,
@@ -302,13 +313,106 @@ it.each(["records", "versions"] as const)(
       },
     });
     await rename(pending, existing);
-    await parts.conversations.open(sourceId, true);
+    await peer.parts.conversations.open(sourceId, true);
     const restored = await list();
     if (restored.status !== 200) throw new Error("Expected the synced conversation.");
     expect(restored.body?.conversations[0]?.passageUnavailable).toBeUndefined();
     expect(restored.body?.conversations[0]?.messageCount).toBe(2);
   },
 );
+
+it.each(["source deletion", "conversation marker"] as const)(
+  "removes an anchor that arrives after deletion with the %s synchronized first",
+  async (first) => {
+    agent.script([fauxAssistantMessage("A passage answer.")]);
+    const { conversationId } = await start("A passage question.", passage);
+    await parts.conversations.settled();
+    const recordsFolder = join(installation.settings.library, "sources", sourceId, "records");
+    const patchLog = join(recordsFolder, `${installation.writerId}.jsonl`);
+    const pendingPatch = join(folder, "patch.jsonl");
+    await rename(patchLog, pendingPatch);
+
+    const receiver = await openPeer();
+    const params = { sourceId, conversationId };
+    expect(await receiver.handlers.getConversation(params, null)).toMatchObject({
+      status: 200,
+      body: { passageUnavailable: true },
+    });
+    expect(await receiver.handlers.deleteConversation(params, null)).toEqual({ status: 204 });
+
+    const delayed =
+      first === "source deletion"
+        ? join(recordFolder(conversationId), `${receiver.peer.writerId}.jsonl`)
+        : join(recordsFolder, `${receiver.peer.writerId}.jsonl`);
+    const pending = join(folder, "deletion.jsonl");
+    await rename(delayed, pending);
+    await rename(pendingPatch, patchLog);
+    await createService();
+    const handlers = createHandlers(parts);
+    expect((await handlers.document({ sourceId }, null)).status).toBe(200);
+    expect(await get(conversationId)).toMatchObject({ status: 404 });
+    expect((await parts.documents.current(sourceId))?.layer.patches).toEqual([]);
+    await mkdir(first === "source deletion" ? recordFolder(conversationId) : recordsFolder, {
+      recursive: true,
+    });
+    await rename(pending, delayed);
+
+    await createService();
+    expect(await get(conversationId)).toMatchObject({ status: 404 });
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+    expect(await createHandlers(parts).listConversations({ sourceId }, null)).toEqual({
+      status: 200,
+      body: { conversations: [] },
+    });
+  },
+);
+
+it("erases a passage start when the patch commit is refused or throws before storage", async () => {
+  const request = { versionId, scope: passage, message: "A question to retry." };
+  const handlers = createHandlers(parts);
+  const refuse = vi.spyOn(parts.documents, "commit").mockResolvedValueOnce({
+    status: 409,
+    body: { error: "versionMismatch", versionId },
+  });
+  expect(await handlers.startConversation({ sourceId }, request)).toMatchObject({ status: 409 });
+  refuse.mockRestore();
+  const failure = new Error("The patch journal cannot be written.");
+  const reject = vi.spyOn(storage, "appendRecord").mockRejectedValueOnce(failure);
+  await expect(handlers.startConversation({ sourceId }, request)).rejects.toThrow(failure);
+  reject.mockRestore();
+  expect(await storage.conversationIds(sourceId)).toEqual([]);
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  expect(agent.calls()).toBe(0);
+});
+
+it("keeps a failed start when the patch committed before the error", async () => {
+  const commit = parts.documents.commit.bind(parts.documents);
+  const failure = new Error("The patch commit response could not be delivered.");
+  vi.spyOn(parts.documents, "commit").mockImplementationOnce(async (...args) => {
+    await commit(...args);
+    throw failure;
+  });
+  await expect(start("A committed passage question.", passage)).rejects.toThrow(failure);
+  await createService();
+  expect(await createHandlers(parts).listConversations({ sourceId }, null)).toMatchObject({
+    status: 200,
+    body: { conversations: [{ title: "A committed passage question.", messageCount: 1 }] },
+  });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+});
+
+it("erases an interrupted passage start on the next read by the writer that began it", async () => {
+  const conversationId = randomUUID();
+  expect(
+    await library.recordConversation(sourceId, conversationId, [
+      { kind: "started", scope: "passage", patchId: randomUUID() },
+      { kind: "message", id: randomUUID(), role: "reader", text: "An interrupted question." },
+    ]),
+  ).toBe(true);
+  await createService();
+  expect(await get(conversationId)).toMatchObject({ status: 404 });
+  await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("shows a passage conversation when its records arrive after its patch", async () => {
   agent.script([fauxAssistantMessage("A synced answer.")]);
@@ -635,51 +739,135 @@ it("orders queued and synced messages around their own answers and restores the 
   });
 });
 
-it("aborts the active and queued turns before tools run when a read observes a foreign deletion", async () => {
-  const held = hold();
-  agent.script([
-    async () => {
-      await held.promise;
-      return fauxAssistantMessage(
-        [
-          fauxToolCall("highlight", { blockId: "present", quote: "Mercury" }),
-          fauxToolCall("jump_to_location", { blockId: "present" }),
-        ],
-        { stopReason: "toolUse" },
-      );
-    },
-  ]);
-  const { conversationId, messageId } = await start("First question.");
-  try {
-    await vi.waitFor(() => {
-      expect(agent.calls()).toBe(1);
-    });
-    expect((await send(conversationId, "Queued question.")).status).toBe(200);
-    const writer = "writer0002";
-    await new FileStorage(installation.settings.library, writer).eraseConversation(
-      sourceId,
-      conversationId,
-      {
-        kind: "deleted",
-        writer,
-        time: Date.now() + 100,
-        counter: 0,
+it.each(["local", "foreign"] as const)(
+  "cancels every acknowledged answer exactly once on %s deletion",
+  async (mode) => {
+    const held = hold();
+    agent.script([
+      async () => {
+        await held.promise;
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("highlight", { blockId: "present", quote: "Mercury" }),
+            fauxToolCall("jump_to_location", { blockId: "present" }),
+          ],
+          { stopReason: "toolUse" },
+        );
       },
+    ]);
+    const { conversationId, messageId } = await start("First question.");
+    try {
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(1);
+      });
+      const queued = await send(conversationId, "Queued question.");
+      if (queued.status !== 200 || queued.body === null)
+        throw new Error("Expected the queued reply.");
+      const before = events.length;
+      if (mode === "local") {
+        expect(
+          await createHandlers(parts).deleteConversation({ sourceId, conversationId }, null),
+        ).toEqual({ status: 204 });
+      } else {
+        const writer = "writer0002";
+        await new FileStorage(installation.settings.library, writer).eraseConversation(
+          sourceId,
+          conversationId,
+          {
+            kind: "deleted",
+            writer,
+            time: Date.now() + 100,
+            counter: 0,
+          },
+        );
+      }
+      expect(await get(conversationId)).toMatchObject({ status: 404 });
+      expect(await get(conversationId)).toMatchObject({ status: 404 });
+      expect(await createHandlers(parts).listConversations({ sourceId }, null)).toEqual({
+        status: 200,
+        body: { conversations: [] },
+      });
+      const deletionEvents = events.slice(before);
+      expect(deletionEvents.filter(({ type }) => type === "conversationChanged")).toEqual([
+        { type: "conversationChanged", sourceId, conversationId },
+      ]);
+      const terminal = [messageId, queued.body.messageId].map((messageId) => ({
+        type: "conversationEnded",
+        conversationId,
+        messageId,
+        outcome: { kind: "cancelled" },
+      }));
+      expect(deletionEvents.filter(({ type }) => type === "conversationEnded")).toEqual(terminal);
+      const replayed: ServerMessage[] = [];
+      parts.conversations.replay(sourceId, (event) => replayed.push(event));
+      expect(replayed).toEqual([]);
+      held.resolve();
+      await parts.conversations.settled();
+      expect(events.filter(({ type }) => type === "conversationEnded")).toEqual(terminal);
+    } finally {
+      held.resolve();
+    }
+    expect(agent.calls()).toBe(1);
+    expect(events.some(({ type }) => type === "conversationOutput" || type === "navigate")).toBe(
+      false,
     );
-    expect(await get(conversationId)).toMatchObject({ status: 404 });
-    const replayed: ServerMessage[] = [];
-    parts.conversations.replay(sourceId, (event) => replayed.push(event));
-    expect(replayed).toEqual([]);
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  },
+);
+
+it("rejects noncanonical conversation IDs at the HTTP boundary and skips invalid folders", async () => {
+  const held = hold();
+  const secret = "0123456789abcdef".repeat(4);
+  const transport = await startTransport({
+    secret,
+    webRoot: folder,
+    log: (message) => logs.push(message),
+    handlers: () => createHandlers(parts),
+    asset: () => Promise.resolve(undefined),
+    fetched: () => Promise.resolve(undefined),
+  });
+  const request = (path: string, method: string, body?: object) =>
+    fetch(`http://127.0.0.1:${String(transport.port)}/api/${path}`, {
+      method,
+      headers: { Cookie: `interleaf_secret=${secret}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  try {
+    agent.script([
+      async () => {
+        await held.promise;
+        return fauxAssistantMessage("A waiting answer.");
+      },
+    ]);
+    const { conversationId, messageId } = await start("A running question.", passage);
+    const invalidFolder = recordFolder("Invalid-conversation");
+    await mkdir(invalidFolder);
+    const logName = `${installation.writerId}.jsonl`;
+    await copyFile(join(recordFolder(conversationId), logName), join(invalidFolder, logName));
+    const collection = `sources/${sourceId}/conversations`;
+    const uppercase = conversationId.toUpperCase();
+    const invalid = `${collection}/${uppercase}`;
+    expect((await request(invalid, "GET")).status).toBe(400);
+    expect(
+      (await request(`${invalid}/messages`, "POST", { versionId, message: "Another question." }))
+        .status,
+    ).toBe(400);
+    expect((await request(`conversations/${uppercase}/cancel`, "POST")).status).toBe(400);
+    expect(
+      (await request(`${invalid}/messages/${messageId}/allow`, "POST", { itemId: "blocked" }))
+        .status,
+    ).toBe(400);
+    expect((await request(invalid, "DELETE")).status).toBe(400);
+    const list = await request(collection, "GET");
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject({ conversations: [{ id: conversationId }] });
+    const exact = await request(`${collection}/${conversationId}`, "GET");
+    expect(exact.status).toBe(200);
+    expect(await exact.json()).toMatchObject({ id: conversationId, running: { messageId } });
   } finally {
     held.resolve();
+    await transport.close();
   }
-  await parts.conversations.settled();
-  expect(ended(messageId)).toEqual({ kind: "cancelled" });
-  expect(agent.calls()).toBe(1);
-  expect(events.some(({ type }) => type === "conversationOutput" || type === "navigate")).toBe(
-    false,
-  );
-  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
 });
 
 it("replays an answer from offset zero to a subscriber that arrives during the stream", async () => {

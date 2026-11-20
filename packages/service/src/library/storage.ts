@@ -50,7 +50,14 @@ export interface StoredSource {
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = PatchRecord | TrustRecord | FictionRecord | ScanRecord;
+export type SourceRecord =
+  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion;
+
+/** Permanently removes a conversation and its patch, even if either log arrives later. */
+export type ConversationDeletion = Stamped & {
+  readonly kind: "conversationDeleted";
+  readonly conversationId: string;
+};
 
 export interface PatchRecord extends Stamped {
   readonly kind: "patches";
@@ -135,10 +142,7 @@ export interface LibraryStorage {
   readConversation(
     sourceId: string,
     id: string,
-    options?: {
-      readonly maintain?: boolean;
-      readonly onDeleted?: () => void;
-    },
+    options?: { readonly maintain?: boolean },
   ): Promise<StampedConversationRecord[]>;
   appendConversation(
     sourceId: string,

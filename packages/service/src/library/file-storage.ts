@@ -135,6 +135,11 @@ const RecordLine = Compile(
     }),
     Type.Object({
       ...Stamp,
+      kind: Type.Literal("conversationDeleted"),
+      conversationId: ConversationId,
+    }),
+    Type.Object({
+      ...Stamp,
       kind: Type.Literal("patches"),
       versionId: Type.String({ pattern: ID_PATTERN.source }),
       states: Type.Array(
@@ -352,8 +357,11 @@ export class FileStorage implements LibraryStorage {
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
       await this.#removeAbandonedLogCopies(dirname(file));
-      if (record.kind === "patches" && record.states.some((state) => state.erase)) {
-        await this.#rewriteLog(file, erasuresOf([record]), record);
+      if (
+        record.kind === "conversationDeleted" ||
+        (record.kind === "patches" && record.states.some((state) => state.erase))
+      ) {
+        await this.#rewriteLog(file, erasuresOf([record]), deletedConversations([record]), record);
         return;
       }
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
@@ -405,17 +413,15 @@ export class FileStorage implements LibraryStorage {
   async readConversation(
     sourceId: string,
     id: string,
-    options?: { readonly maintain?: boolean; readonly onDeleted?: () => void },
+    options?: { readonly maintain?: boolean },
   ): Promise<StampedConversationRecord[]> {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
       const logs = await this.#conversationLogs(sourceId, id);
       const records = [...logs.values()].flat().sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
-      if (deletion !== undefined) {
-        options?.onDeleted?.();
-        if (options?.maintain !== false) await this.#eraseConversation(folder, logs, deletion);
-      }
+      if (deletion !== undefined && options?.maintain !== false)
+        await this.#eraseConversation(folder, logs, deletion);
       return records;
     });
   }
@@ -511,11 +517,12 @@ export class FileStorage implements LibraryStorage {
     // Records of this writer that a later erasure in any writer's log superseded hold content the
     // reader deleted, and leave this writer's log now.
     const erasures = erasuresOf(records);
+    const conversations = deletedConversations(records);
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await this.#removeAbandonedLogCopies(folder);
-      if (erasures.size > 0) {
-        await this.#rewriteLog(file, erasures);
+      if (erasures.size > 0 || conversations.size > 0) {
+        await this.#rewriteLog(file, erasures, conversations);
       }
     });
     return records;
@@ -539,6 +546,7 @@ export class FileStorage implements LibraryStorage {
   async #rewriteLog(
     file: string,
     erasures: ReadonlyMap<string, Stamped>,
+    conversations: ReadonlySet<string>,
     append?: SourceRecord,
   ): Promise<void> {
     const text = (await readTextIfExists(file)) ?? "";
@@ -571,6 +579,11 @@ export class FileStorage implements LibraryStorage {
         continue;
       }
       const states = record.states.filter((state) => {
+        if (
+          state.patch?.operation === "conversation" &&
+          conversations.has(state.patch.conversationId)
+        )
+          return false;
         const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
         return erasure === undefined || compareStamped(erasure, record) <= 0;
       });
@@ -829,6 +842,14 @@ function parseToml(text: string, file: string): Record<string, unknown> {
 
 function erasureKey(versionId: string, patchId: string): string {
   return `${versionId}\u0000${patchId}`;
+}
+
+function deletedConversations(records: readonly SourceRecord[]): Set<string> {
+  return new Set(
+    records.flatMap((record) =>
+      record.kind === "conversationDeleted" ? [record.conversationId] : [],
+    ),
+  );
 }
 
 /** The latest erasure of each patch of each version among `records`. */

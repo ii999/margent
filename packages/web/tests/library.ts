@@ -368,6 +368,9 @@ export async function library(
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
   };
+  const changeChat = (conversationId: string) => {
+    broadcast({ type: "conversationChanged", sourceId, conversationId });
+  };
   const apply = (transaction: Transaction, transactionId: string = crypto.randomUUID()) => {
     const result = applyTransaction(layer, transaction);
     if (!result.ok) return result;
@@ -454,9 +457,6 @@ export async function library(
     const conversationsPath = `/api/sources/${sourceId}/conversations`;
     const chatId = path.split("/")[5] ?? "";
     const chat = conversations.get(chatId);
-    const changed = (id: string) => {
-      broadcast({ type: "conversationChanged", sourceId, conversationId: id });
-    };
     if (path === conversationsPath && method === "GET") {
       await route.fulfill({
         json: { conversations: [...summaries.values()].sort((a, b) => b.updatedAt - a.updatedAt) },
@@ -534,7 +534,7 @@ export async function library(
         messageCount: 1,
       });
       senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
-      changed(id);
+      changeChat(id);
       await route.fulfill({ json: { conversationId: id, messageId } });
     } else if (chat && method === "GET") {
       await route.fulfill({ json: chat });
@@ -556,21 +556,21 @@ export async function library(
       chat.messages.push(reader);
       if (chat.running) waiting.set(chat.id, messageId);
       else chat.running = { messageId, text: "" };
-      changed(chat.id);
+      changeChat(chat.id);
       await route.fulfill({ json: { messageId } });
     } else if (chat && path.endsWith("/allow") && method === "POST") {
       const msg = chat.messages.find((m) => m.id === path.split("/").at(-2));
       if (msg?.role !== "agent") throw new Error("Missing agent message");
       const { itemId } = route.request().postDataJSON() as { itemId: string };
       msg.body = msg.body.map((b) => unblockBlock(b, itemId));
-      changed(chat.id);
+      changeChat(chat.id);
       await route.fulfill({ json: { body: msg.body } });
     } else if (chat && method === "DELETE") {
       const patch = layer.patches.find((p) => p.id === chat.patchId);
       if (patch) apply({ operations: [{ type: "remove", patchId: patch.id, expected: patch }] });
       conversations.delete(chat.id);
       summaries.delete(chat.id);
-      changed(chat.id);
+      changeChat(chat.id);
       await route.fulfill({ status: 204 });
     } else if (path.startsWith("/api/conversations/") && path.endsWith("/cancel")) {
       const chat = conversations.get(path.split("/")[3] ?? "");
@@ -582,7 +582,7 @@ export async function library(
           outcome: { kind: "cancelled" },
         });
         advance(chat);
-        changed(chat.id);
+        changeChat(chat.id);
       }
       await route.fulfill({ status: 204 });
     } else if (path.startsWith(conversationsPath + "/")) {
@@ -753,6 +753,7 @@ export async function library(
     operationRequests,
     chatRequests,
     conversations,
+    changeChat,
     chatOutput(id: string, text: string) {
       const running = conversations.get(id)?.running;
       if (!running) throw new Error("No answer running");
@@ -786,7 +787,7 @@ export async function library(
         messageId: message.id,
         outcome: { kind: "answered", message },
       });
-      broadcast({ type: "conversationChanged", conversationId: id, sourceId });
+      changeChat(id);
     },
     navigate(id: string, kind: "preview" | "jump", blockId: string, fromSource = sourceId) {
       const run = conversations.get(id)?.running;
@@ -828,7 +829,7 @@ export async function library(
       if (!summary || !conversation) throw new Error("Expected a passage conversation.");
       summary.passageUnavailable = true;
       conversation.passageUnavailable = true;
-      broadcast({ type: "conversationChanged", conversationId: id, sourceId });
+      changeChat(id);
     },
     allowPatchRequests,
     allowPopoverRequests,
