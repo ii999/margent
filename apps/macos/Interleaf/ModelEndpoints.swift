@@ -197,7 +197,10 @@ enum ModelEndpoints {
     /// The endpoints whose current origin the reader agreed to. Only the first stored endpoint
     /// with an ID counts, because it is the one whose definition the service receives.
     static func agreed() -> Set<String> {
-        guard let settings = try? load() else { return [] }
+        (try? load()).map(agreed(in:)) ?? []
+    }
+
+    private static func agreed(in settings: Settings) -> Set<String> {
         var seen = Set<String>()
         return Set(settings.endpoints.filter { endpoint in
             seen.insert(endpoint.id).inserted
@@ -215,6 +218,17 @@ enum ModelEndpoints {
     /// The Keychain account that holds the key of the endpoint with `id`.
     static func keyAccount(for id: String) -> String {
         (try? load())?.keyAccount(for: id) ?? id
+    }
+
+    /// The stored endpoints, the agreed ones among them, and the Keychain account of each
+    /// endpoint's key, read together so that the three belong to the same revision.
+    static func snapshot() -> (endpoints: [ModelEndpoint], agreed: Set<String>, keyAccounts: [String: String]) {
+        guard let settings = try? load() else { return ([], [], [:]) }
+        return (
+            settings.endpoints,
+            agreed(in: settings),
+            Dictionary(settings.endpoints.map { ($0.id, settings.keyAccount(for: $0.id)) }) { first, _ in first }
+        )
     }
 
     /// Stores the endpoint and, when given, its key. A changed origin without agreement removes
@@ -279,7 +293,11 @@ enum ModelEndpoints {
         let used = Set(settings.endpoints.map { settings.keyAccount(for: $0.id) })
         let now = Date()
         var kept: [ReplacedKey] = []
-        for key in replaced where !used.contains(key.account) {
+        // Only an endpoint's key is ever listed; any other account in the list, which only an outside
+        // change of the user defaults can put there, is dropped without touching its item.
+        for key in replaced
+        where !used.contains(key.account)
+            && key.account.wholeMatch(of: /endpoint-[0-9a-f]{12}(\.[0-9a-f-]{36})?/) != nil {
             if now.timeIntervalSince(key.at) < retirementDelay {
                 kept.append(key)
                 continue

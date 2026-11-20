@@ -11,7 +11,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.handle(event)
     }
 
+    /// Whether this copy found another copy running and is quitting without having started.
+    private var isSecondCopy = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard SingleInstance.acquire() else {
+            logger.notice("Another copy of the app is running; bringing it to the front and quitting")
+            isSecondCopy = true
+            SingleInstance.activateRunningCopy()
+            NSApp.terminate(nil)
+            return
+        }
         NSApp.mainMenu = MainMenu.make()
         openWindow()
         ModelEndpoints.removeReplacedKeys()
@@ -23,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isSecondCopy { return .terminateNow }
         Task {
             await withTaskGroup(of: Void.self) { group in
                 for window in windows {
