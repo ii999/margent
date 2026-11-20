@@ -3,6 +3,7 @@
 
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LaunchConfigError, parseShellMessage } from "../launch.js";
 import { Credentials } from "./credentials.js";
@@ -23,9 +24,11 @@ interface Received {
 let server: Server;
 let address: string;
 let received: Received[];
+let requestTool: boolean;
 
 beforeEach(async () => {
   received = [];
+  requestTool = false;
   server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
@@ -38,6 +41,28 @@ beforeEach(async () => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = (choice: object, usage?: object) =>
         `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, ...choice }], ...(usage === undefined ? {} : { usage }) })}\n\n`;
+      if (requestTool) {
+        requestTool = false;
+        response.write(
+          chunk({
+            delta: {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "test-tool",
+                  type: "function",
+                  function: { name: "read_blocks", arguments: "{}" },
+                },
+              ],
+            },
+            finish_reason: null,
+          }),
+        );
+        response.write(chunk({ delta: {}, finish_reason: "tool_calls" }));
+        response.end("data: [DONE]\n\n");
+        return;
+      }
       response.write(
         chunk({ delta: { role: "assistant", content: "An answer " }, finish_reason: null }),
       );
@@ -172,6 +197,7 @@ describe("OpenAI-compatible endpoints", () => {
       model: { provider: ID, id: "qwen-reader" },
       systemPrompt: "You help the reader.",
       tools: [],
+      history: [],
       onUsage: () => undefined,
     });
     await session.prompt("First question.");
@@ -195,6 +221,51 @@ describe("OpenAI-compatible endpoints", () => {
     expect(received.map((request) => request.url)).toEqual([
       "/v1/chat/completions",
       "/v2/chat/completions",
+    ]);
+  });
+
+  it("keeps the key and address through tool calls when the endpoint is edited mid-turn", async () => {
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    const replacementKey = "sk-edited-endpoint-test-key";
+    const configure = (key: string, baseUrl: string) => {
+      credentials.replace({
+        keys: { [ID]: key },
+        agreed: [ID],
+        endpoints: [endpoint(baseUrl)],
+        refused: [],
+      });
+    };
+    configure(KEY, address);
+    const session = await runtime.startSession({
+      model: { provider: ID, id: "qwen-reader" },
+      systemPrompt: "Help the reader.",
+      tools: [
+        {
+          name: "read_blocks",
+          label: "Read blocks",
+          description: "Read a passage.",
+          parameters: Type.Object({}),
+          execute: () => {
+            configure(replacementKey, address.replace(/\/v1$/u, "/v2"));
+            return Promise.resolve({ text: "A passage." });
+          },
+        },
+      ],
+      history: [],
+      onUsage: () => undefined,
+    });
+    try {
+      requestTool = true;
+      await session.prompt("Read the passage.");
+      await session.prompt("Now explain it.");
+    } finally {
+      session.dispose();
+    }
+    expect(received.map(({ url, headers }) => [url, headers.authorization])).toEqual([
+      ["/v1/chat/completions", `Bearer ${KEY}`],
+      ["/v1/chat/completions", `Bearer ${KEY}`],
+      ["/v2/chat/completions", `Bearer ${replacementKey}`],
     ]);
   });
 

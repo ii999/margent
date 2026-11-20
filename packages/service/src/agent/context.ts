@@ -55,6 +55,62 @@ interface Leaf {
   readonly block: LeafBlock;
 }
 
+/** All blocks the reader can refer to, including containers whose contents are readable. */
+export function readableBlocks(
+  source: SourceVersion,
+  fiction: boolean,
+  passageBlockId?: string,
+  positionBlockId?: string,
+): ReadonlySet<string> {
+  const leaves = leavesOf(source.chapters);
+  const last = fiction
+    ? Math.max(
+        leaves.findIndex(({ block }) => block.id === passageBlockId),
+        leaves.findIndex(({ block }) => block.id === positionBlockId),
+      )
+    : leaves.length - 1;
+  const visible = new Set(leaves.slice(0, last + 1).map(({ block }) => block.id));
+  const visit = (block: Block): boolean => {
+    if (isLeafBlock(block)) return visible.has(block.id);
+    const children = childBlocks(block).map(visit);
+    if (!fiction || (children.length > 0 && children.every(Boolean))) {
+      visible.add(block.id);
+      return true;
+    }
+    return false;
+  };
+  for (const chapter of source.chapters) chapter.blocks.forEach(visit);
+  return visible;
+}
+
+/** The first five occurrences of a term in chapters before the selection. */
+export function conceptLineage(
+  source: SourceVersion,
+  selectionBlockId: string,
+  term: string,
+  flagged?: ReadonlySet<string>,
+): string {
+  const leaves = leavesOf(source.chapters);
+  const chapter = leaves.find((leaf) => leaf.block.id === selectionBlockId)?.chapterIndex ?? 0;
+  const needle = term.trim().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${needle}(?![\\p{L}\\p{N}\\p{M}])`, "iu");
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(term);
+  const segments = cjk ? new Intl.Segmenter(undefined, { granularity: "word" }) : undefined;
+  const normalized = term.trim().toLowerCase();
+  return renderLeaves(
+    leaves
+      .filter(({ chapterIndex, block }) => {
+        if (chapterIndex >= chapter) return false;
+        const text = blockText(block);
+        return segments === undefined
+          ? word.test(text)
+          : [...segments.segment(text)].some(({ segment }) => segment.toLowerCase() === normalized);
+      })
+      .slice(0, 5),
+    flagged,
+  );
+}
+
 /** A rough count of tokens: a token per four Latin characters and per character of other scripts. */
 export function estimateTokens(text: string): number {
   let latin = 0;

@@ -18,6 +18,7 @@ import {
 import {
   FetchedName,
   type ChapterResponse,
+  type ConversationRecord,
   type DocumentResponse,
   type FlaggedPassage,
   type ImportInput,
@@ -35,6 +36,7 @@ import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
+import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import type {
@@ -104,6 +106,44 @@ export class Library {
 
   async loadLayer(sourceId: string, versionId: string): Promise<PatchLayer> {
     return layerOf(await this.#observeRecords(sourceId), versionId);
+  }
+
+  async conversation(sourceId: string, id: string): Promise<StoredConversation | undefined> {
+    const records = await this.#storage.readConversation(sourceId, id);
+    for (const record of records) this.#clock.observe(record);
+    return conversationOf(id, records);
+  }
+
+  async conversations(sourceId: string): Promise<StoredConversation[]> {
+    const ids = await this.#storage.conversationIds(sourceId);
+    const conversations = await Promise.all(ids.map((id) => this.conversation(sourceId, id)));
+    return conversations
+      .filter((conversation) => conversation !== undefined)
+      .sort((a, b) => compareStamped(b.created, a.created));
+  }
+
+  async recordConversation(
+    sourceId: string,
+    id: string,
+    records: readonly ConversationRecord[],
+  ): Promise<boolean> {
+    return this.#storage.appendConversation(
+      sourceId,
+      id,
+      records.map((record) => ({
+        ...record,
+        ...this.#clock.tick(),
+        writer: this.#installation.writerId,
+      })),
+    );
+  }
+
+  async eraseConversation(sourceId: string, id: string): Promise<void> {
+    await this.#storage.eraseConversation(sourceId, id, {
+      kind: "deleted",
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+    });
   }
 
   async persistTransaction(
@@ -564,6 +604,13 @@ export class Library {
     for (const version of source.versions) {
       for (const patch of layerOf(records, version.id).patches) {
         for (const asset of fetchedAssets(patch)) used.add(asset);
+      }
+    }
+    for (const { messages } of await this.conversations(sourceId)) {
+      for (const message of messages) {
+        if (message.role === "agent") {
+          for (const asset of fetchedAssets(message.body)) used.add(asset);
+        }
       }
     }
     return used;

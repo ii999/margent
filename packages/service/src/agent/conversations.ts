@@ -1,0 +1,894 @@
+import { randomUUID } from "node:crypto";
+import {
+  indexLeafBlocks,
+  resolveAnchor,
+  type Anchor,
+  type Block,
+  type ConversationPatch,
+  type Patch,
+  type SourceVersion,
+} from "@interleaf/document";
+import type {
+  ConversationEvent,
+  ConversationOutcome,
+  ConversationRecord,
+  ConversationSeed,
+  SendConversationMessageRequest,
+  SourceSummary,
+  StartConversationRequest,
+} from "@interleaf/protocol";
+import type { HandlerResult } from "../api.js";
+import { DESKTOP_DEVICE } from "../api.js";
+import { describeError } from "../diagnostics.js";
+import type { Documents } from "../documents.js";
+import type { Gate, GateRun } from "../gate/gate.js";
+import { contentOf } from "../gate/inputs.js";
+import type { StoredConversation } from "../library/conversation-records.js";
+import type { Library } from "../library/library.js";
+import type { AgentSettings } from "./agent.js";
+import { assembleContext, readableBlocks } from "./context.js";
+import type { Credentials } from "./credentials.js";
+import type { Operations } from "./operations.js";
+import { answerBlocks } from "./output.js";
+import { conversationSystemPrompt, conversationPrompt } from "./prompts.js";
+import {
+  MissingCredentialError,
+  ProviderError,
+  type AgentRuntime,
+  type CallUsage,
+  type ModelInfo,
+  type ReadingSession,
+} from "./runtime.js";
+import { createReadingTools } from "./tools.js";
+
+type NavigateEvent = Extract<ConversationEvent, { type: "navigate" }>;
+type ChangedEvent = Exclude<ConversationEvent, NavigateEvent>;
+type AgentRecord = Extract<ConversationRecord, { kind: "message"; role: "agent" }>;
+type CompactionRecord = Extract<ConversationRecord, { kind: "compacted" }>;
+
+export interface ConversationOptions {
+  readonly library: Library;
+  readonly documents: Documents;
+  readonly runtime: AgentRuntime;
+  readonly settings: AgentSettings;
+  readonly credentials: Credentials;
+  readonly gate: Gate;
+  readonly operations: Operations;
+  readonly broadcast: (message: ChangedEvent, sourceId: string) => void;
+  readonly navigate: (clientId: string, message: NavigateEvent) => boolean;
+  readonly log: (message: string) => void;
+}
+
+interface Prepared {
+  readonly source: SourceVersion;
+  readonly summary: SourceSummary;
+  readonly model: ModelInfo;
+  readonly anchor?: Anchor;
+  readonly positionBlockId?: string;
+  readonly visible: ReadonlySet<string>;
+  readonly systemPrompt: string;
+  readonly firstContext: string;
+  readonly readSoFar: string;
+}
+
+interface Turn {
+  readonly id: string;
+  readonly readerId: string;
+  readonly request: SendConversationMessageRequest;
+  readonly clientId: string | undefined;
+  readonly controller: AbortController;
+  text: string;
+  cancellable: boolean;
+  finished: boolean;
+}
+
+interface Active {
+  readonly sourceId: string;
+  readonly id: string;
+  turn: Turn;
+  waiting?: Turn;
+  deleted: boolean;
+}
+
+interface LiveSession {
+  readonly session: ReadingSession;
+  readonly versionId: string;
+  readonly model: ModelInfo;
+  readonly systemPrompt: string;
+  readonly state: { prepared: Prepared; active: Active };
+  historyKey: string;
+}
+
+const NOT_FOUND = { status: 404, body: { error: "notFound" } } as const;
+const NO_CREDENTIAL = { status: 409, body: { error: "noCredential" } } as const;
+const UNRESOLVED = { status: 422, body: { error: "anchorUnresolved" } } as const;
+
+export class Conversations {
+  readonly #options: ConversationOptions;
+  readonly #queues = new Map<string, Promise<unknown>>();
+  readonly #active = new Map<string, Active>();
+  readonly #sessions = new Map<string, LiveSession>();
+  readonly #settled = new Set<Promise<void>>();
+  readonly #usage = new Set<Promise<void>>();
+  #stopping = false;
+
+  constructor(options: ConversationOptions) {
+    this.#options = options;
+  }
+
+  /** Replays the current answer to a new subscriber in the same event turn as its layer snapshot. */
+  replay(sourceId: string, deliver: (message: ConversationEvent) => void): void {
+    for (const { id, sourceId: source, turn, deleted } of this.#active.values()) {
+      if (source !== sourceId || deleted || turn.finished || turn.text === "") continue;
+      deliver({
+        type: "conversationOutput",
+        conversationId: id,
+        messageId: turn.id,
+        offset: 0,
+        text: turn.text,
+      });
+    }
+  }
+
+  /** Opens the records with the source and erases passages whose patches another writer removed. */
+  open(sourceId: string, refreshClosed = false): Promise<void> {
+    return this.#withSource(sourceId, async () => {
+      const current = await this.#options.documents.current(sourceId, refreshClosed);
+      if (current !== undefined) await this.#existing(sourceId, current.layer.patches);
+    });
+  }
+
+  list(sourceId: string): Promise<HandlerResult<"listConversations">> {
+    return this.#withSource(sourceId, async () => {
+      const current = await this.#options.documents.current(sourceId);
+      if (current === undefined) return NOT_FOUND;
+      const conversations = await this.#existing(sourceId, current.layer.patches);
+      return {
+        status: 200,
+        body: { conversations: conversations.map(({ summary }) => summary) },
+      };
+    });
+  }
+
+  get(sourceId: string, id: string): Promise<HandlerResult<"getConversation">> {
+    return this.#withSource(sourceId, async () => {
+      const stored = await this.#get(sourceId, id);
+      if (stored === undefined) return NOT_FOUND;
+      const { summary, messages } = stored;
+      const active = this.#active.get(id);
+      const turn = active?.deleted === false && !active.turn.finished ? active.turn : undefined;
+      return {
+        status: 200,
+        body: {
+          id,
+          scope: summary.scope,
+          ...(summary.patchId === undefined ? {} : { patchId: summary.patchId }),
+          messages,
+          ...(turn === undefined ? {} : { running: { messageId: turn.id, text: turn.text } }),
+        },
+      };
+    });
+  }
+
+  start(
+    sourceId: string,
+    request: StartConversationRequest,
+    clientId?: string,
+  ): Promise<HandlerResult<"startConversation">> {
+    return this.#withSource(sourceId, async () => {
+      const { documents, library, operations } = this.#options;
+      const current = await documents.current(sourceId);
+      if (current === undefined) return NOT_FOUND;
+      if (current.versionId !== request.versionId) return versionMismatch(current.versionId);
+      const anchor = request.scope.kind === "passage" ? request.scope.anchor : undefined;
+      const seed =
+        request.seed === undefined
+          ? undefined
+          : this.#seed(sourceId, request.versionId, request.seed, current.layer.patches);
+      if (request.seed !== undefined && (seed === undefined || anchor === undefined))
+        return NOT_FOUND;
+      const prepared = await this.#prepare(sourceId, request, anchor, current);
+      if ("status" in prepared) return prepared;
+      const seedAnchor = seed?.anchor;
+      if (seedAnchor !== undefined) {
+        const requested = resolveAnchor(
+          prepared.source,
+          current.layer,
+          request.scope.kind === "passage" ? request.scope.anchor : seedAnchor,
+        );
+        const from = resolveAnchor(prepared.source, current.layer, seedAnchor);
+        if (
+          !requested.ok ||
+          !from.ok ||
+          seedAnchor.blockId !== anchor?.blockId ||
+          seedAnchor.transformId !== anchor.transformId ||
+          requested.value.start !== from.value.start ||
+          requested.value.end !== from.value.end
+        )
+          return UNRESOLVED;
+      }
+      const id = randomUUID();
+      const turn = newTurn(request, clientId);
+      const patch: ConversationPatch | undefined =
+        anchor === undefined
+          ? undefined
+          : {
+              id: randomUUID(),
+              anchor: seedAnchor ?? anchor,
+              author: "reader",
+              trigger: { kind: "conversation" },
+              pinned: false,
+              enabled: true,
+              createdAt: Date.now(),
+              kind: "annotation",
+              operation: "conversation",
+              conversationId: id,
+            };
+      const started: ConversationRecord = {
+        kind: "started",
+        scope: request.scope.kind,
+        ...(patch === undefined ? {} : { patchId: patch.id }),
+      };
+      const seedRecord: AgentRecord[] =
+        seed === undefined
+          ? []
+          : [
+              {
+                kind: "message",
+                id: randomUUID(),
+                role: "agent",
+                text: seed.text,
+                body: [...seed.body],
+              },
+            ];
+      return operations.holdingFetched(sourceId, async () => {
+        const saved = await library.recordConversation(sourceId, id, [
+          started,
+          ...seedRecord,
+          readerRecord(turn),
+        ]);
+        if (!saved) throw new Error("The new conversation ID is already in use.");
+        if (patch !== undefined) {
+          const result = await documents.commit(sourceId, {
+            versionId: current.versionId,
+            transactionId: randomUUID(),
+            transaction: { operations: [{ type: "add", patch }] },
+          });
+          if (result.status !== 200) {
+            await library.eraseConversation(sourceId, id);
+            return result;
+          }
+        }
+        this.#changed(sourceId, id);
+        this.#launch(
+          sourceId,
+          id,
+          turn,
+          prepared,
+          seedRecord.map(({ id, role, text }) => ({ id, role, text })),
+        );
+        return { status: 200, body: { conversationId: id, messageId: turn.id } };
+      });
+    });
+  }
+
+  send(
+    sourceId: string,
+    id: string,
+    request: SendConversationMessageRequest,
+    clientId?: string,
+  ): Promise<HandlerResult<"sendConversationMessage">> {
+    return this.#withSource(sourceId, async () => {
+      const { library, documents } = this.#options;
+      const current = await documents.current(sourceId);
+      if (current === undefined) return NOT_FOUND;
+      if (current.versionId !== request.versionId) return versionMismatch(current.versionId);
+      const stored = await this.#get(sourceId, id, current.layer.patches);
+      if (stored === undefined) return NOT_FOUND;
+      const active = this.#active.get(id);
+      if (active?.waiting !== undefined) return { status: 409, body: { error: "busy" } };
+      const anchor = passagePatch(stored, current.layer.patches)?.anchor;
+      const prepared = await this.#prepare(sourceId, request, anchor, current);
+      if ("status" in prepared) return prepared;
+      const turn = newTurn(request, clientId);
+      if (active !== undefined) {
+        active.waiting = turn;
+      } else {
+        if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)])))
+          return NOT_FOUND;
+        this.#changed(sourceId, id);
+        this.#launch(sourceId, id, turn, prepared, stored.history);
+      }
+      return { status: 200, body: { messageId: turn.id } };
+    });
+  }
+
+  cancel(id: string): HandlerResult<"cancelConversation"> {
+    const active = this.#active.get(id);
+    if (active === undefined || active.deleted || !active.turn.cancellable) return NOT_FOUND;
+    active.turn.controller.abort();
+    return { status: 204 };
+  }
+
+  delete(sourceId: string, id: string): Promise<HandlerResult<"deleteConversation">> {
+    return this.#withSource(sourceId, async () => {
+      const { library, documents, operations } = this.#options;
+      const current = await documents.current(sourceId);
+      if (current === undefined) return NOT_FOUND;
+      const stored = await library.conversation(sourceId, id);
+      if (stored === undefined) return NOT_FOUND;
+      const patch = passagePatch(stored, current.layer.patches);
+      if (patch !== undefined) {
+        const result = await documents.commit(sourceId, {
+          versionId: current.versionId,
+          transactionId: randomUUID(),
+          transaction: { operations: [{ type: "remove", patchId: patch.id }] },
+        });
+        if (result.status !== 200) return result;
+      }
+      await this.#erase(sourceId, id);
+      await operations.removeUnusedFetched(sourceId);
+      return { status: 204 };
+    });
+  }
+
+  allow(
+    sourceId: string,
+    id: string,
+    messageId: string,
+    itemId: string,
+  ): Promise<HandlerResult<"allowConversationItem">> {
+    return this.#withSource(sourceId, async () => {
+      const { library, gate, operations } = this.#options;
+      const stored = await this.#get(sourceId, id);
+      const message = stored?.messages.find(({ id }) => id === messageId);
+      if (message?.role !== "agent") return NOT_FOUND;
+      return operations.holdingFetched(sourceId, async () => {
+        const allowed = await gate.allow(message.body, itemId, sourceId);
+        if (!allowed.ok)
+          return allowed.error === "notFound"
+            ? NOT_FOUND
+            : {
+                status: 502,
+                body: { error: "fetchFailed", reason: allowed.reason },
+              };
+        if (
+          !(await library.recordConversation(sourceId, id, [
+            { kind: "messageChanged", id: messageId, body: allowed.content },
+          ]))
+        )
+          return NOT_FOUND;
+        this.#changed(sourceId, id);
+        return { status: 200, body: { body: allowed.content } };
+      });
+    });
+  }
+
+  cancelAll(): void {
+    this.#stopping = true;
+    for (const active of this.#active.values()) active.turn.controller.abort();
+    for (const id of this.#sessions.keys()) {
+      if (!this.#active.has(id)) this.#dispose(id);
+    }
+  }
+
+  async settled(): Promise<void> {
+    while (this.#settled.size > 0 || this.#usage.size > 0) {
+      await Promise.all([...this.#settled, ...this.#usage]);
+    }
+  }
+
+  #withSource<T>(sourceId: string, action: () => Promise<T>): Promise<T> {
+    const work = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
+    const barrier = work.catch(() => undefined);
+    this.#queues.set(sourceId, barrier);
+    void barrier.then(() => {
+      if (this.#queues.get(sourceId) === barrier) this.#queues.delete(sourceId);
+    });
+    return work;
+  }
+
+  async #existing(sourceId: string, patches: readonly Patch[]): Promise<StoredConversation[]> {
+    const stored = await this.#options.library.conversations(sourceId);
+    const found: StoredConversation[] = [];
+    for (const conversation of stored) {
+      if (
+        conversation.summary.scope === "passage" &&
+        passagePatch(conversation, patches) === undefined
+      ) {
+        await this.#erase(sourceId, conversation.summary.id);
+      } else found.push(conversation);
+    }
+    return found;
+  }
+
+  async #get(
+    sourceId: string,
+    id: string,
+    patches?: readonly Patch[],
+  ): Promise<StoredConversation | undefined> {
+    const { library, documents } = this.#options;
+    const layer = patches ?? (await documents.current(sourceId))?.layer.patches;
+    if (layer === undefined) return;
+    const stored = await library.conversation(sourceId, id);
+    if (stored?.summary.scope === "passage" && passagePatch(stored, layer) === undefined) {
+      await this.#erase(sourceId, id);
+      return;
+    }
+    return stored;
+  }
+
+  async #erase(sourceId: string, id: string): Promise<void> {
+    const active = this.#active.get(id);
+    if (active !== undefined) {
+      active.deleted = true;
+      active.turn.controller.abort();
+    } else this.#dispose(id);
+    await this.#options.library.eraseConversation(sourceId, id);
+    this.#changed(sourceId, id);
+  }
+
+  #changed(sourceId: string, conversationId: string): void {
+    this.#options.gate.conversationChanged(sourceId);
+    this.#options.broadcast({ type: "conversationChanged", sourceId, conversationId }, sourceId);
+  }
+
+  #seed(sourceId: string, versionId: string, seed: ConversationSeed, patches: readonly Patch[]) {
+    if (seed.kind === "operation")
+      return this.#options.operations.seed(sourceId, versionId, seed.operationId);
+    const patch = patches.find(({ id, author }) => id === seed.patchId && author === "agent");
+    if (patch === undefined) return;
+    let body: readonly Block[];
+    switch (patch.operation) {
+      case "insertBlocks":
+        body = patch.blocks;
+        break;
+      case "marginNote":
+        body = patch.note;
+        break;
+      case "popover":
+        body = patch.body;
+        break;
+      case "rewrite":
+        body = [{ id: `${patch.id}.seed`, type: "paragraph", content: patch.replacement }];
+        break;
+      default:
+        return;
+    }
+    return { body, text: contentOf(body).texts.join("\n\n"), anchor: patch.anchor };
+  }
+
+  async #prepare(
+    sourceId: string,
+    request: SendConversationMessageRequest,
+    anchor: Anchor | undefined,
+    current: NonNullable<Awaited<ReturnType<Documents["current"]>>>,
+  ): Promise<Prepared | typeof NOT_FOUND | typeof NO_CREDENTIAL | typeof UNRESOLVED> {
+    const { library, settings } = this.#options;
+    const model = settings.model();
+    if (model === undefined) return NO_CREDENTIAL;
+    const summary = await library.summary(sourceId);
+    if (summary === undefined) return NOT_FOUND;
+    const source = await library.source(sourceId, current.versionId);
+    if (anchor !== undefined && !resolveAnchor(source, current.layer, anchor).ok) return UNRESOLVED;
+    const leaves = indexLeafBlocks(source);
+    const position =
+      request.position ?? (await library.document(sourceId, DESKTOP_DEVICE))?.position;
+    const positionBlockId =
+      position !== undefined && leaves.get(position.blockId)?.chapterId === position.chapterId
+        ? position.blockId
+        : undefined;
+    const selectionBlockId = anchor?.blockId ?? positionBlockId ?? leaves.keys().next().value;
+    const visible = readableBlocks(source, summary.fiction, selectionBlockId, positionBlockId);
+    const context =
+      selectionBlockId === undefined
+        ? { prefix: "", surrounding: "", readSoFar: "" }
+        : assembleContext({
+            sourceId,
+            source,
+            title: summary.title,
+            fiction: summary.fiction,
+            selectionBlockId,
+            ...(positionBlockId === undefined ? {} : { positionBlockId }),
+            scope: "document",
+            contextWindow: model.contextWindow,
+            flagged: new Set(
+              (await library.flagged(sourceId, current.versionId)).map(({ blockId }) => blockId),
+            ),
+          });
+    return {
+      source,
+      summary,
+      model,
+      visible,
+      ...(anchor === undefined ? {} : { anchor }),
+      ...(positionBlockId === undefined ? {} : { positionBlockId }),
+      systemPrompt: conversationSystemPrompt(summary.title, context.prefix),
+      firstContext: context.surrounding,
+      readSoFar: context.readSoFar,
+    };
+  }
+
+  #launch(
+    sourceId: string,
+    id: string,
+    turn: Turn,
+    prepared: Prepared,
+    history: StoredConversation["history"],
+  ): void {
+    const active: Active = { sourceId, id, turn, deleted: false };
+    this.#active.set(id, active);
+    const work = this.#drive(active, prepared, history)
+      .catch((error: unknown) => {
+        this.#options.log(
+          `conversation processing failed: ${this.#options.credentials.redact(describeError(error))}`,
+        );
+        this.#ended(active, { kind: "failed", reason: "internal" });
+        this.#dispose(active.id);
+      })
+      .finally(() => {
+        if (this.#active.get(id) === active) this.#active.delete(id);
+        this.#settled.delete(work);
+      });
+    this.#settled.add(work);
+  }
+
+  async #drive(
+    active: Active,
+    prepared: Prepared,
+    history: StoredConversation["history"],
+  ): Promise<void> {
+    const { sourceId, id } = active;
+    const { library, documents, operations } = this.#options;
+    let input: { prepared: Prepared; history: StoredConversation["history"] } | undefined = {
+      prepared,
+      history,
+    };
+    while (input !== undefined) {
+      const { prepared, history } = input;
+      const turn = active.turn;
+      await operations.holdingFetched(sourceId, async () => {
+        const result = await this.#answer(active, prepared, history);
+        await this.#withSource(sourceId, async () => {
+          if (active.deleted || turn.controller.signal.aborted) {
+            this.#ended(active, { kind: "cancelled" });
+            this.#dispose(id);
+          } else if ("record" in result) {
+            turn.cancellable = false;
+            const records = [result.record, ...result.compactions];
+            if (!(await library.recordConversation(sourceId, id, records))) {
+              this.#ended(active, { kind: "cancelled" });
+              this.#dispose(id);
+              return;
+            }
+            const saved = await library.conversation(sourceId, id);
+            if (saved === undefined) {
+              this.#ended(active, { kind: "cancelled" });
+              this.#dispose(id);
+              return;
+            }
+            result.live.historyKey = historyKey(saved.history);
+            const message = saved.messages.find(
+              (message) => message.role === "agent" && message.id === turn.id,
+            );
+            if (message?.role !== "agent") throw new Error("The saved agent message is missing.");
+            this.#ended(active, { kind: "answered", message });
+            this.#changed(sourceId, id);
+          } else {
+            this.#ended(active, result);
+            this.#dispose(id);
+          }
+          turn.cancellable = false;
+        });
+      });
+      input = await this.#withSource(sourceId, async () => {
+        const waiting = active.waiting;
+        if (waiting === undefined || active.deleted) {
+          this.#active.delete(id);
+          return;
+        }
+        delete active.waiting;
+        active.turn = waiting;
+        const current = await documents.current(sourceId);
+        const stored =
+          current === undefined ? undefined : await this.#get(sourceId, id, current.layer.patches);
+        if (
+          current === undefined ||
+          stored === undefined ||
+          !(await library.recordConversation(sourceId, id, [readerRecord(waiting)]))
+        ) {
+          this.#ended(active, { kind: "cancelled" });
+          this.#active.delete(id);
+          return;
+        }
+        this.#changed(sourceId, id);
+        if (this.#stopping) waiting.controller.abort();
+        const prepared =
+          current.versionId === waiting.request.versionId
+            ? await this.#prepare(
+                sourceId,
+                waiting.request,
+                passagePatch(stored, current.layer.patches)?.anchor,
+                current,
+              )
+            : versionMismatch(current.versionId);
+        if ("status" in prepared) {
+          const reason = prepared.body.error === "noCredential" ? "noCredential" : "internal";
+          this.#ended(active, { kind: "failed", reason });
+          this.#active.delete(id);
+          this.#dispose(id);
+          return;
+        }
+        return { prepared, history: stored.history };
+      });
+    }
+    if (active.deleted || this.#stopping) this.#dispose(id);
+    await operations.removeUnusedFetched(sourceId);
+  }
+
+  async #answer(
+    active: Active,
+    prepared: Prepared,
+    history: StoredConversation["history"],
+  ): Promise<
+    | Extract<ConversationOutcome, { kind: "failed" | "cancelled" }>
+    | { record: AgentRecord; compactions: CompactionRecord[]; live: LiveSession }
+  > {
+    const { sourceId, id, turn } = active;
+    const signal = turn.controller.signal;
+    const compactions: CompactionRecord[] = [];
+    try {
+      signal.throwIfAborted();
+      const { live, fresh } = await this.#session(active, prepared, history);
+      const unsubscribe = live.session.subscribe((event) => {
+        if (signal.aborted) return;
+        if (event.type === "text") {
+          const offset = turn.text.length;
+          turn.text += event.text;
+          this.#options.broadcast(
+            {
+              type: "conversationOutput",
+              conversationId: id,
+              messageId: turn.id,
+              offset,
+              text: event.text,
+            },
+            sourceId,
+          );
+        } else if (event.type === "compacted") {
+          compactions.push({ kind: "compacted", summary: event.summary, keptFrom: event.keptFrom });
+        }
+      });
+      try {
+        const first = fresh ? prepared.firstContext : "";
+        await live.session.prompt(
+          conversationPrompt(turn.request.message, first, prepared.readSoFar),
+          {
+            readerId: turn.readerId,
+            agentId: turn.id,
+            signal,
+          },
+        );
+      } finally {
+        unsubscribe();
+      }
+      signal.throwIfAborted();
+      const text = live.session.lastAnswer();
+      if (text.trim() === "") throw new ProviderError("The model returned no text.");
+      const body = await this.#options.gate.apply(
+        answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
+        this.#gateRun(active, prepared),
+      );
+      return {
+        record: { kind: "message", id: turn.id, role: "agent", text, body },
+        compactions,
+        live,
+      };
+    } catch (error) {
+      if (signal.aborted) return { kind: "cancelled" };
+      if (error instanceof MissingCredentialError)
+        return { kind: "failed", reason: "noCredential" };
+      if (error instanceof ProviderError) {
+        return {
+          kind: "failed",
+          reason: "provider",
+          message: this.#options.credentials.redact(error.message),
+        };
+      }
+      this.#options.log(
+        `conversation answer failed: ${this.#options.credentials.redact(describeError(error))}`,
+      );
+      return { kind: "failed", reason: "internal" };
+    }
+  }
+
+  async #session(
+    active: Active,
+    prepared: Prepared,
+    history: StoredConversation["history"],
+  ): Promise<{ live: LiveSession; fresh: boolean }> {
+    const { id, sourceId } = active;
+    const { source, model, systemPrompt } = prepared;
+    const key = historyKey(history);
+    const current = this.#sessions.get(id);
+    if (
+      current?.versionId === source.id &&
+      current.systemPrompt === systemPrompt &&
+      current.historyKey === key &&
+      current.model.provider === model.provider &&
+      current.model.id === model.id &&
+      current.state.prepared.visible.size <= prepared.visible.size
+    ) {
+      current.state.prepared = prepared;
+      current.state.active = active;
+      return { live: current, fresh: false };
+    }
+    this.#dispose(id);
+    const { operations, documents, runtime, gate } = this.#options;
+    const state = { prepared, active };
+    const tools = createReadingTools({
+      source,
+      visible: (blockId) => state.prepared.visible.has(blockId),
+      view: () => {
+        const { anchor, positionBlockId } = state.prepared;
+        const first = positionBlockId ?? anchor?.blockId;
+        return {
+          ...(first === undefined ? {} : { firstBlockId: first }),
+          ...(anchor === undefined
+            ? {}
+            : { selection: { blockId: anchor.blockId, text: anchor.quote } }),
+        };
+      },
+      layer: async () => {
+        const current = await documents.current(sourceId);
+        if (current?.versionId !== source.id)
+          throw new Error("The source version changed. Reopen the conversation to continue.");
+        return current.layer;
+      },
+      commit: async (patch) => {
+        const result = await documents.commit(
+          sourceId,
+          {
+            versionId: source.id,
+            transactionId: randomUUID(),
+            transaction: { operations: [{ type: "add", patch }] },
+          },
+          {
+            signal: state.active.turn.controller.signal,
+            startPersistence: () => undefined,
+          },
+        );
+        return result.status === 200
+          ? { ok: true }
+          : { ok: false, reason: "The source or the passage changed." };
+      },
+      gate: (content) => gate.apply(content, this.#gateRun(state.active, state.prepared)),
+      showPopover: (anchor, body, text) => {
+        state.active.turn.controller.signal.throwIfAborted();
+        operations.showConversationPopover({ sourceId, versionId: source.id, anchor, body, text });
+      },
+      navigate: (kind, blockId) => {
+        const { turn } = state.active;
+        turn.controller.signal.throwIfAborted();
+        return (
+          turn.clientId !== undefined &&
+          this.#options.navigate(turn.clientId, {
+            type: "navigate",
+            conversationId: id,
+            messageId: turn.id,
+            kind,
+            target: { blockId },
+          })
+        );
+      },
+      now: Date.now,
+    });
+    const session = await runtime.startSession({
+      model,
+      systemPrompt,
+      history,
+      tools,
+      onUsage: (usage, operation) => {
+        this.#recordUsage(sourceId, operation, usage);
+      },
+    });
+    const live = {
+      session,
+      versionId: source.id,
+      model,
+      systemPrompt,
+      state,
+      historyKey: key,
+    };
+    this.#sessions.set(id, live);
+    return { live, fresh: true };
+  }
+
+  #dispose(id: string): void {
+    this.#sessions.get(id)?.session.dispose();
+    this.#sessions.delete(id);
+  }
+
+  #ended(active: Active, outcome: ConversationOutcome): void {
+    if (active.turn.finished) return;
+    active.turn.finished = true;
+    active.turn.cancellable = false;
+    this.#options.broadcast(
+      {
+        type: "conversationEnded",
+        conversationId: active.id,
+        messageId: active.turn.id,
+        outcome,
+      },
+      active.sourceId,
+    );
+  }
+
+  #gateRun(active: Active, prepared: Prepared): GateRun {
+    return {
+      sourceId: active.sourceId,
+      inContext: new Set([active.sourceId]),
+      untrusted: prepared.summary.trust === "untrusted",
+      request: {
+        request: active.turn.request.message,
+        ...(prepared.anchor === undefined ? {} : { subject: prepared.anchor.quote }),
+      },
+      signal: active.turn.controller.signal,
+      model: prepared.model,
+      onUsage: (usage) => {
+        this.#recordUsage(active.sourceId, "review", usage);
+      },
+    };
+  }
+
+  #recordUsage(sourceId: string, operation: string, usage: CallUsage): void {
+    const write = this.#options.library
+      .recordUsage(usage, operation, sourceId)
+      .catch((error: unknown) => {
+        this.#options.log(
+          `conversation usage was not recorded: ${this.#options.credentials.redact(describeError(error))}`,
+        );
+      })
+      .finally(() => {
+        this.#usage.delete(write);
+      });
+    this.#usage.add(write);
+  }
+}
+
+function versionMismatch(versionId: string) {
+  return { status: 409, body: { error: "versionMismatch", versionId } } as const;
+}
+
+function newTurn(request: SendConversationMessageRequest, clientId: string | undefined): Turn {
+  return {
+    id: randomUUID(),
+    readerId: randomUUID(),
+    request,
+    clientId,
+    controller: new AbortController(),
+    text: "",
+    cancellable: true,
+    finished: false,
+  };
+}
+
+function readerRecord(turn: Turn): ConversationRecord {
+  return { kind: "message", id: turn.readerId, role: "reader", text: turn.request.message };
+}
+
+function passagePatch(
+  stored: StoredConversation,
+  patches: readonly Patch[],
+): ConversationPatch | undefined {
+  return patches.find(
+    (patch): patch is ConversationPatch =>
+      patch.operation === "conversation" &&
+      patch.id === stored.summary.patchId &&
+      patch.conversationId === stored.summary.id,
+  );
+}
+
+function historyKey(history: StoredConversation["history"]): string {
+  return JSON.stringify(history.map((entry) => (entry.role === "summary" ? entry : entry.id)));
+}

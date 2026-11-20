@@ -49,7 +49,8 @@ export interface ToolContext {
    */
   readonly gate: <T>(content: T) => Promise<T>;
   /** Shows a temporary popover to the reader. */
-  readonly showPopover: (anchor: Anchor, body: readonly Block[]) => void;
+  readonly showPopover: (anchor: Anchor, body: readonly Block[], text: string) => void;
+  readonly navigate?: (kind: "preview" | "jump", blockId: string) => boolean;
   readonly now: () => number;
 }
 
@@ -95,7 +96,45 @@ function tool<Schema extends TSchema>(
 
 export function createReadingTools(context: ToolContext): ReadingTool[] {
   const leaves = indexLeafBlocks(context.source);
-  const order = [...leaves.keys()].filter((id) => context.visible(id));
+  const order = () => [...leaves.keys()].filter((id) => context.visible(id));
+  const hasLocation = (id: string) => context.visible(id);
+  const navigation = (name: string, label: string, description: string, kind: "preview" | "jump") =>
+    tool(
+      name,
+      label,
+      description,
+      Type.Object({ blockId: Type.String({ minLength: 1 }) }),
+      ({ blockId }) => {
+        if (!context.visible(blockId)) {
+          const headings = order().filter((id) => leaves.get(id)?.block.type === "heading");
+          const requested = [...leaves.keys()].indexOf(blockId);
+          if (requested !== -1) {
+            const positions = new Map([...leaves.keys()].map((id, index) => [id, index]));
+            headings.sort(
+              (a, b) =>
+                Math.abs((positions.get(a) ?? 0) - requested) -
+                Math.abs((positions.get(b) ?? 0) - requested),
+            );
+          }
+          const nearest = headings.slice(0, 3).join(", ");
+          return Promise.resolve({
+            isError: true,
+            text: `There is no readable block with the ID ${blockId}.${nearest === "" ? "" : ` Nearby heading IDs: ${nearest}.`}`,
+          });
+        }
+        return Promise.resolve(
+          context.navigate?.(kind, blockId)
+            ? {
+                text:
+                  kind === "preview" ? "Opened the preview." : "Moved the reader to the passage.",
+              }
+            : {
+                isError: true,
+                text: "The reader's window did not receive the navigation. Link to the passage in your answer.",
+              },
+        );
+      },
+    );
 
   const locate = async (
     parameters: Static<typeof Location>,
@@ -154,14 +193,15 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         count: Type.Integer({ minimum: 1, maximum: MAX_READ_BLOCKS }),
       }),
       ({ fromBlockId, count }) => {
-        const start = order.indexOf(fromBlockId);
+        const orderForTurn = order();
+        const start = orderForTurn.indexOf(fromBlockId);
         if (start === -1) {
           return Promise.resolve({
             isError: true,
             text: `There is no block with the ID ${fromBlockId}.`,
           });
         }
-        return Promise.resolve({ text: render(order.slice(start, start + count), leaves) });
+        return Promise.resolve({ text: render(orderForTurn.slice(start, start + count), leaves) });
       },
     ),
     tool(
@@ -171,7 +211,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       Type.Object({ phrase: Type.String({ minLength: 1 }) }),
       ({ phrase }) => {
         const needle = phrase.toLocaleLowerCase();
-        const found = order
+        const found = order()
           .filter((id) => leaves.get(id)?.text.toLocaleLowerCase().includes(needle) === true)
           .slice(0, MAX_SEARCH_RESULTS);
         return Promise.resolve({
@@ -186,9 +226,12 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       Type.Object({}),
       () => {
         const view = context.view();
-        const first = view.firstBlockId === undefined ? -1 : order.indexOf(view.firstBlockId);
-        const last = view.lastBlockId === undefined ? -1 : order.indexOf(view.lastBlockId);
-        const visible = first === -1 ? [] : order.slice(first, last === -1 ? first + 1 : last + 1);
+        const orderForTurn = order();
+        const first =
+          view.firstBlockId === undefined ? -1 : orderForTurn.indexOf(view.firstBlockId);
+        const last = view.lastBlockId === undefined ? -1 : orderForTurn.indexOf(view.lastBlockId);
+        const visible =
+          first === -1 ? [] : orderForTurn.slice(first, last === -1 ? first + 1 : last + 1);
         const selection =
           view.selection === undefined
             ? "The reader has selected nothing."
@@ -215,7 +258,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
           return [[`- ${chapter.title}`, ...headings].join("\n")];
         });
         const view = context.view();
-        const read = view.firstBlockId === undefined ? 0 : order.indexOf(view.firstBlockId) + 1;
+        const read = view.firstBlockId === undefined ? 0 : order().indexOf(view.firstBlockId) + 1;
         const progress = Math.round((100 * Math.max(0, read)) / Math.max(1, leaves.size));
         return Promise.resolve({
           text: `${lines.join("\n")}\n\nThe reader is about ${String(progress)} percent into the document.`,
@@ -236,7 +279,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "insertBlocks",
-            blocks: await context.gate(insertedAnswer(parameters.markdown, base.id)),
+            blocks: await context.gate(insertedAnswer(parameters.markdown, base.id, hasLocation)),
           },
           "Inserted.",
         );
@@ -259,7 +302,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             kind: "transform",
             operation: "rewrite",
             replacement: await context.gate(
-              replacementOf(parameters.replacement, located.leaf.block),
+              replacementOf(parameters.replacement, located.leaf.block, hasLocation),
             ),
           },
           "Rewritten.",
@@ -280,7 +323,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "marginNote",
-            note: await context.gate(answerBlocks(parameters.markdown, base.id)),
+            note: await context.gate(answerBlocks(parameters.markdown, base.id, hasLocation)),
           },
           "Noted.",
         );
@@ -310,11 +353,28 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         if (!located.ok) return located.result;
         context.showPopover(
           located.anchor,
-          await context.gate(answerBlocks(parameters.markdown, randomUUID())),
+          await context.gate(answerBlocks(parameters.markdown, randomUUID(), hasLocation)),
+          parameters.markdown,
         );
         return { text: "Shown." };
       },
     ),
+    ...(context.navigate === undefined
+      ? []
+      : [
+          navigation(
+            "show_location",
+            "Show location",
+            "Open a preview of a block for the reader.",
+            "preview",
+          ),
+          navigation(
+            "jump_to_location",
+            "Jump to location",
+            "Move the reader's view to a block.",
+            "jump",
+          ),
+        ]),
   ];
 }
 

@@ -9,6 +9,7 @@
 
 import { AgentSettings } from "./agent/agent.js";
 import { Credentials } from "./agent/credentials.js";
+import { Conversations } from "./agent/conversations.js";
 import { Operations } from "./agent/operations.js";
 import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
@@ -59,13 +60,14 @@ async function run(): Promise<void> {
     installation,
   });
   let operations: Operations | undefined;
+  let conversations: Conversations | undefined;
   let scanner: Scanner | undefined;
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
     ...(config.port === undefined ? {} : { port: config.port }),
     log,
-    handlers: (broadcast) => {
+    handlers: (broadcast, navigate) => {
       const documents = new Documents(library, broadcast, log);
       const gate = new Gate({ library, documents, installation, runtime, log });
       operations = new Operations({
@@ -78,6 +80,18 @@ async function run(): Promise<void> {
         broadcast,
         log,
       });
+      conversations = new Conversations({
+        library,
+        documents,
+        runtime,
+        settings: agent,
+        credentials,
+        gate,
+        operations,
+        broadcast,
+        navigate,
+        log,
+      });
       scanner = new Scanner({ library, installation, runtime, settings: agent, broadcast, log });
       credentials.onChange(() => {
         broadcast({ type: "agentChanged" });
@@ -88,6 +102,7 @@ async function run(): Promise<void> {
         documents,
         agent,
         operations,
+        conversations,
         scanner,
         broadcast,
       });
@@ -127,9 +142,11 @@ async function run(): Promise<void> {
     stopping = true;
     log(`shutting down: ${cause}`);
     operations?.cancelAll();
+    conversations?.cancelAll();
     scanner?.cancelAll();
     transport
       .close()
+      .then(() => conversations?.settled())
       .then(() => lock.release())
       .then(
         () => process.exit(0),

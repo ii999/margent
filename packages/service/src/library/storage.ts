@@ -5,7 +5,7 @@
 // writes the on-disk format described in docs/architecture.md.
 
 import type { Patch, SourceVersion } from "@interleaf/document";
-import type { InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
+import type { ConversationRecord, InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
 
 /** The description of a source version, written once with it. */
@@ -131,6 +131,18 @@ export interface FetchedFiles {
 }
 
 export interface LibraryStorage {
+  conversationIds(sourceId: string): Promise<string[]>;
+  readConversation(sourceId: string, id: string): Promise<StampedConversationRecord[]>;
+  appendConversation(
+    sourceId: string,
+    id: string,
+    records: readonly StampedConversationRecord[],
+  ): Promise<boolean>;
+  eraseConversation(
+    sourceId: string,
+    id: string,
+    deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
+  ): Promise<void>;
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
   listSources(): Promise<StoredSource[]>;
@@ -176,3 +188,4 @@ export interface LibraryStorage {
   /** Deletes an image this writer fetched for a source. */
   deleteFetched(sourceId: string, name: string): Promise<void>;
 }
+export type StampedConversationRecord = ConversationRecord & Stamped;

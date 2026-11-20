@@ -22,6 +22,7 @@ import {
   Id,
   routes,
   type ErrorResponse,
+  type ConversationEvent,
   type RouteName,
   type ServerMessage,
 } from "@interleaf/protocol";
@@ -35,6 +36,15 @@ import { StaticFiles } from "./static-files.js";
 import { describeError } from "./diagnostics.js";
 
 export { EVENTS_PATH };
+export const CLIENT_ID_HEADER = "X-Interleaf-Client";
+export const CLIENT_ID_QUERY = "clientId";
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+export type Broadcast = (message: ServerMessage, sourceId?: string) => void;
+export type Navigate = (
+  clientId: string,
+  message: Extract<ConversationEvent, { type: "navigate" }>,
+) => boolean;
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -48,7 +58,7 @@ export interface TransportOptions {
   /** Defaults to 0, which lets the operating system choose a free port. */
   readonly port?: number;
   /** Creates the route handlers once the transport can broadcast events. */
-  readonly handlers: (broadcast: (message: ServerMessage) => void) => Handlers;
+  readonly handlers: (broadcast: Broadcast, navigate: Navigate) => Handlers;
   /** Reads an asset of a source version, or returns undefined when there is none. */
   readonly asset: (
     sourceId: string,
@@ -114,7 +124,11 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   /** The sources each connection subscribed to, and the subscriptions it is still waiting for. */
   const subscriptions = new Map<
     WebSocket,
-    { readonly subscribed: Set<string>; readonly pending: Map<string, object> }
+    {
+      readonly subscribed: Set<string>;
+      readonly pending: Map<string, object>;
+      readonly clientId: string | undefined;
+    }
   >();
   /**
    * Lets the documents part release a layer that no connection subscribes to any longer, so that
@@ -126,21 +140,35 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     }
     handlers.releaseLayer(sourceId);
   };
-  const broadcast = (message: ServerMessage): void => {
+  const broadcast: Broadcast = (message, source) => {
     const text = JSON.stringify(message);
     for (const client of events.clients) {
       const sourceId =
-        message.type === "layerSnapshot"
+        source ??
+        (message.type === "layerSnapshot"
           ? message.snapshot.sourceId
           : "sourceId" in message
             ? message.sourceId
-            : undefined;
-      if (sourceId === undefined || subscriptions.get(client)?.subscribed.has(sourceId)) {
+            : undefined);
+      if (
+        client.readyState === 1 &&
+        (sourceId === undefined || subscriptions.get(client)?.subscribed.has(sourceId))
+      ) {
         client.send(text);
       }
     }
   };
-  const handlers = options.handlers(broadcast);
+  const navigate: Navigate = (clientId, message) => {
+    let delivered = false;
+    for (const [client, subscription] of subscriptions) {
+      if (subscription.clientId === clientId && client.readyState === 1) {
+        send(client, message);
+        delivered = true;
+      }
+    }
+    return delivered;
+  };
+  const handlers = options.handlers(broadcast, navigate);
   const securityHeaders = headersFor(port);
 
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
@@ -217,8 +245,18 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     const handler = handlers[route.name] as (
       params: unknown,
       body: unknown,
+      clientId?: string,
     ) => Promise<HandlerResult<RouteName>>;
-    const result = await handler(params, body);
+    let clientId: string | undefined;
+    if (route.name === "startConversation" || route.name === "sendConversationMessage") {
+      const header = request.headers[CLIENT_ID_HEADER.toLowerCase()];
+      if (header !== undefined && (typeof header !== "string" || !CLIENT_ID.test(header))) {
+        sendJson(response, 400, { error: "badRequest" } satisfies ErrorResponse);
+        return;
+      }
+      clientId = header;
+    }
+    const result = await handler(params, body, clientId);
     log(`${route.name}: ${String(result.status)}`);
     if (!("body" in result)) {
       response.writeHead(result.status).end();
@@ -269,10 +307,18 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       rejectUpgrade(socket, 404, "Not Found");
       return;
     }
+    const clientIds = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.getAll(
+      CLIENT_ID_QUERY,
+    );
+    const clientId = clientIds[0];
+    if (clientIds.length > 1 || (clientId !== undefined && !CLIENT_ID.test(clientId))) {
+      rejectUpgrade(socket, 400, "Bad Request");
+      return;
+    }
     events.handleUpgrade(request, socket, head, (connection) => {
       const subscribed = new Set<string>();
       const pending = new Map<string, object>();
-      subscriptions.set(connection, { subscribed, pending });
+      subscriptions.set(connection, { subscribed, pending, clientId });
       acceptEventsConnection(connection, log, (message) => {
         if (message.type === "unsubscribeLayer") {
           pending.delete(message.sourceId);

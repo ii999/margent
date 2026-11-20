@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { applyTransaction, type Patch, type PatchLayer } from "@interleaf/document";
+import {
+  applyClientTransaction,
+  applyTransaction,
+  type Patch,
+  type PatchLayer,
+} from "@interleaf/document";
 import type {
   NumberedTransaction,
   ServerMessage,
@@ -41,8 +46,12 @@ export class Documents {
   ) {}
 
   /** The current version of a source and its layer, or undefined for an unknown source. */
-  current(sourceId: string): Promise<{ versionId: string; layer: PatchLayer } | undefined> {
+  current(
+    sourceId: string,
+    refreshClosed = false,
+  ): Promise<{ versionId: string; layer: PatchLayer } | undefined> {
     return this.#run(sourceId, async () => {
+      if (refreshClosed && !this.#subscribed.has(sourceId)) this.#open.delete(sourceId);
       const document = await this.#load(sourceId);
       return document === undefined
         ? undefined
@@ -78,6 +87,22 @@ export class Documents {
   submit(
     sourceId: string,
     request: SubmitTransactionRequest,
+  ): Promise<HandlerResult<"submitTransaction">> {
+    return this.#submit(sourceId, request, applyClientTransaction);
+  }
+
+  commit(
+    sourceId: string,
+    request: SubmitTransactionRequest,
+    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
+  ): Promise<HandlerResult<"submitTransaction">> {
+    return this.#submit(sourceId, request, applyTransaction, cancellation);
+  }
+
+  #submit(
+    sourceId: string,
+    request: SubmitTransactionRequest,
+    apply: typeof applyTransaction,
     cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
@@ -86,7 +111,7 @@ export class Documents {
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
         return { status: 409, body: { error: "versionMismatch", versionId: document.versionId } };
-      const applied = applyTransaction(document.layer, request.transaction);
+      const applied = apply(document.layer, request.transaction);
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
       const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
@@ -205,7 +230,11 @@ export class Documents {
    * layer is read again from the logs of all writers, so that records a file synchronization tool
    * delivered while the document was closed take effect, and a new epoch begins.
    */
-  subscribe(request: SubscribeLayer, deliver: (message: ServerMessage) => void): Promise<boolean> {
+  subscribe(
+    request: SubscribeLayer,
+    deliver: (message: ServerMessage) => void,
+    replay?: () => void,
+  ): Promise<boolean> {
     return this.#run(request.sourceId, async () => {
       if (request.after === undefined && !this.#subscribed.has(request.sourceId)) {
         this.#open.delete(request.sourceId);
@@ -234,6 +263,7 @@ export class Documents {
         });
       }
       this.onSubscribed(sourceId, deliver);
+      replay?.();
       return true;
     });
   }

@@ -13,6 +13,7 @@ import type {
   ServerMessage,
 } from "@interleaf/protocol";
 import type { AgentSettings } from "./agent/agent.js";
+import type { Conversations } from "./agent/conversations.js";
 import type { Operations } from "./agent/operations.js";
 import type { Documents } from "./documents.js";
 import type { Scanner } from "./gate/scan.js";
@@ -41,6 +42,7 @@ export type Handlers = {
   readonly [Name in RouteName]: (
     params: RouteParams<Name>,
     body: RouteBody<Name>,
+    clientId?: string,
   ) => Promise<HandlerResult<Name>>;
 };
 
@@ -52,14 +54,22 @@ export interface Parts {
   readonly documents: Documents;
   readonly agent: AgentSettings;
   readonly operations: Operations;
+  readonly conversations: Conversations;
   readonly scanner: Scanner;
   readonly broadcast: (message: ServerMessage) => void;
 }
 
 export function createHandlers(parts: Parts): Handlers {
-  const { library, installation, documents, agent, operations, scanner, broadcast } = parts;
+  const { library, installation, documents, agent, operations, conversations, scanner, broadcast } =
+    parts;
   return {
-    subscribeLayer: (request, deliver) => documents.subscribe(request, deliver),
+    subscribeLayer: async (request, deliver) => {
+      const found = await documents.subscribe(request, deliver, () => {
+        conversations.replay(request.sourceId, deliver);
+      });
+      if (found) await conversations.open(request.sourceId);
+      return found;
+    },
     releaseLayer: (sourceId) => {
       documents.release(sourceId);
     },
@@ -111,6 +121,18 @@ export function createHandlers(parts: Parts): Handlers {
     allowPopoverItem: (params, body) => operations.allowInPopover(params.operationId, body.itemId),
     allowPatchItem: (params, body) =>
       operations.allowInPatch(params.sourceId, params.patchId, body),
+    listConversations: ({ sourceId }) => conversations.list(sourceId),
+    startConversation: ({ sourceId }, body, clientId) =>
+      conversations.start(sourceId, body, clientId),
+    getConversation: ({ sourceId, conversationId }) => conversations.get(sourceId, conversationId),
+    sendConversationMessage: ({ sourceId, conversationId }, body, clientId) =>
+      conversations.send(sourceId, conversationId, body, clientId),
+    cancelConversation: ({ conversationId }) =>
+      Promise.resolve(conversations.cancel(conversationId)),
+    deleteConversation: ({ sourceId, conversationId }) =>
+      conversations.delete(sourceId, conversationId),
+    allowConversationItem: ({ sourceId, conversationId, messageId }, { itemId }) =>
+      conversations.allow(sourceId, conversationId, messageId, itemId),
 
     scanSource: async (params) => {
       const started = await scanner.start(params.sourceId);
@@ -137,7 +159,10 @@ export function createHandlers(parts: Parts): Handlers {
 
     document: async (params) => {
       const document = await library.document(params.sourceId, DESKTOP_DEVICE);
-      if (document !== undefined) await operations.removeUnusedFetched(params.sourceId);
+      if (document !== undefined) {
+        await conversations.open(params.sourceId, true);
+        await operations.removeUnusedFetched(params.sourceId);
+      }
       return document === undefined ? NOT_FOUND : { status: 200, body: document };
     },
 

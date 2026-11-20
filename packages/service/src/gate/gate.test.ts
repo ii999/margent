@@ -948,7 +948,7 @@ describe("undo and redo for fetched images", () => {
       controller.abort(cancelled);
     });
     await expect(
-      parts.documents.submit(
+      parts.documents.commit(
         sourceId,
         { versionId, transactionId: "cancelled-undo", transaction: undo },
         {

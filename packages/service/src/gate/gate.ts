@@ -78,6 +78,10 @@ export class Gate {
     });
   }
 
+  conversationChanged(sourceId: string): void {
+    this.#inputs.conversationChanged(sourceId);
+  }
+
   /** Decides on every outside link and image in `content` and returns the content to commit. */
   async apply<T>(content: T, run: GateRun): Promise<T> {
     run.signal.throwIfAborted();

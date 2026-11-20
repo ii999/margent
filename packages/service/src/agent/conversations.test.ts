@@ -1,0 +1,675 @@
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { Block, Chapter } from "@interleaf/document";
+import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@interleaf/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import { createHandlers, type Parts } from "../api.js";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import {
+  createParts,
+  createScriptedAgent,
+  SCRIPTED_KEY,
+  type ScriptedAgent,
+} from "../testing/agent.js";
+import { CLIENT_ID_HEADER, CLIENT_ID_QUERY, startTransport } from "../transport.js";
+
+const sourceId = "source0001";
+const versionId = "version001";
+const otherSource = "source0002";
+const passage = { kind: "passage", anchor: { blockId: "present", quote: "Mercury" } } as const;
+const global = { kind: "global" } as const;
+let folder: string;
+let installation: Installation;
+let storage: FileStorage;
+let library: Library;
+let parts: Parts;
+let agent: ScriptedAgent;
+let events: ServerMessage[];
+let logs: string[];
+
+function paragraph(id: string, text: string): Block {
+  return { type: "paragraph", id, content: [{ type: "text", text }] };
+}
+
+const chapters: Chapter[] = [
+  {
+    id: "earlier",
+    title: "The introduction",
+    blocks: [
+      { type: "heading", id: "heading", level: 1, content: [{ type: "text", text: "Substances" }] },
+      paragraph("similar", "Mercurial is a related adjective."),
+      paragraph("definition", "MERCURY names the metal that is liquid at room temperature."),
+    ],
+  },
+  {
+    id: "current",
+    title: "Applications",
+    blocks: [paragraph("present", "Mercury was once used in thermometers.")],
+  },
+  {
+    id: "later",
+    title: "Future events",
+    blocks: [paragraph("spoiler", "The character Mira leaves the city.")],
+  },
+];
+
+async function writeSource(id: string): Promise<void> {
+  await storage.writeVersion(id, versionId, {
+    metadata: {
+      kind: "markdown",
+      title: "The Reader",
+      authors: [],
+      importedAt: 1,
+      origin: { kind: "path", path: join(folder, `${id}.md`) },
+    },
+    document: { id: versionId, chapters },
+    assets: [],
+    originals: [],
+  });
+}
+
+async function createService(
+  options: Parameters<typeof createScriptedAgent>[0] = {},
+): Promise<void> {
+  agent = await createScriptedAgent(options);
+  library = new Library({ storage, installation, clock: new HybridClock() });
+  parts = createParts(library, installation, (event) => events.push(event), agent, {
+    log: (log) => logs.push(log),
+  });
+}
+
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "interleaf-conversation-"));
+  installation = await Installation.open(folder);
+  storage = new FileStorage(installation.settings.library, installation.writerId);
+  await storage.initialize();
+  await writeSource(sourceId);
+  events = [];
+  logs = [];
+  await createService();
+});
+
+afterEach(async () => {
+  parts.conversations.cancelAll();
+  await parts.conversations.settled();
+  await parts.operations.settled();
+  await rm(folder, { recursive: true, force: true });
+});
+
+async function start(message: string, scope: typeof passage | typeof global = global) {
+  const result = await createHandlers(parts).startConversation(
+    { sourceId },
+    { versionId, scope, message },
+  );
+  if (result.status !== 200 || result.body === null)
+    throw new Error(`Conversation did not start: ${JSON.stringify(result)}`);
+  return result.body;
+}
+
+function get(conversationId: string) {
+  return createHandlers(parts).getConversation({ sourceId, conversationId }, null);
+}
+
+function send(conversationId: string, message: string) {
+  return createHandlers(parts).sendConversationMessage(
+    { sourceId, conversationId },
+    { versionId, message },
+  );
+}
+
+function ended(messageId: string): ConversationOutcome | undefined {
+  const event = events.find(
+    (event) => event.type === "conversationEnded" && event.messageId === messageId,
+  );
+  return event?.type === "conversationEnded" ? event.outcome : undefined;
+}
+
+it("restores an anchored conversation and lets only the conversation route delete it", async () => {
+  agent.script([fauxAssistantMessage("It is a metal.")]);
+  const { conversationId, messageId } = await start("What is this substance?", passage);
+  await parts.conversations.settled();
+  const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
+  if (patch?.operation !== "conversation")
+    throw new Error("Expected a passage conversation patch.");
+  expect(patch).toMatchObject({
+    conversationId,
+    author: "reader",
+    trigger: { kind: "conversation" },
+  });
+  expect(ended(messageId)).toMatchObject({
+    kind: "answered",
+    message: { id: messageId, text: "It is a metal." },
+  });
+
+  parts.conversations.cancelAll();
+  await createService();
+  const handlers = createHandlers(parts);
+  expect(await handlers.listConversations({ sourceId }, null)).toMatchObject({
+    body: {
+      conversations: [
+        {
+          id: conversationId,
+          scope: "passage",
+          patchId: patch.id,
+          title: "What is this substance?",
+          messageCount: 2,
+        },
+      ],
+    },
+  });
+  const prompts: string[] = [];
+  agent.script([
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("The introduction explains it.");
+    },
+  ]);
+  expect((await send(conversationId, "Where was it introduced?")).status).toBe(200);
+  await parts.conversations.settled();
+  expect(prompts[0]).toContain("What is this substance?");
+  expect(prompts[0]).toContain("It is a metal.");
+  expect(prompts[0]).toContain("Where was it introduced?");
+  expect(
+    await handlers.submitTransaction(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "remove-from-undo",
+        transaction: { operations: [{ type: "remove", patchId: patch.id }] },
+      },
+    ),
+  ).toMatchObject({ status: 409, body: { reason: { kind: "conversationPatch" } } });
+  expect(await handlers.deleteConversation({ sourceId, conversationId }, null)).toEqual({
+    status: 204,
+  });
+  expect(await get(conversationId)).toMatchObject({ status: 404 });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+function recordFolder(conversationId: string): string {
+  return join(installation.settings.library, "sources", sourceId, "conversations", conversationId);
+}
+
+it("merges writers' messages and erases each writer's log when it receives the deletion", async () => {
+  agent.script([fauxAssistantMessage("An answer.")]);
+  const { conversationId } = await start("First question.");
+  await parts.conversations.settled();
+  const writer = "writer0002";
+  const other = new FileStorage(installation.settings.library, writer);
+  await other.appendConversation(sourceId, conversationId, [
+    {
+      kind: "message",
+      role: "reader",
+      id: "synced",
+      text: "A synced question.",
+      writer,
+      time: Date.now() + 100,
+      counter: 0,
+    },
+  ]);
+  expect(await get(conversationId)).toMatchObject({
+    body: {
+      messages: [
+        { role: "reader", text: "First question." },
+        { role: "agent", text: "An answer." },
+        { role: "reader", text: "A synced question." },
+      ],
+    },
+  });
+  await createHandlers(parts).deleteConversation({ sourceId, conversationId }, null);
+  const tombstone = await readFile(
+    join(recordFolder(conversationId), `${installation.writerId}.jsonl`),
+    "utf8",
+  );
+  expect(JSON.parse(tombstone)).toMatchObject({ kind: "deleted", writer: installation.writerId });
+  await other.readConversation(sourceId, conversationId);
+  await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("erases a passage's records when its externally removed patch is next opened", async () => {
+  agent.script([fauxAssistantMessage("It is a metal.")]);
+  const { conversationId } = await start("What is this substance?", passage);
+  await parts.conversations.settled();
+  const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
+  if (patch === undefined) throw new Error("Expected a conversation patch.");
+  const writer = "writer0002";
+  await new FileStorage(installation.settings.library, writer).appendRecord(sourceId, {
+    kind: "patches",
+    versionId,
+    writer,
+    time: Date.now() + 100,
+    counter: 0,
+    states: [{ patchId: patch.id, patch: null, erase: true }],
+  });
+  const handlers = createHandlers(parts);
+  expect((await handlers.document({ sourceId }, null)).status).toBe(200);
+  expect(await handlers.listConversations({ sourceId }, null)).toEqual({
+    status: 200,
+    body: { conversations: [] },
+  });
+  await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each(["operation", "patch"] as const)(
+  "seeds a passage with the agent's result from a %s",
+  async (kind) => {
+    const handlers = createHandlers(parts);
+    const seedText = "This metal is liquid at room temperature.";
+    const prompts: string[] = [];
+    agent.script([
+      fauxAssistantMessage(seedText),
+      (context) => {
+        prompts.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage("It is useful in thermometers.");
+      },
+    ]);
+    const operation = await handlers.startOperation(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "seed-operation",
+        action: kind === "operation" ? "meaning" : "background",
+        readerLanguage: "en",
+        selection: { kind: "word", anchor: passage.anchor, text: "Mercury" },
+      },
+    );
+    if (operation.status !== 200 || operation.body === null)
+      throw new Error("Expected an agent result.");
+    await parts.operations.settled();
+    const seed: ConversationSeed =
+      kind === "operation"
+        ? { kind, operationId: operation.body.operationId }
+        : { kind, patchId: (await library.loadLayer(sourceId, versionId)).patches[0]?.id ?? "" };
+    const result = await handlers.startConversation(
+      { sourceId },
+      {
+        versionId,
+        scope: passage,
+        seed,
+        message: "What can it do?",
+      },
+    );
+    if (result.status !== 200 || result.body === null)
+      throw new Error("Expected a seeded conversation.");
+    await parts.conversations.settled();
+    expect(prompts[0]).toContain(seedText);
+    expect(await get(result.body.conversationId)).toMatchObject({
+      body: {
+        messages: [
+          { role: "agent", text: seedText },
+          { role: "reader", text: "What can it do?" },
+          { role: "agent", text: "It is useful in thermometers." },
+        ],
+      },
+    });
+  },
+);
+
+it("preserves the reader's message and redacts the credential when the provider fails", async () => {
+  agent.script([
+    fauxAssistantMessage("", {
+      stopReason: "error",
+      errorMessage: `The provider refused ${SCRIPTED_KEY}.`,
+    }),
+  ]);
+  const { conversationId, messageId } = await start("What is this substance?");
+  await parts.conversations.settled();
+  expect(ended(messageId)).toEqual({
+    kind: "failed",
+    reason: "provider",
+    message: "The provider refused [credential].",
+  });
+  expect(await get(conversationId)).toMatchObject({
+    body: { messages: [{ role: "reader", text: "What is this substance?" }] },
+  });
+});
+
+it("bounds fiction context and tools to the reading position on every turn", async () => {
+  await library.setFiction(sourceId, true);
+  const prompts: string[] = [];
+  agent.script([
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage(fauxToolCall("search", { phrase: "Mira" }), {
+        stopReason: "toolUse",
+      });
+    },
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("The earlier chapters do not mention Mira.");
+    },
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("Mira leaves the city.");
+    },
+  ]);
+  const handlers = createHandlers(parts);
+  const result = await handlers.startConversation(
+    { sourceId },
+    {
+      versionId,
+      scope: global,
+      message: "What has Mira done?",
+      position: { chapterId: "current", blockId: "present", offset: 0 },
+    },
+  );
+  if (result.status !== 200 || result.body === null)
+    throw new Error("Expected a global conversation.");
+  await parts.conversations.settled();
+  expect(prompts[0]).not.toContain("Future events");
+  expect(prompts[1]).toContain('No block contains \\"Mira\\"');
+  await handlers.sendConversationMessage(
+    { sourceId, conversationId: result.body.conversationId },
+    {
+      versionId,
+      message: "And what about this passage?",
+      position: { chapterId: "later", blockId: "spoiler", offset: 0 },
+    },
+  );
+  await parts.conversations.settled();
+  expect(prompts[2]).toContain("[spoiler] The character Mira leaves the city.");
+});
+
+it("queues one reply, refuses a second waiting reply, and keeps the cancelled reader message", async () => {
+  let release: (() => void) | undefined;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  agent.script([
+    async () => {
+      await hold;
+      return fauxAssistantMessage("Discarded answer.");
+    },
+    fauxAssistantMessage("Queued answer."),
+  ]);
+  const { conversationId, messageId } = await start("First question.");
+  await vi.waitFor(() => {
+    expect(agent.calls()).toBe(1);
+  });
+  const queued = await send(conversationId, "Queued question.");
+  expect(queued.status).toBe(200);
+  expect(await send(conversationId, "Another question.")).toEqual({
+    status: 409,
+    body: { error: "busy" },
+  });
+  expect(await createHandlers(parts).cancelConversation({ conversationId }, null)).toEqual({
+    status: 204,
+  });
+  release?.();
+  await parts.conversations.settled();
+  expect(ended(messageId)).toEqual({ kind: "cancelled" });
+  expect(await get(conversationId)).toMatchObject({
+    body: {
+      messages: [
+        { role: "reader", text: "First question." },
+        { role: "reader", text: "Queued question." },
+        { role: "agent", text: "Queued answer." },
+      ],
+    },
+  });
+});
+
+it("replays an answer from offset zero to a subscriber that arrives during the stream", async () => {
+  await createService({ tokensPerSecond: 40 });
+  const text =
+    "I can show you the first passage after a short explanation of the context surrounding this term.";
+  agent.script([fauxAssistantMessage(text)]);
+  const { conversationId, messageId } = await start("Can you explain this term?");
+  await vi.waitFor(() => {
+    expect(events.some((event) => event.type === "conversationOutput")).toBe(true);
+  });
+  const replayed: ServerMessage[] = [];
+  await createHandlers(parts).subscribeLayer({ type: "subscribeLayer", sourceId }, (event) => {
+    replayed.push(event);
+  });
+  const first = replayed.find((event) => event.type === "conversationOutput");
+  expect(first).toMatchObject({ conversationId, messageId, offset: 0 });
+  if (first?.type !== "conversationOutput") throw new Error("Missing replayed conversation text.");
+  expect(text.startsWith(first.text)).toBe(true);
+  await parts.conversations.settled();
+  expect(ended(messageId)).toMatchObject({ kind: "answered", message: { text } });
+});
+
+it("keeps the compaction summary and continues after compaction and restart", async () => {
+  await createService({ contextWindow: 1024 });
+  const summary = "Summary of the reader's first question about the early chapter.";
+  const prompts: string[] = [];
+  let count = 0;
+  const answer: Parameters<ScriptedAgent["script"]>[0][number] = (context) => {
+    const request = JSON.stringify(context.messages);
+    if (request.includes("conversation to summarize") || request.includes("<previous-summary>")) {
+      return fauxAssistantMessage(summary);
+    }
+    prompts.push(request);
+    return fauxAssistantMessage(`Reading answer ${String(++count)}.`);
+  };
+  agent.script(Array.from({ length: 12 }, () => answer));
+  const { conversationId } = await start(`First question. ${"details ".repeat(150)}`);
+  await parts.conversations.settled();
+  await send(conversationId, `Second question. ${"more details ".repeat(160)}`);
+  await parts.conversations.settled();
+  const stored = await library.conversation(sourceId, conversationId);
+  expect(stored?.messages[0]).toMatchObject({ compacted: true });
+  expect(stored?.history[0]).toEqual({ role: "summary", text: summary });
+  await send(conversationId, "Continue after compaction.");
+  await parts.conversations.settled();
+  expect(prompts.at(-1)).toContain(summary);
+  parts.conversations.cancelAll();
+  await createService({ contextWindow: 1024 });
+  agent.script(Array.from({ length: 6 }, () => answer));
+  await send(conversationId, "Continue after restarting.");
+  await parts.conversations.settled();
+  expect(prompts.at(-1)).toContain(summary);
+  expect(prompts.at(-1)).toContain("Continue after compaction.");
+  const usage = JSON.parse(
+    `[${(await readFile(join(installation.settings.library, "usage", `${installation.writerId}.jsonl`), "utf8")).trim().split("\n").join(",")}]`,
+  ) as { operation: string }[];
+  expect(usage.map(({ operation }) => operation)).toContain("compaction");
+});
+
+it("uses the actual selection kind and cites an earlier whole-word occurrence", async () => {
+  const prompts: string[] = [];
+  const handlers = createHandlers(parts);
+  const run = (action: "meaning" | "translation") =>
+    handlers.startOperation(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "operation",
+        action,
+        language: "en",
+        readerLanguage: "en",
+        selection: { kind: "code", anchor: passage.anchor, text: "Mercury" },
+      },
+    );
+  expect(await run("translation")).toEqual({ status: 422, body: { error: "actionNotOffered" } });
+  expect(agent.calls()).toBe(0);
+  agent.script([
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage(
+        "See [the introduction](#definition) and [the missing passage](#missing).",
+      );
+    },
+  ]);
+  expect((await run("meaning")).status).toBe(200);
+  await parts.operations.settled();
+  const lineage = /<earlier-occurrences>(.*?)<\/earlier-occurrences>/su.exec(prompts[0] ?? "")?.[1];
+  expect(lineage).toContain("[definition] MERCURY");
+  expect(lineage).not.toContain("[similar]");
+  expect(events.find((event) => event.type === "operationEnded")).toMatchObject({
+    outcome: {
+      kind: "popover",
+      body: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "See " },
+            { type: "link", target: { kind: "location", blockId: "definition" } },
+            { type: "text", text: " and the missing passage." },
+          ],
+        },
+      ],
+    },
+  });
+});
+
+it("protects prior conversation text across sources and allows an item in a stored answer", async () => {
+  await writeSource(otherSource);
+  const readerWords = "vermilion silver reservoir";
+  const agentWords = "The alabaster vista remained visible after sunset";
+  agent.script([fauxAssistantMessage(agentWords)]);
+  await createHandlers(parts).startConversation(
+    { sourceId: otherSource },
+    { versionId, scope: global, message: readerWords },
+  );
+  await parts.conversations.settled();
+  const carried = [
+    ["plain", (s: string) => s.replaceAll(" ", "")],
+    ["percent", (s: string) => s.replace(/./gu, (c) => `%${c.charCodeAt(0).toString(16)}`)],
+    ["base64", (s: string) => Buffer.from(s).toString("base64url")],
+    ["hex", (s: string) => Buffer.from(s).toString("hex")],
+  ] as const;
+  const allowedAddress = "https://example.com/reference";
+  agent.script([
+    fauxAssistantMessage(
+      [
+        ...carried.flatMap(([encoding, encode]) =>
+          [readerWords, agentWords].map(
+            (words) => `[${encoding}](https://example.org/lookup?ref=${encode(words)})`,
+          ),
+        ),
+        `[reference](${allowedAddress})`,
+      ].join("\n\n"),
+    ),
+  ]);
+  const { conversationId, messageId } = await start(`Please include ${allowedAddress}`);
+  await parts.conversations.settled();
+  const outcome = ended(messageId);
+  if (outcome?.kind !== "answered") throw new Error(`Missing answer: ${JSON.stringify(outcome)}`);
+  const links = outcome.message.body.flatMap((block) =>
+    block.type === "paragraph"
+      ? block.content.flatMap((inline) =>
+          inline.type === "link" && inline.target.kind === "external" ? [inline.target] : [],
+        )
+      : [],
+  );
+  expect(links.map((link) => link.blocked?.reason)).toEqual([
+    ...carried.flatMap(([encoding]) =>
+      [0, 1].map(() => ({ by: "policy", material: "conversation", encoding })),
+    ),
+    undefined,
+  ]);
+  const itemId = links[0]?.blocked?.id;
+  if (itemId === undefined) throw new Error("Expected an item blocked by policy.");
+  expect(
+    await createHandlers(parts).allowConversationItem(
+      { sourceId, conversationId, messageId },
+      { itemId },
+    ),
+  ).toMatchObject({ status: 200 });
+  const saved = await get(conversationId);
+  expect(JSON.stringify(saved)).not.toContain(itemId);
+  expect(agent.calls()).toBe(2);
+});
+
+it("delivers navigation to the sender and answer events to the source's subscribers", async () => {
+  const secret = "0123456789abcdef".repeat(4);
+  const Cookie = `interleaf_secret=${secret}`;
+  let servedParts: Parts | undefined;
+  const transport = await startTransport({
+    secret,
+    webRoot: folder,
+    log: (message) => logs.push(message),
+    handlers: (broadcast, navigate) => {
+      servedParts = createParts(library, installation, broadcast, agent, { navigate });
+      return createHandlers(servedParts);
+    },
+    asset: () => Promise.resolve(undefined),
+    fetched: () => Promise.resolve(undefined),
+  });
+  const address = `127.0.0.1:${String(transport.port)}`;
+  const sockets: WebSocket[] = [];
+  const connect = async (clientId: string, subscribe: boolean) => {
+    const messages: ServerMessage[] = [];
+    const socket = new WebSocket(`ws://${address}/events?${CLIENT_ID_QUERY}=${clientId}`, {
+      headers: { Cookie },
+    });
+    sockets.push(socket);
+    socket.on("message", (message: Buffer) =>
+      messages.push(JSON.parse(message.toString("utf8")) as ServerMessage),
+    );
+    await vi.waitFor(() => {
+      expect(messages[0]?.type).toBe("hello");
+    });
+    if (subscribe) {
+      socket.send(JSON.stringify({ type: "subscribeLayer", sourceId }));
+      await vi.waitFor(() => {
+        expect(messages[1]?.type).toBe("layerSnapshot");
+      });
+    }
+    return { socket, messages };
+  };
+  try {
+    const sender = await connect("sender", true);
+    const subscriber = await connect("subscriber", true);
+    const unrelated = await connect("unrelated", false);
+    agent.script([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("show_location", { blockId: "definition" }),
+          fauxToolCall("jump_to_location", { blockId: "present" }),
+          fauxToolCall("show_location", { blockId: "missing" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      (context) => {
+        expect(JSON.stringify(context.messages)).toContain("Nearby heading IDs: heading");
+        return fauxAssistantMessage("See [the definition](#definition).");
+      },
+    ]);
+    const post = (clientId: string) =>
+      fetch(`http://${address}/api/sources/${sourceId}/conversations`, {
+        method: "POST",
+        headers: { Cookie, "Content-Type": "application/json", [CLIENT_ID_HEADER]: clientId },
+        body: JSON.stringify({ versionId, scope: global, message: "Show me the definition." }),
+      });
+    expect((await post("bad id")).status).toBe(400);
+    const response = await post("sender");
+    expect(response.status).toBe(200);
+    const ids = (await response.json()) as { conversationId: string; messageId: string };
+    await servedParts?.conversations.settled();
+    unrelated.socket.send(JSON.stringify({ type: "ping", id: "barrier" }));
+    await vi.waitFor(() => {
+      for (const view of [sender, subscriber]) {
+        expect(view.messages.find((event) => event.type === "conversationEnded")).toMatchObject({
+          type: "conversationEnded",
+          ...ids,
+          outcome: { kind: "answered" },
+        });
+        expect(view.messages).toContainEqual(
+          expect.objectContaining({ type: "conversationOutput", ...ids }),
+        );
+      }
+      expect(unrelated.messages.at(-1)).toEqual({ type: "pong", id: "barrier" });
+    });
+    expect(sender.messages.filter(({ type }) => type === "navigate")).toEqual([
+      { type: "navigate", ...ids, kind: "preview", target: { blockId: "definition" } },
+      { type: "navigate", ...ids, kind: "jump", target: { blockId: "present" } },
+    ]);
+    expect(subscriber.messages.some(({ type }) => type === "navigate")).toBe(false);
+    expect(unrelated.messages.map(({ type }) => type)).toEqual(["hello", "pong"]);
+  } finally {
+    for (const socket of sockets) socket.terminate();
+    servedParts?.conversations.cancelAll();
+    await servedParts?.conversations.settled();
+    await transport.close();
+  }
+});
