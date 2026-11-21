@@ -25,6 +25,7 @@ import type { ReadingTool, ToolResult } from "./runtime.js";
 
 const MAX_READ_BLOCKS = 50;
 const MAX_SEARCH_RESULTS = 20;
+export const REMEMBER_ABOUT_READER = "remember_about_reader";
 
 /** What the tools of one session work on. */
 export interface ToolContext {
@@ -384,7 +385,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       ? []
       : [
           tool(
-            "remember_about_reader",
+            REMEMBER_ABOUT_READER,
             "Remember about the reader",
             "Record a durable fact the reader stated about their knowledge, preferences, or environment. Return the profile entry ID.",
             ProfileEntryRequest,

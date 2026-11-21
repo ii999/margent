@@ -20,12 +20,14 @@ import {
 import {
   createAgentSession,
   createExtensionRuntime,
+  createSyntheticSourceInfo,
   defineTool,
   ModelRuntime,
   SessionManager,
   SettingsManager,
   type LoadExtensionsResult,
   type ResourceLoader,
+  type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { Credentials } from "./credentials.js";
 import type { Endpoint } from "./providers.js";
@@ -40,15 +42,54 @@ import type {
   SessionEvent,
   SessionOptions,
 } from "./runtime.js";
+import { REMEMBER_ABOUT_READER } from "./tools.js";
 
 /** The working directory pi reports to the model. */
 const WORKING_DIRECTORY = "/";
+
+function omitMemoryToolArguments(
+  messages: SessionBeforeCompactEvent["preparation"]["messagesToSummarize"],
+) {
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    return {
+      ...message,
+      content: message.content.map((part) =>
+        part.type === "toolCall" && part.name === REMEMBER_ABOUT_READER
+          ? { ...part, arguments: {} }
+          : part,
+      ),
+    };
+  });
+}
+
+function protectMemoryInCompaction(event: unknown): Promise<void> {
+  const { preparation } = event as SessionBeforeCompactEvent;
+  // Pi uses these projections for both ordinary compaction and overflow recovery.
+  preparation.messagesToSummarize = omitMemoryToolArguments(preparation.messagesToSummarize);
+  preparation.turnPrefixMessages = omitMemoryToolArguments(preparation.turnPrefixMessages);
+  return Promise.resolve();
+}
+
+const COMPACTION_EXTENSION = "<interleaf-compaction>";
 
 /** A resource loader that discovers nothing and supplies the service's system prompt. */
 class ReadingResourceLoader implements ResourceLoader {
   readonly #systemPrompt: string;
   readonly #extensions: LoadExtensionsResult = {
-    extensions: [],
+    extensions: [
+      {
+        path: COMPACTION_EXTENSION,
+        resolvedPath: COMPACTION_EXTENSION,
+        sourceInfo: createSyntheticSourceInfo(COMPACTION_EXTENSION, { source: "builtin" }),
+        handlers: new Map([["session_before_compact", [protectMemoryInCompaction]]]),
+        tools: new Map(),
+        messageRenderers: new Map(),
+        commands: new Map(),
+        flags: new Map(),
+        shortcuts: new Map(),
+      },
+    ],
     errors: [],
     runtime: createExtensionRuntime(),
   };
@@ -93,8 +134,7 @@ class ReadingResourceLoader implements ResourceLoader {
     return [];
   }
 
-  // pi calls this when an extension contributes resource paths. The loader loads no extensions,
-  // so a call with paths means that something unexpected registered resources.
+  // The built-in compaction handler contributes no resource paths.
   extendResources(paths: Parameters<ResourceLoader["extendResources"]>[0]): void {
     const count =
       (paths.skillPaths?.length ?? 0) +

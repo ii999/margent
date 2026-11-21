@@ -83,6 +83,13 @@ interface ObservedDeletion {
   erasing?: Promise<void>;
 }
 
+interface ConversationRead {
+  readonly id: string;
+  readonly records: readonly StampedConversationRecord[];
+  readonly starting: boolean;
+  readonly mayBeConfirmed: boolean;
+}
+
 export class Library {
   readonly readerMemory: ReaderMemory;
   readonly #storage: LibraryStorage;
@@ -166,25 +173,25 @@ export class Library {
       .sort((a, b) => compareStamped(b.created, a.created));
   }
 
-  async #conversationLog(sourceId: string, id: string) {
+  async #conversationLog(sourceId: string, id: string): Promise<ConversationRead> {
     let starting = this.#startingPassages.has(id);
+    let mayBeConfirmed = false;
     const records = await this.#storage.readConversation(sourceId, id, {
       maintain: false,
       observe: (record) => {
         starting ||= this.#startingPassages.has(id);
         this.#observeConversationRecord(sourceId, id, record);
       },
+      observeUnfinished: (writer, record) => {
+        mayBeConfirmed ||= writer === this.#installation.writerId || record?.kind === "message";
+      },
     });
-    return { id, records, starting };
+    return { id, records, starting, mayBeConfirmed };
   }
 
   #readConversation(
     sourceId: string,
-    {
-      id,
-      records,
-      starting,
-    }: { id: string; records: readonly StampedConversationRecord[]; starting: boolean },
+    { id, records, starting, mayBeConfirmed }: ConversationRead,
     layer: ReturnType<typeof conversationLayer>,
   ): StoredConversation | undefined {
     if (this.isConversationDeleted(sourceId, id)) return;
@@ -196,8 +203,14 @@ export class Library {
       return;
     }
     if (passagePending && conversation.created.writer === this.#installation.writerId) {
-      if (!starting) this.#observeDeletion(sourceId, id);
-      return;
+      if (starting) return;
+      const peerReplied = records.some(
+        (record) => record.kind === "message" && record.writer !== conversation.created.writer,
+      );
+      if (!mayBeConfirmed && !peerReplied) {
+        this.#observeDeletion(sourceId, id);
+        return;
+      }
     }
     if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
       return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };

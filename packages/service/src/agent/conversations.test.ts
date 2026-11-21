@@ -266,6 +266,63 @@ it("merges writers' messages and erases each writer's log when it receives the d
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("keeps a confirmed passage and peer reply when the creator log loses its anchor tail", async () => {
+  agent.script([fauxAssistantMessage("First answer."), fauxAssistantMessage("Peer answer.")]);
+  const { conversationId } = await start("A passage question.", passage);
+  await parts.conversations.settled();
+  const peer = await openPeer();
+  const params = { sourceId, conversationId };
+  expect(await peer.handlers.getConversation(params, null)).toMatchObject({ status: 200 });
+  expect(
+    await peer.handlers.sendConversationMessage(params, { versionId, message: "Peer question." }),
+  ).toMatchObject({ status: 200 });
+  await peer.parts.conversations.settled();
+
+  const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+  const complete = await readFile(creatorLog, "utf8");
+  const anchorOffset = complete.indexOf('{"kind":"anchored"');
+  expect(anchorOffset).toBeGreaterThan(0);
+  const anchorEnd = complete.indexOf("\n", anchorOffset);
+  expect(anchorEnd).toBeGreaterThan(anchorOffset);
+  await createService();
+  for (const end of [anchorEnd, anchorOffset + 12, anchorOffset]) {
+    const synced = complete.slice(0, end);
+    await writeFile(creatorLog, synced);
+    expect(await get(conversationId)).toMatchObject({
+      status: 200,
+      body: {
+        messages: [
+          { text: "A passage question." },
+          { text: "Peer question." },
+          { text: "Peer answer." },
+        ],
+      },
+    });
+    expect(await readFile(creatorLog, "utf8")).toBe(synced);
+  }
+  await writeFile(creatorLog, complete);
+  expect(await library.conversation(sourceId, conversationId)).toMatchObject({
+    summary: { messageCount: 4 },
+  });
+  expect(await storage.readRecords(sourceId)).not.toContainEqual(
+    expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+  );
+});
+
+it("keeps a pending passage while an unfinished creator record may confirm it", async () => {
+  const conversationId = randomUUID();
+  await library.recordConversation(sourceId, conversationId, [
+    { kind: "started", scope: "passage", patchId: randomUUID(), pending: true },
+    { kind: "message", id: randomUUID(), role: "reader", text: "A passage question." },
+  ]);
+  const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+  const complete = await readFile(creatorLog, "utf8");
+  await writeFile(creatorLog, complete + '{"kind":"an');
+  await createService();
+  expect((await library.conversation(sourceId, conversationId))?.summary.passagePending).toBe(true);
+  expect(await readFile(creatorLog, "utf8")).toBe(complete + '{"kind":"an');
+});
+
 it("erases incomplete and unrecognized bytes from a writer log delivered after deletion", async () => {
   agent.script([fauxAssistantMessage("First answer."), fauxAssistantMessage("Peer answer.")]);
   const { conversationId } = await start("First question.");

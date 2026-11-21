@@ -5,7 +5,14 @@
 // figures whose asset names the address after `OUTSIDE_IMAGE`; the gate decides on both before the
 // content is committed or shown. Links and images of other kinds become their text.
 
-import type { Block, Inline, InsertedBlock, LeafBlock } from "@interleaf/document";
+import {
+  blockText,
+  inlineText,
+  type Block,
+  type Inline,
+  type InsertedBlock,
+  type LeafBlock,
+} from "@interleaf/document";
 import { convertDocuments } from "../import/html/convert.js";
 import { IdAllocator } from "../import/ids.js";
 import { parseMarkdown } from "../import/markdown.js";
@@ -116,6 +123,54 @@ function historyInlines(inlines: readonly Inline[]): Inline[] {
         return [inline];
     }
   });
+}
+
+/** Projects delivered blocks to prompt text, retaining the links a reader can follow locally. */
+export function historyText(blocks: readonly Block[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case "paragraph":
+          return historyInlineText(block.content);
+        case "heading":
+          return `${"#".repeat(block.level)} ${historyInlineText(block.content)}`;
+        case "figure":
+          return [block.alt, historyInlineText(block.caption)].filter(Boolean).join("\n");
+        case "table":
+          return block.rows
+            .map((row) => row.map(({ content }) => historyInlineText(content)).join(" | "))
+            .join("\n");
+        case "list":
+          return block.items
+            .map(
+              ({ blocks }, index) =>
+                `${block.ordered ? `${String((block.start ?? 1) + index)}.` : "-"} ${historyText(blocks)}`,
+            )
+            .join("\n");
+        case "blockQuote":
+        case "callout":
+        case "footnote":
+          return historyText(block.blocks);
+        default:
+          return blockText(block);
+      }
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function historyInlineText(inlines: readonly Inline[]): string {
+  return inlines
+    .map((inline) => {
+      if (inline.type === "link") {
+        const label = historyInlineText(inline.children);
+        return inline.target.kind === "location" ? `[${label}](#${inline.target.blockId})` : label;
+      }
+      if (inline.type === "emphasis" || inline.type === "strong")
+        return historyInlineText(inline.children);
+      return inlineText([inline]);
+    })
+    .join("");
 }
 
 /**

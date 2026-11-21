@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   PROFILE_LIMIT,
   termKey,
@@ -14,6 +15,7 @@ import type { HybridClock, Stamped } from "./clock.js";
 import {
   latestProfileRecords,
   liveHistoryRecords,
+  supersededHistoryRecord,
   type Explanation,
   type HistoryEvent,
 } from "./memory-records.js";
@@ -38,12 +40,19 @@ export interface ReaderMemorySnapshot {
 
 /** Reader memory shared by all sources of the library. */
 export class ReaderMemory {
+  onChanged: (part: "profile" | "history") => void = () => undefined;
   readonly #storage: LibraryStorage;
   readonly #clock: HybridClock;
   readonly #writer: string;
   #pending: Promise<unknown> = Promise.resolve();
-  #profile?: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] };
-  #history?: { records: readonly StampedHistoryRecord[]; events: HistoryEvent[] };
+  #profile: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] } = {
+    records: [],
+    entries: [],
+  };
+  #history: { records: readonly StampedHistoryRecord[]; events: HistoryEvent[] } = {
+    records: [],
+    events: [],
+  };
   #snapshot?: ReaderMemorySnapshot;
 
   constructor(storage: LibraryStorage, clock: HybridClock, writer: string) {
@@ -96,7 +105,7 @@ export class ReaderMemory {
         createdAt: stamp.time,
         updatedAt: stamp.time,
       };
-      await this.#storage.writeProfileRecords([{ ...stamp, kind: "entry", entry }]);
+      await this.#writeProfile({ ...stamp, kind: "entry", entry });
       return { kind: "added", entry };
     });
   }
@@ -113,7 +122,7 @@ export class ReaderMemory {
         createdAt: existing.createdAt,
         updatedAt: stamp.time,
       };
-      await this.#storage.writeProfileRecords([{ ...stamp, kind: "entry", entry }], true);
+      await this.#writeProfile({ ...stamp, kind: "entry", entry }, true);
       return entry;
     });
   }
@@ -121,10 +130,7 @@ export class ReaderMemory {
   deleteEntry(id: string): Promise<boolean> {
     return this.#serialized(async () => {
       if (!(await this.#readProfile()).some((entry) => entry.id === id)) return false;
-      await this.#storage.writeProfileRecords(
-        [{ ...this.#stamp(), kind: "entryRemoved", id }],
-        true,
-      );
+      await this.#writeProfile({ ...this.#stamp(), kind: "entryRemoved", id }, true);
       return true;
     });
   }
@@ -132,14 +138,14 @@ export class ReaderMemory {
   record(event: NewHistoryEvent): Promise<void> {
     return this.#serialized(async () => {
       await this.#readHistory();
-      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), ...event, id: randomUUID() }]);
+      await this.#writeHistory({ ...this.#stamp(), ...event, id: randomUUID() });
     });
   }
 
   deleteHistoryRecord(id: string): Promise<boolean> {
     return this.#serialized(async () => {
       if (!(await this.#readHistory()).some((event) => event.id === id)) return false;
-      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), kind: "removed", id }]);
+      await this.#writeHistory({ ...this.#stamp(), kind: "removed", id });
       return true;
     });
   }
@@ -147,7 +153,7 @@ export class ReaderMemory {
   clearHistory(): Promise<void> {
     return this.#serialized(async () => {
       await this.#readHistory();
-      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), kind: "cleared" }]);
+      await this.#writeHistory({ ...this.#stamp(), kind: "cleared" });
     });
   }
 
@@ -208,8 +214,19 @@ export class ReaderMemory {
 
   async #readProfile(): Promise<readonly ProfileEntry[]> {
     const records = await this.#storage.readProfileRecords();
-    if (this.#profile?.records === records) return this.#profile.entries;
-    for (const record of records) this.#clock.observe(record);
+    if (this.#profile.records !== records) {
+      for (const record of records) this.#clock.observe(record);
+      this.#setProfile(records);
+    }
+    return this.#profile.entries;
+  }
+
+  async #writeProfile(record: StampedProfileRecord, erases = false): Promise<void> {
+    await this.#storage.writeProfileRecords([record], erases);
+    this.#setProfile([...this.#profile.records, record]);
+  }
+
+  #setProfile(records: readonly StampedProfileRecord[]): void {
     const entries = [...latestProfileRecords(records).values()]
       .flatMap((record) => (record.kind === "entry" ? [record.entry] : []))
       .sort(
@@ -218,17 +235,32 @@ export class ReaderMemory {
           a.createdAt - b.createdAt ||
           a.id.localeCompare(b.id),
       );
-    this.#profile = { records, entries };
-    return entries;
+    const changed = !isDeepStrictEqual(this.#profile.entries, entries);
+    this.#profile = { records, entries: changed ? entries : this.#profile.entries };
+    if (changed) this.onChanged("profile");
   }
 
   async #readHistory(): Promise<readonly HistoryEvent[]> {
     const records = await this.#storage.readHistoryRecords();
-    if (this.#history?.records === records) return this.#history.events;
-    for (const record of records) this.#clock.observe(record);
+    if (this.#history.records !== records) {
+      for (const record of records) this.#clock.observe(record);
+      this.#setHistory(records);
+    }
+    return this.#history.events;
+  }
+
+  async #writeHistory(record: StampedHistoryRecord): Promise<void> {
+    await this.#storage.writeHistoryRecords([record]);
+    const records = [...this.#history.records, record];
+    const superseded = supersededHistoryRecord(records, this.#writer);
+    this.#setHistory(records.filter((item) => item.writer !== this.#writer || !superseded(item)));
+  }
+
+  #setHistory(records: readonly StampedHistoryRecord[]): void {
     const events = liveHistoryRecords(records);
-    this.#history = { records, events };
-    return events;
+    const changed = !isDeepStrictEqual(this.#history.events, events);
+    this.#history = { records, events: changed ? events : this.#history.events };
+    if (changed) this.onChanged("history");
   }
 
   #stamp(): Stamped {

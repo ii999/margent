@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { Action, ServerMessage } from "@interleaf/protocol";
+import { EVENTS_PATH, PROFILE_LIMIT, type Action, type ServerMessage } from "@interleaf/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
+import { Gate } from "../gate/gate.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
+import { startTransport } from "../transport.js";
 import { HybridClock } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
 import { Installation } from "./installation.js";
@@ -69,11 +73,13 @@ async function writeSource(id: string, version: string, importedAt = 1): Promise
   });
 }
 
-async function startService(): Promise<void> {
+async function startService(
+  options: Parameters<typeof createScriptedAgent>[0] = {},
+): Promise<void> {
   storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
   library = new Library({ storage, installation, clock: new HybridClock(() => 100) });
-  agent = await createScriptedAgent({});
+  agent = await createScriptedAgent(options);
   parts = createParts(library, installation, (event) => events.push(event), agent, {
     fetch: () =>
       Promise.resolve(
@@ -105,6 +111,36 @@ async function addProfile(text: string, category: "environment" | "style" = "env
   const response = await handlers.addProfileEntry({}, { text, category });
   if (response.status !== 200 || response.body === null) throw new Error("Profile add failed.");
   return response.body.entry;
+}
+
+async function startConversation(scope: "global" | "passage" = "global") {
+  const response = await handlers.startConversation(
+    { sourceId },
+    {
+      versionId,
+      scope: scope === "passage" ? { kind: "passage", anchor } : { kind: "global" },
+      message: "Can you explain this passage?",
+    },
+  );
+  if (response.status !== 200 || response.body === null)
+    throw new Error("Conversation did not start.");
+  return response.body;
+}
+
+async function openPeer() {
+  const directory = join(folder, "peer");
+  await mkdir(directory);
+  const peerInstallation = await Installation.open(directory);
+  const peerStorage = new FileStorage(path(), peerInstallation.writerId);
+  return new Library({
+    storage: peerStorage,
+    installation: peerInstallation,
+    clock: new HybridClock(() => 100),
+  });
+}
+
+function paragraph(text: string) {
+  return { id: "answer", type: "paragraph" as const, content: [{ type: "text" as const, text }] };
 }
 
 async function operate(action: Action = "meaning"): Promise<void> {
@@ -304,7 +340,7 @@ it("restores a conversation with the edited profile and leaves memory out of rea
 
 it("stores delivered explanation text and supplies it to the next meaning operation", async () => {
   const answer =
-    "The metal remains liquid at room temperature. [Reference](https://example.com/ref)\n\n![Illustration](https://example.com/picture.png)";
+    "The metal remains liquid at room temperature. [Reference](https://example.com/ref) and [this passage](#definition).\n\n![Illustration](https://example.com/picture.png)";
   const prompts: string[] = [];
   agent.script([
     fauxAssistantMessage(answer),
@@ -335,13 +371,20 @@ it("stores delivered explanation text and supplies it to the next meaning operat
   expect(summary).not.toContain("figure");
   expect(summary).not.toContain("fetchedFrom");
   expect(await library.readerMemory.history()).toMatchObject([
-    { kind: "explained", action: "meaning", text: answer },
+    {
+      kind: "explained",
+      action: "meaning",
+      text: "The metal remains liquid at room temperature. Reference and [this passage](#definition).\n\nIllustration",
+    },
     { kind: "asked", via: "meaning" },
   ]);
+  expect(await readFile(readerLog("history"), "utf8")).not.toContain("example.com");
   await operate();
   expect(prompts[0]).toContain("The metal remains liquid at room temperature.");
   expect(prompts[0]).toContain("Go further or take another approach");
   expect(prompts[0]).toContain("The Metals");
+  expect(prompts[0]).toContain("[this passage](#definition)");
+  expect(prompts[0]).not.toContain("example.com");
 });
 
 it("protects profile text erased while the model call that received it is in flight", async () => {
@@ -384,6 +427,174 @@ it("protects profile text erased while the model call that received it is in fli
     },
   });
   expect(agent.calls()).toBe(1);
+});
+
+it.each(["untrusted profile", "unlisted profile", "untrusted explanation"] as const)(
+  "gates operations and conversation turns on own writing with %s in memory",
+  async (caseName) => {
+    if (caseName !== "unlisted profile") await writeSource(otherSource, versionId);
+    const text = "Foreign memory carried into the model call.";
+    if (caseName === "untrusted explanation") {
+      await library.readerMemory.record({
+        kind: "explained",
+        sourceId: otherSource,
+        versionId,
+        blockId,
+        term,
+        action: "meaning",
+        text,
+        body: [paragraph(text)],
+      });
+    } else {
+      await library.readerMemory.addEntry(
+        { category: "style", text },
+        { sourceId: otherSource, conversationId: randomUUID() },
+      );
+    }
+    expect((await library.summary(sourceId))?.trust).toBe("ownWriting");
+    const gate = vi.spyOn(Gate.prototype, "apply");
+    try {
+      agent.script([
+        (context) => {
+          expect(JSON.stringify(context.messages)).toContain(text);
+          return fauxAssistantMessage("A brief definition.");
+        },
+        (context) => {
+          expect(JSON.stringify(context.messages)).toContain(text);
+          return fauxAssistantMessage(
+            fauxToolCall("add_margin_note", { ...anchor, markdown: "A short note." }),
+          );
+        },
+        fauxAssistantMessage("A longer explanation."),
+      ]);
+      await operate();
+      await startConversation("passage");
+      await parts.conversations.settled();
+      expect(events.findLast(({ type }) => type === "conversationEnded")).toMatchObject({
+        outcome: { kind: "answered" },
+      });
+      expect(
+        gate.mock.calls.map(([, { sourceId, untrusted }]) => ({ sourceId, untrusted })),
+      ).toEqual([
+        { sourceId, untrusted: true },
+        { sourceId, untrusted: true },
+        { sourceId, untrusted: true },
+      ]);
+    } finally {
+      gate.mockRestore();
+    }
+  },
+);
+
+it("protects a tool-added entry until the turn ends when the entry is deleted during the turn", async () => {
+  await library.setTrust(sourceId, "untrusted");
+  const entered = hold();
+  const proceed = hold();
+  agent.script([
+    fauxAssistantMessage(
+      fauxToolCall("remember_about_reader", { category: "style", text: remembered }),
+    ),
+    async () => {
+      entered.resolve();
+      await proceed.promise;
+      const address = "https://example.com/reference/" + encodeURIComponent(remembered);
+      return fauxAssistantMessage("[Reference](" + address + ")");
+    },
+  ]);
+  await startConversation();
+  try {
+    await Promise.race([entered.promise, parts.conversations.settled()]);
+    const [entry] = await library.readerMemory.profile();
+    expect(entry?.text).toBe(remembered);
+    if (entry === undefined) throw new Error("The entry was never added.");
+    expect(await handlers.deleteProfileEntry({ entryId: entry.id }, null)).toEqual({ status: 204 });
+  } finally {
+    proceed.resolve();
+  }
+  await parts.conversations.settled();
+  expect(events.findLast(({ type }) => type === "conversationEnded")).toMatchObject({
+    outcome: {
+      kind: "answered",
+      message: {
+        body: [
+          {
+            content: [
+              {
+                type: "link",
+                target: { blocked: { reason: { by: "policy", material: "memory" } } },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  expect(agent.calls()).toBe(2);
+});
+
+it("omits remember tool arguments from same-turn compaction and restored history after deletion", async () => {
+  await startService({ contextWindow: 4096 });
+  const summary = "The reader asked for an explanation of the passage.";
+  const compacted: string[] = [];
+  let compactionBeforeAnswer: string[] | undefined;
+  const finish: Parameters<ScriptedAgent["script"]>[0][number] = (context) => {
+    const input = JSON.stringify(context.messages);
+    if (
+      input.includes("conversation to summarize") ||
+      input.includes("<previous-summary>") ||
+      input.includes("earlier context from an ongoing conversation")
+    ) {
+      compacted.push(input);
+      return fauxAssistantMessage(
+        input.includes(remembered) ? `${summary} ${remembered}` : summary,
+      );
+    }
+    compactionBeforeAnswer ??= [...compacted];
+    return fauxAssistantMessage("The passage describes a liquid metal.");
+  };
+  agent.script([
+    fauxAssistantMessage(
+      fauxToolCall("remember_about_reader", { category: "style", text: remembered }),
+    ),
+    (context) => {
+      expect(JSON.stringify(context.messages)).toContain(remembered);
+      return fauxAssistantMessage(fauxToolCall("search", { phrase: "search query ".repeat(500) }));
+    },
+    ...Array.from({ length: 6 }, () => finish),
+  ]);
+  const { conversationId } = await startConversation();
+  await parts.conversations.settled();
+  expect(events.findLast(({ type }) => type === "conversationEnded")).toMatchObject({
+    outcome: { kind: "answered" },
+  });
+  expect(compactionBeforeAnswer?.join("\n")).toContain("remember_about_reader");
+  expect(compacted.join("\n")).not.toContain(remembered);
+  const summaryEntry = (await library.conversation(sourceId, conversationId))?.history[0];
+  expect(summaryEntry?.role).toBe("summary");
+  expect(summaryEntry?.text).toContain(summary);
+  const [entry] = await library.readerMemory.profile();
+  expect(entry?.text).toBe(remembered);
+  if (entry === undefined) throw new Error("The entry was never added.");
+  expect(await handlers.deleteProfileEntry({ entryId: entry.id }, null)).toEqual({ status: 204 });
+  expect((await libraryFiles()).join("\n")).not.toContain(remembered);
+
+  await startService();
+  const restored: string[] = [];
+  agent.script([
+    (context) => {
+      restored.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("A further explanation.");
+    },
+  ]);
+  expect(
+    await handlers.sendConversationMessage(
+      { sourceId, conversationId },
+      { versionId, message: "Please continue." },
+    ),
+  ).toMatchObject({ status: 200 });
+  await parts.conversations.settled();
+  expect(restored[0]).toContain(summary);
+  expect(restored[0]).not.toContain(remembered);
 });
 
 it("includes the newest three explanations plus every older explanation in the requested version", async () => {
@@ -431,7 +642,7 @@ it("omits later fiction explanations and explanations of absent sources from mod
       action: "meaning",
       term,
       text,
-      body: [],
+      body: [paragraph(text)],
       sourceId: source,
       blockId: block,
       versionId,
@@ -527,6 +738,193 @@ it("erases earlier profile text from the whole library after local changes and p
   const synchronized = (await libraryFiles()).join("\n");
   for (const entry of [deleted, edited, peerDeleted, peerEdited]) {
     expect(synchronized).not.toContain(entry.text);
+  }
+});
+
+it("keeps an unfinished profile entry and removal when an unrelated peer record triggers maintenance", async () => {
+  const own = await addProfile(environment);
+  const peerStorage = new FileStorage(path(), peer);
+  const record: StampedProfileRecord = {
+    kind: "entry",
+    writer: peer,
+    time: 200,
+    counter: 0,
+    entry: { ...own, id: randomUUID(), text: "Peer profile entry" },
+  };
+  const file = readerLog("profile");
+  await writeFile(file, (await readFile(file, "utf8")).trimEnd());
+  await peerStorage.writeProfileRecords([record]);
+  expect(await library.readerMemory.profile()).toEqual(expect.arrayContaining([own, record.entry]));
+  expect(await readFile(file, "utf8")).toMatch(/\n$/u);
+
+  expect(await handlers.deleteProfileEntry({ entryId: record.entry.id }, null)).toEqual({
+    status: 204,
+  });
+  const removal = await readFile(file, "utf8");
+  await writeFile(file, removal.trimEnd());
+  const unrelated = { ...record.entry, id: randomUUID(), text: "Unrelated profile entry" };
+  await peerStorage.writeProfileRecords([{ ...record, counter: 1, entry: unrelated }]);
+  const profile = await library.readerMemory.profile();
+  expect(profile).toHaveLength(2);
+  expect(profile).toEqual(expect.arrayContaining([own, unrelated]));
+  expect(await readFile(file, "utf8")).toBe(removal);
+});
+
+it("keeps an unfinished history entry and removal when an unrelated peer record triggers maintenance", async () => {
+  await library.readerMemory.record({ kind: "paused", sourceId, versionId, blockId });
+  const [own] = await library.readerMemory.history();
+  const peerStorage = new FileStorage(path(), peer);
+  const record: StampedHistoryRecord = {
+    kind: "paused",
+    id: randomUUID(),
+    sourceId,
+    versionId,
+    blockId: "conclusion",
+    writer: peer,
+    time: 200,
+    counter: 0,
+  };
+  const file = readerLog("history");
+  await writeFile(file, (await readFile(file, "utf8")).trimEnd());
+  await peerStorage.writeHistoryRecords([record]);
+  expect(await library.readerMemory.history()).toEqual([record, own]);
+  expect(await readFile(file, "utf8")).toMatch(/\n$/u);
+
+  expect(await handlers.deleteHistoryRecord({ recordId: record.id }, null)).toEqual({
+    status: 204,
+  });
+  const removal = await readFile(file, "utf8");
+  await writeFile(file, removal.trimEnd());
+  const unrelated = { ...record, id: randomUUID(), counter: 1 };
+  await peerStorage.writeHistoryRecords([unrelated]);
+  expect(await library.readerMemory.history()).toEqual([unrelated, own]);
+  expect(await readFile(file, "utf8")).toBe(removal);
+});
+
+it("drops an unparseable memory fragment when appending to the writer log", async () => {
+  const entry = await addProfile(environment);
+  const file = readerLog("profile");
+  const complete = await readFile(file, "utf8");
+  await writeFile(file, complete.trimEnd());
+  await addProfile(remembered);
+  const recovered = await readFile(file, "utf8");
+  expect(recovered.startsWith(complete)).toBe(true);
+  expect(recovered).toContain(remembered);
+  await writeFile(
+    file,
+    recovered + '{"kind":"entry","entry":{"text":"fragment from an interrupted write',
+  );
+  const added = await addProfile("A new reader preference.");
+  expect(await library.readerMemory.profile()).toHaveLength(3);
+  expect(await library.readerMemory.profile()).toContainEqual(entry);
+  expect(await library.readerMemory.profile()).toContainEqual(added);
+  expect(await readFile(file, "utf8")).not.toContain("fragment from an interrupted write");
+});
+
+it("erases deleted profile text from each writer's log when that writer reads the removal", async () => {
+  const original = await addProfile(environment);
+  const other = await openPeer();
+  const revised = await other.readerMemory.updateEntry(original.id, {
+    category: "style",
+    text: remembered,
+  });
+  expect(revised?.text).toBe(remembered);
+  expect(await handlers.deleteProfileEntry({ entryId: original.id }, null)).toEqual({
+    status: 204,
+  });
+
+  const deletingLog = await readFile(readerLog("profile"), "utf8");
+  expect(deletingLog).not.toContain(environment);
+  expect(deletingLog).not.toContain(remembered);
+  expect((await libraryFiles()).join("\n")).toContain(remembered);
+  expect(await other.readerMemory.profile()).toEqual([]);
+  expect((await libraryFiles()).join("\n")).not.toContain(remembered);
+});
+
+it("preserves concurrent profile additions at the per-writer limit and refuses further additions", async () => {
+  const peerStorage = new FileStorage(path(), peer);
+  await peerStorage.writeProfileRecords(
+    Array.from({ length: PROFILE_LIMIT - 1 }, (_, counter) => ({
+      kind: "entry",
+      writer: peer,
+      time: 100,
+      counter,
+      entry: {
+        id: randomUUID(),
+        category: "environment",
+        text: `Profile fixture ${String(counter)}`,
+        origin: "stated",
+        createdAt: 100,
+        updatedAt: 100,
+      },
+    })),
+  );
+  const other = await openPeer();
+  const local = await addProfile(environment);
+  const held = join(folder, "local-profile.jsonl");
+  await rename(readerLog("profile"), held);
+  const remote = await other.readerMemory.addEntry({ category: "style", text: remembered });
+  expect(remote.kind).toBe("added");
+  if (remote.kind !== "added") throw new Error("The peer did not accept its addition.");
+  await rename(held, readerLog("profile"));
+  const merged = await library.readerMemory.profile();
+  expect(merged).toHaveLength(PROFILE_LIMIT + 1);
+  expect(merged).toEqual(expect.arrayContaining([local, remote.entry]));
+  expect(
+    await other.readerMemory.addEntry({ category: "style", text: "Another preference" }),
+  ).toEqual({ kind: "profileFull" });
+  expect(
+    await handlers.addProfileEntry({}, { category: "style", text: "Another preference" }),
+  ).toEqual({ status: 409, body: { error: "profileFull" } });
+});
+
+it("broadcasts a peer history clear and external profile changes to two connected clients", async () => {
+  const entry = await addProfile(environment);
+  const other = await openPeer();
+  await library.readerMemory.record({ kind: "paused", sourceId, versionId, blockId });
+  expect(await library.readerMemory.historySummary()).toMatchObject({ passages: 1 });
+  const secret = "0123456789abcdef".repeat(4);
+  const transport = await startTransport({
+    secret,
+    webRoot: folder,
+    log: () => undefined,
+    handlers: (broadcast) => createHandlers({ ...parts, broadcast }),
+    asset: () => Promise.resolve(undefined),
+    fetched: () => Promise.resolve(undefined),
+  });
+  const host = `127.0.0.1:${String(transport.port)}`;
+  const headers = { Cookie: `interleaf_secret=${secret}`, Origin: `http://${host}` };
+  const sockets = [0, 1].map(() => new WebSocket(`ws://${host}${EVENTS_PATH}`, { headers }));
+  const received = sockets.map((socket) => {
+    const changes: unknown[] = [];
+    socket.on("message", (bytes: Buffer) => {
+      const event = JSON.parse(bytes.toString()) as ServerMessage;
+      if (event.type === "readerMemoryChanged") changes.push(event);
+    });
+    return changes;
+  });
+  try {
+    await Promise.all(sockets.map((socket) => once(socket, "open")));
+    await other.readerMemory.clearHistory();
+    expect(await readFile(readerLog("history"), "utf8")).toContain('"kind":"paused"');
+    const history = await fetch(`http://${host}/api/reader/history`, { headers });
+    expect(await history.json()).toEqual({ explained: [], passages: 0 });
+    expect(await readFile(readerLog("history"), "utf8")).not.toContain('"kind":"paused"');
+
+    expect(await readFile(readerLog("profile"), "utf8")).toContain(entry.text);
+    await rm(readerLog("profile"));
+    const profile = await fetch(`http://${host}/api/reader/profile`, { headers });
+    expect(await profile.json()).toEqual({ entries: [] });
+    const expected = [
+      { type: "readerMemoryChanged", part: "history" },
+      { type: "readerMemoryChanged", part: "profile" },
+    ];
+    await vi.waitFor(() => {
+      expect(received).toEqual([expected, expected]);
+    });
+  } finally {
+    for (const socket of sockets) socket.close();
+    await transport.close();
   }
 });
 

@@ -159,7 +159,13 @@ export interface LibraryStorage {
   readConversation(
     sourceId: string,
     id: string,
-    options?: ReadLogOptions<StampedConversationRecord>,
+    options?: ReadLogOptions<StampedConversationRecord> & {
+      /** Receives writers with an unterminated line and its record if complete. */
+      readonly observeUnfinished?: (
+        writer: string,
+        record: StampedConversationRecord | undefined,
+      ) => void;
+    },
   ): Promise<StampedConversationRecord[]>;
   appendConversation(
     sourceId: string,

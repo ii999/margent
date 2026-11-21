@@ -115,10 +115,16 @@ const historyLine = Compile(
   ),
 );
 
+interface MemoryLogFile<Record> {
+  readonly signature: string;
+  readonly records: readonly Record[];
+  readonly unfinished: boolean;
+}
+
 interface MemoryLog<Record> {
   readonly check: (value: unknown) => value is Record;
   readonly superseded: (records: readonly Record[], writer: string) => (record: Record) => boolean;
-  files: Map<string, { signature: string; records: readonly Record[] }>;
+  files: Map<string, MemoryLogFile<Record>>;
   records: readonly Record[];
   maintained?: readonly Record[];
 }
@@ -143,6 +149,7 @@ function readConversationLine(line: string): StampedConversationRecord | undefin
 interface ConversationLog {
   readonly records: readonly StampedConversationRecord[];
   readonly erased: boolean;
+  readonly tail: string;
 }
 
 const RecordLine = Compile(
@@ -481,9 +488,9 @@ export class FileStorage implements LibraryStorage {
       await this.#removeAbandonedLogCopies(folder);
       const records = await this.#loadMemoryRecords(folder, log);
       const superseded = log.superseded([...records, ...added], this.#writer);
-      const own = log.files.get(file)?.records ?? [];
+      const own = log.files.get(file);
       const kept = added.filter((record) => !superseded(record));
-      if (erases || own.some(superseded)) {
+      if (erases || own?.unfinished || own?.records.some(superseded)) {
         await this.#rewriteMemoryLog(file, log, superseded, kept);
       } else if (kept.length > 0) {
         await mkdir(folder, { recursive: true });
@@ -496,7 +503,7 @@ export class FileStorage implements LibraryStorage {
     folder: string,
     log: MemoryLog<Record>,
   ): Promise<readonly Record[]> {
-    const files = new Map<string, { signature: string; records: readonly Record[] }>();
+    const files = new Map<string, MemoryLogFile<Record>>();
     let changed = false;
     for (const name of await listFolder(folder)) {
       if (!name.endsWith(".jsonl")) continue;
@@ -513,11 +520,11 @@ export class FileStorage implements LibraryStorage {
         }
         const text = await readFile(file, "utf8");
         const records: Record[] = [];
-        for (const line of text.split("\n").slice(0, -1)) {
+        for (const line of text.split("\n")) {
           const value = parseJsonLine(line);
           if (log.check(value) && value.writer === writer) records.push(value);
         }
-        files.set(file, { signature, records });
+        files.set(file, { signature, records, unfinished: text !== "" && !text.endsWith("\n") });
         changed = true;
       } catch (error) {
         if (!isNotFound(error)) throw error;
@@ -536,12 +543,10 @@ export class FileStorage implements LibraryStorage {
     superseded: (record: Record) => boolean,
     added: readonly Record[],
   ): Promise<void> {
-    return this.#rewriteWriterLog(
-      file,
-      added,
-      (line, value) => (log.check(value) && superseded(value) ? undefined : line),
-      false,
-    );
+    return this.#rewriteWriterLog(file, added, (line, value, tail) => {
+      if (!log.check(value)) return tail ? undefined : line;
+      return superseded(value) ? undefined : line;
+    });
   }
 
   async conversationIds(sourceId: string): Promise<string[]> {
@@ -563,7 +568,7 @@ export class FileStorage implements LibraryStorage {
       const text = await readTextIfExists(join(folder, name));
       if (text === undefined) continue;
       const lines = text.split("\n");
-      const tail = lines.pop();
+      const tail = lines.pop() ?? "";
       const records = lines.flatMap((line) => {
         const record = readConversationLine(line);
         if (record?.writer !== writer) return [];
@@ -571,7 +576,7 @@ export class FileStorage implements LibraryStorage {
         return [record];
       });
       const erased = tail === "" && lines.length === 1 && records[0]?.kind === "deleted";
-      logs.set(writer, { records, erased });
+      logs.set(writer, { records, erased, tail });
     }
     return logs;
   }
@@ -584,6 +589,13 @@ export class FileStorage implements LibraryStorage {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
       const logs = await this.#conversationLogs(sourceId, id, options?.observe);
+      if (options?.observeUnfinished !== undefined) {
+        for (const [writer, { tail }] of logs) {
+          if (tail === "") continue;
+          const record = readConversationLine(tail);
+          options.observeUnfinished(writer, record?.writer === writer ? record : undefined);
+        }
+      }
       const records = [...logs.values()].flatMap(({ records }) => records).sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
       if (deletion !== undefined && options?.maintain !== false)
@@ -658,7 +670,7 @@ export class FileStorage implements LibraryStorage {
         join(folder, `${this.#writer}.jsonl`),
         `${JSON.stringify(tombstone)}\n`,
       );
-      logs.set(this.#writer, { records: [tombstone], erased: true });
+      logs.set(this.#writer, { records: [tombstone], erased: true, tail: "" });
     }
     const allErased = [...logs.values()].every(({ erased }) => erased);
     if (replacesLiveLog && allErased) this.#pendingConversationFolderRemovals.add(folder);
@@ -757,16 +769,15 @@ export class FileStorage implements LibraryStorage {
     file: string,
     added: readonly Stamped[],
     keep: (line: string, value: unknown, tail: boolean) => string | undefined,
-    recoverTail = true,
   ): Promise<void> {
     const lines = ((await readTextIfExists(file)) ?? "").split("\n");
     const tail = lines.pop() ?? "";
-    if (recoverTail && tail !== "") lines.push(tail);
+    if (tail !== "") lines.push(tail);
     let changed = tail !== "" || added.length > 0;
     const kept: string[] = [];
     for (const [index, line] of lines.entries()) {
       const value = parseJsonLine(line);
-      const incomplete = recoverTail && tail !== "" && index === lines.length - 1;
+      const incomplete = tail !== "" && index === lines.length - 1;
       const next = value === undefined ? undefined : keep(line, value, incomplete);
       if (next !== line) changed = true;
       if (next !== undefined) kept.push(next);

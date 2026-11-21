@@ -36,13 +36,12 @@ import { fetchedAssets, type Library } from "../library/library.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
 import { assembleContext, conceptLineage, readableBlocks } from "./context.js";
-import { answerBlocks, historyBody, insertedAnswer, replacementOf } from "./output.js";
+import { answerBlocks, historyBody, historyText, insertedAnswer, replacementOf } from "./output.js";
 import {
   ACTION_SPECS,
   actionPrompt,
   maxTokens,
-  readerHistoryPrompt,
-  readerProfilePrompt,
+  readerMemoryPrompt,
   systemPrompt,
   targetWords,
 } from "./prompts.js";
@@ -183,8 +182,7 @@ export class Operations {
       Array.from(term).length <= TERM_LIMIT;
     const memory = library.readerMemory;
     const snapshot = await memory.snapshot();
-    const profile = readerProfilePrompt(snapshot.profile);
-    const history = await readerHistoryPrompt(memory, snapshot.history, {
+    const memoryPrompt = await readerMemoryPrompt(library, snapshot, {
       sourceId,
       versionId: current.versionId,
       chapterId: leaf.chapterId,
@@ -206,7 +204,7 @@ export class Operations {
         sourceId,
         inContext: new Set([sourceId]),
         memory: snapshot,
-        untrusted: summary.trust === "untrusted",
+        untrusted: summary.trust === "untrusted" || memoryPrompt.untrusted,
         request: {
           request: spec.instruction(
             request.language === undefined ? {} : { language: request.language },
@@ -232,7 +230,6 @@ export class Operations {
     };
     this.#running.set(operation.id, operation);
     this.#options.broadcast(startedMessage(operation));
-    this.#options.broadcast({ type: "readerMemoryChanged", part: "history" });
 
     const run = this.#run(operation, target, {
       model,
@@ -242,7 +239,7 @@ export class Operations {
         selection: selectionText,
         context,
         readerLanguage: request.readerLanguage,
-        memory: [profile, history],
+        memory: [memoryPrompt.profile, memoryPrompt.history],
         ...(lineage === undefined ? {} : { lineage }),
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
@@ -522,7 +519,7 @@ export class Operations {
           body,
           text,
         });
-        await this.#recordExplanation(operation, body, text);
+        await this.#recordExplanation(operation, body);
         return { kind: "popover", body };
       }
       case "insertBlocks":
@@ -562,7 +559,7 @@ export class Operations {
       return { kind: "failed", reason: "rejected" };
     }
     if (patch.operation === "insertBlocks") {
-      await this.#recordExplanation(operation, patch.blocks, text);
+      await this.#recordExplanation(operation, patch.blocks);
     }
     return {
       kind: "committed",
@@ -573,12 +570,12 @@ export class Operations {
 
   async #recordExplanation(
     operation: RunningOperation,
-    body: readonly Block[],
-    text: string,
+    delivered: readonly Block[],
   ): Promise<void> {
     const term = operation.explainedTerm;
     if (term === undefined) return;
     try {
+      const body = historyBody(delivered);
       await this.#options.library.readerMemory.record({
         kind: "explained",
         sourceId: operation.sourceId,
@@ -586,10 +583,9 @@ export class Operations {
         blockId: operation.anchor.blockId,
         term,
         action: operation.action,
-        text,
-        body: historyBody(body),
+        text: historyText(body),
+        body,
       });
-      this.#options.broadcast({ type: "readerMemoryChanged", part: "history" });
     } catch (error) {
       this.#options.log(
         `could not save the delivered explanation in reading history: ${this.#options.credentials.redact(describeError(error))}`,

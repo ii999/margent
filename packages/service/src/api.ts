@@ -63,7 +63,7 @@ export function createHandlers(parts: Parts): Handlers {
   const { library, installation, documents, agent, operations, conversations, scanner, broadcast } =
     parts;
   const memory = library.readerMemory;
-  const memoryChanged = (part: "profile" | "history") => {
+  memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
   };
   return {
@@ -202,20 +202,17 @@ export function createHandlers(parts: Parts): Handlers {
     addProfileEntry: async (_params, body) => {
       const result = await memory.addEntry(body);
       if (result.kind === "profileFull") return { status: 409, body: { error: result.kind } };
-      if (result.kind === "added") memoryChanged("profile");
       return { status: 200, body: { entry: result.entry } };
     },
 
     updateProfileEntry: async ({ entryId }, body) => {
       const entry = await memory.updateEntry(entryId, body);
       if (entry === undefined) return NOT_FOUND;
-      memoryChanged("profile");
       return { status: 200, body: { entry } };
     },
 
     deleteProfileEntry: async ({ entryId }) => {
       if (!(await memory.deleteEntry(entryId))) return NOT_FOUND;
-      memoryChanged("profile");
       return { status: 204 };
     },
 
@@ -223,13 +220,11 @@ export function createHandlers(parts: Parts): Handlers {
 
     deleteHistoryRecord: async ({ recordId }) => {
       if (!(await memory.deleteHistoryRecord(recordId))) return NOT_FOUND;
-      memoryChanged("history");
       return { status: 204 };
     },
 
     clearHistory: async () => {
       await memory.clearHistory();
-      memoryChanged("history");
       return { status: 204 };
     },
 
@@ -243,7 +238,6 @@ export function createHandlers(parts: Parts): Handlers {
       if (found === undefined) return NOT_FOUND;
       if (!found) return { status: 422, body: { error: "blockNotFound" } };
       await memory.record({ kind: "paused", sourceId, versionId, blockId });
-      memoryChanged("history");
       return { status: 204 };
     },
 
