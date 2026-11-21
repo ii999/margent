@@ -144,11 +144,19 @@ export const ReaderMemoryEvent = object({
 export type ReaderMemoryEvent = Static<typeof ReaderMemoryEvent>;
 
 /**
- * The key by which terms are compared: NFKC, lowercase, without surrounding whitespace, and with
- * inner whitespace collapsed to one space.
+ * The key by which terms are compared: NFKC, lowercase with final sigma folded to sigma, without
+ * surrounding whitespace, and with inner whitespace collapsed to one space.
  */
 export function termKey(term: string): string {
-  return term.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+  return foldSigma(term.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase());
+}
+
+/**
+ * Lowercasing a whole word turns a closing capital sigma into final sigma, while lowercasing it
+ * alone gives sigma; folding final sigma to sigma, as case folding does, makes both the same.
+ */
+function foldSigma(text: string): string {
+  return text.replaceAll("\u03c2", "\u03c3");
 }
 
 /** Scripts written without spaces between words, which are matched on word segments. */
@@ -174,7 +182,7 @@ export interface TermText {
 }
 
 function searchableForm(text: string): string {
-  return text.normalize("NFKD").toLowerCase().normalize("NFKD");
+  return foldSigma(text.normalize("NFKD").toLowerCase().normalize("NFKD"));
 }
 
 /** Prepares `text` once for matching any number of terms with `termOccurrences`. */
@@ -220,8 +228,8 @@ export function termText(text: string): TermText {
 /**
  * The occurrences of `term` in `text`, compared in the same compatibility form and case as
  * `termKey`, so that precomposed and decomposed letters, full-width and ASCII forms, and
- * compatibility and conjoining Hangul find each other: as a whole word, or, for a term in a script
- * written without spaces, as a run that begins and ends at word segment boundaries. Whitespace
+ * compatibility and conjoining Hangul find each other, and final sigma matches sigma: as a whole
+ * word, or, for a term whose searchable form is in a script written without spaces, as a run that begins and ends at word segment boundaries. Whitespace
  * inside the term matches any run of whitespace. The spans are offsets in the original text and
  * cover whole graphemes. Pass a prepared `TermText` to match many terms against one text.
  */
@@ -248,7 +256,9 @@ export function termOccurrences(text: string | TermText, term: string): TextSpan
     if (end < searchable.length && ends[end] === to) return;
     spans.push({ start: from, end: to });
   };
-  if (SEGMENTED_SCRIPT.test(term)) {
+  // The searchable form decides the script: a compatibility character such as ㍿ decomposes into
+  // the Han characters it stands for.
+  if (SEGMENTED_SCRIPT.test(trimmed)) {
     const boundaries = prepared.segmentBoundaries();
     for (const match of searchable.matchAll(new RegExp(body, "gu"))) {
       const end = match.index + match[0].length;

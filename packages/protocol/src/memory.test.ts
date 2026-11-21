@@ -132,6 +132,27 @@ describe("term matching", () => {
     expect(termKey("\u3131\u314f")).toBe(termKey("\uac00"));
   });
 
+  it("matches a word ending in capital sigma, in any case, as the same term", () => {
+    expect(occurrences("\u039f\u03a3", "\u039f\u03a3")).toEqual(["\u039f\u03a3"]);
+    expect(
+      occurrences(
+        "\u0397 \u039f\u0394\u039f\u03a3 \u03b5\u03af\u03bd\u03b1\u03b9",
+        "\u03bf\u03b4\u03bf\u03c2",
+      ),
+    ).toEqual(["\u039f\u0394\u039f\u03a3"]);
+    expect(occurrences("\u03bf\u03b4\u03bf\u03c2", "\u039f\u0394\u039f\u03a3")).toEqual([
+      "\u03bf\u03b4\u03bf\u03c2",
+    ]);
+    expect(termKey("\u039f\u03a3")).toBe(termKey("\u03bf\u03c3"));
+  });
+
+  it("chooses segment matching from the term's compatibility form", () => {
+    const text = "\u65c5\u682a\u5f0f\u4f1a\u793e\u5916";
+    expect(termOccurrences(text, "\u682a\u5f0f\u4f1a\u793e")).toEqual([{ start: 1, end: 5 }]);
+    expect(termOccurrences(text, "\u337f")).toEqual([{ start: 1, end: 5 }]);
+    expect(occurrences("\u65c5\u337f\u5916", "\u682a\u5f0f\u4f1a\u793e")).toEqual(["\u337f"]);
+  });
+
   it("finds terms of scripts without spaces at word segment boundaries", () => {
     const text = "函数式编程里，单子是一种结构。单子律有三条。";
     const found = termOccurrences(text, "单子");
