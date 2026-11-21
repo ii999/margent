@@ -1,0 +1,187 @@
+// Reader memory: the reader profile and the reading history, their records, and the term matcher
+// that the service and the web core share for concept lineage and for the markers on explained
+// terms.
+
+import { Type, type Static, type TSchema } from "typebox";
+import { Action } from "./agent.js";
+import { BlockSchema } from "./layer.js";
+import { ConversationId, Id } from "./library.js";
+
+function object<Properties extends Record<string, TSchema>>(properties: Properties) {
+  return Type.Object(properties, { additionalProperties: false });
+}
+
+/** The ID of a profile entry or a history record: a lowercase version-4 UUID. */
+export const MemoryId = Type.String({
+  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+});
+
+/** The most entries a profile holds. */
+export const PROFILE_LIMIT = 200;
+/** The longest term that the history records as explained. */
+export const TERM_LIMIT = 100;
+
+export const ProfileCategory = Type.Union([
+  Type.Literal("knowledge"),
+  Type.Literal("style"),
+  Type.Literal("environment"),
+]);
+export type ProfileCategory = Static<typeof ProfileCategory>;
+
+const ProfileText = Type.String({ minLength: 1, maxLength: 500 });
+const BlockId = Type.String({ minLength: 1, maxLength: 200 });
+const Term = Type.String({ minLength: 1, maxLength: TERM_LIMIT });
+
+export const ProfileEntry = object({
+  id: MemoryId,
+  category: ProfileCategory,
+  text: ProfileText,
+  /** `stated` when the reader wrote it, `inferred` when the agent recorded it. */
+  origin: Type.Union([Type.Literal("stated"), Type.Literal("inferred")]),
+  /** For an inferred entry, the conversation it came from. */
+  from: Type.Optional(object({ sourceId: Id, conversationId: ConversationId })),
+  createdAt: Type.Number(),
+  updatedAt: Type.Number(),
+});
+export type ProfileEntry = Static<typeof ProfileEntry>;
+
+/** The entries by category, then oldest first. */
+export const ProfileResponse = object({ entries: Type.Array(ProfileEntry) });
+export type ProfileResponse = Static<typeof ProfileResponse>;
+
+/** Adds an entry, or replaces the category and text of one, which makes it `stated`. */
+export const ProfileEntryRequest = object({ category: ProfileCategory, text: ProfileText });
+export type ProfileEntryRequest = Static<typeof ProfileEntryRequest>;
+
+export const ProfileEntryResponse = object({ entry: ProfileEntry });
+export type ProfileEntryResponse = Static<typeof ProfileEntryResponse>;
+
+/** An explanation of a term that the history holds. */
+export const ExplainedSummary = object({
+  id: MemoryId,
+  term: Term,
+  sourceId: Id,
+  sourceTitle: Type.String(),
+  versionId: Id,
+  blockId: BlockId,
+  createdAt: Type.Number(),
+  /** The result as delivered, with outside links and images reduced to their text. */
+  body: Type.Array(BlockSchema),
+});
+export type ExplainedSummary = Static<typeof ExplainedSummary>;
+
+export const HistoryResponse = object({
+  /** The explained terms, newest first. */
+  explained: Type.Array(ExplainedSummary),
+  /** The number of passages where the reader paused or asked. */
+  passages: Type.Integer({ minimum: 0 }),
+});
+export type HistoryResponse = Static<typeof HistoryResponse>;
+
+/** A term explained in any source, with its newest explanations, at most three. */
+export const ExplainedTerm = object({
+  term: Term,
+  explanations: Type.Array(ExplainedSummary, { maxItems: 3 }),
+});
+export type ExplainedTerm = Static<typeof ExplainedTerm>;
+
+export const ExplainedTermsResponse = object({ terms: Type.Array(ExplainedTerm) });
+export type ExplainedTermsResponse = Static<typeof ExplainedTermsResponse>;
+
+/** The reader stayed at a block of the version. */
+export const PauseRequest = object({ versionId: Id, blockId: BlockId });
+export type PauseRequest = Static<typeof PauseRequest>;
+
+export const MemoryRejection = Type.Union([
+  object({ error: Type.Literal("profileFull") }),
+  object({ error: Type.Literal("blockNotFound") }),
+]);
+export type MemoryRejection = Static<typeof MemoryRejection>;
+
+/** The payload of one record in a writer's profile log, before clock and writer metadata. */
+export const ProfileRecord = Type.Union([
+  object({ kind: Type.Literal("entry"), entry: ProfileEntry }),
+  object({ kind: Type.Literal("entryRemoved"), id: MemoryId }),
+]);
+export type ProfileRecord = Static<typeof ProfileRecord>;
+
+const passage = { id: MemoryId, sourceId: Id, versionId: Id, blockId: BlockId };
+
+/** The payload of one record in a writer's history log, before clock and writer metadata. */
+export const HistoryRecord = Type.Union([
+  object({
+    kind: Type.Literal("explained"),
+    ...passage,
+    term: Term,
+    action: Action,
+    text: Type.String(),
+    body: Type.Array(BlockSchema),
+  }),
+  object({
+    kind: Type.Literal("asked"),
+    ...passage,
+    via: Type.Union([Action, Type.Literal("conversation")]),
+  }),
+  object({ kind: Type.Literal("paused"), ...passage }),
+  /** Removes one record of any writer. */
+  object({ kind: Type.Literal("removed"), id: MemoryId }),
+  /** Removes every history record of every writer that precedes it. */
+  object({ kind: Type.Literal("cleared") }),
+]);
+export type HistoryRecord = Static<typeof HistoryRecord>;
+
+export const ReaderMemoryEvent = object({
+  type: Type.Literal("readerMemoryChanged"),
+  part: Type.Union([Type.Literal("profile"), Type.Literal("history")]),
+});
+export type ReaderMemoryEvent = Static<typeof ReaderMemoryEvent>;
+
+/**
+ * The key by which terms are compared: NFKC, lowercase, without surrounding whitespace, and with
+ * inner whitespace collapsed to one space.
+ */
+export function termKey(term: string): string {
+  return term.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+/** Scripts written without spaces between words, which are matched on word segments. */
+const SEGMENTED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** A span of UTF-16 code units, from `start` to before `end`. */
+export interface TextSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * The occurrences of `term` in `text`, without regard to case: as a whole word, or, for a term in
+ * a script written without spaces, as a run that begins and ends at word segment boundaries.
+ * Whitespace inside the term matches any run of whitespace.
+ */
+export function termOccurrences(text: string, term: string): TextSpan[] {
+  const trimmed = term.trim();
+  if (trimmed === "") return [];
+  const body = trimmed
+    .split(/\s+/u)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("\\s+");
+  const spans: TextSpan[] = [];
+  if (SEGMENTED_SCRIPT.test(trimmed)) {
+    const boundaries = new Set<number>([text.length]);
+    for (const { index } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+      boundaries.add(index);
+    }
+    for (const match of text.matchAll(new RegExp(body, "giu"))) {
+      const end = match.index + match[0].length;
+      if (boundaries.has(match.index) && boundaries.has(end)) {
+        spans.push({ start: match.index, end });
+      }
+    }
+    return spans;
+  }
+  const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${body}(?![\\p{L}\\p{N}\\p{M}])`, "giu");
+  for (const match of text.matchAll(word)) {
+    spans.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return spans;
+}
