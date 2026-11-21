@@ -40,6 +40,15 @@ const handlers: Handlers = {
   chapter: notFound,
   locate: notFound,
   setPosition: notFound,
+  readerProfile: () => Promise.resolve({ status: 200, body: { entries: [] } }),
+  addProfileEntry: notFound,
+  updateProfileEntry: notFound,
+  deleteProfileEntry: notFound,
+  readingHistory: () => Promise.resolve({ status: 200, body: { explained: [], passages: 0 } }),
+  deleteHistoryRecord: notFound,
+  clearHistory: () => Promise.resolve({ status: 204 }),
+  explainedTerms: notFound,
+  reportPause: notFound,
   submitTransaction: notFound,
   settings: () =>
     Promise.resolve({

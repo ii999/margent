@@ -18,6 +18,7 @@ import {
 } from "@interleaf/document";
 import {
   LANDING_FORMS,
+  TERM_LIMIT,
   offersAction,
   selectionKind,
   type Action,
@@ -35,8 +36,16 @@ import { fetchedAssets, type Library } from "../library/library.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
 import { assembleContext, conceptLineage, readableBlocks } from "./context.js";
-import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
-import { ACTION_SPECS, actionPrompt, maxTokens, systemPrompt, targetWords } from "./prompts.js";
+import { answerBlocks, historyBody, insertedAnswer, replacementOf } from "./output.js";
+import {
+  ACTION_SPECS,
+  actionPrompt,
+  maxTokens,
+  readerHistoryPrompt,
+  readerProfilePrompt,
+  systemPrompt,
+  targetWords,
+} from "./prompts.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
@@ -54,6 +63,7 @@ interface RunningOperation {
   readonly form: LandingForm;
   readonly anchor: Anchor;
   readonly targetWords: number;
+  readonly explainedTerm?: string;
   readonly controller: AbortController;
   cancellable: boolean;
   text: string;
@@ -138,8 +148,9 @@ export class Operations {
       return { status: 422, body: { error: "actionNotOffered" } };
     }
     const leaves = indexLeafBlocks(source);
-    const target = leaves.get(selection.anchor.blockId)?.block;
-    if (target === undefined) return { status: 422, body: { error: "anchorUnresolved" } };
+    const leaf = leaves.get(selection.anchor.blockId);
+    if (leaf === undefined) return { status: 422, body: { error: "anchorUnresolved" } };
+    const target = leaf.block;
     const positionBlock =
       request.position !== undefined && leaves.has(request.position.blockId)
         ? request.position.blockId
@@ -165,12 +176,36 @@ export class Operations {
       contextWindow: model.contextWindow,
       flagged,
     });
+    const term = kind === "word" || kind === "character" ? selectionText : undefined;
+    const recordsExplanation =
+      (action === "meaning" || action === "background") &&
+      term !== undefined &&
+      Array.from(term).length <= TERM_LIMIT;
+    const memory = library.readerMemory;
+    const snapshot = await memory.snapshot();
+    const profile = readerProfilePrompt(snapshot.profile);
+    const history = await readerHistoryPrompt(memory, snapshot.history, {
+      sourceId,
+      versionId: current.versionId,
+      chapterId: leaf.chapterId,
+      leaves,
+      ...(term === undefined ? {} : { term }),
+      ...(summary.fiction ? { visible } : {}),
+    });
+    await memory.record({
+      kind: "asked",
+      sourceId,
+      versionId: current.versionId,
+      blockId: target.id,
+      via: action,
+    });
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,
       gate: {
         sourceId,
         inContext: new Set([sourceId]),
+        memory: snapshot,
         untrusted: summary.trust === "untrusted",
         request: {
           request: spec.instruction(
@@ -190,12 +225,14 @@ export class Operations {
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
+      ...(recordsExplanation ? { explainedTerm: term } : {}),
       controller: new AbortController(),
       cancellable: true,
       text: "",
     };
     this.#running.set(operation.id, operation);
     this.#options.broadcast(startedMessage(operation));
+    this.#options.broadcast({ type: "readerMemoryChanged", part: "history" });
 
     const run = this.#run(operation, target, {
       model,
@@ -205,6 +242,7 @@ export class Operations {
         selection: selectionText,
         context,
         readerLanguage: request.readerLanguage,
+        memory: [profile, history],
         ...(lineage === undefined ? {} : { lineage }),
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
@@ -484,6 +522,7 @@ export class Operations {
           body,
           text,
         });
+        await this.#recordExplanation(operation, body, text);
         return { kind: "popover", body };
       }
       case "insertBlocks":
@@ -522,11 +561,40 @@ export class Operations {
       await this.removeUnusedFetched(operation.sourceId);
       return { kind: "failed", reason: "rejected" };
     }
+    if (patch.operation === "insertBlocks") {
+      await this.#recordExplanation(operation, patch.blocks, text);
+    }
     return {
       kind: "committed",
       epoch: result.body?.epoch ?? "",
       sequence: result.body?.sequence ?? 0,
     };
+  }
+
+  async #recordExplanation(
+    operation: RunningOperation,
+    body: readonly Block[],
+    text: string,
+  ): Promise<void> {
+    const term = operation.explainedTerm;
+    if (term === undefined) return;
+    try {
+      await this.#options.library.readerMemory.record({
+        kind: "explained",
+        sourceId: operation.sourceId,
+        versionId: operation.versionId,
+        blockId: operation.anchor.blockId,
+        term,
+        action: operation.action,
+        text,
+        body: historyBody(body),
+      });
+      this.#options.broadcast({ type: "readerMemoryChanged", part: "history" });
+    } catch (error) {
+      this.#options.log(
+        `could not save the delivered explanation in reading history: ${this.#options.credentials.redact(describeError(error))}`,
+      );
+    }
   }
 
   seed(sourceId: string, versionId: string, operationId: string): KeptPopover | undefined {

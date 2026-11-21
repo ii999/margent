@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { contentOf } from "./inputs.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import { contentOf, GateInputs } from "./inputs.js";
 import {
   ExactIndex,
   WinnowIndex,
@@ -61,6 +68,57 @@ describe("the policy module", () => {
       kind: "deny",
       material: "otherDocument",
       encoding,
+    });
+  });
+
+  describe("reader memory", () => {
+    const profileText = "The reader deploys from a dedicated workstation in the west building.";
+    const term = "molecular orbital theory";
+    const explanation =
+      "Higher retention during warming follows from the slower release of bound molecules.";
+    const statedAddress = "https://stated.example/reference";
+    const inferredAddress = "https://inferred.example/reference";
+    let folder: string;
+    let policy: PolicyInputs;
+
+    beforeAll(async () => {
+      folder = await mkdtemp(join(tmpdir(), "interleaf-memory-policy-"));
+      const installation = await Installation.open(folder);
+      const storage = new FileStorage(installation.settings.library, installation.writerId);
+      await storage.initialize();
+      const library = new Library({ storage, installation, clock: new HybridClock() });
+      const memory = library.readerMemory;
+      await memory.addEntry({ category: "environment", text: profileText + " " + statedAddress });
+      await memory.addEntry(
+        { category: "knowledge", text: "Reads this reference " + inferredAddress },
+        { sourceId: "source0001", conversationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+      );
+      await memory.record({
+        kind: "explained",
+        action: "meaning",
+        term,
+        text: explanation,
+        body: [],
+        sourceId: "source0001",
+        versionId: "version001",
+        blockId: "p1",
+      });
+      policy = await new GateInputs(library).inputs(new Set(["source0001"]));
+    });
+
+    afterAll(async () => {
+      await rm(folder, { recursive: true, force: true });
+    });
+
+    it.each(forms)("denies memory carried in %s form", (encoding, form) => {
+      for (const text of [profileText, term, explanation]) {
+        expect(decide(form(text), policy)).toEqual({ kind: "deny", material: "memory", encoding });
+      }
+    });
+
+    it("allows stated addresses and protects inferred addresses", () => {
+      expect(decide(statedAddress, policy)).toEqual({ kind: "allow" });
+      expect(decide(inferredAddress, policy)).toMatchObject({ kind: "deny", material: "memory" });
     });
   });
 

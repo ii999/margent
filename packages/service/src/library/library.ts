@@ -39,6 +39,7 @@ import { compareStamped, type HybridClock } from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
+import { ReaderMemory } from "./reader-memory.js";
 import type {
   ConversationDeletion,
   LibraryStorage,
@@ -83,6 +84,7 @@ interface ObservedDeletion {
 }
 
 export class Library {
+  readonly readerMemory: ReaderMemory;
   readonly #storage: LibraryStorage;
   readonly #installation: Installation;
   readonly #clock: HybridClock;
@@ -108,6 +110,11 @@ export class Library {
     this.#clock = options.clock;
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
+    this.readerMemory = new ReaderMemory(
+      options.storage,
+      options.clock,
+      options.installation.writerId,
+    );
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {
@@ -380,6 +387,23 @@ export class Library {
   /** The block tree of a source version. */
   source(sourceId: string, versionId: string): Promise<SourceVersion> {
     return this.#version(sourceId, versionId);
+  }
+
+  /** The title of an exact version, or undefined when it is missing. */
+  async versionTitle(sourceId: string, versionId: string): Promise<string | undefined> {
+    const source = await this.#storage.readSource(sourceId);
+    return source?.versions.find(({ id }) => id === versionId)?.metadata.title;
+  }
+
+  /** Whether an exact version contains the block, or undefined when the version is missing. */
+  async hasVersionBlock(
+    sourceId: string,
+    versionId: string,
+    blockId: string,
+  ): Promise<boolean | undefined> {
+    if ((await this.versionTitle(sourceId, versionId)) === undefined) return undefined;
+    const source = await this.source(sourceId, versionId);
+    return source.chapters.some((chapter) => containsBlock(chapter.blocks, blockId));
   }
 
   /** The summary of a source, or undefined for an unknown source. */

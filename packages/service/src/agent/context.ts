@@ -17,6 +17,7 @@ import {
   type LeafBlock,
   type SourceVersion,
 } from "@interleaf/document";
+import { termOccurrences } from "@interleaf/protocol";
 
 /** The share of the model's context window that the document prefix may take. */
 const PREFIX_SHARE = 0.6;
@@ -92,19 +93,10 @@ export function conceptLineage(
 ): string {
   const leaves = leavesOf(source.chapters);
   const chapter = leaves.find((leaf) => leaf.block.id === selectionBlockId)?.chapterIndex ?? 0;
-  const needle = term.trim().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${needle}(?![\\p{L}\\p{N}\\p{M}])`, "iu");
-  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(term);
-  const segments = cjk ? new Intl.Segmenter(undefined, { granularity: "word" }) : undefined;
-  const normalized = term.trim().toLowerCase();
   return renderLeaves(
     leaves
       .filter(({ chapterIndex, block }) => {
-        if (chapterIndex >= chapter) return false;
-        const text = blockText(block);
-        return segments === undefined
-          ? word.test(text)
-          : [...segments.segment(text)].some(({ segment }) => segment.toLowerCase() === normalized);
+        return chapterIndex < chapter && termOccurrences(blockText(block), term).length > 0;
       })
       .slice(0, 5),
     flagged,

@@ -1,0 +1,243 @@
+import { randomUUID } from "node:crypto";
+import {
+  PROFILE_LIMIT,
+  termKey,
+  type ExplainedSummary,
+  type ExplainedTerm,
+  type HistoryResponse,
+  type ProfileEntry,
+  type ProfileEntryRequest,
+  type HistoryRecord,
+} from "@interleaf/protocol";
+import { normalize } from "../gate/material.js";
+import type { HybridClock, Stamped } from "./clock.js";
+import {
+  latestProfileRecords,
+  liveHistoryRecords,
+  type Explanation,
+  type HistoryEvent,
+} from "./memory-records.js";
+import type { LibraryStorage, StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
+
+const CATEGORY_ORDER = ["knowledge", "style", "environment"] as const;
+
+type NewHistoryEvent = HistoryRecord extends infer Record
+  ? Record extends { sourceId: string }
+    ? Omit<Record, "id">
+    : never
+  : never;
+
+type AddResult =
+  | { readonly kind: "profileFull" }
+  | { readonly kind: "added" | "existing"; readonly entry: ProfileEntry };
+
+export interface ReaderMemorySnapshot {
+  readonly profile: readonly ProfileEntry[];
+  readonly history: readonly HistoryEvent[];
+}
+
+/** Reader memory shared by all sources of the library. */
+export class ReaderMemory {
+  readonly #storage: LibraryStorage;
+  readonly #clock: HybridClock;
+  readonly #writer: string;
+  #pending: Promise<unknown> = Promise.resolve();
+  #profile?: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] };
+  #history?: { records: readonly StampedHistoryRecord[]; events: HistoryEvent[] };
+  #snapshot?: ReaderMemorySnapshot;
+
+  constructor(storage: LibraryStorage, clock: HybridClock, writer: string) {
+    this.#storage = storage;
+    this.#clock = clock;
+    this.#writer = writer;
+  }
+
+  profile(): Promise<readonly ProfileEntry[]> {
+    return this.#serialized(() => this.#readProfile());
+  }
+
+  history(): Promise<readonly HistoryEvent[]> {
+    return this.#serialized(() => this.#readHistory());
+  }
+
+  snapshot(): Promise<ReaderMemorySnapshot> {
+    return this.#serialized(async () => {
+      const profile = await this.#readProfile();
+      const history = await this.#readHistory();
+      if (this.#snapshot?.profile === profile && this.#snapshot.history === history) {
+        return this.#snapshot;
+      }
+      this.#snapshot = { profile, history };
+      return this.#snapshot;
+    });
+  }
+
+  async historyForContext(history: readonly HistoryEvent[]): Promise<readonly HistoryEvent[]> {
+    if (history.length === 0) return history;
+    const sources = new Set((await this.#storage.listSources()).map(({ id }) => id));
+    return history.filter(({ sourceId }) => sources.has(sourceId));
+  }
+
+  addEntry(
+    request: ProfileEntryRequest,
+    from?: NonNullable<ProfileEntry["from"]>,
+  ): Promise<AddResult> {
+    return this.#serialized(async () => {
+      const entries = await this.#readProfile();
+      const key = normalize(request.text);
+      const existing = entries.find((entry) => normalize(entry.text) === key);
+      if (existing !== undefined) return { kind: "existing", entry: existing };
+      if (entries.length >= PROFILE_LIMIT) return { kind: "profileFull" };
+      const stamp = this.#stamp();
+      const entry: ProfileEntry = {
+        ...request,
+        id: randomUUID(),
+        ...(from === undefined ? { origin: "stated" } : { origin: "inferred", from }),
+        createdAt: stamp.time,
+        updatedAt: stamp.time,
+      };
+      await this.#storage.writeProfileRecords([{ ...stamp, kind: "entry", entry }]);
+      return { kind: "added", entry };
+    });
+  }
+
+  updateEntry(id: string, request: ProfileEntryRequest): Promise<ProfileEntry | undefined> {
+    return this.#serialized(async () => {
+      const existing = (await this.#readProfile()).find((entry) => entry.id === id);
+      if (existing === undefined) return undefined;
+      const stamp = this.#stamp();
+      const entry: ProfileEntry = {
+        ...request,
+        id,
+        origin: "stated",
+        createdAt: existing.createdAt,
+        updatedAt: stamp.time,
+      };
+      await this.#storage.writeProfileRecords([{ ...stamp, kind: "entry", entry }], true);
+      return entry;
+    });
+  }
+
+  deleteEntry(id: string): Promise<boolean> {
+    return this.#serialized(async () => {
+      if (!(await this.#readProfile()).some((entry) => entry.id === id)) return false;
+      await this.#storage.writeProfileRecords(
+        [{ ...this.#stamp(), kind: "entryRemoved", id }],
+        true,
+      );
+      return true;
+    });
+  }
+
+  record(event: NewHistoryEvent): Promise<void> {
+    return this.#serialized(async () => {
+      await this.#readHistory();
+      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), ...event, id: randomUUID() }]);
+    });
+  }
+
+  deleteHistoryRecord(id: string): Promise<boolean> {
+    return this.#serialized(async () => {
+      if (!(await this.#readHistory()).some((event) => event.id === id)) return false;
+      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), kind: "removed", id }]);
+      return true;
+    });
+  }
+
+  clearHistory(): Promise<void> {
+    return this.#serialized(async () => {
+      await this.#readHistory();
+      await this.#storage.writeHistoryRecords([{ ...this.#stamp(), kind: "cleared" }]);
+    });
+  }
+
+  async historySummary(): Promise<HistoryResponse> {
+    const explanations: Explanation[] = [];
+    const passages = new Set<string>();
+    for (const event of await this.history()) {
+      if (event.kind === "explained") explanations.push(event);
+      else passages.add(`${event.sourceId}/${event.versionId}/${event.blockId}`);
+    }
+    return { explained: await this.explanationSummaries(explanations), passages: passages.size };
+  }
+
+  async explainedTerms(sourceId: string, versionId: string): Promise<ExplainedTerm[]> {
+    const byTerm = new Map<string, Explanation[]>();
+    for (const event of await this.historyForContext(await this.history())) {
+      if (event.kind !== "explained") continue;
+      const key = termKey(event.term);
+      const matches = byTerm.get(key);
+      if (matches === undefined) byTerm.set(key, [event]);
+      else if (matches.length < 3 || (event.sourceId === sourceId && event.versionId === versionId))
+        matches.push(event);
+    }
+    const summaries = await this.explanationSummaries([...byTerm.values()].flat());
+    const terms = new Map<string, ExplainedTerm>();
+    for (const summary of summaries) {
+      const key = termKey(summary.term);
+      const term = terms.get(key);
+      if (term === undefined) terms.set(key, { term: summary.term, explanations: [summary] });
+      else term.explanations.push(summary);
+    }
+    return [...terms.values()];
+  }
+
+  async explanationSummaries(explanations: readonly Explanation[]): Promise<ExplainedSummary[]> {
+    const sources = new Map<string, ReturnType<LibraryStorage["readSource"]>>();
+    return Promise.all(
+      explanations.map(async ({ id, term, sourceId, versionId, blockId, time, body }) => {
+        let source = sources.get(sourceId);
+        if (source === undefined) {
+          source = this.#storage.readSource(sourceId);
+          sources.set(sourceId, source);
+        }
+        const title = (await source)?.versions.find(({ id }) => id === versionId)?.metadata.title;
+        return {
+          id,
+          term,
+          sourceId,
+          sourceTitle: title ?? "",
+          versionId,
+          blockId,
+          createdAt: time,
+          body,
+        };
+      }),
+    );
+  }
+
+  async #readProfile(): Promise<readonly ProfileEntry[]> {
+    const records = await this.#storage.readProfileRecords();
+    if (this.#profile?.records === records) return this.#profile.entries;
+    for (const record of records) this.#clock.observe(record);
+    const entries = [...latestProfileRecords(records).values()]
+      .flatMap((record) => (record.kind === "entry" ? [record.entry] : []))
+      .sort(
+        (a, b) =>
+          CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
+          a.createdAt - b.createdAt ||
+          a.id.localeCompare(b.id),
+      );
+    this.#profile = { records, entries };
+    return entries;
+  }
+
+  async #readHistory(): Promise<readonly HistoryEvent[]> {
+    const records = await this.#storage.readHistoryRecords();
+    if (this.#history?.records === records) return this.#history.events;
+    for (const record of records) this.#clock.observe(record);
+    const events = liveHistoryRecords(records);
+    this.#history = { records, events };
+    return events;
+  }
+
+  #stamp(): Stamped {
+    return { ...this.#clock.tick(), writer: this.#writer };
+  }
+
+  #serialized<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#pending.then(work);
+    this.#pending = next.catch(() => undefined);
+    return next;
+  }
+}

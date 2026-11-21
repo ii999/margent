@@ -14,6 +14,7 @@ import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
 import type { Documents } from "../documents.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
+import type { ReaderMemorySnapshot } from "../library/reader-memory.js";
 import { ImageFetcher } from "./fetch.js";
 import { GateInputs } from "./inputs.js";
 import { canonicalAddress } from "./material.js";
@@ -41,6 +42,8 @@ export interface GateRun {
   readonly sourceId: string;
   /** The sources the agent's context held. */
   readonly inContext: ReadonlySet<string>;
+  /** The memory available to the agent, including entries erased during the call. */
+  readonly memory?: ReaderMemorySnapshot;
   /** Whether the agent's context held untrusted content. */
   readonly untrusted: boolean;
   readonly request: ReaderRequest;
@@ -163,7 +166,7 @@ export class Gate {
     if (checked.length === 0) return verdicts;
     let inputs: PolicyInputs;
     try {
-      inputs = await this.#inputs.inputs(run.inContext);
+      inputs = await this.#inputs.inputs(run.inContext, run.memory);
     } catch (error) {
       run.signal.throwIfAborted();
       this.#options.log(

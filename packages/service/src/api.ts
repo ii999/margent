@@ -62,6 +62,10 @@ export interface Parts {
 export function createHandlers(parts: Parts): Handlers {
   const { library, installation, documents, agent, operations, conversations, scanner, broadcast } =
     parts;
+  const memory = library.readerMemory;
+  const memoryChanged = (part: "profile" | "history") => {
+    broadcast({ type: "readerMemoryChanged", part });
+  };
   return {
     subscribeLayer: async (request, deliver) => {
       const found = await documents.subscribe(request, deliver, () => {
@@ -191,6 +195,56 @@ export function createHandlers(parts: Parts): Handlers {
         case "unresolved":
           return { status: 422, body: { error: "positionUnresolved" } };
       }
+    },
+
+    readerProfile: async () => ({ status: 200, body: { entries: [...(await memory.profile())] } }),
+
+    addProfileEntry: async (_params, body) => {
+      const result = await memory.addEntry(body);
+      if (result.kind === "profileFull") return { status: 409, body: { error: result.kind } };
+      if (result.kind === "added") memoryChanged("profile");
+      return { status: 200, body: { entry: result.entry } };
+    },
+
+    updateProfileEntry: async ({ entryId }, body) => {
+      const entry = await memory.updateEntry(entryId, body);
+      if (entry === undefined) return NOT_FOUND;
+      memoryChanged("profile");
+      return { status: 200, body: { entry } };
+    },
+
+    deleteProfileEntry: async ({ entryId }) => {
+      if (!(await memory.deleteEntry(entryId))) return NOT_FOUND;
+      memoryChanged("profile");
+      return { status: 204 };
+    },
+
+    readingHistory: async () => ({ status: 200, body: await memory.historySummary() }),
+
+    deleteHistoryRecord: async ({ recordId }) => {
+      if (!(await memory.deleteHistoryRecord(recordId))) return NOT_FOUND;
+      memoryChanged("history");
+      return { status: 204 };
+    },
+
+    clearHistory: async () => {
+      await memory.clearHistory();
+      memoryChanged("history");
+      return { status: 204 };
+    },
+
+    explainedTerms: async ({ sourceId, versionId }) => {
+      if ((await library.versionTitle(sourceId, versionId)) === undefined) return NOT_FOUND;
+      return { status: 200, body: { terms: await memory.explainedTerms(sourceId, versionId) } };
+    },
+
+    reportPause: async ({ sourceId }, { versionId, blockId }) => {
+      const found = await library.hasVersionBlock(sourceId, versionId, blockId);
+      if (found === undefined) return NOT_FOUND;
+      if (!found) return { status: 422, body: { error: "blockNotFound" } };
+      await memory.record({ kind: "paused", sourceId, versionId, blockId });
+      memoryChanged("history");
+      return { status: 204 };
     },
 
     settings: () => Promise.resolve({ status: 200, body: installation.settings }),

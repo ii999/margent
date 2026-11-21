@@ -8,14 +8,15 @@ import {
   type Patch,
   type SourceVersion,
 } from "@interleaf/document";
-import type {
-  ConversationEvent,
-  ConversationOutcome,
-  ConversationRecord,
-  ConversationSeed,
-  SendConversationMessageRequest,
-  SourceSummary,
-  StartConversationRequest,
+import {
+  PROFILE_LIMIT,
+  type ConversationEvent,
+  type ConversationOutcome,
+  type ConversationRecord,
+  type ConversationSeed,
+  type SendConversationMessageRequest,
+  type SourceSummary,
+  type StartConversationRequest,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "../api.js";
 import { DESKTOP_DEVICE } from "../api.js";
@@ -25,13 +26,20 @@ import type { Gate, GateRun } from "../gate/gate.js";
 import { contentOf } from "../gate/inputs.js";
 import type { StoredConversation } from "../library/conversation-records.js";
 import type { Library } from "../library/library.js";
-import type { SendToWindow, WindowEvent } from "../transport.js";
+import type { ReaderMemorySnapshot } from "../library/reader-memory.js";
+import type { Broadcast, SendToWindow } from "../transport.js";
 import type { AgentSettings } from "./agent.js";
 import { assembleContext, readableBlocks } from "./context.js";
 import type { Credentials } from "./credentials.js";
 import type { Operations } from "./operations.js";
 import { answerBlocks } from "./output.js";
-import { conversationSystemPrompt, conversationPrompt } from "./prompts.js";
+import {
+  conversationPrompt,
+  conversationSystemPrompt,
+  readerHistoryPrompt,
+  readerProfilePrompt,
+  type MemoryLocation,
+} from "./prompts.js";
 import {
   MissingCredentialError,
   ProviderError,
@@ -43,7 +51,6 @@ import {
 } from "./runtime.js";
 import { createReadingTools } from "./tools.js";
 
-type ChangedEvent = Exclude<ConversationEvent, WindowEvent>;
 type AgentRecord = Extract<ConversationRecord, { kind: "message"; role: "agent" }>;
 type CompactionRecord = Extract<ConversationRecord, { kind: "compacted" }>;
 
@@ -55,7 +62,7 @@ export interface ConversationOptions {
   readonly credentials: Credentials;
   readonly gate: Gate;
   readonly operations: Operations;
-  readonly broadcast: (message: ChangedEvent, sourceId: string) => void;
+  readonly broadcast: Broadcast;
   readonly sendToWindow: SendToWindow;
   readonly log: (message: string) => void;
 }
@@ -66,6 +73,7 @@ interface Prepared {
   readonly model: ModelInfo;
   readonly anchor?: Anchor;
   readonly positionBlockId?: string;
+  readonly memoryLocation: MemoryLocation;
   readonly visible: ReadonlySet<string>;
   readonly systemPrompt: string;
   readonly firstContext: string;
@@ -96,7 +104,7 @@ interface LiveSession {
   readonly versionId: string;
   readonly model: ModelInfo;
   readonly systemPrompt: string;
-  readonly state: { prepared: Prepared; active: Active };
+  readonly state: { prepared: Prepared; active: Active; memory: ReaderMemorySnapshot };
   historyKey: string;
 }
 
@@ -287,6 +295,23 @@ export class Conversations {
             return commit;
           });
           if (result.status !== 200) return result;
+        }
+        if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
+        if (anchor !== undefined) {
+          try {
+            await library.readerMemory.record({
+              kind: "asked",
+              sourceId,
+              versionId: current.versionId,
+              blockId: anchor.blockId,
+              via: "conversation",
+            });
+            this.#options.broadcast({ type: "readerMemoryChanged", part: "history" });
+          } catch (error) {
+            this.#options.log(
+              `could not save the passage question in reading history: ${this.#options.credentials.redact(describeError(error))}`,
+            );
+          }
         }
         if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
         this.#changed(sourceId, id);
@@ -490,6 +515,8 @@ export class Conversations {
         ? position.blockId
         : undefined;
     const selectionBlockId = anchor?.blockId ?? positionBlockId ?? leaves.keys().next().value;
+    const chapterId =
+      selectionBlockId === undefined ? undefined : leaves.get(selectionBlockId)?.chapterId;
     const visible = readableBlocks(source, summary.fiction, selectionBlockId, positionBlockId);
     const context =
       selectionBlockId === undefined
@@ -514,6 +541,14 @@ export class Conversations {
       visible,
       ...(anchor === undefined ? {} : { anchor }),
       ...(positionBlockId === undefined ? {} : { positionBlockId }),
+      memoryLocation: {
+        sourceId,
+        versionId: source.id,
+        leaves,
+        ...(chapterId === undefined ? {} : { chapterId }),
+        ...(anchor === undefined ? {} : { term: anchor.quote }),
+        ...(summary.fiction ? { visible } : {}),
+      },
       systemPrompt: conversationSystemPrompt(summary.title, context.prefix),
       firstContext: context.surrounding,
       readSoFar: context.readSoFar,
@@ -659,7 +694,30 @@ export class Conversations {
     const compactions: CompactionRecord[] = [];
     try {
       signal.throwIfAborted();
-      const { live, fresh } = await this.#session(active, prepared, history);
+      const memory = this.#options.library.readerMemory;
+      const snapshot = await memory.snapshot();
+      const historyPrompt = await readerHistoryPrompt(
+        memory,
+        snapshot.history,
+        prepared.memoryLocation,
+      );
+      // Session messages may be summarized and persisted. Memory belongs after the cached
+      // document in the system prompt, which is kept out of the conversation records.
+      const systemPrompt = [
+        prepared.systemPrompt,
+        readerProfilePrompt(snapshot.profile),
+        historyPrompt,
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n");
+      signal.throwIfAborted();
+      const { live, fresh } = await this.#session(
+        active,
+        prepared,
+        history,
+        systemPrompt,
+        snapshot,
+      );
       signal.throwIfAborted();
       const unsubscribe = live.session.subscribe((event) => {
         if (signal.aborted) return;
@@ -698,7 +756,7 @@ export class Conversations {
       if (text.trim() === "") throw new ProviderError("The model returned no text.");
       const body = await this.#options.gate.apply(
         answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
-        this.#gateRun(active, prepared, live.session),
+        this.#gateRun(active, prepared, live.session, snapshot),
       );
       signal.throwIfAborted();
       const consumed: HistoryEntry[] = [
@@ -732,14 +790,17 @@ export class Conversations {
     active: Active,
     prepared: Prepared,
     history: StoredConversation["history"],
+    systemPrompt: string,
+    memory: ReaderMemorySnapshot,
   ): Promise<{ live: LiveSession; fresh: boolean }> {
     const { id, sourceId } = active;
-    const { source, model, systemPrompt } = prepared;
+    const { source, model } = prepared;
     const key = historyKey(history);
     const current = this.#sessions.get(id);
     if (
       current?.versionId === source.id &&
       current.systemPrompt === systemPrompt &&
+      current.state.memory.profile === memory.profile &&
       current.historyKey === key &&
       current.model.provider === model.provider &&
       current.model.id === model.id &&
@@ -747,11 +808,12 @@ export class Conversations {
     ) {
       current.state.prepared = prepared;
       current.state.active = active;
+      current.state.memory = memory;
       return { live: current, fresh: false };
     }
     this.#dispose(id);
-    const { operations, documents, runtime, gate } = this.#options;
-    const state = { prepared, active };
+    const { operations, documents, runtime, gate, library, broadcast } = this.#options;
+    const state = { prepared, active, memory };
     const tools = createReadingTools({
       source,
       visible: (blockId) => state.prepared.visible.has(blockId),
@@ -788,7 +850,8 @@ export class Conversations {
           ? { ok: true }
           : { ok: false, reason: "The source or the passage changed." };
       },
-      gate: (content) => gate.apply(content, this.#gateRun(state.active, state.prepared, session)),
+      gate: (content) =>
+        gate.apply(content, this.#gateRun(state.active, state.prepared, session, state.memory)),
       showPopover: (anchor, body, text) => {
         const { turn } = state.active;
         turn.controller.signal.throwIfAborted();
@@ -815,6 +878,21 @@ export class Conversations {
             target: { blockId },
           })
         );
+      },
+      remember: async (request) => {
+        state.active.turn.controller.signal.throwIfAborted();
+        const result = await library.readerMemory.addEntry(request, {
+          sourceId,
+          conversationId: id,
+        });
+        if (result.kind === "profileFull") {
+          return {
+            isError: true,
+            text: `profileFull: The reader profile holds ${String(PROFILE_LIMIT)} entries.`,
+          };
+        }
+        if (result.kind === "added") broadcast({ type: "readerMemoryChanged", part: "profile" });
+        return { text: result.entry.id };
       },
       now: Date.now,
     });
@@ -863,10 +941,16 @@ export class Conversations {
     );
   }
 
-  #gateRun(active: Active, prepared: Prepared, session: ReadingSession): GateRun {
+  #gateRun(
+    active: Active,
+    prepared: Prepared,
+    session: ReadingSession,
+    memory: ReaderMemorySnapshot,
+  ): GateRun {
     return {
       sourceId: active.sourceId,
       inContext: new Set([active.sourceId]),
+      memory,
       untrusted: prepared.summary.trust === "untrusted",
       request: {
         request: active.turn.request.message,
