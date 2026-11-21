@@ -116,11 +116,7 @@ export class Library {
     this.#clock = options.clock;
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
-    this.readerMemory = new ReaderMemory(
-      options.storage,
-      options.clock,
-      options.installation.writerId,
-    );
+    this.readerMemory = new ReaderMemory(options.storage, options.clock, options.installation);
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {
@@ -198,30 +194,28 @@ export class Library {
     const conversation = conversationOf(id, records);
     if (conversation === undefined) return;
     const { patchId, passagePending, scope } = conversation.summary;
-    if (patchId !== undefined && layer.removed.has(patchId)) {
+    const removed = patchId !== undefined && layer.removed.has(patchId);
+    if (removed && !passagePending) {
       this.#observeDeletion(sourceId, id);
       return;
     }
     if (passagePending && starting) return;
-    if (
-      scope === "passage" &&
-      !starting &&
-      conversation.created.writer === this.#installation.writerId
-    ) {
-      const start = await this.#installation.passageStart(sourceId, id);
-      if (passagePending && start === "starting") {
-        this.#observeDeletion(sourceId, id);
-        return;
-      }
-      if (maintain && !passagePending && start !== undefined)
-        await this.#installation.setPassageStart(sourceId, id, null);
-    }
-    if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
+    if (scope === "passage" && (removed || patchId === undefined || !layer.present.has(patchId)))
       return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };
+    if (passagePending && maintain && conversation.created.writer === this.#installation.writerId) {
+      if (!(await this.#confirmPassage(sourceId, id))) return;
+      const summary = { ...conversation.summary };
+      delete summary.passagePending;
+      return { ...conversation, summary };
+    }
     return conversation;
   }
 
-  /** Journals the start locally so a later read can recover a start interrupted before confirmation. */
+  #confirmPassage(sourceId: string, id: string): Promise<boolean> {
+    return this.recordConversation(sourceId, id, [{ kind: "anchored" }]);
+  }
+
+  /** Keeps a pending passage hidden locally until its start commits or fails. */
   async startPassage<T>(
     sourceId: string,
     id: string,
@@ -229,15 +223,7 @@ export class Library {
   ): Promise<T> {
     this.#startingPassages.add(id);
     try {
-      await this.#installation.setPassageStart(sourceId, id, "starting");
-      const result = await write(async () => {
-        // A crash between publishing confirmation and clearing the journal can leave this entry
-        // behind even when the synchronized log has yet to deliver the confirmation.
-        await this.#installation.setPassageStart(sourceId, id, "confirming");
-        return this.recordConversation(sourceId, id, [{ kind: "anchored" }]);
-      });
-      await this.#installation.setPassageStart(sourceId, id, null);
-      return result;
+      return await write(() => this.#confirmPassage(sourceId, id));
     } catch (error) {
       this.#startingPassages.delete(id);
       try {
@@ -337,7 +323,6 @@ export class Library {
           this.#observeConversationRecord(sourceId, id, record);
         },
       );
-      await this.#installation.setPassageStart(sourceId, id, null);
     })().finally(() => {
       delete deletion.erasing;
     }));

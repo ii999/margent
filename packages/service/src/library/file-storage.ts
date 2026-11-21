@@ -445,8 +445,8 @@ export class FileStorage implements LibraryStorage {
     await this.#writeMemoryRecords("profile", this.#profile, records, erases);
   }
 
-  readHistoryRecords(maintain = true): Promise<readonly StampedHistoryRecord[]> {
-    return this.#readMemoryRecords("history", this.#history, maintain);
+  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
+    return this.#readMemoryRecords("history", this.#history);
   }
 
   writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
@@ -470,14 +470,13 @@ export class FileStorage implements LibraryStorage {
   async #readMemoryRecords<Record extends Stamped>(
     part: "profile" | "history",
     log: MemoryLog<Record>,
-    maintain = true,
   ): Promise<readonly Record[]> {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      if (maintain) await this.#removeAbandonedLogCopies(folder);
+      await this.#removeAbandonedLogCopies(folder);
       const records = await this.#loadMemoryRecords(folder, log);
-      if (!maintain || records === log.maintained) return records;
+      if (records === log.maintained) return records;
       const superseded = log.superseded(records, this.#writer);
       const own = log.files.get(file)?.records;
       const rewrite =

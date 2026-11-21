@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
 import { EVENTS_PATH, PROFILE_LIMIT, type Action, type ServerMessage } from "@interleaf/protocol";
+import { parse, stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
@@ -43,6 +44,20 @@ function path(...parts: string[]): string {
 
 function readerLog(part: "profile" | "history", writer = installation.writerId): string {
   return path("reader", part, writer + ".jsonl");
+}
+
+async function snapshotFiles() {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true });
+  return Object.fromEntries(
+    await Promise.all(
+      entries
+        .filter((entry) => entry.isFile())
+        .map(async (entry) => {
+          const file = join(entry.parentPath, entry.name);
+          return [file, await readFile(file)] as const;
+        }),
+    ),
+  );
 }
 
 async function writeSource(id: string, version: string, importedAt = 1): Promise<void> {
@@ -1052,6 +1067,127 @@ it("deduplicates a retried pause before retention after an answer is lost", asyn
   );
   expect(await handlers.reportPause({ sourceId }, peerRequest)).toEqual({ status: 204 });
   expect(await readFile(readerLog("history"), "utf8")).toBe(persisted);
+});
+
+it.each(["clear", "remove", "delete the history folder"] as const)(
+  "deduplicates a pause after the reader chooses to %s",
+  async (erase) => {
+    const request = { id: randomUUID(), versionId, blockId };
+    expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+    if (erase === "clear") {
+      expect(await handlers.clearHistory({}, null)).toEqual({ status: 204 });
+    } else if (erase === "remove") {
+      expect(await handlers.deleteHistoryRecord({ recordId: request.id }, null)).toEqual({
+        status: 204,
+      });
+    } else {
+      await rm(path("reader", "history"), { recursive: true });
+    }
+
+    installation = await Installation.open(folder);
+    await startService();
+    const before = await snapshotFiles();
+    expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+    expect(await library.readerMemory.history()).toEqual([]);
+    expect(await snapshotFiles()).toEqual(before);
+  },
+);
+
+it("deduplicates a pause after restart when retention has already removed it", async () => {
+  const request = { id: randomUUID(), versionId, blockId };
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  const firstPause = await readFile(readerLog("history"), "utf8");
+  const text = "The explanation retained after the original pause aged out.";
+  const stamp = { sourceId, versionId, blockId, writer: installation.writerId, time: 200 };
+  const explanation: StampedHistoryRecord = {
+    ...stamp,
+    kind: "explained",
+    id: randomUUID(),
+    term,
+    action: "meaning",
+    text,
+    body: [paragraph(text)],
+    counter: 0,
+  };
+  const questions: StampedHistoryRecord[] = Array.from({ length: 1_999 }, (_, index) => ({
+    ...stamp,
+    kind: "asked",
+    id: randomUUID(),
+    via: "conversation",
+    counter: index + 1,
+  }));
+  await writeFile(
+    readerLog("history"),
+    firstPause +
+      [explanation, ...questions].map((record) => JSON.stringify(record) + "\n").join(""),
+  );
+  const history = await library.readerMemory.history();
+  expect(history).toHaveLength(2_000);
+  expect(history.at(-1)).toEqual(explanation);
+  expect(history.find(({ id }) => id === request.id)).toBeUndefined();
+  expect(await readFile(readerLog("history"), "utf8")).not.toContain(request.id);
+
+  installation = await Installation.open(folder);
+  await startService();
+  const before = await snapshotFiles();
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  expect(await library.readerMemory.history()).toEqual(history);
+  expect(await snapshotFiles()).toEqual(before);
+  expect(await readFile(readerLog("history"), "utf8")).toContain(text);
+});
+
+it("remembers a pause before its history write and retains only the newest 1,000 receipts", async () => {
+  const ids = Array.from({ length: 1_000 }, () => randomUUID());
+  const receipts = join(folder, "pause-receipts.toml");
+  await writeFile(receipts, stringify({ ids }));
+  installation = await Installation.open(folder);
+  await startService();
+
+  const request = { id: randomUUID(), versionId, blockId };
+  const failure = new Error("The history log could not be written.");
+  vi.spyOn(storage, "writeHistoryRecords").mockRejectedValueOnce(failure);
+  await expect(handlers.reportPause({ sourceId }, request)).rejects.toThrow(failure);
+  expect(parse(await readFile(receipts, "utf8"))).toEqual({ ids: [...ids.slice(1), request.id] });
+
+  installation = await Installation.open(folder);
+  await startService();
+  const before = await snapshotFiles();
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  expect(await library.readerMemory.history()).toEqual([]);
+  expect(await snapshotFiles()).toEqual(before);
+});
+
+it("maintains the originating history file when a duplicate pause observes a peer removal", async () => {
+  const text = "An explanation removed by the other writer.";
+  const explanationId = randomUUID();
+  await library.readerMemory.record(
+    {
+      kind: "explained",
+      sourceId,
+      versionId,
+      blockId,
+      action: "meaning",
+      term,
+      text,
+      body: [paragraph(text)],
+    },
+    explanationId,
+  );
+  const request = { id: randomUUID(), versionId, blockId };
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  const other = await openPeer();
+  expect(await other.readerMemory.deleteHistoryRecord(explanationId)).toBe(true);
+  expect(await readFile(readerLog("history"), "utf8")).toContain(text);
+  events.length = 0;
+
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  const cleaned = await readFile(readerLog("history"), "utf8");
+  expect(cleaned).not.toContain(text);
+  expect(cleaned.trim().split("\n")).toEqual([expect.stringContaining(request.id)]);
+  expect(events).toEqual([{ type: "readerMemoryChanged", part: "history" }]);
+  expect(await library.readerMemory.history()).toEqual([
+    expect.objectContaining({ kind: "paused", id: request.id }),
+  ]);
 });
 
 it("validates pauses, erases removed history and keeps events after a peer clear", async () => {

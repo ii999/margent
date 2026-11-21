@@ -153,7 +153,7 @@ interface ReadLogOptions<Record> {
 export interface LibraryStorage {
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
-  readHistoryRecords(maintain?: boolean): Promise<readonly StampedHistoryRecord[]>;
+  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
   /** Skips pauses whose ID is already in any writer's log. Returns whether it wrote a record. */
   writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;

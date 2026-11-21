@@ -266,55 +266,59 @@ it("merges writers' messages and erases each writer's log when it receives the d
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("keeps a confirmed passage and peer reply when the creator log loses its anchor tail", async () => {
-  agent.script([fauxAssistantMessage("First answer."), fauxAssistantMessage("Peer answer.")]);
-  const { conversationId } = await start("A passage question.", passage);
-  await parts.conversations.settled();
-  const peer = await openPeer();
-  const params = { sourceId, conversationId };
-  expect(await peer.handlers.getConversation(params, null)).toMatchObject({ status: 200 });
-  expect(
-    await peer.handlers.sendConversationMessage(params, { versionId, message: "Peer question." }),
-  ).toMatchObject({ status: 200 });
-  await peer.parts.conversations.settled();
-
-  const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
-  const complete = await readFile(creatorLog, "utf8");
-  const anchorOffset = complete.indexOf('{"kind":"anchored"');
-  expect(anchorOffset).toBeGreaterThan(0);
-  const anchorEnd = complete.indexOf("\n", anchorOffset);
-  expect(anchorEnd).toBeGreaterThan(anchorOffset);
-  await createService();
-  for (const end of [anchorEnd, anchorOffset + 12, anchorOffset]) {
-    const synced = complete.slice(0, end);
-    await writeFile(creatorLog, synced);
-    expect(await get(conversationId)).toMatchObject({
-      status: 200,
-      body: {
-        messages: [
-          { text: "A passage question." },
-          { text: "Peer question." },
-          { text: "Peer answer." },
-        ],
-      },
-    });
-    expect(await readFile(creatorLog, "utf8")).toBe(synced);
-  }
-  await writeFile(creatorLog, complete);
-  expect(await library.conversation(sourceId, conversationId)).toMatchObject({
-    summary: { messageCount: 4 },
-  });
-  expect(await storage.readRecords(sourceId)).not.toContainEqual(
-    expect.objectContaining({ kind: "conversationDeleted", conversationId }),
-  );
-});
-
-it.each(["partial", "absent"] as const)(
-  "keeps a passage pending when confirmation is delayed and the peer log is %s",
-  async (peerState) => {
-    agent.script([fauxAssistantMessage("Creator answer."), fauxAssistantMessage("Peer answer.")]);
+it.each(["partial line", "missing newline"] as const)(
+  "confirms an interrupted passage whose anchor has a %s",
+  async (tail) => {
+    agent.script([fauxAssistantMessage("First answer.")]);
     const { conversationId } = await start("A passage question.", passage);
     await parts.conversations.settled();
+    const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+    const complete = await readFile(creatorLog, "utf8");
+    const anchorOffset = complete.indexOf('{"kind":"anchored"');
+    expect(anchorOffset).toBeGreaterThan(0);
+    const anchorEnd = complete.indexOf("\n", anchorOffset);
+    await writeFile(
+      creatorLog,
+      complete.slice(0, tail === "partial line" ? anchorOffset + 12 : anchorEnd),
+    );
+    await createService();
+    const recovered = await library.conversation(sourceId, conversationId);
+    expect(recovered?.summary.passagePending).toBeUndefined();
+    expect(recovered?.messages.map(({ text }) => text)).toEqual(["A passage question."]);
+    const records = await storage.readConversation(sourceId, conversationId);
+    expect(records.filter(({ kind }) => kind === "anchored")).toHaveLength(
+      tail === "partial line" ? 1 : 2,
+    );
+    const peer = await openPeer();
+    expect(await peer.library.conversation(sourceId, conversationId)).toEqual(recovered);
+    expect(await storage.readRecords(sourceId)).not.toContainEqual(
+      expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+    );
+  },
+);
+
+it.each(["complete", "partial"] as const)(
+  "recovers a restored pre-confirmation passage with a %s peer log",
+  async (peerState) => {
+    agent.script([fauxAssistantMessage("Creator answer."), fauxAssistantMessage("Peer answer.")]);
+    const append = storage.appendConversation.bind(storage);
+    let beforeConfirmation: string | undefined;
+    const recording = vi
+      .spyOn(storage, "appendConversation")
+      .mockImplementation(async (...args) => {
+        if (args[2].some(({ kind }) => kind === "anchored")) {
+          beforeConfirmation = await readFile(
+            join(recordFolder(args[1]), `${installation.writerId}.jsonl`),
+            "utf8",
+          );
+        }
+        return append(...args);
+      });
+    const { conversationId } = await start("A passage question.", passage);
+    await parts.conversations.settled();
+    recording.mockRestore();
+    if (beforeConfirmation === undefined)
+      throw new Error("Expected a snapshot before confirmation.");
     const peer = await openPeer();
     const params = { sourceId, conversationId };
     expect(
@@ -324,64 +328,47 @@ it.each(["partial", "absent"] as const)(
 
     const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
     const peerLog = join(recordFolder(conversationId), `${peer.peer.writerId}.jsonl`);
-    const creatorText = await readFile(creatorLog, "utf8");
     const peerText = await readFile(peerLog, "utf8");
-    const anchorOffset = creatorText.indexOf('{"kind":"anchored"');
-    expect(anchorOffset).toBeGreaterThan(0);
-    await writeFile(creatorLog, creatorText.slice(0, anchorOffset));
+    await writeFile(creatorLog, beforeConfirmation);
     if (peerState === "partial") await writeFile(peerLog, peerText.slice(0, 12));
-    else await rename(peerLog, join(folder, "held-peer.jsonl"));
+    const restoredJournal = join(
+      folder,
+      `passage-start-${installation.writerId}-${sourceId}-${conversationId}.toml`,
+    );
+    const otherJournal = join(
+      folder,
+      `passage-start-${peer.peer.writerId}-${sourceId}-${conversationId}.toml`,
+    );
+    await writeFile(restoredJournal, 'state = "starting"\n');
+    await writeFile(otherJournal, 'state = "confirming"\n');
 
     installation = await Installation.open(folder);
     await createService();
-    expect(await library.conversation(sourceId, conversationId)).toMatchObject({
-      summary: { passagePending: true },
-      messages: [{ text: "A passage question." }],
-    });
-    await writeFile(creatorLog, creatorText);
-    expect(await get(conversationId)).toMatchObject({
-      status: 200,
-      body: { messages: [{ text: "A passage question." }, { text: "Creator answer." }] },
-    });
-    await writeFile(peerLog, peerText);
+    await expect(readFile(restoredJournal)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(otherJournal, "utf8")).toBe('state = "confirming"\n');
+    const recovered = await library.conversation(sourceId, conversationId);
+    expect(recovered?.summary.passagePending).toBeUndefined();
+    expect(recovered?.messages).toHaveLength(peerState === "partial" ? 1 : 3);
+    if (peerState === "partial") {
+      expect(await readFile(peerLog, "utf8")).toBe(peerText.slice(0, 12));
+      await writeFile(peerLog, peerText);
+    }
     expect(await peer.handlers.getConversation(params, null)).toMatchObject({
       status: 200,
       body: {
         messages: [
           { text: "A passage question." },
-          { text: "Creator answer." },
           { text: "Peer question." },
           { text: "Peer answer." },
         ],
       },
     });
+    expect(await readFile(peerLog, "utf8")).toBe(peerText);
     expect(await storage.readRecords(sourceId)).not.toContainEqual(
       expect.objectContaining({ kind: "conversationDeleted", conversationId }),
     );
   },
 );
-
-it("keeps a pending passage while an unfinished creator record may confirm it", async () => {
-  const conversationId = randomUUID();
-  await library.recordConversation(sourceId, conversationId, [
-    { kind: "started", scope: "passage", patchId: randomUUID(), pending: true },
-    { kind: "message", id: randomUUID(), role: "reader", text: "A passage question." },
-  ]);
-  const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
-  const complete = await readFile(creatorLog, "utf8");
-  await installation.setPassageStart(sourceId, conversationId, "confirming");
-  await writeFile(creatorLog, complete + '{"kind":"an');
-  await createService();
-  expect((await library.conversation(sourceId, conversationId))?.summary.passagePending).toBe(true);
-  expect(await readFile(creatorLog, "utf8")).toBe(complete + '{"kind":"an');
-  expect(await library.recordConversation(sourceId, conversationId, [{ kind: "anchored" }])).toBe(
-    true,
-  );
-  expect(
-    (await library.conversation(sourceId, conversationId))?.summary.passagePending,
-  ).toBeUndefined();
-  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
-});
 
 it("erases incomplete and unrecognized bytes from a writer log delivered after deletion", async () => {
   agent.script([fauxAssistantMessage("First answer."), fauxAssistantMessage("Peer answer.")]);
@@ -533,7 +520,7 @@ it.each(["source deletion", "conversation marker"] as const)(
   },
 );
 
-it("erases a passage start when the patch commit is refused or throws before storage", async () => {
+it("erases a passage start when the patch commit is refused", async () => {
   const request = { versionId, scope: passage, message: "A question to retry." };
   const handlers = createHandlers(parts);
   const refuse = vi.spyOn(parts.documents, "commit").mockResolvedValueOnce({
@@ -542,19 +529,27 @@ it("erases a passage start when the patch commit is refused or throws before sto
   });
   expect(await handlers.startConversation({ sourceId }, request)).toMatchObject({ status: 409 });
   refuse.mockRestore();
-  const failure = new Error("The patch journal cannot be written.");
-  const reject = vi.spyOn(storage, "appendRecord").mockRejectedValueOnce(failure);
-  await expect(handlers.startConversation({ sourceId }, request)).rejects.toThrow(failure);
-  reject.mockRestore();
   expect(await storage.conversationIds(sourceId)).toEqual([]);
   expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
   expect(agent.calls()).toBe(0);
 });
 
-it("erases a passage start and its committed patch if anchoring was interrupted", async () => {
+it("leaves the source unchanged when interrupted before the first conversation record", async () => {
+  const failure = new Error("The conversation log could not be created.");
+  vi.spyOn(storage, "appendConversation").mockRejectedValueOnce(failure);
+  const records = await storage.readRecords(sourceId);
+  await expect(start("A question that could not be stored.", passage)).rejects.toThrow(failure);
+  installation = await Installation.open(folder);
+  storage = new FileStorage(installation.settings.library, installation.writerId);
+  await createService();
+  expect(await library.conversations(sourceId)).toEqual([]);
+  expect(await storage.readRecords(sourceId)).toEqual(records);
+});
+
+it("confirms the passage during reconciliation when the patch commit throws after storage", async () => {
   const commit = parts.documents.commit.bind(parts.documents);
   const failure = new Error("The patch commit response could not be delivered.");
-  let conversationId: string | undefined;
+  let conversationId = "";
   vi.spyOn(parts.documents, "commit").mockImplementationOnce(async (...args) => {
     await commit(...args);
     const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
@@ -562,35 +557,94 @@ it("erases a passage start and its committed patch if anchoring was interrupted"
     throw failure;
   });
   await expect(start("A committed passage question.", passage)).rejects.toThrow(failure);
-  await createService();
-  expect(await createHandlers(parts).listConversations({ sourceId }, null)).toEqual({
-    status: 200,
-    body: { conversations: [] },
-  });
-  expect(conversationId).toBeDefined();
-  expect(await storage.readRecords(sourceId)).toContainEqual(
+  expect(conversationId).not.toBe("");
+  const records = await storage.readConversation(sourceId, conversationId);
+  expect(records.filter(({ kind }) => kind === "anchored")).toHaveLength(1);
+  expect(await storage.readRecords(sourceId)).not.toContainEqual(
     expect.objectContaining({ kind: "conversationDeleted", conversationId }),
   );
-  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  await createService();
+  const recovered = await library.conversation(sourceId, conversationId);
+  expect(recovered?.summary.passagePending).toBeUndefined();
+  expect(recovered?.messages.map(({ text }) => text)).toEqual(["A committed passage question."]);
 });
 
-it("erases an interrupted passage start on the next read by the writer that began it", async () => {
-  const conversationId = randomUUID();
-  await installation.setPassageStart(sourceId, conversationId, "starting");
-  expect(
-    await library.recordConversation(sourceId, conversationId, [
-      { kind: "started", scope: "passage", patchId: randomUUID(), pending: true },
-      { kind: "message", id: randomUUID(), role: "reader", text: "An interrupted question." },
-    ]),
-  ).toBe(true);
+it.each(["missing", "removed"] as const)(
+  "keeps an interrupted conversation with a %s passage patch available for deletion",
+  async (patchState) => {
+    const failure = new Error("The passage patch could not be written.");
+    const reject = vi.spyOn(storage, "appendRecord").mockRejectedValueOnce(failure);
+    await expect(start("An interrupted question.", passage)).rejects.toThrow(failure);
+    reject.mockRestore();
+    const [conversationId] = await storage.conversationIds(sourceId);
+    if (conversationId === undefined) throw new Error("Expected the interrupted passage log.");
+    if (patchState === "removed") {
+      const stored = await library.conversation(sourceId, conversationId);
+      const patchId = stored?.summary.patchId;
+      if (patchId === undefined) throw new Error("Expected the interrupted passage patch ID.");
+      await storage.appendRecord(sourceId, {
+        kind: "patches",
+        versionId,
+        states: [{ patchId, patch: null, erase: true }],
+        time: Date.now(),
+        counter: 0,
+        writer: installation.writerId,
+      });
+    }
+    installation = await Installation.open(folder);
+    await createService();
+    expect(await get(conversationId)).toMatchObject({
+      status: 200,
+      body: { passageUnavailable: true, messages: [{ text: "An interrupted question." }] },
+    });
+    expect(await storage.readRecords(sourceId)).not.toContainEqual(
+      expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+    );
+    expect(
+      await createHandlers(parts).deleteConversation({ sourceId, conversationId }, null),
+    ).toEqual({
+      status: 204,
+    });
+    expect(await get(conversationId)).toMatchObject({ status: 404 });
+  },
+);
+
+it("recovers after restart when writing fails before any confirmation byte and accepts a reply", async () => {
+  const failure = new Error("The conversation log cannot accept any confirmation bytes.");
+  const append = storage.appendConversation.bind(storage);
+  const reject = vi.spyOn(storage, "appendConversation").mockImplementation(async (...args) => {
+    if (args[2].some(({ kind }) => kind === "anchored")) throw failure;
+    return append(...args);
+  });
+  await expect(start("An interrupted question.", passage)).rejects.toThrow("could not be started");
+  reject.mockRestore();
+  const [conversationId] = await storage.conversationIds(sourceId);
+  if (conversationId === undefined) throw new Error("Expected the interrupted passage log.");
+  const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+  expect(await readFile(creatorLog, "utf8")).not.toContain('"kind":"anchored"');
+
   installation = await Installation.open(folder);
+  storage = new FileStorage(installation.settings.library, installation.writerId);
   await createService();
-  expect(await get(conversationId)).toMatchObject({ status: 404 });
-  await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
-  expect(await storage.readRecords(sourceId)).toContainEqual(
+  const recovered = await library.conversation(sourceId, conversationId);
+  expect(recovered?.summary.passagePending).toBeUndefined();
+  expect(recovered?.summary.passageUnavailable).toBeUndefined();
+  agent.script([fauxAssistantMessage("A reply after recovery.")]);
+  expect(await send(conversationId, "Can we continue?")).toMatchObject({ status: 200 });
+  await parts.conversations.settled();
+  expect(await get(conversationId)).toMatchObject({
+    status: 200,
+    body: {
+      messages: [
+        { text: "An interrupted question." },
+        { text: "Can we continue?" },
+        { text: "A reply after recovery." },
+      ],
+    },
+  });
+  expect(await storage.readRecords(sourceId)).not.toContainEqual(
     expect.objectContaining({ kind: "conversationDeleted", conversationId }),
   );
-  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
 });
 
 it("lets an in-progress passage start finish after a concurrent read", async () => {
@@ -642,7 +696,7 @@ it("refuses a peer reply until the creator records that the passage is anchored"
     await Promise.race([anchoring.promise, starting]);
     const [conversationId] = await storage.conversationIds(sourceId);
     if (!conversationId) throw new Error("Expected the pending passage conversation.");
-    expect(await installation.passageStart(sourceId, conversationId)).toBe("confirming");
+    expect(await library.conversations(sourceId)).toEqual([]);
     const params = { sourceId, conversationId };
     const directory = recordFolder(conversationId);
     const creatorLog = join(directory, `${installation.writerId}.jsonl`);
@@ -668,7 +722,6 @@ it("refuses a peer reply until the creator records that the passage is anchored"
   }
 
   const { conversationId } = await starting;
-  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
   const params = { sourceId, conversationId };
   await parts.conversations.settled();
   const anchored = await list();

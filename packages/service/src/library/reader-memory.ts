@@ -12,6 +12,7 @@ import {
 } from "@interleaf/protocol";
 import { normalize } from "../gate/material.js";
 import type { HybridClock, Stamped } from "./clock.js";
+import type { Installation } from "./installation.js";
 import {
   latestProfileRecords,
   liveHistoryRecords,
@@ -43,6 +44,7 @@ export class ReaderMemory {
   onChanged: (part: "profile" | "history") => void = () => undefined;
   readonly #storage: LibraryStorage;
   readonly #clock: HybridClock;
+  readonly #installation: Installation;
   readonly #writer: string;
   #pending: Promise<unknown> = Promise.resolve();
   #profile: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] } = {
@@ -55,10 +57,11 @@ export class ReaderMemory {
   };
   #snapshot?: ReaderMemorySnapshot;
 
-  constructor(storage: LibraryStorage, clock: HybridClock, writer: string) {
+  constructor(storage: LibraryStorage, clock: HybridClock, installation: Installation) {
     this.#storage = storage;
     this.#clock = clock;
-    this.#writer = writer;
+    this.#installation = installation;
+    this.#writer = installation.writerId;
   }
 
   profile(): Promise<readonly ProfileEntry[]> {
@@ -140,7 +143,8 @@ export class ReaderMemory {
 
   record(event: NewHistoryEvent, id: string = randomUUID()): Promise<void> {
     return this.#serialized(async () => {
-      await this.#readHistory(event.kind !== "paused");
+      await this.#readHistory();
+      if (event.kind === "paused" && !(await this.#installation.rememberPause(id))) return;
       await this.#writeHistory({ ...this.#stamp(), ...event, id });
     });
   }
@@ -243,8 +247,8 @@ export class ReaderMemory {
     if (changed) this.onChanged("profile");
   }
 
-  async #readHistory(maintain = true): Promise<readonly HistoryEvent[]> {
-    const records = await this.#storage.readHistoryRecords(maintain);
+  async #readHistory(): Promise<readonly HistoryEvent[]> {
+    const records = await this.#storage.readHistoryRecords();
     if (this.#history.records !== records) {
       for (const record of records) this.#clock.observe(record);
       this.#setHistory(records);
@@ -254,7 +258,7 @@ export class ReaderMemory {
 
   async #writeHistory(record: StampedHistoryRecord): Promise<void> {
     if (!(await this.#storage.writeHistoryRecords([record]))) {
-      await this.#readHistory(false);
+      await this.#readHistory();
       return;
     }
     const records = [...this.#history.records, record];

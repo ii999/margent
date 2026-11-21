@@ -3,26 +3,36 @@
 // The data folder holds `writer.toml`, which names this installation as a writer of the library,
 // and `settings.toml`, which holds the settings that describe this installation: the location of
 // the library, the folders marked as the reader's own writing, the model the reader chose, the
-// budget mode, and the checks of the gate. The passage start journal is local to this installation
-// as well. These files stay outside the library folder, which may be synchronized.
+// budget mode, and the checks of the gate. The installation also keeps its pause receipts here.
+// These files stay outside the library folder, which may be synchronized.
 
-import { open, rm } from "node:fs/promises";
+import { open, readdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
-import type { BudgetSettings, GateSettings, Settings } from "@interleaf/protocol";
+import {
+  MemoryId,
+  type BudgetSettings,
+  type GateSettings,
+  type Settings,
+} from "@interleaf/protocol";
 import { createFileExclusively, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 const WRITER_FILE = "writer.toml";
 const SETTINGS_FILE = "settings.toml";
+const PAUSE_RECEIPTS_FILE = "pause-receipts.toml";
+const PAUSE_RECEIPT_LIMIT = 1_000;
 const DEFAULT_LIBRARY_FOLDER = "Library";
 
 const WriterFile = Compile(Type.Object({ id: Type.String({ pattern: ID_PATTERN.source }) }));
-const PassageStartFile = Compile(
-  Type.Object({ state: Type.Union([Type.Literal("starting"), Type.Literal("confirming")]) }),
+const PauseReceiptsFile = Compile(
+  Type.Object(
+    { ids: Type.Array(MemoryId, { maxItems: PAUSE_RECEIPT_LIMIT, uniqueItems: true }) },
+    { additionalProperties: false },
+  ),
 );
 
 const SettingsFile = Compile(
@@ -70,7 +80,7 @@ export class Installation {
   readonly #dataFolder: string;
   #settings: Settings;
   #model: ModelSetting | null;
-  /** The last queued settings write. Writes run one at a time so the file ends with the last. */
+  #pauseReceipts: Set<string>;
   #writes: Promise<unknown> = Promise.resolve();
 
   private constructor(
@@ -78,18 +88,24 @@ export class Installation {
     writerId: string,
     settings: Settings,
     model: ModelSetting | null,
+    pauseReceipts: Set<string>,
   ) {
     this.#dataFolder = dataFolder;
     this.writerId = writerId;
     this.#settings = settings;
     this.#model = model;
+    this.#pauseReceipts = pauseReceipts;
   }
 
   /** Reads the installation's files from `dataFolder`, creating the writer ID on first start. */
   static async open(dataFolder: string): Promise<Installation> {
     const writerId = await readOrCreateWriter(join(dataFolder, WRITER_FILE));
-    const { settings, model } = await readSettings(dataFolder);
-    return new Installation(dataFolder, writerId, settings, model);
+    const [{ settings, model }, pauseReceipts] = await Promise.all([
+      readSettings(dataFolder),
+      readPauseReceipts(join(dataFolder, PAUSE_RECEIPTS_FILE)),
+      removePassageStartJournals(dataFolder, writerId),
+    ]);
+    return new Installation(dataFolder, writerId, settings, model, pauseReceipts);
   }
 
   get settings(): Settings {
@@ -101,39 +117,22 @@ export class Installation {
     return this.#model;
   }
 
-  async passageStart(sourceId: string, id: string): Promise<"starting" | "confirming" | undefined> {
-    const file = this.#passageStartFile(sourceId, id);
-    const text = await readTextIfExists(file);
-    if (text === undefined) return;
-    const value = parseToml(text, file);
-    if (!PassageStartFile.Check(value)) {
-      throw new InstallationError(`${file} does not hold a valid passage start state.`);
-    }
-    return value.state;
-  }
-
-  async setPassageStart(
-    sourceId: string,
-    id: string,
-    state: "starting" | "confirming" | null,
-  ): Promise<void> {
-    const file = this.#passageStartFile(sourceId, id);
-    if (state === null) {
-      await rm(file, { force: true });
-      return;
-    }
-    await writeFileAtomic(file, stringify({ state }));
-    // The journal state must survive a crash before the library can publish the next record.
-    const folder = await open(this.#dataFolder, "r");
-    try {
-      await folder.sync();
-    } finally {
-      await folder.close();
-    }
-  }
-
-  #passageStartFile(sourceId: string, id: string): string {
-    return join(this.#dataFolder, `passage-start-${this.writerId}-${sourceId}-${id}.toml`);
+  /** Saves a receipt before history can record the pause. Returns false for a repeat report. */
+  rememberPause(id: string): Promise<boolean> {
+    return this.#serializeWrite(async () => {
+      if (this.#pauseReceipts.has(id)) return false;
+      const ids = [...this.#pauseReceipts, id].slice(-PAUSE_RECEIPT_LIMIT);
+      await writeFileAtomic(join(this.#dataFolder, PAUSE_RECEIPTS_FILE), stringify({ ids }));
+      // The receipt's rename must survive a crash before the pause can reach the history log.
+      const folder = await open(this.#dataFolder, "r");
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
+      this.#pauseReceipts = new Set(ids);
+      return true;
+    });
   }
 
   async setOwnWriting(ownWriting: readonly string[]): Promise<Settings> {
@@ -180,7 +179,7 @@ export class Installation {
    * still run.
    */
   #write(change: () => void): Promise<void> {
-    const write = this.#writes.then(async () => {
+    return this.#serializeWrite(async () => {
       const previous = { settings: this.#settings, model: this.#model };
       change();
       try {
@@ -201,9 +200,35 @@ export class Installation {
         throw error;
       }
     });
+  }
+
+  #serializeWrite<T>(work: () => Promise<T>): Promise<T> {
+    const write = this.#writes.then(work);
     this.#writes = write.catch(() => undefined);
     return write;
   }
+}
+
+async function readPauseReceipts(file: string): Promise<Set<string>> {
+  const text = await readTextIfExists(file);
+  if (text === undefined) return new Set();
+  const value = parseToml(text, file);
+  if (!PauseReceiptsFile.Check(value)) {
+    throw new InstallationError(`${file} does not hold a valid list of pause IDs.`);
+  }
+  return new Set(value.ids);
+}
+
+async function removePassageStartJournals(dataFolder: string, writerId: string): Promise<void> {
+  const prefix = `passage-start-${writerId}-`;
+  const files = await readdir(dataFolder, { withFileTypes: true });
+  await Promise.all(
+    files
+      .filter(
+        (file) => file.isFile() && file.name.startsWith(prefix) && file.name.endsWith(".toml"),
+      )
+      .map((file) => rm(join(dataFolder, file.name), { force: true })),
+  );
 }
 
 /**
