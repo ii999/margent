@@ -107,6 +107,15 @@ describe("term matching", () => {
     expect(occurrences("anything", "   ")).toEqual([]);
   });
 
+  it("matches precomposed and decomposed letters and full-width forms as the same term", () => {
+    const decomposed = "cafe\u0301";
+    expect(occurrences(`A ${decomposed} opens.`, "caf\u00e9")).toEqual([decomposed]);
+    expect(occurrences("A caf\u00e9 opens.", decomposed)).toEqual(["caf\u00e9"]);
+    expect(occurrences("The \uff21\uff22\uff23 key", "ABC")).toEqual(["\uff21\uff22\uff23"]);
+    expect(occurrences("ABC", "\uff21\uff22\uff23")).toEqual(["ABC"]);
+    expect(occurrences(`${decomposed}s`, "caf\u00e9")).toEqual([]);
+  });
+
   it("finds terms of scripts without spaces at word segment boundaries", () => {
     const text = "函数式编程里，单子是一种结构。单子律有三条。";
     const found = termOccurrences(text, "单子");

@@ -154,34 +154,67 @@ export interface TextSpan {
 }
 
 /**
- * The occurrences of `term` in `text`, without regard to case: as a whole word, or, for a term in
- * a script written without spaces, as a run that begins and ends at word segment boundaries.
- * Whitespace inside the term matches any run of whitespace.
+ * The text in NFKC, built grapheme by grapheme, with the offset in `text` where each code unit
+ * of the normalized text begins and the offset where its grapheme ends.
+ */
+function normalizedProjection(text: string): {
+  readonly normalized: string;
+  readonly starts: readonly number[];
+  readonly ends: readonly number[];
+} {
+  let normalized = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (const { segment, index } of new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  }).segment(text)) {
+    const form = segment.normalize("NFKC");
+    starts.push(...Array<number>(form.length).fill(index));
+    ends.push(...Array<number>(form.length).fill(index + segment.length));
+    normalized += form;
+  }
+  return { normalized, starts, ends };
+}
+
+/**
+ * The occurrences of `term` in `text`, without regard to case and compared in NFKC, so that
+ * precomposed and decomposed letters or full-width and ASCII forms match: as a whole word, or, for
+ * a term in a script written without spaces, as a run that begins and ends at word segment
+ * boundaries. Whitespace inside the term matches any run of whitespace. The spans are offsets in
+ * `text` and cover whole graphemes.
  */
 export function termOccurrences(text: string, term: string): TextSpan[] {
-  const trimmed = term.trim();
+  const trimmed = term.normalize("NFKC").trim();
   if (trimmed === "") return [];
   const body = trimmed
     .split(/\s+/u)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
     .join("\\s+");
+  const { normalized, starts, ends } = normalizedProjection(text);
   const spans: TextSpan[] = [];
+  const add = (start: number, end: number) => {
+    const from = starts[start];
+    const to = ends[end - 1];
+    // A match that begins or ends inside the normalized form of one grapheme is not a whole one.
+    if (from === undefined || to === undefined) return;
+    if (start > 0 && starts[start - 1] === from) return;
+    if (end < normalized.length && ends[end] === to) return;
+    spans.push({ start: from, end: to });
+  };
   if (SEGMENTED_SCRIPT.test(trimmed)) {
-    const boundaries = new Set<number>([text.length]);
-    for (const { index } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+    const boundaries = new Set<number>([normalized.length]);
+    for (const { index } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(
+      normalized,
+    )) {
       boundaries.add(index);
     }
-    for (const match of text.matchAll(new RegExp(body, "giu"))) {
+    for (const match of normalized.matchAll(new RegExp(body, "giu"))) {
       const end = match.index + match[0].length;
-      if (boundaries.has(match.index) && boundaries.has(end)) {
-        spans.push({ start: match.index, end });
-      }
+      if (boundaries.has(match.index) && boundaries.has(end)) add(match.index, end);
     }
     return spans;
   }
   const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${body}(?![\\p{L}\\p{N}\\p{M}])`, "giu");
-  for (const match of text.matchAll(word)) {
-    spans.push({ start: match.index, end: match.index + match[0].length });
-  }
+  for (const match of normalized.matchAll(word)) add(match.index, match.index + match[0].length);
   return spans;
 }
