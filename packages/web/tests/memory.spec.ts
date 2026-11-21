@@ -313,3 +313,29 @@ test("a reconnect retries a saved pause with its original ID after the response 
   expect(attempts).toHaveLength(2);
   expect(peer.pauses).toEqual([saved]);
 });
+
+test("a pause report undelivered for an hour is not retried", async ({ page, context }) => {
+  const peer = await library(context, [], { dropFirstPauseResponse: true });
+  const attempts: PauseRequest[] = [];
+  await page.route("**/history/pauses", async (route) => {
+    attempts.push(route.request().postDataJSON() as PauseRequest);
+    await route.fallback();
+  });
+  await page.clock.install();
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  const failure = page.waitForEvent("requestfailed", (request) =>
+    request.url().endsWith("/history/pauses"),
+  );
+  await page.clock.fastForward(60_000);
+  await failure;
+  expect(attempts).toHaveLength(1);
+  await page.clock.fastForward(60 * 60_000 + 1_000);
+  const expired = page.waitForEvent("console", (message) =>
+    message.text().includes("could not be sent within an hour"),
+  );
+  await peer.disconnect();
+  await expired;
+  expect(attempts).toHaveLength(1);
+  expect(peer.pauses).toHaveLength(1);
+});

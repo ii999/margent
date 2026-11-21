@@ -5,8 +5,16 @@ import type { Connection } from "../connection.js";
 
 interface PauseReport {
   request: PauseRequest;
-  status: "pending" | "sending" | "reported";
+  qualifiedAt: number;
+  status: "pending" | "sending" | "reported" | "expired";
 }
+
+/**
+ * How long an undelivered pause report is retried. The service keeps receipts of the newest pause
+ * IDs, enough for every pause that can qualify within this time; a retry after it could record the
+ * pause a second time.
+ */
+const RETRY_LIMIT_MS = 60 * 60_000;
 
 /** A pause requires a continuous minute on one block with the window visible and focused. */
 export function usePauseReport(
@@ -23,6 +31,13 @@ export function usePauseReport(
       report.status = "sending";
       let attempt: number;
       do {
+        if (Date.now() - report.qualifiedAt > RETRY_LIMIT_MS) {
+          report.status = "expired";
+          console.error(
+            "A reading pause was not recorded because it could not be sent within an hour",
+          );
+          return;
+        }
         attempt = reconnects.current;
         try {
           await call("reportPause", { sourceId }, report.request);
@@ -65,6 +80,7 @@ export function usePauseReport(
           if (!active()) return;
           const report: PauseReport = {
             request: { id: crypto.randomUUID(), versionId, blockId },
+            qualifiedAt: Date.now(),
             status: "pending",
           };
           reports.current.set(key, report);
