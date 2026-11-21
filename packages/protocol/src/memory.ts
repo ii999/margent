@@ -78,11 +78,11 @@ export const HistoryResponse = object({
 });
 export type HistoryResponse = Static<typeof HistoryResponse>;
 
-/** A term explained in any source, with its newest explanations, at most three. */
-export const ExplainedTerm = object({
-  term: Term,
-  explanations: Type.Array(ExplainedSummary, { maxItems: 3 }),
-});
+/**
+ * A term explained in any source, with its three newest explanations and every other explanation
+ * of it in the requested source version, newest first.
+ */
+export const ExplainedTerm = object({ term: Term, explanations: Type.Array(ExplainedSummary) });
 export type ExplainedTerm = Static<typeof ExplainedTerm>;
 
 export const ExplainedTermsResponse = object({ terms: Type.Array(ExplainedTerm) });
