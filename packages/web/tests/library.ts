@@ -819,6 +819,12 @@ export async function library(
   return {
     apply,
     pauses,
+    async disconnect() {
+      const closing = Array.from(eventSockets, (socket) => socket.close());
+      eventSockets.clear();
+      sockets.clear();
+      await Promise.all(closing);
+    },
     explain(item: ExplainedSummary) {
       explained.unshift(item);
       broadcast({ type: "readerMemoryChanged", part: "history" });

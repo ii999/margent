@@ -191,7 +191,7 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                               {t("memory.inferred", {
                                 source:
                                   profile.value?.titles.get(entry.from?.sourceId ?? "") ??
-                                  t("memory.deletedSource"),
+                                  t("memory.sourceNotInLibrary"),
                               })}
                             </div>
                           )}
@@ -300,7 +300,8 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                 ? t("memory.confirmClear")
                 : t(removal.kind === "profile" ? "memory.confirmDelete" : "memory.confirmRemove", {
                     text: removal.text,
-                  })}
+                  })}{" "}
+              {t("memory.deletionTiming")}
             </DialogDescription>
             {error && (
               <p role="alert" className="text-xs text-warn">

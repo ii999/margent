@@ -2,6 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import type { ExplainedSummary, ProfileEntry } from "@interleaf/protocol";
 import { chapter, library, rewritten, sourceId, versionId } from "./library.js";
 
+const deletionTiming =
+  "Interleaf removes the text from this computer’s own files immediately. If a copy was synced from another computer, Interleaf removes that copy the next time you open Interleaf on that computer.";
+
 function explanation(text: string, blockId = "p2"): ExplainedSummary {
   return {
     id: crypto.randomUUID(),
@@ -41,7 +44,7 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
         ...inferred,
         id: crypto.randomUUID(),
         text: "Prefers diagrams",
-        from: { sourceId: "deleted", conversationId: "chat" },
+        from: { sourceId: "unlisted", conversationId: "chat" },
       },
     ],
   });
@@ -49,7 +52,7 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
   await page.getByRole("button", { name: "Settings" }).click();
   const profile = page.getByRole("region", { name: "Reader profile" });
   await expect(profile).toContainText("Inferred · A fixed chapter");
-  await expect(profile).toContainText("Inferred · Deleted source");
+  await expect(profile).toContainText("Inferred · Source not in this library");
   await profile.getByLabel("Category").selectOption("environment");
   await profile.getByLabel("Profile entry").fill("Uses PostgreSQL");
   await profile.getByRole("button", { name: "Add entry" }).click();
@@ -68,6 +71,7 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
   await edited.getByRole("button", { name: "Delete" }).click();
   const confirm = page.getByRole("dialog", { name: "Delete profile entry" });
   await expect(confirm).toContainText("Permanently delete");
+  await expect(confirm).toContainText(deletionTiming);
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await edited.getByRole("button", { name: "Delete" }).click();
   await confirm.getByRole("button", { name: "Delete", exact: true }).click();
@@ -97,12 +101,14 @@ test("reading history refreshes on events and supports removing an explanation a
   await records.first().getByRole("button", { name: "Remove" }).click();
   const confirm = page.getByRole("dialog", { name: "Remove explanation" });
   await expect(confirm).toContainText("Permanently remove");
+  await expect(confirm).toContainText(deletionTiming);
   await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(records).toHaveCount(1);
   await expect(records.first()).toContainText("reader");
   await history.getByRole("button", { name: "Clear reading history" }).click();
   const clear = page.getByRole("dialog", { name: "Clear reading history" });
   await expect(clear).toContainText("permanently deletes");
+  await expect(clear).toContainText(deletionTiming);
   await clear.getByRole("button", { name: "Clear reading history" }).click();
   await expect(records).toHaveCount(0);
   await expect(history).toContainText("0 passages");
@@ -123,6 +129,7 @@ test("explained terms mark displayed occurrences and open the earlier answers an
   context,
 }) => {
   const previous = explanation("First definition.", "p1");
+  const decomposed = "cafe\u0301";
   const foreign = {
     ...explanation("A person reading.", "p0"),
     sourceId: "other",
@@ -133,6 +140,11 @@ test("explained terms mark displayed occurrences and open the earlier answers an
       ...chapter,
       blocks: [
         ...chapter.blocks,
+        {
+          type: "paragraph",
+          id: "accented",
+          content: [{ type: "text", text: `At the ${decomposed} today.` }],
+        },
         { type: "codeListing", id: "code", code: "reader" },
         { type: "formula", id: "formula", tex: "reader" },
         {
@@ -147,11 +159,17 @@ test("explained terms mark displayed occurrences and open the earlier answers an
     },
     history: {
       passages: 0,
-      explained: [foreign, { ...foreign, id: crypto.randomUUID() }, previous],
+      explained: [
+        foreign,
+        { ...foreign, id: crypto.randomUUID() },
+        previous,
+        { ...explanation("A coffee shop."), term: "café" },
+      ],
     },
   });
   await page.goto(`/#/read/${sourceId}`);
   await expect.poll(() => markedBlocks(page)).toContainEqual({ block: "p0", text: "reader" });
+  expect(await markedBlocks(page)).toContainEqual({ block: "accented", text: decomposed });
   peer.explain(explanation("The person following this passage.", "p2"));
   await expect
     .poll(async () => (await markedBlocks(page)).filter((item) => item.block === "p2"))
@@ -233,4 +251,48 @@ test("a pause requires a continuous focused, visible minute and is reported once
   await expect.poll(() => peer.pauses).toEqual([{ versionId, blockId: "p0" }]);
   await page.clock.fastForward(65_000);
   expect(peer.pauses).toHaveLength(1);
+});
+
+test("a reconnect retries a failed pause and leaves outstanding and acknowledged reports alone", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  let attempts = 0;
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/history/pauses", async (route) => {
+    attempts++;
+    if (attempts === 1) {
+      await route.fulfill({ status: 503 });
+      return;
+    }
+    await pending;
+    await route.fallback();
+  });
+  const reconnect = async () => {
+    const refreshed = page.waitForResponse("**/explained");
+    await peer.disconnect();
+    await refreshed;
+  };
+  await page.clock.install();
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  const failure = page.waitForResponse((response) => response.status() === 503);
+  await page.clock.fastForward(60_000);
+  await failure;
+  try {
+    await reconnect();
+    await expect.poll(() => attempts).toBe(2);
+    await reconnect();
+    await page.clock.fastForward(60_000);
+    expect(attempts).toBe(2);
+  } finally {
+    release?.();
+  }
+  await expect.poll(() => peer.pauses).toEqual([{ versionId, blockId: "p0" }]);
+  await reconnect();
+  expect(attempts).toBe(2);
 });

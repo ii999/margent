@@ -167,7 +167,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       closeMarker();
   }, [openMarker, openTerm, sourceId, memoryVersion, closeMarker]);
   const [readingBlock, setReadingBlock] = useState<string>();
-  usePauseReport(sourceId, memoryVersion, readingBlock);
+  usePauseReport(app.connection, sourceId, memoryVersion, readingBlock);
   const locations = useMemo(() => indexLocations(source), [source]);
   const [selection, setSelection] = useState<AgentSelection | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
