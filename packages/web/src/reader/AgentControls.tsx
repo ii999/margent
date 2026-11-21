@@ -387,7 +387,7 @@ export function BlockedActionCard({
   );
 }
 
-function placeCard(
+export function placeCard(
   element: HTMLElement,
   rect: PopoverState["rect"],
 ): { left: number; top: number } {

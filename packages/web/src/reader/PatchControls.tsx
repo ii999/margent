@@ -32,6 +32,7 @@ export function PatchControls({
   onLink,
   onBlocked,
   selectionActions,
+  firstSelectionAction,
 }: {
   layer: PatchLayer;
   detached: ReadonlySet<string>;
@@ -46,6 +47,7 @@ export function PatchControls({
   onBlocked?: (blocked: BlockedChip) => void;
   /** The agent's actions for the selection, shown after the reader's own. */
   selectionActions?: ReactNode;
+  firstSelectionAction?: ReactNode;
 }) {
   const t = useT();
   const followLink = (link: HTMLAnchorElement): void => {
@@ -124,32 +126,46 @@ export function PatchControls({
           {t("patch.detached", { count: detached.size })}
         </Button>
       )}
-      {selected !== undefined && (
+      {(selected !== undefined || firstSelectionAction) && (
         <div
           className="selection-actions"
           role="toolbar"
           aria-label={t("patch.selection")}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget) &&
+              !event.relatedTarget?.closest(".explanation-card") &&
+              window.getSelection()?.isCollapsed
+            ) {
+              onClearSelection();
+            }
+          }}
           onPointerDown={(event) => {
             event.preventDefault();
           }}
         >
-          <Button
-            onClick={() => {
-              void add(selected).then((success) => {
-                if (success) onClearSelection();
-              });
-            }}
-          >
-            {t("patch.highlight")}
-          </Button>
-          <Button
-            onClick={() => {
-              setEditor({ anchor: selected, text: "" });
-            }}
-          >
-            {t("patch.addNote")}
-          </Button>
-          {selectionActions}
+          {firstSelectionAction}
+          {selected !== undefined && (
+            <>
+              <Button
+                onClick={() => {
+                  void add(selected).then((success) => {
+                    if (success) onClearSelection();
+                  });
+                }}
+              >
+                {t("patch.highlight")}
+              </Button>
+              <Button
+                onClick={() => {
+                  setEditor({ anchor: selected, text: "" });
+                }}
+              >
+                {t("patch.addNote")}
+              </Button>
+              {selectionActions}
+            </>
+          )}
         </div>
       )}
       <Dialog

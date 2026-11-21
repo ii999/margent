@@ -10,6 +10,7 @@ import { LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell, type Language } from "../shell.js";
 import { AgentSettings } from "./AgentSettings.js";
+import { MemorySettings } from "./MemorySettings.js";
 
 const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
   en: "English",
@@ -157,6 +158,7 @@ export function SettingsDialog({
         </section>
 
         <AgentSettings app={app} open={open} />
+        {open && <MemorySettings connection={app.connection} />}
 
         <section className="grid gap-2">
           <h3 className="m-0 text-[13px] font-semibold">{t("settings.budget")}</h3>

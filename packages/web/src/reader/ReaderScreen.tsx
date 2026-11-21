@@ -10,6 +10,7 @@ import {
   assetPath,
   fetchedPath,
   selectionKind,
+  termKey,
   type DocumentResponse,
   type OutlineChapter,
   type SourcePosition,
@@ -73,6 +74,10 @@ import {
 import { languageName } from "./languages.js";
 import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
+import { useReaderMemory } from "../reader-memory.js";
+import { ExplanationCard } from "./ExplanationCard.js";
+import { usePauseReport } from "./pauses.js";
+import type { TermMarker } from "../surface/explained-terms.js";
 
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
@@ -132,6 +137,37 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const [revision, setRevision] = useState(0);
   const [operationRevision, setOperationRevision] = useState(0);
   const [source, setSource] = useState<SourceVersion | undefined>();
+  const memoryVersion = source?.id;
+  const readTerms = useCallback(
+    async () =>
+      memoryVersion
+        ? (await call("explainedTerms", { sourceId, versionId: memoryVersion }, null))?.terms
+        : undefined,
+    [sourceId, memoryVersion],
+  );
+  const { value: terms } = useReaderMemory(app.connection, "history", readTerms);
+  const [selectedMarker, setSelectedMarker] = useState<TermMarker>();
+  const [openMarker, setOpenMarker] = useState<TermMarker>();
+  const closeMarker = useCallback(() => {
+    setOpenMarker(undefined);
+    setPreview((current) => (current?.origin?.closest(".explanation-card") ? undefined : current));
+  }, []);
+  const openTerm = openMarker && terms?.find((entry) => termKey(entry.term) === openMarker.term);
+  useEffect(() => {
+    if (
+      openMarker &&
+      (!openTerm ||
+        openTerm.explanations.some(
+          (item) =>
+            item.sourceId === sourceId &&
+            item.versionId === memoryVersion &&
+            item.blockId === openMarker.blockId,
+        ))
+    )
+      closeMarker();
+  }, [openMarker, openTerm, sourceId, memoryVersion, closeMarker]);
+  const [readingBlock, setReadingBlock] = useState<string>();
+  usePauseReport(sourceId, memoryVersion, readingBlock);
   const locations = useMemo(() => indexLocations(source), [source]);
   const [selection, setSelection] = useState<AgentSelection | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
@@ -281,6 +317,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       if (current === undefined) {
         return;
       }
+      setReadingBlock(position.blockId);
       if (pending.current !== undefined) {
         window.clearTimeout(pending.current.timer);
       }
@@ -312,6 +349,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       }
       versionRef.current = view.source.id;
       chapterRef.current = id;
+      setReadingBlock(undefined);
+      closeMarker();
       setChapterId(id);
       surface.show(
         chapter,
@@ -328,7 +367,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         }
       }
     },
-    [sourceId, document_?.source.language, reportPosition],
+    [sourceId, document_?.source.language, reportPosition, closeMarker],
   );
 
   const followLink = useCallback(
@@ -474,7 +513,19 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       onBlocked: (blocked) => {
         callbacks.current.openBlocked(blocked);
       },
-      onSelection: (selected) => {
+      onMarker: (marker) => {
+        if (marker) setOpenMarker(marker);
+        else closeMarker();
+      },
+      onSelection: (selected, marker) => {
+        // WebKit can collapse the document selection as keyboard focus enters its actions.
+        if (
+          !selected &&
+          !marker &&
+          document.activeElement?.closest('[role="toolbar"].selection-actions, .explanation-card')
+        )
+          return;
+        setSelectedMarker(marker);
         const view = currentView.current;
         if (view === undefined || selected === undefined) {
           setSelection(undefined);
@@ -503,6 +554,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   useEffect(() => {
     surfaceRef.current?.setFontSize(textSize);
   }, [textSize]);
+
+  useEffect(() => {
+    if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
+  }, [terms, sourceId, memoryVersion]);
 
   // Load the document and open it at the stored position.
   useEffect(() => {
@@ -586,9 +641,11 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   useEffect(() => {
     const chapter = composed?.chapters.find((entry) => entry.id === chapterRef.current);
-    if (chapter !== undefined && patchView !== undefined)
+    if (chapter !== undefined && patchView !== undefined) {
+      closeMarker();
       surfaceRef.current?.update(chapter, context, patchView);
-  }, [composed, context, patchView]);
+    }
+  }, [composed, context, patchView, closeMarker]);
 
   // Store the position when the reader leaves the document or the page is hidden, and let the
   // shell ask for it before it quits.
@@ -661,6 +718,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   const clearSelection = (): void => {
     window.getSelection()?.removeAllRanges();
+    setSelectedMarker(undefined);
     setSelection(undefined);
   };
 
@@ -899,6 +957,18 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           inspected={inspected}
           onInspect={setInspected}
           onClearSelection={clearSelection}
+          firstSelectionAction={
+            selectedMarker &&
+            !draft && (
+              <Button
+                onClick={() => {
+                  setOpenMarker(selectedMarker);
+                }}
+              >
+                {t("memory.before")}
+              </Button>
+            )
+          }
           selectionActions={
             selection === undefined ? undefined : (
               <>
@@ -944,6 +1014,17 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           </div>
         )}
         {preview?.origin && createPortal(card, preview.origin)}
+        {openMarker && openTerm && memoryVersion && (
+          <ExplanationCard
+            entry={openTerm}
+            range={openMarker.range}
+            sourceId={sourceId}
+            versionId={memoryVersion}
+            context={context}
+            onLink={chatReader.onLink}
+            close={closeMarker}
+          />
+        )}
         {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
         <ConnectionNotice state={app.connectionState} />
         {/* Over the document rather than above it, so that it never moves the text. */}
