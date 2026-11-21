@@ -323,7 +323,11 @@ it("restores a conversation with the edited profile and leaves memory out of rea
   expect(turns[1]).toContain("Can you explain this?");
   expect(await handlers.readingHistory({}, null)).toMatchObject({ body: { passages: 0 } });
 
-  expect(await handlers.reportPause({ sourceId }, { versionId, blockId })).toEqual({ status: 204 });
+  expect(
+    await handlers.reportPause({ sourceId }, { id: randomUUID(), versionId, blockId }),
+  ).toEqual({
+    status: 204,
+  });
   expect(
     (
       await handlers.sendConversationMessage(
@@ -480,6 +484,77 @@ it.each(["untrusted profile", "unlisted profile", "untrusted explanation"] as co
         { sourceId, untrusted: true },
         { sourceId, untrusted: true },
       ]);
+    } finally {
+      gate.mockRestore();
+    }
+  },
+);
+
+it.each(["entry", "explanation"] as const)(
+  "keeps a derived %s untrusted after removing the untrusted memory it came from",
+  async (kind) => {
+    await writeSource(otherSource, versionId);
+    const originalText = "Foreign memory supplied to the generating call.";
+    const original = await library.readerMemory.addEntry(
+      { category: "style", text: originalText },
+      { sourceId: otherSource, conversationId: randomUUID() },
+    );
+    if (original.kind === "profileFull") throw new Error("The original memory was not added.");
+    const derivedText = "Text derived from the foreign memory.";
+    expect((await library.summary(sourceId))?.trust).toBe("ownWriting");
+    agent.script([
+      (context) => {
+        expect(JSON.stringify(context.messages)).toContain(originalText);
+        return fauxAssistantMessage(
+          kind === "entry"
+            ? fauxToolCall("remember_about_reader", { category: "style", text: derivedText })
+            : derivedText,
+        );
+      },
+      ...(kind === "entry" ? [fauxAssistantMessage("I recorded that.")] : []),
+    ]);
+    if (kind === "entry") {
+      await startConversation();
+      await parts.conversations.settled();
+    } else {
+      await operate();
+    }
+
+    expect(await handlers.deleteProfileEntry({ entryId: original.entry.id }, null)).toEqual({
+      status: 204,
+    });
+    await startService();
+    if (kind === "entry") {
+      expect(await library.readerMemory.profile()).toMatchObject([
+        { origin: "inferred", from: { sourceId }, text: derivedText, untrustedContext: true },
+      ]);
+    } else {
+      expect(await library.readerMemory.profile()).toEqual([]);
+      expect(await library.readerMemory.history()).toContainEqual(
+        expect.objectContaining({
+          kind: "explained",
+          sourceId,
+          text: derivedText,
+          untrustedContext: true,
+        }),
+      );
+    }
+
+    agent.script([
+      (context) => {
+        const prompt = JSON.stringify(context.messages);
+        expect(prompt).toContain(derivedText);
+        expect(prompt).not.toContain(originalText);
+        return fauxAssistantMessage("A follow-up definition.");
+      },
+    ]);
+    const gate = vi.spyOn(Gate.prototype, "apply");
+    try {
+      await operate();
+      expect(gate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ untrusted: true }),
+      );
     } finally {
       gate.mockRestore();
     }
@@ -928,12 +1003,67 @@ it("broadcasts a peer history clear and external profile changes to two connecte
   }
 });
 
+it("deduplicates a retried pause before retention after an answer is lost", async () => {
+  const text = "The oldest retained explanation.";
+  const explanation: StampedHistoryRecord = {
+    kind: "explained",
+    id: randomUUID(),
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text,
+    body: [paragraph(text)],
+    writer: installation.writerId,
+    time: 1,
+    counter: 0,
+  };
+  const pauses: StampedHistoryRecord[] = Array.from({ length: 1_998 }, (_, counter) => ({
+    kind: "paused",
+    id: randomUUID(),
+    sourceId,
+    versionId,
+    blockId,
+    writer: installation.writerId,
+    time: 2,
+    counter,
+  }));
+  const lines = (records: readonly StampedHistoryRecord[]) =>
+    records.map((record) => `${JSON.stringify(record)}\n`).join("");
+  await mkdir(path("reader", "history"), { recursive: true });
+  await writeFile(readerLog("history"), lines([explanation, ...pauses]));
+
+  const request = { id: randomUUID(), versionId, blockId };
+  await handlers.reportPause({ sourceId }, request);
+  const persisted = await readFile(readerLog("history"), "utf8");
+  expect(persisted.trimEnd().split("\n")).toHaveLength(2_000);
+  expect(persisted).toContain(`"id":"${request.id}"`);
+  expect(persisted).toContain(text);
+
+  await startService();
+  expect(await handlers.reportPause({ sourceId }, request)).toEqual({ status: 204 });
+  expect(await readFile(readerLog("history"), "utf8")).toBe(persisted);
+
+  const peerRequest = { id: randomUUID(), versionId, blockId };
+  await writeFile(
+    readerLog("history", peer),
+    lines([{ ...explanation, id: peerRequest.id, writer: peer }]),
+  );
+  expect(await handlers.reportPause({ sourceId }, peerRequest)).toEqual({ status: 204 });
+  expect(await readFile(readerLog("history"), "utf8")).toBe(persisted);
+});
+
 it("validates pauses, erases removed history and keeps events after a peer clear", async () => {
-  expect(await handlers.reportPause({ sourceId }, { versionId, blockId: "unknown" })).toEqual({
+  expect(
+    await handlers.reportPause({ sourceId }, { id: randomUUID(), versionId, blockId: "unknown" }),
+  ).toEqual({
     status: 422,
     body: { error: "blockNotFound" },
   });
-  expect(await handlers.reportPause({ sourceId }, { versionId, blockId })).toEqual({ status: 204 });
+  expect(
+    await handlers.reportPause({ sourceId }, { id: randomUUID(), versionId, blockId }),
+  ).toEqual({ status: 204 });
   agent.script([fauxAssistantMessage("A removable explanation with distinctive text.")]);
   await operate();
   expect(await handlers.readingHistory({}, null)).toMatchObject({ body: { passages: 1 } });
@@ -956,7 +1086,9 @@ it("validates pauses, erases removed history and keeps events after a peer clear
     body: { explained: [], passages: 0 },
   });
   expect(await readFile(readerLog("history"), "utf8")).not.toContain('"kind":"asked"');
-  expect(await handlers.reportPause({ sourceId }, { versionId, blockId })).toEqual({ status: 204 });
+  expect(
+    await handlers.reportPause({ sourceId }, { id: randomUUID(), versionId, blockId }),
+  ).toEqual({ status: 204 });
   expect(await handlers.readingHistory({}, null)).toMatchObject({ body: { passages: 1 } });
   expect(await handlers.clearHistory({}, null)).toEqual({ status: 204 });
   expect(await handlers.readingHistory({}, null)).toEqual({

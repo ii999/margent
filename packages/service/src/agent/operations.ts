@@ -585,6 +585,7 @@ export class Operations {
         action: operation.action,
         text: historyText(body),
         body,
+        ...(operation.gate.untrusted ? { untrustedContext: true } : {}),
       });
     } catch (error) {
       this.#options.log(

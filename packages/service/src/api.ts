@@ -233,11 +233,11 @@ export function createHandlers(parts: Parts): Handlers {
       return { status: 200, body: { terms: await memory.explainedTerms(sourceId, versionId) } };
     },
 
-    reportPause: async ({ sourceId }, { versionId, blockId }) => {
+    reportPause: async ({ sourceId }, { id, versionId, blockId }) => {
       const found = await library.hasVersionBlock(sourceId, versionId, blockId);
       if (found === undefined) return NOT_FOUND;
       if (!found) return { status: 422, body: { error: "blockNotFound" } };
-      await memory.record({ kind: "paused", sourceId, versionId, blockId });
+      await memory.record({ kind: "paused", sourceId, versionId, blockId }, id);
       return { status: 204 };
     },
 

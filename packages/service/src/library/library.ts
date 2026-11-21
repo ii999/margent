@@ -87,7 +87,6 @@ interface ConversationRead {
   readonly id: string;
   readonly records: readonly StampedConversationRecord[];
   readonly starting: boolean;
-  readonly mayBeConfirmed: boolean;
 }
 
 export class Library {
@@ -150,8 +149,9 @@ export class Library {
   ): Promise<StoredConversation | undefined> {
     const log = await this.#conversationLog(sourceId, id);
     const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
-    const conversation = this.#readConversation(sourceId, log, layer);
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    const maintain = options?.maintain !== false;
+    const conversation = await this.#readConversation(sourceId, log, layer, maintain);
+    if (maintain) await this.#maintainConversationDeletions(sourceId);
     return this.isConversationDeleted(sourceId, id) ? undefined : conversation;
   }
 
@@ -162,8 +162,11 @@ export class Library {
     const ids = await this.#storage.conversationIds(sourceId);
     const logs = await Promise.all(ids.map((id) => this.#conversationLog(sourceId, id)));
     const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
-    const conversations = logs.map((log) => this.#readConversation(sourceId, log, layer));
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    const maintain = options?.maintain !== false;
+    const conversations = await Promise.all(
+      logs.map((log) => this.#readConversation(sourceId, log, layer, maintain)),
+    );
+    if (maintain) await this.#maintainConversationDeletions(sourceId);
     return conversations
       .filter(
         (conversation): conversation is StoredConversation =>
@@ -175,25 +178,22 @@ export class Library {
 
   async #conversationLog(sourceId: string, id: string): Promise<ConversationRead> {
     let starting = this.#startingPassages.has(id);
-    let mayBeConfirmed = false;
     const records = await this.#storage.readConversation(sourceId, id, {
       maintain: false,
       observe: (record) => {
         starting ||= this.#startingPassages.has(id);
         this.#observeConversationRecord(sourceId, id, record);
       },
-      observeUnfinished: (writer, record) => {
-        mayBeConfirmed ||= writer === this.#installation.writerId || record?.kind === "message";
-      },
     });
-    return { id, records, starting, mayBeConfirmed };
+    return { id, records, starting };
   }
 
-  #readConversation(
+  async #readConversation(
     sourceId: string,
-    { id, records, starting, mayBeConfirmed }: ConversationRead,
+    { id, records, starting }: ConversationRead,
     layer: ReturnType<typeof conversationLayer>,
-  ): StoredConversation | undefined {
+    maintain: boolean,
+  ): Promise<StoredConversation | undefined> {
     if (this.isConversationDeleted(sourceId, id)) return;
     const conversation = conversationOf(id, records);
     if (conversation === undefined) return;
@@ -202,26 +202,42 @@ export class Library {
       this.#observeDeletion(sourceId, id);
       return;
     }
-    if (passagePending && conversation.created.writer === this.#installation.writerId) {
-      if (starting) return;
-      const peerReplied = records.some(
-        (record) => record.kind === "message" && record.writer !== conversation.created.writer,
-      );
-      if (!mayBeConfirmed && !peerReplied) {
+    if (passagePending && starting) return;
+    if (
+      scope === "passage" &&
+      !starting &&
+      conversation.created.writer === this.#installation.writerId
+    ) {
+      const start = await this.#installation.passageStart(sourceId, id);
+      if (passagePending && start === "starting") {
         this.#observeDeletion(sourceId, id);
         return;
       }
+      if (maintain && !passagePending && start !== undefined)
+        await this.#installation.setPassageStart(sourceId, id, null);
     }
     if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
       return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };
     return conversation;
   }
 
-  /** Keeps concurrent readers from treating a passage start in progress as interrupted. */
-  async startPassage<T>(sourceId: string, id: string, write: () => Promise<T>): Promise<T> {
+  /** Journals the start locally so a later read can recover a start interrupted before confirmation. */
+  async startPassage<T>(
+    sourceId: string,
+    id: string,
+    write: (confirm: () => Promise<boolean>) => Promise<T>,
+  ): Promise<T> {
     this.#startingPassages.add(id);
     try {
-      return await write();
+      await this.#installation.setPassageStart(sourceId, id, "starting");
+      const result = await write(async () => {
+        // A crash between publishing confirmation and clearing the journal can leave this entry
+        // behind even when the synchronized log has yet to deliver the confirmation.
+        await this.#installation.setPassageStart(sourceId, id, "confirming");
+        return this.recordConversation(sourceId, id, [{ kind: "anchored" }]);
+      });
+      await this.#installation.setPassageStart(sourceId, id, null);
+      return result;
     } catch (error) {
       this.#startingPassages.delete(id);
       try {
@@ -321,6 +337,7 @@ export class Library {
           this.#observeConversationRecord(sourceId, id, record);
         },
       );
+      await this.#installation.setPassageStart(sourceId, id, null);
     })().finally(() => {
       delete deletion.erasing;
     }));

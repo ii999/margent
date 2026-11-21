@@ -54,7 +54,7 @@ const chapters: Chapter[] = [
     blocks: [
       { type: "heading", id: "heading", level: 1, content: [{ type: "text", text: "Substances" }] },
       paragraph("similar", "Mercurial is a related adjective."),
-      paragraph("definition", "MERCURY names the metal that is liquid at room temperature."),
+      paragraph("definition", "ＭＥＲＣＵＲＹ names the metal that is liquid at room temperature."),
     ],
   },
   {
@@ -309,6 +309,58 @@ it("keeps a confirmed passage and peer reply when the creator log loses its anch
   );
 });
 
+it.each(["partial", "absent"] as const)(
+  "keeps a passage pending when confirmation is delayed and the peer log is %s",
+  async (peerState) => {
+    agent.script([fauxAssistantMessage("Creator answer."), fauxAssistantMessage("Peer answer.")]);
+    const { conversationId } = await start("A passage question.", passage);
+    await parts.conversations.settled();
+    const peer = await openPeer();
+    const params = { sourceId, conversationId };
+    expect(
+      await peer.handlers.sendConversationMessage(params, { versionId, message: "Peer question." }),
+    ).toMatchObject({ status: 200 });
+    await peer.parts.conversations.settled();
+
+    const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
+    const peerLog = join(recordFolder(conversationId), `${peer.peer.writerId}.jsonl`);
+    const creatorText = await readFile(creatorLog, "utf8");
+    const peerText = await readFile(peerLog, "utf8");
+    const anchorOffset = creatorText.indexOf('{"kind":"anchored"');
+    expect(anchorOffset).toBeGreaterThan(0);
+    await writeFile(creatorLog, creatorText.slice(0, anchorOffset));
+    if (peerState === "partial") await writeFile(peerLog, peerText.slice(0, 12));
+    else await rename(peerLog, join(folder, "held-peer.jsonl"));
+
+    installation = await Installation.open(folder);
+    await createService();
+    expect(await library.conversation(sourceId, conversationId)).toMatchObject({
+      summary: { passagePending: true },
+      messages: [{ text: "A passage question." }],
+    });
+    await writeFile(creatorLog, creatorText);
+    expect(await get(conversationId)).toMatchObject({
+      status: 200,
+      body: { messages: [{ text: "A passage question." }, { text: "Creator answer." }] },
+    });
+    await writeFile(peerLog, peerText);
+    expect(await peer.handlers.getConversation(params, null)).toMatchObject({
+      status: 200,
+      body: {
+        messages: [
+          { text: "A passage question." },
+          { text: "Creator answer." },
+          { text: "Peer question." },
+          { text: "Peer answer." },
+        ],
+      },
+    });
+    expect(await storage.readRecords(sourceId)).not.toContainEqual(
+      expect.objectContaining({ kind: "conversationDeleted", conversationId }),
+    );
+  },
+);
+
 it("keeps a pending passage while an unfinished creator record may confirm it", async () => {
   const conversationId = randomUUID();
   await library.recordConversation(sourceId, conversationId, [
@@ -317,10 +369,18 @@ it("keeps a pending passage while an unfinished creator record may confirm it", 
   ]);
   const creatorLog = join(recordFolder(conversationId), `${installation.writerId}.jsonl`);
   const complete = await readFile(creatorLog, "utf8");
+  await installation.setPassageStart(sourceId, conversationId, "confirming");
   await writeFile(creatorLog, complete + '{"kind":"an');
   await createService();
   expect((await library.conversation(sourceId, conversationId))?.summary.passagePending).toBe(true);
   expect(await readFile(creatorLog, "utf8")).toBe(complete + '{"kind":"an');
+  expect(await library.recordConversation(sourceId, conversationId, [{ kind: "anchored" }])).toBe(
+    true,
+  );
+  expect(
+    (await library.conversation(sourceId, conversationId))?.summary.passagePending,
+  ).toBeUndefined();
+  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
 });
 
 it("erases incomplete and unrecognized bytes from a writer log delivered after deletion", async () => {
@@ -516,18 +576,21 @@ it("erases a passage start and its committed patch if anchoring was interrupted"
 
 it("erases an interrupted passage start on the next read by the writer that began it", async () => {
   const conversationId = randomUUID();
+  await installation.setPassageStart(sourceId, conversationId, "starting");
   expect(
     await library.recordConversation(sourceId, conversationId, [
       { kind: "started", scope: "passage", patchId: randomUUID(), pending: true },
       { kind: "message", id: randomUUID(), role: "reader", text: "An interrupted question." },
     ]),
   ).toBe(true);
+  installation = await Installation.open(folder);
   await createService();
   expect(await get(conversationId)).toMatchObject({ status: 404 });
   await expect(readdir(recordFolder(conversationId))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await storage.readRecords(sourceId)).toContainEqual(
     expect.objectContaining({ kind: "conversationDeleted", conversationId }),
   );
+  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
 });
 
 it("lets an in-progress passage start finish after a concurrent read", async () => {
@@ -579,6 +642,7 @@ it("refuses a peer reply until the creator records that the passage is anchored"
     await Promise.race([anchoring.promise, starting]);
     const [conversationId] = await storage.conversationIds(sourceId);
     if (!conversationId) throw new Error("Expected the pending passage conversation.");
+    expect(await installation.passageStart(sourceId, conversationId)).toBe("confirming");
     const params = { sourceId, conversationId };
     const directory = recordFolder(conversationId);
     const creatorLog = join(directory, `${installation.writerId}.jsonl`);
@@ -604,6 +668,7 @@ it("refuses a peer reply until the creator records that the passage is anchored"
   }
 
   const { conversationId } = await starting;
+  expect(await installation.passageStart(sourceId, conversationId)).toBeUndefined();
   const params = { sourceId, conversationId };
   await parts.conversations.settled();
   const anchored = await list();
@@ -1376,7 +1441,7 @@ it("keeps the compaction summary and continues after compaction and restart", as
   expect(usage.map(({ operation }) => operation)).toContain("compaction");
 });
 
-it("uses the actual selection kind and cites an earlier whole-word occurrence", async () => {
+it("uses the actual selection kind and cites an earlier compatible whole-word occurrence", async () => {
   const prompts: string[] = [];
   const handlers = createHandlers(parts);
   const run = (action: "meaning" | "translation") =>
@@ -1404,7 +1469,7 @@ it("uses the actual selection kind and cites an earlier whole-word occurrence", 
   expect((await run("meaning")).status).toBe(200);
   await parts.operations.settled();
   const lineage = /<earlier-occurrences>(.*?)<\/earlier-occurrences>/su.exec(prompts[0] ?? "")?.[1];
-  expect(lineage).toContain("[definition] MERCURY");
+  expect(lineage).toContain("[definition] ＭＥＲＣＵＲＹ");
   expect(lineage).not.toContain("[similar]");
   expect(events.find((event) => event.type === "operationEnded")).toMatchObject({
     outcome: {

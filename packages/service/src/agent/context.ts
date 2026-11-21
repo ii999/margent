@@ -17,7 +17,7 @@ import {
   type LeafBlock,
   type SourceVersion,
 } from "@interleaf/document";
-import { termOccurrences } from "@interleaf/protocol";
+import { termOccurrences, termText } from "@interleaf/protocol";
 
 /** The share of the model's context window that the document prefix may take. */
 const PREFIX_SHARE = 0.6;
@@ -96,7 +96,9 @@ export function conceptLineage(
   return renderLeaves(
     leaves
       .filter(({ chapterIndex, block }) => {
-        return chapterIndex < chapter && termOccurrences(blockText(block), term).length > 0;
+        return (
+          chapterIndex < chapter && termOccurrences(termText(blockText(block)), term).length > 0
+        );
       })
       .slice(0, 5),
     flagged,

@@ -285,7 +285,7 @@ export class Conversations {
         if (patch === undefined) {
           if (!(await record())) return NOT_FOUND;
         } else {
-          const result = await library.startPassage(sourceId, id, async () => {
+          const result = await library.startPassage(sourceId, id, async (confirm) => {
             if (!(await record())) return NOT_FOUND;
             const commit = await documents.commit(sourceId, {
               versionId: current.versionId,
@@ -296,7 +296,7 @@ export class Conversations {
               await library.eraseConversation(sourceId, id);
               return commit;
             }
-            if (!(await library.recordConversation(sourceId, id, [{ kind: "anchored" }]))) {
+            if (!(await confirm())) {
               if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
               throw new Error("The passage conversation disappeared before it could be anchored.");
             }
@@ -876,10 +876,11 @@ export class Conversations {
       remember: async (request) => {
         const { turn } = state.active;
         turn.controller.signal.throwIfAborted();
-        const result = await library.readerMemory.addEntry(request, {
-          sourceId,
-          conversationId: id,
-        });
+        const result = await library.readerMemory.addEntry(
+          request,
+          { sourceId, conversationId: id },
+          state.untrusted,
+        );
         if (result.kind === "profileFull") {
           return {
             isError: true,

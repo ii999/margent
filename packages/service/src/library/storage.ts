@@ -153,19 +153,14 @@ interface ReadLogOptions<Record> {
 export interface LibraryStorage {
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<void>;
+  readHistoryRecords(maintain?: boolean): Promise<readonly StampedHistoryRecord[]>;
+  /** Skips pauses whose ID is already in any writer's log. Returns whether it wrote a record. */
+  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
   readConversation(
     sourceId: string,
     id: string,
-    options?: ReadLogOptions<StampedConversationRecord> & {
-      /** Receives writers with an unterminated line and its record if complete. */
-      readonly observeUnfinished?: (
-        writer: string,
-        record: StampedConversationRecord | undefined,
-      ) => void;
-    },
+    options?: ReadLogOptions<StampedConversationRecord>,
   ): Promise<StampedConversationRecord[]>;
   appendConversation(
     sourceId: string,

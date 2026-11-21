@@ -90,6 +90,7 @@ export class ReaderMemory {
   addEntry(
     request: ProfileEntryRequest,
     from?: NonNullable<ProfileEntry["from"]>,
+    untrustedContext = false,
   ): Promise<AddResult> {
     return this.#serialized(async () => {
       const entries = await this.#readProfile();
@@ -101,7 +102,9 @@ export class ReaderMemory {
       const entry: ProfileEntry = {
         ...request,
         id: randomUUID(),
-        ...(from === undefined ? { origin: "stated" } : { origin: "inferred", from }),
+        ...(from === undefined
+          ? { origin: "stated" }
+          : { origin: "inferred", from, ...(untrustedContext ? { untrustedContext: true } : {}) }),
         createdAt: stamp.time,
         updatedAt: stamp.time,
       };
@@ -135,10 +138,10 @@ export class ReaderMemory {
     });
   }
 
-  record(event: NewHistoryEvent): Promise<void> {
+  record(event: NewHistoryEvent, id: string = randomUUID()): Promise<void> {
     return this.#serialized(async () => {
-      await this.#readHistory();
-      await this.#writeHistory({ ...this.#stamp(), ...event, id: randomUUID() });
+      await this.#readHistory(event.kind !== "paused");
+      await this.#writeHistory({ ...this.#stamp(), ...event, id });
     });
   }
 
@@ -240,8 +243,8 @@ export class ReaderMemory {
     if (changed) this.onChanged("profile");
   }
 
-  async #readHistory(): Promise<readonly HistoryEvent[]> {
-    const records = await this.#storage.readHistoryRecords();
+  async #readHistory(maintain = true): Promise<readonly HistoryEvent[]> {
+    const records = await this.#storage.readHistoryRecords(maintain);
     if (this.#history.records !== records) {
       for (const record of records) this.#clock.observe(record);
       this.#setHistory(records);
@@ -250,7 +253,10 @@ export class ReaderMemory {
   }
 
   async #writeHistory(record: StampedHistoryRecord): Promise<void> {
-    await this.#storage.writeHistoryRecords([record]);
+    if (!(await this.#storage.writeHistoryRecords([record]))) {
+      await this.#readHistory(false);
+      return;
+    }
     const records = [...this.#history.records, record];
     const superseded = supersededHistoryRecord(records, this.#writer);
     this.#setHistory(records.filter((item) => item.writer !== this.#writer || !superseded(item)));

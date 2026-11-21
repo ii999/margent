@@ -3,9 +3,10 @@
 // The data folder holds `writer.toml`, which names this installation as a writer of the library,
 // and `settings.toml`, which holds the settings that describe this installation: the location of
 // the library, the folders marked as the reader's own writing, the model the reader chose, the
-// budget mode, and the checks of the gate. Neither belongs in the library folder, which may be
-// copied to or synchronized with another computer.
+// budget mode, and the checks of the gate. The passage start journal is local to this installation
+// as well. These files stay outside the library folder, which may be synchronized.
 
+import { open, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { Type } from "typebox";
@@ -20,6 +21,9 @@ const SETTINGS_FILE = "settings.toml";
 const DEFAULT_LIBRARY_FOLDER = "Library";
 
 const WriterFile = Compile(Type.Object({ id: Type.String({ pattern: ID_PATTERN.source }) }));
+const PassageStartFile = Compile(
+  Type.Object({ state: Type.Union([Type.Literal("starting"), Type.Literal("confirming")]) }),
+);
 
 const SettingsFile = Compile(
   Type.Object({
@@ -95,6 +99,41 @@ export class Installation {
   /** The model the reader chose for the agent, or null for the default. */
   get model(): ModelSetting | null {
     return this.#model;
+  }
+
+  async passageStart(sourceId: string, id: string): Promise<"starting" | "confirming" | undefined> {
+    const file = this.#passageStartFile(sourceId, id);
+    const text = await readTextIfExists(file);
+    if (text === undefined) return;
+    const value = parseToml(text, file);
+    if (!PassageStartFile.Check(value)) {
+      throw new InstallationError(`${file} does not hold a valid passage start state.`);
+    }
+    return value.state;
+  }
+
+  async setPassageStart(
+    sourceId: string,
+    id: string,
+    state: "starting" | "confirming" | null,
+  ): Promise<void> {
+    const file = this.#passageStartFile(sourceId, id);
+    if (state === null) {
+      await rm(file, { force: true });
+      return;
+    }
+    await writeFileAtomic(file, stringify({ state }));
+    // The journal state must survive a crash before the library can publish the next record.
+    const folder = await open(this.#dataFolder, "r");
+    try {
+      await folder.sync();
+    } finally {
+      await folder.close();
+    }
+  }
+
+  #passageStartFile(sourceId: string, id: string): string {
+    return join(this.#dataFolder, `passage-start-${this.writerId}-${sourceId}-${id}.toml`);
   }
 
   async setOwnWriting(ownWriting: readonly string[]): Promise<Settings> {

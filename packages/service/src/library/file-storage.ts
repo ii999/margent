@@ -438,33 +438,46 @@ export class FileStorage implements LibraryStorage {
     return this.#readMemoryRecords("profile", this.#profile);
   }
 
-  writeProfileRecords(records: readonly StampedProfileRecord[], erases = false): Promise<void> {
-    return this.#writeMemoryRecords("profile", this.#profile, records, erases);
+  async writeProfileRecords(
+    records: readonly StampedProfileRecord[],
+    erases = false,
+  ): Promise<void> {
+    await this.#writeMemoryRecords("profile", this.#profile, records, erases);
   }
 
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
-    return this.#readMemoryRecords("history", this.#history);
+  readHistoryRecords(maintain = true): Promise<readonly StampedHistoryRecord[]> {
+    return this.#readMemoryRecords("history", this.#history, maintain);
   }
 
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<void> {
+  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
     return this.#writeMemoryRecords(
       "history",
       this.#history,
       records,
       records.some((record) => record.kind === "removed" || record.kind === "cleared"),
+      (stored) => {
+        if (!records.some((record) => record.kind === "paused")) return records;
+        const ids = new Set(stored.flatMap((record) => ("id" in record ? [record.id] : [])));
+        return records.filter((record) => {
+          if (record.kind === "paused" && ids.has(record.id)) return false;
+          if ("id" in record) ids.add(record.id);
+          return true;
+        });
+      },
     );
   }
 
   async #readMemoryRecords<Record extends Stamped>(
     part: "profile" | "history",
     log: MemoryLog<Record>,
+    maintain = true,
   ): Promise<readonly Record[]> {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
+      if (maintain) await this.#removeAbandonedLogCopies(folder);
       const records = await this.#loadMemoryRecords(folder, log);
-      if (records === log.maintained) return records;
+      if (!maintain || records === log.maintained) return records;
       const superseded = log.superseded(records, this.#writer);
       const own = log.files.get(file)?.records;
       const rewrite =
@@ -479,14 +492,17 @@ export class FileStorage implements LibraryStorage {
   async #writeMemoryRecords<Record extends Stamped>(
     part: "profile" | "history",
     log: MemoryLog<Record>,
-    added: readonly Record[],
+    requested: readonly Record[],
     erases: boolean,
-  ): Promise<void> {
+    selectAdded?: (stored: readonly Record[]) => readonly Record[],
+  ): Promise<boolean> {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
-    await this.#serialized(file, async () => {
+    return this.#serialized(file, async () => {
       await this.#removeAbandonedLogCopies(folder);
       const records = await this.#loadMemoryRecords(folder, log);
+      const added = selectAdded?.(records) ?? requested;
+      if (added.length === 0) return false;
       const superseded = log.superseded([...records, ...added], this.#writer);
       const own = log.files.get(file);
       const kept = added.filter((record) => !superseded(record));
@@ -496,6 +512,7 @@ export class FileStorage implements LibraryStorage {
         await mkdir(folder, { recursive: true });
         await appendLog(file, kept);
       }
+      return kept.length > 0;
     });
   }
 
@@ -589,13 +606,6 @@ export class FileStorage implements LibraryStorage {
     const folder = this.#conversationFolder(sourceId, id);
     return this.#serialized(folder, async () => {
       const logs = await this.#conversationLogs(sourceId, id, options?.observe);
-      if (options?.observeUnfinished !== undefined) {
-        for (const [writer, { tail }] of logs) {
-          if (tail === "") continue;
-          const record = readConversationLine(tail);
-          options.observeUnfinished(writer, record?.writer === writer ? record : undefined);
-        }
-      }
       const records = [...logs.values()].flatMap(({ records }) => records).sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
       if (deletion !== undefined && options?.maintain !== false)
@@ -632,6 +642,7 @@ export class FileStorage implements LibraryStorage {
         try {
           if (options?.canAppend() === false) return false;
           await handle.appendFile(prefix + lines);
+          if (records.some((record) => record.kind === "anchored")) await handle.sync();
         } finally {
           await handle.close();
         }
