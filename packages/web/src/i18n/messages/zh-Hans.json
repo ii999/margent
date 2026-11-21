@@ -22,6 +22,7 @@
   "chat.error.noCredential": "请在设置中添加模型提供商的 API 密钥以开始对话。",
   "chat.error.notFound": "此对话或段落已不可用。",
   "chat.error.answer": "助手未能完成回答。请发送回复以重试。",
+  "chat.error.provider": "模型提供商未能完成回答：{message} 请发送回复以重试。",
   "app.name": "Interleaf",
   "action.close": "关闭",
   "action.dismiss": "知道了",

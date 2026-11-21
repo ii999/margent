@@ -723,6 +723,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     connection: app.connection,
     context,
     position,
+    hasLocation: (blockId) => locations.has(blockId),
     onLink: (link) => surfaceRef.current?.followLink(link),
     onBlocked: (chip, conversationId, messageId) => {
       const { left, top, bottom } = chip.element.getBoundingClientRect();

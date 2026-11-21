@@ -22,6 +22,7 @@
   "chat.error.noCredential": "Add a model provider API key in Settings to chat.",
   "chat.error.notFound": "This conversation or passage is no longer available.",
   "chat.error.answer": "The agent could not finish its answer. Send a reply to try again.",
+  "chat.error.provider": "The model provider did not finish the answer: {message} Send a reply to try again.",
   "app.name": "Interleaf",
   "action.close": "Close",
   "action.dismiss": "Dismiss",

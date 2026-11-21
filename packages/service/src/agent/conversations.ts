@@ -717,11 +717,9 @@ export class Conversations {
       if (error instanceof MissingCredentialError)
         return { kind: "failed", reason: "noCredential" };
       if (error instanceof ProviderError) {
-        return {
-          kind: "failed",
-          reason: "provider",
-          message: this.#options.credentials.redact(error.message),
-        };
+        const message = this.#options.credentials.redact(error.message);
+        this.#options.log(`conversation answer failed at the model provider: ${message}`);
+        return { kind: "failed", reason: "provider", message };
       }
       this.#options.log(
         `conversation answer failed: ${this.#options.credentials.redact(describeError(error))}`,

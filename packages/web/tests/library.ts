@@ -21,6 +21,7 @@ import type {
   AllowRejection,
   BudgetSettings,
   ClientMessage,
+  ConversationOutcome,
   ConversationResponse,
   ConversationSummary,
   StartConversationRequest,
@@ -787,6 +788,14 @@ export async function library(
         messageId: message.id,
         outcome: { kind: "answered", message },
       });
+      changeChat(id);
+    },
+    failChat(id: string, outcome: Extract<ConversationOutcome, { kind: "failed" }>) {
+      const chat = conversations.get(id);
+      if (!chat?.running) throw new Error("No answer running");
+      const messageId = chat.running.messageId;
+      advance(chat);
+      broadcast({ type: "conversationEnded", conversationId: id, messageId, outcome });
       changeChat(id);
     },
     navigate(id: string, kind: "preview" | "jump", blockId: string, fromSource = sourceId) {

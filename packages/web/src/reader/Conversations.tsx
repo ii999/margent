@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { Block } from "@interleaf/document";
 import type {
+  ConversationOutcome,
   ConversationResponse,
   ConversationSummary,
   SourcePosition,
@@ -26,6 +27,7 @@ import {
   type RenderContext,
   type BlockedChip,
 } from "../surface/render.js";
+import { StreamingMarkdown } from "./streaming.js";
 
 export function chatError(t: Translator, error: unknown) {
   const code = error instanceof ServiceError ? error.code : undefined;
@@ -38,6 +40,14 @@ export function chatError(t: Translator, error: unknown) {
   )
     return t(`chat.error.${code}`);
   return t("chat.error.unavailable");
+}
+
+/** The text that reports an answer that failed, with the provider's reason when it gave one. */
+function failureText(t: Translator, outcome: Extract<ConversationOutcome, { kind: "failed" }>) {
+  if (outcome.reason === "noCredential") return t("chat.error.noCredential");
+  if (outcome.reason === "provider" && outcome.message)
+    return t("chat.error.provider", { message: outcome.message });
+  return t("chat.error.answer");
 }
 
 export function useConversationList(sourceId: string, connection: Connection) {
@@ -213,6 +223,8 @@ export interface ChatReader {
   connection: Connection;
   context: RenderContext;
   position: () => SourcePosition | undefined;
+  /** Whether a link to the block can be followed from a conversation. */
+  hasLocation: (blockId: string) => boolean;
   onLink: (link: HTMLAnchorElement) => void;
   onBlocked: (chip: BlockedChip, conversationId: string, messageId: string) => void;
 }
@@ -236,6 +248,7 @@ export function Conversation({
   const [data, setData] = useState<ConversationResponse>();
   const [stream, setStream] = useState<ConversationResponse["running"]>();
   const [expanded, setExpanded] = useState(false);
+  const [since, setSince] = useState<string>();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
   const [refreshError, setRefreshError] = useState("");
@@ -276,6 +289,8 @@ export function Conversation({
       if (event.type === "conversationChanged") void refresh();
       if (event.type === "conversationOutput") {
         streamRevision++;
+        // An answer under way supersedes the failure of an earlier one.
+        setError("");
         setStream((previous) => ({
           messageId: event.messageId,
           text:
@@ -286,14 +301,7 @@ export function Conversation({
       if (event.type === "conversationEnded") {
         streamRevision++;
         setStream(undefined);
-        if (event.outcome.kind === "failed")
-          setError(
-            t(
-              event.outcome.reason === "noCredential"
-                ? "chat.error.noCredential"
-                : "chat.error.answer",
-            ),
-          );
+        setError(event.outcome.kind === "failed" ? failureText(t, event.outcome) : "");
         void refresh();
       }
     });
@@ -312,28 +320,43 @@ export function Conversation({
   const streamingReader =
     stream &&
     messages.find((message) => message.role === "reader" && message.answerId === stream.messageId);
+  // A collapsed thread shows the latest exchange when it opens. Messages that arrive while it is
+  // open are added below what it shows, so that the part the reader is looking at never moves out
+  // from under them; collapsing the thread again starts from the latest exchange.
+  const latest = messages.at(-2)?.id ?? messages[0]?.id;
+  if (since === undefined && latest !== undefined) setSince(latest);
+  const sinceIndex = messages.findIndex((message) => message.id === since);
+  const start = sinceIndex >= 0 ? sinceIndex : Math.max(0, messages.length - 2);
   const shown =
     thread && !expanded
-      ? messages.filter(
-          (message, index) => index >= messages.length - 2 || message === streamingReader,
-        )
+      ? messages.filter((message, index) => index >= start || message === streamingReader)
       : messages;
   const streamingAnswer = stream && (
     <>
       <div className="chat-message" data-author="agent" aria-live="polite">
-        {stream.text || t("agent.waiting")}
+        <strong>{t("patch.author.agent")}</strong>
+        {stream.text ? (
+          <StreamingMarkdown
+            text={stream.text}
+            hasLocation={reader.hasLocation}
+            onLink={reader.onLink}
+          />
+        ) : (
+          <p>{t("agent.waiting")}</p>
+        )}
       </div>
       {preview?.messageId === stream.messageId && preview.card}
     </>
   );
   return (
     <section className="conversation" aria-label={t("patch.conversation")}>
-      {thread && messages.length > 2 && (
+      {thread && (expanded || start > 0) && (
         <Button
           variant="ghost"
           size="sm"
           aria-expanded={expanded}
           onClick={() => {
+            if (expanded) setSince(latest);
             setExpanded(!expanded);
           }}
         >
@@ -386,6 +409,7 @@ export function Conversation({
             { sourceId, conversationId: id },
             { versionId: reader.versionId, message, ...(position && { position }) },
           );
+          setError("");
         }}
       />
       {(error || refreshError) && <p role="alert">{error || refreshError}</p>}

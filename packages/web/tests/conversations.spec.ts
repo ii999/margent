@@ -277,7 +277,7 @@ test("a reply sent during an answer preserves edits made while the send is pendi
   peer.chatOutput(id, "First answer in progress.");
   await expect(page.locator(".chat-message")).toHaveText([
     /First question/u,
-    "First answer in progress.",
+    /First answer in progress\./u,
     /Queued question/u,
   ]);
 });
@@ -431,4 +431,110 @@ test("a conversation popover appears in the sender's window and can be pinned", 
   await popover.getByRole("button", { name: "Pin" }).click();
   expect((await requested).method()).toBe("POST");
   await expect(popover).toHaveCount(0);
+});
+
+async function startChat(page: Page, peer: Awaited<ReturnType<typeof library>>) {
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("textbox", { name: "Question" }).fill("First question.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Reply" })).toBeVisible();
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  return id;
+}
+
+test("a failed answer reports the provider's reason until the reader replies", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  const id = await startChat(page, peer);
+  peer.failChat(id, { kind: "failed", reason: "provider", message: "Rate limit reached." });
+  const alert = page.locator(".conversation [role=alert]");
+  await expect(alert).toHaveText(
+    "The model provider did not finish the answer: Rate limit reached. Send a reply to try again.",
+  );
+  await page.getByRole("textbox", { name: "Reply" }).fill("Try again.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  peer.chatOutput(id, "Second answer.");
+  await expect(page.locator('.chat-message[data-author="agent"] .patch-content')).toHaveText(
+    "Second answer.",
+  );
+  await expect(alert).toHaveCount(0);
+});
+
+test("an answer in progress shows its Markdown and previews a location link", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  const id = await startChat(page, peer);
+  peer.chatOutput(
+    id,
+    "The **passage** returns in [a later passage](#p40), not in [a page](https://example.com/x).",
+  );
+  const answer = page.locator('.chat-message[data-author="agent"]');
+  await expect(answer.locator(".patch-content strong")).toHaveText("passage");
+  await expect(answer.locator(".patch-content")).toHaveText(
+    "The passage returns in a later passage, not in a page.",
+  );
+  await expect(answer.getByRole("link")).toHaveCount(1);
+  await answer.getByRole("link", { name: "a later passage" }).click();
+  await expect(page.locator(".location-preview")).toContainText("40.");
+});
+
+test("a passage thread keeps the messages it shows when the reader replies", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await page.locator('[data-block="p2"]').evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  });
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByLabel("Ask", { exact: true }).fill("Which observation?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => peer.conversations.size).toBe(1);
+  const id = [...peer.conversations.keys()][0];
+  if (!id) throw new Error("Missing conversation");
+  peer.chatOutput(id, "A long answer.");
+  peer.answerChat(
+    id,
+    Array.from({ length: 6 }, (_, index) => ({
+      type: "paragraph" as const,
+      id: `answer-${String(index)}`,
+      content: [{ type: "text" as const, text: `Answer paragraph ${String(index)}. `.repeat(8) }],
+    })),
+  );
+  const thread = page.locator(".margin-note");
+  const answer = thread.getByText("Answer paragraph 5.", { exact: false });
+  await expect(answer).toBeVisible();
+  const reply = thread.getByRole("textbox", { name: "Reply" });
+  // The reply field is in view, and the thread's block starts above it.
+  await reply.evaluate((element) => {
+    const container = element.closest(".reader-scroll");
+    if (container === null) throw new Error("No scroll container");
+    container.scrollTop +=
+      element.getBoundingClientRect().top - container.getBoundingClientRect().top - 500;
+  });
+  await expect
+    .poll(() =>
+      page.locator('[data-block="p2"]').evaluate((element) => element.getBoundingClientRect().top),
+    )
+    .toBeLessThan(0);
+  const top = () => answer.evaluate((element) => element.getBoundingClientRect().top);
+  const before = await top();
+  await reply.fill("And the next one?");
+  await thread.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(thread.getByText("And the next one?")).toBeVisible();
+  await expect(thread.getByText("Which observation?")).toBeVisible();
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
 });
