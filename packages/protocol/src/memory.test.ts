@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ErrorResponse,
   HistoryRecord,
+  PauseRequest,
   ProfileEntryRequest,
   ProfileRecord,
   ServerMessage,
@@ -10,6 +11,7 @@ import {
   routes,
   termKey,
   termOccurrences,
+  termText,
 } from "./index.js";
 
 const entryId = "0f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
@@ -64,6 +66,8 @@ describe("reader memory protocol", () => {
     expect(schema.Check({ kind: "paused", ...passage })).toBe(true);
     expect(schema.Check({ kind: "removed", id: entryId })).toBe(true);
     expect(schema.Check({ kind: "cleared" })).toBe(true);
+    expect(Compile(PauseRequest).Check({ id: entryId, versionId, blockId: "c1.p3" })).toBe(true);
+    expect(Compile(PauseRequest).Check({ versionId, blockId: "c1.p3" })).toBe(false);
     expect(
       schema.Check({
         kind: "explained",
@@ -92,6 +96,14 @@ describe("reader memory protocol", () => {
 });
 
 describe("term matching", () => {
+  it("matches many terms against one prepared text", () => {
+    const prepared = termText("Monads and the borrow checker, café and ABC.");
+    expect(termOccurrences(prepared, "monad")).toEqual([]);
+    expect(termOccurrences(prepared, "monads")).toEqual([{ start: 0, end: 6 }]);
+    expect(termOccurrences(prepared, "borrow checker")).toEqual([{ start: 15, end: 29 }]);
+    expect(termOccurrences(prepared, "abc")).toEqual([{ start: 40, end: 43 }]);
+  });
+
   it("compares terms by their key", () => {
     expect(termKey("  Borrow  Checker ")).toBe("borrow checker");
     expect(termKey("ＡＰＩ")).toBe("api");
@@ -114,6 +126,10 @@ describe("term matching", () => {
     expect(occurrences("The \uff21\uff22\uff23 key", "ABC")).toEqual(["\uff21\uff22\uff23"]);
     expect(occurrences("ABC", "\uff21\uff22\uff23")).toEqual(["ABC"]);
     expect(occurrences(`${decomposed}s`, "caf\u00e9")).toEqual([]);
+    expect(occurrences("\u3131\u314f", "\uac00")).toEqual(["\u3131\u314f"]);
+    expect(occurrences("\uac00", "\u3131\u314f")).toEqual(["\uac00"]);
+    expect(occurrences("An i\u0307 here", "\u0130")).toEqual(["i\u0307"]);
+    expect(termKey("\u3131\u314f")).toBe(termKey("\uac00"));
   });
 
   it("finds terms of scripts without spaces at word segment boundaries", () => {

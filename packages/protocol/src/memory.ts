@@ -40,6 +40,8 @@ export const ProfileEntry = object({
   origin: Type.Union([Type.Literal("stated"), Type.Literal("inferred")]),
   /** For an inferred entry, the conversation it came from. */
   from: Type.Optional(object({ sourceId: Id, conversationId: ConversationId })),
+  /** The model call that recorded an inferred entry held untrusted material in its context. */
+  untrustedContext: Type.Optional(Type.Literal(true)),
   createdAt: Type.Number(),
   updatedAt: Type.Number(),
 });
@@ -88,8 +90,11 @@ export type ExplainedTerm = Static<typeof ExplainedTerm>;
 export const ExplainedTermsResponse = object({ terms: Type.Array(ExplainedTerm) });
 export type ExplainedTermsResponse = Static<typeof ExplainedTermsResponse>;
 
-/** The reader stayed at a block of the version. */
-export const PauseRequest = object({ versionId: Id, blockId: BlockId });
+/**
+ * The reader stayed at a block of the version. The client chooses `id` once for the pause and
+ * sends it again with every retry, so the service records one pause however often it arrives.
+ */
+export const PauseRequest = object({ id: MemoryId, versionId: Id, blockId: BlockId });
 export type PauseRequest = Static<typeof PauseRequest>;
 
 export const MemoryRejection = Type.Union([
@@ -116,6 +121,8 @@ export const HistoryRecord = Type.Union([
     action: Action,
     text: Type.String(),
     body: Type.Array(BlockSchema),
+    /** The model call that produced the explanation held untrusted material in its context. */
+    untrustedContext: Type.Optional(Type.Literal(true)),
   }),
   object({
     kind: Type.Literal("asked"),
@@ -154,67 +161,102 @@ export interface TextSpan {
 }
 
 /**
- * The text in NFKC, built grapheme by grapheme, with the offset in `text` where each code unit
- * of the normalized text begins and the offset where its grapheme ends.
+ * The searchable form of text: compatibility-decomposed and lowercased, so that it identifies the
+ * same terms as `termKey`, built grapheme by grapheme with the offset in the original text where
+ * each code unit's grapheme begins and ends.
  */
-function normalizedProjection(text: string): {
-  readonly normalized: string;
-  readonly starts: readonly number[];
-  readonly ends: readonly number[];
-} {
-  let normalized = "";
+export interface TermText {
+  readonly text: string;
+  readonly searchable: string;
+  readonly starts: readonly number[] | undefined;
+  readonly ends: readonly number[] | undefined;
+  readonly segmentBoundaries: () => ReadonlySet<number>;
+}
+
+function searchableForm(text: string): string {
+  return text.normalize("NFKD").toLowerCase().normalize("NFKD");
+}
+
+/** Prepares `text` once for matching any number of terms with `termOccurrences`. */
+export function termText(text: string): TermText {
+  let boundaries: ReadonlySet<number> | undefined;
+  const segmentBoundaries = (searchable: string) => () => {
+    if (boundaries === undefined) {
+      const found = new Set<number>([searchable.length]);
+      for (const { index } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(
+        searchable,
+      )) {
+        found.add(index);
+      }
+      boundaries = found;
+    }
+    return boundaries;
+  };
+  // Printable ASCII is its own decomposition, and lowercasing keeps its offsets.
+  if (/^[\x20-\x7e\s]*$/u.test(text)) {
+    const searchable = text.toLowerCase();
+    return {
+      text,
+      searchable,
+      starts: undefined,
+      ends: undefined,
+      segmentBoundaries: segmentBoundaries(searchable),
+    };
+  }
+  let searchable = "";
   const starts: number[] = [];
   const ends: number[] = [];
   for (const { segment, index } of new Intl.Segmenter(undefined, {
     granularity: "grapheme",
   }).segment(text)) {
-    const form = segment.normalize("NFKC");
+    const form = searchableForm(segment);
     starts.push(...Array<number>(form.length).fill(index));
     ends.push(...Array<number>(form.length).fill(index + segment.length));
-    normalized += form;
+    searchable += form;
   }
-  return { normalized, starts, ends };
+  return { text, searchable, starts, ends, segmentBoundaries: segmentBoundaries(searchable) };
 }
 
 /**
- * The occurrences of `term` in `text`, without regard to case and compared in NFKC, so that
- * precomposed and decomposed letters or full-width and ASCII forms match: as a whole word, or, for
- * a term in a script written without spaces, as a run that begins and ends at word segment
- * boundaries. Whitespace inside the term matches any run of whitespace. The spans are offsets in
- * `text` and cover whole graphemes.
+ * The occurrences of `term` in `text`, compared in the same compatibility form and case as
+ * `termKey`, so that precomposed and decomposed letters, full-width and ASCII forms, and
+ * compatibility and conjoining Hangul find each other: as a whole word, or, for a term in a script
+ * written without spaces, as a run that begins and ends at word segment boundaries. Whitespace
+ * inside the term matches any run of whitespace. The spans are offsets in the original text and
+ * cover whole graphemes. Pass a prepared `TermText` to match many terms against one text.
  */
-export function termOccurrences(text: string, term: string): TextSpan[] {
-  const trimmed = term.normalize("NFKC").trim();
+export function termOccurrences(text: string | TermText, term: string): TextSpan[] {
+  const prepared = typeof text === "string" ? termText(text) : text;
+  const trimmed = searchableForm(term).trim();
   if (trimmed === "") return [];
   const body = trimmed
     .split(/\s+/u)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
     .join("\\s+");
-  const { normalized, starts, ends } = normalizedProjection(text);
+  const { searchable, starts, ends } = prepared;
   const spans: TextSpan[] = [];
   const add = (start: number, end: number) => {
+    if (starts === undefined || ends === undefined) {
+      spans.push({ start, end });
+      return;
+    }
     const from = starts[start];
     const to = ends[end - 1];
-    // A match that begins or ends inside the normalized form of one grapheme is not a whole one.
+    // A match that begins or ends inside the searchable form of one grapheme is not a whole one.
     if (from === undefined || to === undefined) return;
     if (start > 0 && starts[start - 1] === from) return;
-    if (end < normalized.length && ends[end] === to) return;
+    if (end < searchable.length && ends[end] === to) return;
     spans.push({ start: from, end: to });
   };
-  if (SEGMENTED_SCRIPT.test(trimmed)) {
-    const boundaries = new Set<number>([normalized.length]);
-    for (const { index } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(
-      normalized,
-    )) {
-      boundaries.add(index);
-    }
-    for (const match of normalized.matchAll(new RegExp(body, "giu"))) {
+  if (SEGMENTED_SCRIPT.test(term)) {
+    const boundaries = prepared.segmentBoundaries();
+    for (const match of searchable.matchAll(new RegExp(body, "gu"))) {
       const end = match.index + match[0].length;
       if (boundaries.has(match.index) && boundaries.has(end)) add(match.index, end);
     }
     return spans;
   }
-  const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${body}(?![\\p{L}\\p{N}\\p{M}])`, "giu");
-  for (const match of normalized.matchAll(word)) add(match.index, match.index + match[0].length);
+  const word = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${body}(?![\\p{L}\\p{N}\\p{M}])`, "gu");
+  for (const match of searchable.matchAll(word)) add(match.index, match.index + match[0].length);
   return spans;
 }
