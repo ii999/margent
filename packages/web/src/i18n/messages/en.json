@@ -21,7 +21,7 @@
   "memory.confirmDelete": "Permanently delete the profile entry “{text}”?",
   "memory.confirmRemove": "Permanently remove this explanation of “{text}” from your reading history?",
   "memory.confirmClear": "This permanently deletes all earlier explanations and records of passages where you paused or asked a question.",
-  "memory.deletionTiming": "Interleaf removes the text from this computer’s own files immediately. If a copy was synced from another computer, Interleaf removes that copy the next time you open Interleaf on that computer.",
+  "memory.deletionTiming": "Interleaf removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Interleaf reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.",
   "memory.changeFailed": "Your change could not be saved. Try again.",
   "memory.loadFailed": "This information could not be loaded.",
   "memory.retry": "Try again",

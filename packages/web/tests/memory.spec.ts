@@ -1,9 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ExplainedSummary, ProfileEntry } from "@interleaf/protocol";
+import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@interleaf/protocol";
 import { chapter, library, rewritten, sourceId, versionId } from "./library.js";
 
 const deletionTiming =
-  "Interleaf removes the text from this computer’s own files immediately. If a copy was synced from another computer, Interleaf removes that copy the next time you open Interleaf on that computer.";
+  "Interleaf removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Interleaf reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
+
+const pauseAtStart = {
+  id: expect.stringMatching(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+  ),
+  versionId,
+  blockId: "p0",
+};
 
 function explanation(text: string, blockId = "p2"): ExplainedSummary {
   return {
@@ -248,28 +256,31 @@ test("a pause requires a continuous focused, visible minute and is reported once
   await page.clock.fastForward(59_000);
   expect(peer.pauses).toHaveLength(0);
   await page.clock.fastForward(1_000);
-  await expect.poll(() => peer.pauses).toEqual([{ versionId, blockId: "p0" }]);
+  await expect.poll(() => peer.pauses).toEqual([pauseAtStart]);
   await page.clock.fastForward(65_000);
   expect(peer.pauses).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: /^A fixed chapter/ }).click();
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => peer.pauses).toEqual([pauseAtStart, pauseAtStart]);
+  expect(peer.pauses[1]?.id).not.toBe(peer.pauses[0]?.id);
 });
 
-test("a reconnect retries a failed pause and leaves outstanding and acknowledged reports alone", async ({
+test("a reconnect retries a saved pause with its original ID after the response is lost", async ({
   page,
   context,
 }) => {
-  const peer = await library(context);
-  let attempts = 0;
+  const peer = await library(context, [], { dropFirstPauseResponse: true });
+  const attempts: PauseRequest[] = [];
   let release: (() => void) | undefined;
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
   await page.route("**/history/pauses", async (route) => {
-    attempts++;
-    if (attempts === 1) {
-      await route.fulfill({ status: 503 });
-      return;
-    }
-    await pending;
+    attempts.push(route.request().postDataJSON() as PauseRequest);
+    if (attempts.length === 2) await pending;
     await route.fallback();
   });
   const reconnect = async () => {
@@ -280,19 +291,25 @@ test("a reconnect retries a failed pause and leaves outstanding and acknowledged
   await page.clock.install();
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
-  const failure = page.waitForResponse((response) => response.status() === 503);
+  const failure = page.waitForEvent("requestfailed", (request) =>
+    request.url().endsWith("/history/pauses"),
+  );
   await page.clock.fastForward(60_000);
   await failure;
+  expect(peer.pauses).toEqual([pauseAtStart]);
+  const saved = peer.pauses[0];
+  const acknowledgment = page.waitForResponse("**/history/pauses");
   try {
     await reconnect();
-    await expect.poll(() => attempts).toBe(2);
+    await expect.poll(() => attempts).toEqual([saved, saved]);
     await reconnect();
     await page.clock.fastForward(60_000);
-    expect(attempts).toBe(2);
+    expect(attempts).toHaveLength(2);
   } finally {
     release?.();
   }
-  await expect.poll(() => peer.pauses).toEqual([{ versionId, blockId: "p0" }]);
+  expect((await acknowledgment).status()).toBe(204);
   await reconnect();
-  expect(attempts).toBe(2);
+  expect(attempts).toHaveLength(2);
+  expect(peer.pauses).toEqual([saved]);
 });

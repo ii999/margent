@@ -63,7 +63,10 @@ export function usePauseReport(
         timer = window.setTimeout(() => {
           timer = undefined;
           if (!active()) return;
-          const report: PauseReport = { request: { versionId, blockId }, status: "pending" };
+          const report: PauseReport = {
+            request: { id: crypto.randomUUID(), versionId, blockId },
+            status: "pending",
+          };
           reports.current.set(key, report);
           void send(report);
         }, 60_000);

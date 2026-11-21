@@ -1,4 +1,4 @@
-import { termKey, termOccurrences, type ExplainedTerm } from "@interleaf/protocol";
+import { termKey, termOccurrences, termText, type ExplainedTerm } from "@interleaf/protocol";
 import { rangeAt } from "./position.js";
 
 export interface TermMarker {
@@ -42,9 +42,10 @@ export class TermMarkers {
       if (!text || leaf.matches(".formula") || leaf.querySelector("pre")) continue;
       const omitted = [...leaf.querySelectorAll(".math, .blocked-chip")];
       const markers: TermMarker[] = [];
+      const prepared = termText(text);
       for (const { term, key, excluded } of this.#terms) {
         if (excluded.has(id)) continue;
-        for (const { start, end } of termOccurrences(text, term)) {
+        for (const { start, end } of termOccurrences(prepared, term)) {
           const range = rangeAt(leaf, start);
           const last = rangeAt(leaf, end - 1);
           if (!(range.startContainer instanceof Text) || !(last.startContainer instanceof Text))

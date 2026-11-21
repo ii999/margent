@@ -21,7 +21,7 @@
   "memory.confirmDelete": "要永久删除档案条目“{text}”吗？",
   "memory.confirmRemove": "要从阅读历史中永久移除“{text}”的这条讲解吗？",
   "memory.confirmClear": "这将永久删除所有以往的讲解，以及你曾停留或提问的段落记录。",
-  "memory.deletionTiming": "Interleaf 会立即从这台电脑自己写入的文件中删除这些文字。如果有从其他电脑同步过来的副本，下次在相应的电脑上打开 Interleaf 时，该副本才会被删除。",
+  "memory.deletionTiming": "Interleaf 会立即从这台电脑自己写入的文件中删除这些文字。如果有从另一台电脑同步过来的副本，删除操作需要先同步到那台电脑。那台电脑上的 Interleaf 下次读取相应的读者档案或阅读历史时，就会从自己的文件中删除这些文字。更新后的文件随后会同步到其他电脑。",
   "memory.changeFailed": "未能保存更改，请重试。",
   "memory.loadFailed": "未能加载这些信息。",
   "memory.retry": "重试",

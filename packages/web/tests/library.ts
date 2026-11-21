@@ -318,6 +318,7 @@ export async function library(
     readonly scan?: ScanStatus;
     readonly profile?: readonly ProfileEntry[];
     readonly history?: HistoryResponse;
+    readonly dropFirstPauseResponse?: boolean;
   } = {},
 ) {
   const fixtureChapter = options.chapter ?? chapter;
@@ -326,6 +327,7 @@ export async function library(
   let explained = [...(options.history?.explained ?? [])];
   let passages = options.history?.passages ?? 0;
   const pauses: PauseRequest[] = [];
+  let dropPauseResponse = options.dropFirstPauseResponse;
   const created = createLayer(patches);
   if (!created.ok) throw new Error("Invalid fixture layer");
   let layer: PatchLayer = created.value;
@@ -631,6 +633,7 @@ export async function library(
       if (path === "/api/reader/history") {
         explained = [];
         passages = 0;
+        pauses.length = 0;
       } else explained = explained.filter((record) => record.id !== path.split("/").at(-1));
       broadcast({ type: "readerMemoryChanged", part: "history" });
       await route.fulfill({ status: 204 });
@@ -652,9 +655,18 @@ export async function library(
         },
       });
     } else if (path === `/api/sources/${sourceId}/history/pauses` && method === "POST") {
-      pauses.push(route.request().postDataJSON() as PauseRequest);
-      passages += 1;
-      broadcast({ type: "readerMemoryChanged", part: "history" });
+      const pause = route.request().postDataJSON() as PauseRequest;
+      if (!pauses.some(({ id }) => id === pause.id)) {
+        if (!pauses.some((p) => p.versionId === pause.versionId && p.blockId === pause.blockId))
+          passages += 1;
+        pauses.push(pause);
+        broadcast({ type: "readerMemoryChanged", part: "history" });
+      }
+      if (dropPauseResponse) {
+        dropPauseResponse = false;
+        await route.abort("connectionreset");
+        return;
+      }
       await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
       await route.fulfill({ json: { sources: [sourceSummary] } });
