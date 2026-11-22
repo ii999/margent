@@ -7,6 +7,7 @@ import { OperationMessage } from "./agent.js";
 import { ConversationEvent } from "./conversation.js";
 import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 import { ReaderMemoryEvent } from "./memory.js";
+import { ReadingWindow, RuleMessage } from "./rules.js";
 
 export const EVENTS_PATH = "/events";
 
@@ -25,6 +26,7 @@ export const ServerMessage = Type.Union([
   ...ConversationEvent.anyOf,
   /** The reader profile or the reading history changed. */
   ReaderMemoryEvent,
+  ...RuleMessage.anyOf,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
 
@@ -33,5 +35,6 @@ export const ClientMessage = Type.Union([
   Type.Object({ type: Type.Literal("ping"), id: Type.String({ maxLength: 100 }) }),
   SubscribeLayer,
   UnsubscribeLayer,
+  ReadingWindow,
 ]);
 export type ClientMessage = Static<typeof ClientMessage>;

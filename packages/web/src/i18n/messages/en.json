@@ -132,6 +132,7 @@
   "patch.highlight": "Highlight",
   "patch.marginNote": "Margin note",
   "patch.popover": "Popover",
+  "patch.gloss": "Gloss",
   "patch.insertBlocks": "Inserted block",
   "patch.rewrite": "Rewrite",
   "patch.conversation": "Conversation",

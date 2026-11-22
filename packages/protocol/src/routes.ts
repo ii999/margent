@@ -29,7 +29,16 @@ import {
 } from "./conversation.js";
 import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
 import {
+  CreateRuleRequest,
+  RuleId,
+  RuleRejection,
+  RuleResponse,
+  RulesResponse,
+  UpdateRuleRequest,
+} from "./rules.js";
+import {
   ExplainedTermsResponse,
+  GlossReport,
   HistoryResponse,
   MemoryId,
   MemoryRejection,
@@ -61,7 +70,7 @@ import {
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
 
-type RouteMethod = "GET" | "POST" | "PUT" | "DELETE";
+type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface Route<
   Method extends RouteMethod,
@@ -107,6 +116,9 @@ const ConversationMessageParams = Type.Object({
 const VersionParams = Type.Object({ sourceId: Id, versionId: Id });
 const ProfileEntryParams = Type.Object({ entryId: MemoryId });
 const HistoryRecordParams = Type.Object({ recordId: MemoryId });
+const RuleParams = Type.Object({ sourceId: Id, ruleId: RuleId });
+const RULES_PATH = "/api/sources/:sourceId/rules";
+const RULE_PATH = `${RULES_PATH}/:ruleId`;
 const CONVERSATIONS_PATH = "/api/sources/:sourceId/conversations";
 const CONVERSATION_PATH = `${CONVERSATIONS_PATH}/:conversationId`;
 
@@ -346,6 +358,49 @@ export const routes = {
     SourceParams,
     PauseRequest,
   ),
+  /** Records that the reader opened or passed a gloss; answers 204. */
+  reportGloss: route<"POST", typeof SourceParams, typeof GlossReport, null>(
+    "POST",
+    "/api/sources/:sourceId/history/glosses",
+    SourceParams,
+    GlossReport,
+  ),
+  listRules: route<"GET", typeof SourceParams, typeof NoBody, RulesResponse>(
+    "GET",
+    RULES_PATH,
+    SourceParams,
+    NoBody,
+  ),
+  /** Answers 201 with the new rule. */
+  createRule: route<"POST", typeof SourceParams, typeof CreateRuleRequest, RuleResponse>(
+    "POST",
+    RULES_PATH,
+    SourceParams,
+    CreateRuleRequest,
+  ),
+  updateRule: route<"PATCH", typeof RuleParams, typeof UpdateRuleRequest, RuleResponse>(
+    "PATCH",
+    RULE_PATH,
+    RuleParams,
+    UpdateRuleRequest,
+  ),
+  /**
+   * Deletes a rule and reverts all of its patches in one transaction, which it answers; 204 when
+   * the rule had no patch.
+   */
+  deleteRule: route<"DELETE", typeof RuleParams, typeof NoBody, SubmitTransactionResponse>(
+    "DELETE",
+    RULE_PATH,
+    RuleParams,
+    NoBody,
+  ),
+  /** Applies the rule's failed results again; answers 204. */
+  retryRule: route<"POST", typeof RuleParams, typeof NoBody, null>(
+    "POST",
+    `${RULE_PATH}/retry`,
+    RuleParams,
+    NoBody,
+  ),
   agent: route<"GET", typeof NoParams, typeof NoBody, AgentStatus>(
     "GET",
     "/api/agent",
@@ -425,5 +480,6 @@ export const ErrorResponse = Type.Union([
   ...AllowRejection.anyOf,
   ...ScanRejection.anyOf,
   ...MemoryRejection.anyOf,
+  ...RuleRejection.anyOf,
 ]);
 export type ErrorResponse = Static<typeof ErrorResponse>;

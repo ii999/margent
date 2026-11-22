@@ -23,6 +23,7 @@ it("generates layers with chains, transform-anchored annotations, and every patc
     }
   }
   expect([...operations].sort()).toEqual([
+    "gloss",
     "highlight",
     "insertBlocks",
     "marginNote",

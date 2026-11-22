@@ -36,11 +36,43 @@ interface PatchHeader {
   readonly createdAt: number;
 }
 
+/** The level at which a rewritten code listing was checked. */
+export type VerificationLevel = "syntax" | "compile" | "run";
+
+/**
+ * The outcome of verifying a rewritten code listing. Only `verified` is displayed with a check
+ * mark. `unverified` means no check could decide: no toolchain for the language is installed
+ * (`noToolchain`), the product has no checker for it (`noChecker`), or the listing depends on
+ * packages that the sandbox cannot download (`packages`).
+ */
+export type Verification =
+  | { readonly state: "pending" }
+  | {
+      readonly state: "verified";
+      readonly level: VerificationLevel;
+      readonly toolchain: string;
+    }
+  | {
+      readonly state: "failed";
+      readonly level: VerificationLevel;
+      readonly toolchain: string;
+      readonly diagnostic: string;
+    }
+  | {
+      readonly state: "unverified";
+      readonly reason: "noToolchain" | "noChecker" | "packages";
+      readonly diagnostic?: string;
+    };
+
 /** Replaces the quoted passage with `replacement`, producing a derived version of the block. */
 export interface RewritePatch extends PatchHeader {
   readonly kind: "transform";
   readonly operation: "rewrite";
   readonly replacement: readonly Inline[];
+  /** For a code listing, the programming language of the rewritten code, which it then shows. */
+  readonly language?: string;
+  /** For a rewrite of a whole code listing by the agent, the outcome of verifying it. */
+  readonly verification?: Verification;
 }
 
 export interface HighlightPatch extends PatchHeader {
@@ -69,6 +101,19 @@ export interface PopoverPatch extends PatchHeader {
   readonly body: readonly Block[];
 }
 
+/**
+ * A short gloss on an occurrence of a term, a person, a work, or an event, which opens to a longer
+ * explanation. `outside` says that the gloss draws on knowledge from outside the document.
+ */
+export interface GlossPatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "gloss";
+  readonly term: string;
+  readonly short: string;
+  readonly body: readonly Block[];
+  readonly outside: boolean;
+}
+
 /** Anchors a conversation to a passage. Its messages are stored separately. */
 export interface ConversationPatch extends PatchHeader {
   readonly kind: "annotation";
@@ -80,7 +125,12 @@ export interface ConversationPatch extends PatchHeader {
 
 export type TransformPatch = RewritePatch;
 export type AnnotationPatch =
-  HighlightPatch | MarginNotePatch | InsertBlocksPatch | PopoverPatch | ConversationPatch;
+  | HighlightPatch
+  | MarginNotePatch
+  | InsertBlocksPatch
+  | PopoverPatch
+  | GlossPatch
+  | ConversationPatch;
 export type Patch = TransformPatch | AnnotationPatch;
 
 /**

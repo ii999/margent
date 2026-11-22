@@ -55,6 +55,7 @@ export type {
   Author,
   Composed,
   ConversationPatch,
+  GlossPatch,
   HighlightPatch,
   InsertBlocksPatch,
   MarginNotePatch,
@@ -65,6 +66,8 @@ export type {
   RewritePatch,
   TransformPatch,
   Trigger,
+  Verification,
+  VerificationLevel,
 } from "./patch.js";
 export { createLayer, emptyLayer } from "./patch.js";
 

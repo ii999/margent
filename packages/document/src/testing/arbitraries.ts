@@ -208,7 +208,14 @@ export const sourceArb: fc.Arbitrary<SourceVersion> = fc
     ),
   }));
 
-const OPERATIONS = ["rewrite", "highlight", "marginNote", "insertBlocks", "popover"] as const;
+const OPERATIONS = [
+  "rewrite",
+  "highlight",
+  "marginNote",
+  "insertBlocks",
+  "popover",
+  "gloss",
+] as const;
 
 export interface PatchIntent {
   readonly block: number;
@@ -226,7 +233,14 @@ const intentArb: fc.Arbitrary<PatchIntent> = fc.record({
   block: fc.nat(),
   start: fc.nat(),
   length: fc.integer({ min: 1, max: 40 }),
-  operation: fc.constantFrom(...OPERATIONS),
+  // Rewrites weigh double so that chains stay frequent among the six operations.
+  operation: fc.oneof(
+    { weight: 2, arbitrary: fc.constant("rewrite" as const) },
+    ...OPERATIONS.filter((operation) => operation !== "rewrite").map((operation) => ({
+      weight: 1,
+      arbitrary: fc.constant(operation),
+    })),
+  ),
   onTransform: fc.boolean(),
   enabled: fc.boolean(),
   pinned: fc.boolean(),
@@ -265,6 +279,16 @@ function patchFor(id: string, createdAt: number, anchor: Anchor, intent: PatchIn
       return { ...header, kind: "annotation", operation: "marginNote", note: [paragraph] };
     case "popover":
       return { ...header, kind: "annotation", operation: "popover", body: [paragraph] };
+    case "gloss":
+      return {
+        ...header,
+        kind: "annotation",
+        operation: "gloss",
+        term: anchor.quote,
+        short: "a short gloss",
+        body: [paragraph],
+        outside: intent.pinned,
+      };
     case "insertBlocks":
       return {
         ...header,

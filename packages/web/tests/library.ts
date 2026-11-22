@@ -300,6 +300,7 @@ function unblockPatch(patch: Patch, itemId: string): Patch {
     case "marginNote":
       return { ...patch, note: patch.note.map((block) => unblockBlock(block, itemId)) };
     case "popover":
+    case "gloss":
       return { ...patch, body: patch.body.map((block) => unblockBlock(block, itemId)) };
     case "highlight":
     case "conversation":

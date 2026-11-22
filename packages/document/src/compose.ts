@@ -54,6 +54,13 @@ export type Decoration = {
   | { readonly type: "highlight" }
   | { readonly type: "marginNote"; readonly note: readonly Block<Composed>[] }
   | { readonly type: "popover"; readonly body: readonly Block<Composed>[] }
+  | {
+      readonly type: "gloss";
+      readonly term: string;
+      readonly short: string;
+      readonly body: readonly Block<Composed>[];
+      readonly outside: boolean;
+    }
   | { readonly type: "conversation"; readonly conversationId: string }
 );
 
@@ -205,6 +212,16 @@ export function compose(
           ...placement,
           type: "popover",
           body: blocksWithOrigin(patch.body, origin),
+        });
+        break;
+      case "gloss":
+        decorations.push({
+          ...placement,
+          type: "gloss",
+          term: patch.term,
+          short: patch.short,
+          body: blocksWithOrigin(patch.body, origin),
+          outside: patch.outside,
         });
         break;
       case "conversation":

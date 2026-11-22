@@ -153,7 +153,10 @@ function buildChain(
       detached.set(winner.id, { kind: "rewriteFailed", error: rewritten.error });
       break;
     }
-    current = rewritten.value;
+    current =
+      winner.language !== undefined && rewritten.value.type === "codeListing"
+        ? { ...rewritten.value, language: winner.language }
+        : rewritten.value;
     const nextText = blockText(current);
     links.push({
       patch: winner,

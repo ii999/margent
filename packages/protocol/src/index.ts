@@ -7,5 +7,6 @@ export * from "./layer.js";
 export * from "./library.js";
 export * from "./memory.js";
 export * from "./routes.js";
+export * from "./rules.js";
 export * from "./selection-kind.js";
 export * from "./settings.js";

@@ -132,6 +132,7 @@
   "patch.highlight": "高亮",
   "patch.marginNote": "旁注",
   "patch.popover": "浮窗",
+  "patch.gloss": "注释",
   "patch.insertBlocks": "插入块",
   "patch.rewrite": "改写",
   "patch.conversation": "对话",
