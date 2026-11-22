@@ -7,10 +7,12 @@
 // If sandbox-exec is missing or refuses its profile, nothing runs outside the sandbox: listings
 // are unverified for want of a toolchain, and the service log says why.
 
+import { execFile } from "node:child_process";
 import { constants, realpathSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
 import type { Log } from "../transport.js";
 import {
   planSteps,
@@ -284,10 +286,20 @@ export class Verifier {
     try {
       await rm(root, { recursive: true, force: true });
     } catch {
-      // A step may have left directories without write or search permission.
+      // A step may have left directories without write or search permission, access control
+      // entries that the profile now denies setting, or a tree deeper than a path can name, which
+      // the system tools remove without building whole paths.
       try {
-        await makeRemovable(root);
-        await rm(root, { recursive: true, force: true });
+        await makeRemovable(root).catch(() => undefined);
+        await execFileAsync("/bin/chmod", ["-R", "-N", root]).catch(() => undefined);
+        await execFileAsync("/bin/chmod", ["-R", "u+rwx", root]).catch(() => undefined);
+        await execFileAsync("/bin/rm", ["-rf", root]);
+        await access(root).then(
+          () => {
+            throw Object.assign(new Error("still present"), { code: "EEXIST" });
+          },
+          () => undefined,
+        );
       } catch (error) {
         this.#log(
           `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
@@ -296,6 +308,8 @@ export class Verifier {
     }
   }
 }
+
+const execFileAsync = promisify(execFile);
 
 interface Workspace {
   /** The directory that holds the profile and the temporary directory. */

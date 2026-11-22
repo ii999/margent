@@ -4,7 +4,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -216,12 +216,12 @@ describe("the verification sandbox confines files", () => {
 });
 
 /**
- * Starts a shell in a session of its own (Node.js calls setsid for a detached child) whose
- * arguments carry `marker`, so the test finds it from outside.
+ * Starts a sleeping Node.js process in a session of its own (Node.js calls setsid for a detached
+ * child) whose own arguments carry `marker`, so the test finds it from outside.
  */
 function startEscapedChild(marker: string): string {
   return `const { spawn } = require("node:child_process");
-const child = spawn("/bin/sh", ["-c", "sleep 600; :", ${JSON.stringify(marker)}], { detached: true, stdio: "ignore" });
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)", ${JSON.stringify(marker)}], { detached: true, stdio: "ignore" });
 child.unref();
 `;
 }
@@ -284,6 +284,45 @@ try {
         "denied EPERM",
       ),
     ).toBe(true);
+  }, 30_000);
+
+  it("cannot give a file in its temporary directory an access control entry", async () => {
+    expect(
+      await reportsInside(
+        `const { execFileSync } = require("node:child_process");
+require("node:fs").writeFileSync("kept.txt", "x");
+try {
+  execFileSync("/bin/chmod", ["+a", "everyone deny delete", "kept.txt"], { stdio: "ignore" });
+  console.log("wrote");
+} catch {
+  console.log("denied EPERM");
+}
+`,
+        "denied EPERM",
+      ),
+    ).toBe(true);
+  }, 30_000);
+
+  it("removes a temporary directory nested deeper than a path can name", async () => {
+    const marker = newMarker();
+    const result = await verifier.verify({
+      language: "js",
+      code: `const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(marker)}, "x");
+for (let depth = 0; depth < 40; depth += 1) {
+  fs.mkdirSync("d".repeat(200));
+  process.chdir("d".repeat(200));
+}
+`,
+      runnable: true,
+    });
+    expect(result.verification).toMatchObject({ state: "verified", level: "run" });
+    const temporary = realpathSync(tmpdir());
+    const left = (await readdir(temporary)).filter(
+      (name) =>
+        name.startsWith("interleaf-verify-") && existsSync(join(temporary, name, "work", marker)),
+    );
+    expect(left).toEqual([]);
   }, 30_000);
 
   it("ends a program at the output limit", async () => {

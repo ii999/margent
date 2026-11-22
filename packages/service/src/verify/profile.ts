@@ -3,14 +3,17 @@
 // The profile denies everything by default and then allows:
 // - reading, mapping, and executing files under the system directories and the installation
 //   directories of the step's toolchain;
-// - reading and writing under the verification's temporary directory, except setting file flags,
-//   so that no file there can be made immutable and outlive the verification;
+// - reading and writing under the verification's temporary directory, except setting file flags
+//   and access control lists, so that no file there can be made undeletable and outlive the
+//   verification;
 // - reading the metadata of the ancestors of those directories and of the symbolic links on the
 //   way to them, so that path resolution (realpath, getcwd, dyld) can walk down to them;
 // - forking, signalling processes in the same sandbox, and reading sysctls.
 // It cannot hide other processes of the reader: the kernel answers KERN_PROCARGS2, the arguments
 // and environment of any process of the same user, without consulting the sandbox, so a program
 // that runs here can read them. Isolating that needs a separate user account.
+// The certificate trust service is denied, because it fetches certificate addresses for its
+// callers, which would be a way to the network outside the profile's denial.
 // No network operation is allowed, so every socket outside the syslog socket that system.sb
 // permits is denied. The library folder, the installation folder, and the rest of the home
 // directory are covered by the default denial.
@@ -81,7 +84,8 @@ ${subpaths})
 (allow file-read* file-write* file-map-executable process-exec
   (subpath ${quote(temporaryDirectory)}))
 
-(deny file-write-flags)
+(deny file-write-flags file-write-acl)
+(deny mach-lookup (global-name "com.apple.trustd" "com.apple.trustd.agent"))
 `;
 }
 

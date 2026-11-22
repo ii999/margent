@@ -8,12 +8,16 @@
 // - memory: macOS rejects RLIMIT_AS, RLIMIT_DATA, and RLIMIT_RSS, so the runner samples the
 //   resident size of the process tree every 100 ms and ends it above the limit;
 // - processes: RLIMIT_NPROC, which the kernel compares with the number of processes of the whole
-//   user, set by a bash wrapper before sandbox-exec to the user's current count plus the allowance;
+//   user, set by a bash wrapper before sandbox-exec to the user's current count plus the allowance,
+//   and never above the count when the service first verified plus PROCESS_CEILING. A process that
+//   leaves the group and sleeps outlives the step, and the ceiling keeps such processes from
+//   accumulating across verifications: once they fill it, steps can start no further process;
 // - file size: RLIMIT_FSIZE, set by the same wrapper, so that no single file in the temporary
 //   directory grows without bound;
 // - processor time: RLIMIT_CPU, set by the same wrapper to four times the wall time. Every
-//   descendant inherits it, so a process that leaves the group before the sampler sees it still
-//   ends once it has used that much processor time.
+//   descendant inherits it, so a process that leaves the group before the sampler sees it ends
+//   once it has used that much processor time; one that sleeps uses none and stays until it exits
+//   or the reader logs out, bounded in number by the process ceiling.
 // Ending the tree kills the process group and every descendant the sampler saw, including one
 // that left the group; the step's promise settles only after they are gone.
 
@@ -81,6 +85,12 @@ export interface SandboxedCommand {
 }
 
 const MEMORY_SAMPLE_MS = 100;
+/**
+ * The most processes that verifications may add to the reader's count when the service first
+ * verified, across all steps and including processes that outlived their step.
+ */
+const PROCESS_CEILING = 512;
+let baselineProcesses: number | undefined;
 /** The processor time each process of a step may use, as a multiple of the step's wall time. */
 const CPU_TIME_FACTOR = 4;
 /** How long the runner waits for the output pipes to close once every process has ended. */
@@ -105,7 +115,9 @@ const WRAPPER = [
 export async function runSandboxed(command: SandboxedCommand): Promise<StepResult> {
   command.signal?.throwIfAborted();
   const { limits } = command;
-  const processes = (await userProcessCount(userInfo().uid)) + limits.processes;
+  const current = await userProcessCount(userInfo().uid);
+  baselineProcesses ??= current;
+  const processes = Math.min(current + limits.processes, baselineProcesses + PROCESS_CEILING);
   const started = performance.now();
   const child = spawn(
     "/bin/bash",
