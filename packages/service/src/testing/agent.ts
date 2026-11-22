@@ -8,6 +8,7 @@ import { fauxProvider, type FauxResponseStep } from "@earendil-works/pi-ai";
 import { AgentSettings } from "../agent/agent.js";
 import { Conversations } from "../agent/conversations.js";
 import { Credentials } from "../agent/credentials.js";
+import { Listings, type ListingVerifier } from "../agent/listings.js";
 import { Operations } from "../agent/operations.js";
 import { PiRuntime } from "../agent/pi.js";
 import type { OfferedProvider } from "../agent/providers.js";
@@ -17,6 +18,7 @@ import { Gate } from "../gate/gate.js";
 import { Scanner } from "../gate/scan.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
+import { Rules } from "../rules/rules.js";
 import type { Broadcast, SendToWindow } from "../transport.js";
 
 export const SCRIPTED_PROVIDER = "scripted";
@@ -87,6 +89,9 @@ export function createParts(
     readonly fetch?: typeof globalThis.fetch;
     readonly log?: (message: string) => void;
     readonly sendToWindow?: SendToWindow;
+    /** The verifier of code listings; by default one that finds no toolchain for any language. */
+    readonly verifier?: ListingVerifier;
+    readonly retryDelays?: readonly number[];
   } = {},
 ): Parts {
   const log = options.log ?? (() => undefined);
@@ -104,6 +109,8 @@ export function createParts(
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     log,
   });
+  const verifier = options.verifier ?? NO_TOOLCHAIN;
+  const listings = new Listings({ documents, verifier, log });
   const operations = new Operations({
     library,
     documents,
@@ -111,6 +118,7 @@ export function createParts(
     settings,
     credentials: agent.credentials,
     gate,
+    listings,
     broadcast,
     log,
   });
@@ -130,9 +138,27 @@ export function createParts(
     credentials: agent.credentials,
     gate,
     operations,
+    verifier,
     broadcast,
     sendToWindow: options.sendToWindow ?? (() => false),
     log,
+  });
+  const rules = new Rules({
+    library,
+    documents,
+    runtime: agent.runtime,
+    settings,
+    credentials: agent.credentials,
+    installation,
+    gate,
+    operations,
+    listings,
+    broadcast,
+    log,
+    ...(options.retryDelays === undefined ? {} : { retryDelays: options.retryDelays }),
+  });
+  agent.credentials.onChange(() => {
+    rules.wake();
   });
   return {
     library,
@@ -142,6 +168,17 @@ export function createParts(
     operations,
     conversations,
     scanner,
+    rules,
     broadcast,
   };
 }
+
+/** A verifier for tests that do not verify listings: no listing finds a toolchain. */
+const NO_TOOLCHAIN: ListingVerifier = {
+  verify: () =>
+    Promise.resolve({
+      verification: { state: "unverified", reason: "noToolchain" },
+      stdout: "",
+      stderr: "",
+    }),
+};

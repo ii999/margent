@@ -19,6 +19,7 @@ import {
 import {
   LANDING_FORMS,
   TERM_LIMIT,
+  codeLanguageOf,
   offersAction,
   selectionKind,
   type Action,
@@ -33,9 +34,11 @@ import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
+import { versionTextOf } from "../rules/chain.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
 import { assembleContext, conceptLineage, readableBlocks } from "./context.js";
+import type { Listings } from "./listings.js";
 import { answerBlocks, historyBody, historyText, insertedAnswer, replacementOf } from "./output.js";
 import {
   ACTION_SPECS,
@@ -63,6 +66,8 @@ interface RunningOperation {
   readonly anchor: Anchor;
   readonly targetWords: number;
   readonly explainedTerm?: string;
+  /** For a translation of a whole code listing, the language its rewrite is verified in. */
+  readonly listingLanguage?: string;
   readonly controller: AbortController;
   cancellable: boolean;
   text: string;
@@ -84,6 +89,7 @@ export interface OperationsOptions {
   readonly settings: AgentSettings;
   readonly credentials: Credentials;
   readonly gate: Gate;
+  readonly listings: Listings;
   readonly broadcast: (message: ServerMessage) => void;
   readonly log: (message: string) => void;
   readonly now?: () => number;
@@ -176,6 +182,14 @@ export class Operations {
       flagged,
     });
     const term = kind === "word" || kind === "character" ? selectionText : undefined;
+    const listingLanguage =
+      action === "translation" &&
+      request.language !== undefined &&
+      target.type === "codeListing" &&
+      selectionText ===
+        versionTextOf(sourceId, current.layer, target, exact.value.anchor.transformId)?.trim()
+        ? request.language
+        : undefined;
     const recordsExplanation =
       (action === "meaning" || action === "background") &&
       term !== undefined &&
@@ -224,6 +238,7 @@ export class Operations {
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
       ...(recordsExplanation ? { explainedTerm: term } : {}),
+      ...(listingLanguage === undefined ? {} : { listingLanguage }),
       controller: new AbortController(),
       cancellable: true,
       text: "",
@@ -425,9 +440,15 @@ export class Operations {
     }
   }
 
-  /** Resolves when every operation that has started has ended. */
+  /** Resolves when every operation that has started has ended, with its verification. */
   async settled(): Promise<void> {
     while (this.#settled.size > 0) await Promise.all([...this.#settled]);
+    await this.#options.listings.settled();
+  }
+
+  #track(work: Promise<void>): void {
+    this.#settled.add(work);
+    void work.finally(() => this.#settled.delete(work));
   }
 
   /** Cancels every running operation, when the service shuts down. */
@@ -530,14 +551,23 @@ export class Operations {
           blocks: await gated(insertedAnswer(text, header.id, operation.hasLocation)),
         };
         break;
-      case "rewrite":
+      case "rewrite": {
+        const language = operation.listingLanguage;
         patch = {
           ...header,
           kind: "transform",
           operation: "rewrite",
           replacement: await gated(replacementOf(text, target, operation.hasLocation)),
+          // A rewrite of a whole listing is verified after it lands.
+          ...(language === undefined
+            ? {}
+            : {
+                language: codeLanguageOf(language) ?? language,
+                verification: { state: "pending" } as const,
+              }),
         };
         break;
+      }
     }
     signal.throwIfAborted();
     const result = await this.#options.documents.commit(
@@ -560,6 +590,15 @@ export class Operations {
     }
     if (patch.operation === "insertBlocks") {
       await this.#recordExplanation(operation, patch.blocks);
+    }
+    if (patch.operation === "rewrite" && operation.listingLanguage !== undefined) {
+      this.#track(
+        this.#options.listings.verifyPatch(operation.sourceId, operation.versionId, patch, {
+          language: operation.listingLanguage,
+          // The translation action does not say whether the listing runs as it stands.
+          runnable: false,
+        }),
+      );
     }
     return {
       kind: "committed",

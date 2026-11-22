@@ -1,3 +1,4 @@
+import { termKey } from "@interleaf/protocol";
 import { compareStamped } from "./clock.js";
 import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 
@@ -70,4 +71,29 @@ export function supersededHistoryRecord(
   return (record) =>
     "sourceId" in record &&
     (erased(record) || (cutoff !== undefined && compareStamped(record, cutoff) < 0));
+}
+
+/** How the reader met a term's glosses: passes since the last opening, and whether ever opened. */
+export interface GlossMeeting {
+  readonly passed: number;
+  readonly opened: boolean;
+}
+
+/** The reader's gloss history by term key, from the history's events in any order. */
+export function glossMeetings(history: readonly HistoryEvent[]): Map<string, GlossMeeting> {
+  const meetings = new Map<string, GlossMeeting>();
+  const glosses = history
+    .filter((event): event is Extract<HistoryEvent, { kind: "gloss" }> => event.kind === "gloss")
+    .sort(compareStamped);
+  for (const event of glosses) {
+    const key = termKey(event.term);
+    const known = meetings.get(key) ?? { passed: 0, opened: false };
+    meetings.set(
+      key,
+      event.outcome === "opened"
+        ? { passed: 0, opened: true }
+        : { passed: known.passed + 1, opened: known.opened },
+    );
+  }
+  return meetings;
 }

@@ -145,6 +145,7 @@ export class ReaderMemory {
     return this.#serialized(async () => {
       await this.#readHistory();
       if (event.kind === "paused" && !(await this.#installation.rememberPause(id))) return;
+      if (event.kind === "gloss" && !(await this.#installation.rememberGlossReport(id))) return;
       await this.#writeHistory({ ...this.#stamp(), ...event, id });
     });
   }
@@ -169,7 +170,8 @@ export class ReaderMemory {
     const passages = new Set<string>();
     for (const event of await this.history()) {
       if (event.kind === "explained") explanations.push(event);
-      else passages.add(`${event.sourceId}/${event.versionId}/${event.blockId}`);
+      else if (event.kind !== "gloss")
+        passages.add(`${event.sourceId}/${event.versionId}/${event.blockId}`);
     }
     return { explained: await this.explanationSummaries(explanations), passages: passages.size };
   }

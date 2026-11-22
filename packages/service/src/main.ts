@@ -7,9 +7,14 @@
 // arrives. Model credentials arrive on standard input whenever the shell sends them. When another service of this installation holds
 // the library, the service reports that on standard output instead and exits.
 
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AgentSettings } from "./agent/agent.js";
 import { Credentials } from "./agent/credentials.js";
 import { Conversations } from "./agent/conversations.js";
+import { Listings } from "./agent/listings.js";
 import { Operations } from "./agent/operations.js";
 import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
@@ -24,10 +29,28 @@ import { describeError } from "./diagnostics.js";
 import { Installation } from "./library/installation.js";
 import { Library } from "./library/library.js";
 import { acquireLibraryLock } from "./library/lock.js";
+import { Rules } from "./rules/rules.js";
 import { startTransport } from "./transport.js";
+import { Verifier } from "./verify/index.js";
 
 function log(message: string): void {
   process.stderr.write(`[service] ${message}\n`);
+}
+
+/**
+ * The folder of the TypeScript compiler that the verifier runs: beside service.mjs in the
+ * application bundle, or the workspace's installed package when the service runs from the
+ * repository. Without one, TypeScript listings stay unverified and the log says why.
+ */
+function typeScriptCompiler(): string | undefined {
+  const bundled = join(dirname(fileURLToPath(import.meta.url)), "typescript");
+  if (existsSync(join(bundled, "package.json"))) return bundled;
+  try {
+    return dirname(createRequire(import.meta.url).resolve("typescript/package.json"));
+  } catch {
+    log("no TypeScript compiler was found beside the service or in the workspace");
+    return undefined;
+  }
 }
 
 async function run(): Promise<void> {
@@ -59,9 +82,15 @@ async function run(): Promise<void> {
     credentials,
     installation,
   });
+  const compiler = typeScriptCompiler();
+  const verifier = new Verifier({
+    log,
+    ...(compiler === undefined ? {} : { typeScriptCompiler: compiler }),
+  });
   let operations: Operations | undefined;
   let conversations: Conversations | undefined;
   let scanner: Scanner | undefined;
+  let rules: Rules | undefined;
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
@@ -70,6 +99,7 @@ async function run(): Promise<void> {
     handlers: (broadcast, sendToWindow) => {
       const documents = new Documents(library, broadcast, log);
       const gate = new Gate({ library, documents, installation, runtime, log });
+      const listings = new Listings({ documents, verifier, log });
       operations = new Operations({
         library,
         documents,
@@ -77,6 +107,7 @@ async function run(): Promise<void> {
         settings: agent,
         credentials,
         gate,
+        listings,
         broadcast,
         log,
       });
@@ -88,13 +119,29 @@ async function run(): Promise<void> {
         credentials,
         gate,
         operations,
+        verifier,
         broadcast,
         sendToWindow,
         log,
       });
       scanner = new Scanner({ library, installation, runtime, settings: agent, broadcast, log });
+      const ruleParts = new Rules({
+        library,
+        documents,
+        runtime,
+        settings: agent,
+        credentials,
+        installation,
+        gate,
+        operations,
+        listings,
+        broadcast,
+        log,
+      });
+      rules = ruleParts;
       credentials.onChange(() => {
         broadcast({ type: "agentChanged" });
+        ruleParts.wake();
       });
       return createHandlers({
         library,
@@ -104,6 +151,7 @@ async function run(): Promise<void> {
         operations,
         conversations,
         scanner,
+        rules: ruleParts,
         broadcast,
       });
     },
@@ -144,6 +192,7 @@ async function run(): Promise<void> {
     operations?.cancelAll();
     conversations?.cancelAll();
     scanner?.cancelAll();
+    rules?.cancelAll();
     transport
       .close()
       .then(() => conversations?.settled())

@@ -14,6 +14,7 @@ import type {
   TrustLevel,
 } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
+import type { AnyRuleRecord } from "./rule-records.js";
 
 /** The description of a source version, written once with it. */
 export interface VersionMetadata {
@@ -55,10 +56,11 @@ export interface StoredSource {
 
 /**
  * A change to a source, stored in the log of the writer that made it. The state of a source is
- * latest trust record and the latest state of each patch in `compareStamped` order.
+ * latest trust record and the latest state of each patch in `compareStamped` order. The records of
+ * standing rewrite rules are described in rule-records.ts.
  */
 export type SourceRecord =
-  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion;
+  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion | AnyRuleRecord;
 
 /** Permanently removes a conversation and its patch, even if either log arrives later. */
 export type ConversationDeletion = Stamped & {
@@ -154,7 +156,10 @@ export interface LibraryStorage {
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
   readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
-  /** Skips pauses whose ID is already in any writer's log. Returns whether it wrote a record. */
+  /**
+   * Skips pauses and gloss reports whose ID is already in any writer's log. Returns whether it
+   * wrote a record.
+   */
   writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
   readConversation(
@@ -186,11 +191,17 @@ export interface LibraryStorage {
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;
   /** The bytes of an asset, or undefined when the version has no asset of that name. */
   readAsset(sourceId: string, versionId: string, name: string): Promise<Uint8Array | undefined>;
-  /** Appends a record to this writer's log of the source. */
+  /**
+   * Appends records to this writer's log of the source. A record that erases content, such as a
+   * rule's new wording or its deletion, rewrites the log without the records it supersedes and
+   * appends in the same replacement of the file.
+   */
   appendRecord(sourceId: string, record: SourceRecord): Promise<void>;
+  appendRecords(sourceId: string, records: readonly SourceRecord[]): Promise<void>;
   /**
    * The records of every writer's log of the source, in no particular order. A read also removes
-   * this writer's records that another writer's erasure superseded, unless `maintain` is false.
+   * this writer's records that another writer's erasure superseded, and superseded rule records,
+   * unless `maintain` is false.
    */
   readRecords(sourceId: string, options?: ReadLogOptions<SourceRecord>): Promise<SourceRecord[]>;
   /** The reading positions of the devices this writer serves, by device. */

@@ -4,6 +4,7 @@ import {
   applyTransaction,
   type Patch,
   type PatchLayer,
+  type Transaction,
 } from "@interleaf/document";
 import type {
   NumberedTransaction,
@@ -37,6 +38,16 @@ export class Documents {
    */
   onSubscribed: (sourceId: string, deliver: (message: ServerMessage) => void) => void = () =>
     undefined;
+  /**
+   * Called after a client's transaction is committed, with the layer it applied to, so that the
+   * service can follow a reader's change, such as the removal of a rule's patch.
+   */
+  onClientCommitted: (
+    sourceId: string,
+    versionId: string,
+    previous: PatchLayer,
+    transaction: Transaction,
+  ) => void = () => undefined;
   /** Provides the current popover references when the source queue checks which files are unused. */
   keptFetched: (sourceId: string) => ReadonlySet<string> = () => new Set();
 
@@ -175,6 +186,7 @@ export class Documents {
           `restored images for source ${sourceId} could not be published: ${describeError(error)}`,
         );
       }
+      const previous = document.layer;
       this.#publish(
         sourceId,
         document,
@@ -182,6 +194,9 @@ export class Documents {
         request.transactionId,
         request.transaction,
       );
+      if (apply === applyClientTransaction) {
+        this.onClientCommitted(sourceId, document.versionId, previous, request.transaction);
+      }
       return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
     });
   }

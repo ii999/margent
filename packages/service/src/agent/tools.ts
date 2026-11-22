@@ -22,6 +22,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { renderLeaf } from "./context.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
 import type { ReadingTool, ToolResult } from "./runtime.js";
+import type { VerifyRequest, VerifyResult } from "../verify/index.js";
 
 const MAX_READ_BLOCKS = 50;
 const MAX_SEARCH_RESULTS = 20;
@@ -54,6 +55,8 @@ export interface ToolContext {
   readonly showPopover: (anchor: Anchor, body: readonly Block[], text: string) => boolean;
   readonly navigate?: (kind: "preview" | "jump", blockId: string) => boolean;
   readonly remember?: (request: ProfileEntryRequest) => Promise<ToolResult>;
+  /** Checks or runs code in the sandbox, for `check_code` and `run_code`. */
+  readonly verify?: (request: VerifyRequest) => Promise<VerifyResult>;
   readonly now: () => number;
 }
 
@@ -102,6 +105,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
   const order = () => [...leaves.keys()].filter((id) => context.visible(id));
   const hasLocation = (id: string) => context.visible(id);
   const remember = context.remember;
+  const verify = context.verify;
   const navigation = (name: string, label: string, description: string, kind: "preview" | "jump") =>
     tool(
       name,
@@ -381,6 +385,33 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             "jump",
           ),
         ]),
+    ...(verify === undefined
+      ? []
+      : [
+          tool(
+            "check_code",
+            "Check code",
+            "Check code in a sandbox with the reader's toolchain: its syntax, and for a compiled language whether it compiles. Answers the outcome and the checker's output.",
+            Type.Object({
+              language: Type.String({ minLength: 1, maxLength: 40 }),
+              code: Type.String({ maxLength: 100_000 }),
+            }),
+            async ({ language, code }) =>
+              codeResult(await verify({ language, code, runnable: false })),
+          ),
+          tool(
+            "run_code",
+            "Run code",
+            "Run a complete program in a sandbox with the reader's toolchain, without network access, after checking and compiling it. Answers the outcome and the program's output.",
+            Type.Object({
+              language: Type.String({ minLength: 1, maxLength: 40 }),
+              code: Type.String({ maxLength: 100_000 }),
+              stdin: Type.Optional(Type.String({ maxLength: 100_000 })),
+            }),
+            async ({ language, code, stdin }) =>
+              codeResult(await verify({ language, code, runnable: true, stdin })),
+          ),
+        ]),
     ...(remember === undefined
       ? []
       : [
@@ -393,6 +424,32 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
           ),
         ]),
   ];
+}
+
+/** The answer of `check_code` and `run_code`: the outcome, then each stream that has output. */
+function codeResult({ verification, stdout, stderr }: VerifyResult): ToolResult {
+  let outcome: string;
+  switch (verification.state) {
+    case "verified":
+      outcome = `Passed the ${verification.level} step with ${verification.toolchain}.`;
+      break;
+    case "failed":
+      outcome = `Failed at the ${verification.level} step with ${verification.toolchain}:\n${verification.diagnostic}`;
+      break;
+    case "unverified":
+      outcome = {
+        noToolchain: "Not checked: the reader has no toolchain for this language installed.",
+        noChecker: "Not checked: there is no checker for this language.",
+        packages: "Not checked: the code needs packages that the sandbox cannot download.",
+      }[verification.reason];
+      if (verification.diagnostic !== undefined) outcome += `\n${verification.diagnostic}`;
+      break;
+  }
+  const streams = [
+    ...(stdout === "" ? [] : [`<stdout>\n${stdout}\n</stdout>`]),
+    ...(stderr === "" ? [] : [`<stderr>\n${stderr}\n</stderr>`]),
+  ];
+  return { text: [outcome, ...streams].join("\n") };
 }
 
 function render(ids: readonly string[], leaves: ReadonlyMap<string, IndexedBlock>): string {

@@ -4,6 +4,7 @@
 // before a handler runs, so handlers rely on their types.
 
 import type {
+  ReadingWindow,
   SubscribeLayer,
   ErrorResponse,
   RouteBody,
@@ -19,6 +20,7 @@ import type { Documents } from "./documents.js";
 import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
+import type { Rules } from "./rules/rules.js";
 
 /**
  * The device whose reading positions a request reads and writes. Every client of this stage is the
@@ -27,17 +29,32 @@ import type { Library } from "./library/library.js";
 export const DESKTOP_DEVICE = "desktop";
 
 export type HandlerResult<Name extends RouteName> =
-  | { readonly status: 200; readonly body: RouteResponse<Name> }
+  | {
+      readonly status: Name extends "createRule" ? 201 : 200;
+      readonly body: RouteResponse<Name>;
+    }
   | { readonly status: 202 | 204 }
   | { readonly status: 404 | 409 | 422 | 502; readonly body: ErrorResponse };
+
+/** One events connection of a window, which receives the messages meant for that window alone. */
+export interface EventsConnection {
+  /** Unique among the connections of this run of the service. */
+  readonly id: number;
+  readonly deliver: (message: ServerMessage) => void;
+}
 
 export type Handlers = {
   readonly subscribeLayer: (
     request: SubscribeLayer,
     deliver: (message: ServerMessage) => void,
+    connection: EventsConnection,
   ) => Promise<boolean>;
+  /** Called when a connection unsubscribes from the layer of `sourceId` or closes. */
+  readonly unsubscribeLayer: (sourceId: string, connection: EventsConnection) => void;
   /** Called when no connection subscribes to the layer of `sourceId` any longer. */
   readonly releaseLayer: (sourceId: string) => void;
+  /** A window reported its view of a source it subscribes to. */
+  readonly readingWindow: (message: ReadingWindow, connection: EventsConnection) => void;
 } & {
   readonly [Name in RouteName]: (
     params: RouteParams<Name>,
@@ -56,26 +73,44 @@ export interface Parts {
   readonly operations: Operations;
   readonly conversations: Conversations;
   readonly scanner: Scanner;
+  readonly rules: Rules;
   readonly broadcast: (message: ServerMessage) => void;
 }
 
 export function createHandlers(parts: Parts): Handlers {
-  const { library, installation, documents, agent, operations, conversations, scanner, broadcast } =
-    parts;
+  const {
+    library,
+    installation,
+    documents,
+    agent,
+    operations,
+    conversations,
+    scanner,
+    rules,
+    broadcast,
+  } = parts;
   const memory = library.readerMemory;
   memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
   };
   return {
-    subscribeLayer: async (request, deliver) => {
+    subscribeLayer: async (request, deliver, connection) => {
       const found = await documents.subscribe(request, deliver, () => {
         conversations.replay(request.sourceId, deliver);
+        rules.replay(request.sourceId, deliver);
+        rules.openSession(request.sourceId, connection);
       });
       if (found) await conversations.open(request.sourceId);
       return found;
     },
+    unsubscribeLayer: (sourceId, connection) => {
+      rules.closeSession(sourceId, connection);
+    },
     releaseLayer: (sourceId) => {
       documents.release(sourceId);
+    },
+    readingWindow: (message, connection) => {
+      rules.readingWindow(message, connection);
     },
     submitTransaction: async (params, body) => {
       const result = await documents.submit(params.sourceId, body);
@@ -158,6 +193,7 @@ export function createHandlers(parts: Parts): Handlers {
         return NOT_FOUND;
       }
       broadcast({ type: "agentChanged" });
+      rules.wake();
       return { status: 200, body: agent.status() };
     },
 
@@ -233,6 +269,13 @@ export function createHandlers(parts: Parts): Handlers {
       return { status: 200, body: { terms: await memory.explainedTerms(sourceId, versionId) } };
     },
 
+    reportGloss: ({ sourceId }, body) => rules.reportGloss(sourceId, body),
+    listRules: ({ sourceId }) => rules.list(sourceId),
+    createRule: ({ sourceId }, body) => rules.create(sourceId, body),
+    updateRule: ({ sourceId, ruleId }, body) => rules.update(sourceId, ruleId, body),
+    deleteRule: ({ sourceId, ruleId }) => rules.delete(sourceId, ruleId),
+    retryRule: ({ sourceId, ruleId }) => rules.retry(sourceId, ruleId),
+
     reportPause: async ({ sourceId }, { id, versionId, blockId }) => {
       const found = await library.hasVersionBlock(sourceId, versionId, blockId);
       if (found === undefined) return NOT_FOUND;
@@ -246,6 +289,7 @@ export function createHandlers(parts: Parts): Handlers {
     setBudget: async (_params, body) => {
       const settings = await installation.setBudget(body);
       broadcast({ type: "settingsChanged" });
+      rules.wake();
       return { status: 200, body: settings };
     },
 

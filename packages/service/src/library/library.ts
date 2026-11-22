@@ -40,6 +40,7 @@ import { conversationOf, type StoredConversation } from "./conversation-records.
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import { ReaderMemory } from "./reader-memory.js";
+import { ruleSetOf, type AnyRuleRecord, type RuleSet } from "./rule-records.js";
 import type {
   ConversationDeletion,
   LibraryStorage,
@@ -75,6 +76,13 @@ export interface LibraryOptions {
 }
 
 export type PositionOutcome = "stored" | "notFound" | "unresolved";
+
+/** A rule record before the clock stamps it. */
+export type UnstampedRuleRecord = AnyRuleRecord extends infer Record
+  ? Record extends AnyRuleRecord
+    ? Omit<Record, "time" | "counter" | "writer">
+    : never
+  : never;
 
 type DeletionMarker = Extract<StampedConversationRecord, { kind: "deleted" }>;
 interface ObservedDeletion {
@@ -425,6 +433,29 @@ export class Library {
   async summary(sourceId: string): Promise<SourceSummary | undefined> {
     const source = await this.#storage.readSource(sourceId);
     return source === undefined ? undefined : this.#summarize(source);
+  }
+
+  /** The state of a source's standing rewrite rules, read from every writer's log. */
+  async ruleSet(sourceId: string): Promise<RuleSet> {
+    return ruleSetOf(await this.#observeRecords(sourceId));
+  }
+
+  /**
+   * Appends rule records to this writer's log of a source, stamped in order. A rule's new state or
+   * its deletion first reads every writer's log, so that its stamp follows every record it
+   * supersedes, and rewrites this writer's log without them in the same step.
+   */
+  async recordRules(sourceId: string, records: readonly UnstampedRuleRecord[]): Promise<void> {
+    if (records.some((record) => record.kind === "rule" || record.kind === "ruleDeleted"))
+      await this.#observeRecords(sourceId);
+    await this.#storage.appendRecords(
+      sourceId,
+      records.map((record) => ({
+        ...record,
+        ...this.#clock.tick(),
+        writer: this.#installation.writerId,
+      })),
+    );
   }
 
   /** Appends the usage of one model call to this writer's usage log. */

@@ -1421,8 +1421,12 @@ it("replays an answer from offset zero to a subscriber that arrives during the s
     expect(events.some((event) => event.type === "conversationOutput")).toBe(true);
   });
   const replayed: ServerMessage[] = [];
-  await createHandlers(parts).subscribeLayer({ type: "subscribeLayer", sourceId }, (event) => {
+  const deliver = (event: ServerMessage) => {
     replayed.push(event);
+  };
+  await createHandlers(parts).subscribeLayer({ type: "subscribeLayer", sourceId }, deliver, {
+    id: 1,
+    deliver,
   });
   const first = replayed.find((event) => event.type === "conversationOutput");
   expect(first).toMatchObject({ conversationId, messageId, offset: 0 });

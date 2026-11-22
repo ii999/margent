@@ -3,8 +3,8 @@
 // The data folder holds `writer.toml`, which names this installation as a writer of the library,
 // and `settings.toml`, which holds the settings that describe this installation: the location of
 // the library, the folders marked as the reader's own writing, the model the reader chose, the
-// budget mode, and the checks of the gate. The installation also keeps its pause receipts here.
-// These files stay outside the library folder, which may be synchronized.
+// budget mode, and the checks of the gate. The installation also keeps the receipts of its pause
+// and gloss reports here. These files stay outside the library folder, which may be synchronized.
 
 import { open, readdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -23,12 +23,14 @@ import { DiagnosticError } from "../diagnostics.js";
 
 const WRITER_FILE = "writer.toml";
 const SETTINGS_FILE = "settings.toml";
-const PAUSE_RECEIPTS_FILE = "pause-receipts.toml";
+/** The receipt files of the reports that history records once per ID, by kind of report. */
+const RECEIPT_FILES = { pause: "pause-receipts.toml", gloss: "gloss-receipts.toml" } as const;
+type ReceiptKind = keyof typeof RECEIPT_FILES;
 const PAUSE_RECEIPT_LIMIT = 1_000;
 const DEFAULT_LIBRARY_FOLDER = "Library";
 
 const WriterFile = Compile(Type.Object({ id: Type.String({ pattern: ID_PATTERN.source }) }));
-const PauseReceiptsFile = Compile(
+const ReceiptsFile = Compile(
   Type.Object(
     { ids: Type.Array(MemoryId, { maxItems: PAUSE_RECEIPT_LIMIT, uniqueItems: true }) },
     { additionalProperties: false },
@@ -80,7 +82,7 @@ export class Installation {
   readonly #dataFolder: string;
   #settings: Settings;
   #model: ModelSetting | null;
-  #pauseReceipts: Set<string>;
+  readonly #receipts: Record<ReceiptKind, Set<string>>;
   #writes: Promise<unknown> = Promise.resolve();
 
   private constructor(
@@ -88,24 +90,25 @@ export class Installation {
     writerId: string,
     settings: Settings,
     model: ModelSetting | null,
-    pauseReceipts: Set<string>,
+    receipts: Record<ReceiptKind, Set<string>>,
   ) {
     this.#dataFolder = dataFolder;
     this.writerId = writerId;
     this.#settings = settings;
     this.#model = model;
-    this.#pauseReceipts = pauseReceipts;
+    this.#receipts = receipts;
   }
 
   /** Reads the installation's files from `dataFolder`, creating the writer ID on first start. */
   static async open(dataFolder: string): Promise<Installation> {
     const writerId = await readOrCreateWriter(join(dataFolder, WRITER_FILE));
-    const [{ settings, model }, pauseReceipts] = await Promise.all([
+    const [{ settings, model }, pause, gloss] = await Promise.all([
       readSettings(dataFolder),
-      readPauseReceipts(join(dataFolder, PAUSE_RECEIPTS_FILE)),
+      readReceipts(join(dataFolder, RECEIPT_FILES.pause)),
+      readReceipts(join(dataFolder, RECEIPT_FILES.gloss)),
       removePassageStartJournals(dataFolder, writerId),
     ]);
-    return new Installation(dataFolder, writerId, settings, model, pauseReceipts);
+    return new Installation(dataFolder, writerId, settings, model, { pause, gloss });
   }
 
   get settings(): Settings {
@@ -119,18 +122,31 @@ export class Installation {
 
   /** Saves a receipt before history can record the pause. Returns false for a repeat report. */
   rememberPause(id: string): Promise<boolean> {
+    return this.#remember("pause", id);
+  }
+
+  /**
+   * Saves a receipt before history can record that the reader opened or passed a gloss. Returns
+   * false for a repeat report.
+   */
+  rememberGlossReport(id: string): Promise<boolean> {
+    return this.#remember("gloss", id);
+  }
+
+  #remember(kind: ReceiptKind, id: string): Promise<boolean> {
     return this.#serializeWrite(async () => {
-      if (this.#pauseReceipts.has(id)) return false;
-      const ids = [...this.#pauseReceipts, id].slice(-PAUSE_RECEIPT_LIMIT);
-      await writeFileAtomic(join(this.#dataFolder, PAUSE_RECEIPTS_FILE), stringify({ ids }));
-      // The receipt's rename must survive a crash before the pause can reach the history log.
+      const receipts = this.#receipts[kind];
+      if (receipts.has(id)) return false;
+      const ids = [...receipts, id].slice(-PAUSE_RECEIPT_LIMIT);
+      await writeFileAtomic(join(this.#dataFolder, RECEIPT_FILES[kind]), stringify({ ids }));
+      // The receipt's rename must survive a crash before the report can reach the history log.
       const folder = await open(this.#dataFolder, "r");
       try {
         await folder.sync();
       } finally {
         await folder.close();
       }
-      this.#pauseReceipts = new Set(ids);
+      this.#receipts[kind] = new Set(ids);
       return true;
     });
   }
@@ -209,12 +225,12 @@ export class Installation {
   }
 }
 
-async function readPauseReceipts(file: string): Promise<Set<string>> {
+async function readReceipts(file: string): Promise<Set<string>> {
   const text = await readTextIfExists(file);
   if (text === undefined) return new Set();
   const value = parseToml(text, file);
-  if (!PauseReceiptsFile.Check(value)) {
-    throw new InstallationError(`${file} does not hold a valid list of pause IDs.`);
+  if (!ReceiptsFile.Check(value)) {
+    throw new InstallationError(`${file} does not hold a valid list of report IDs.`);
   }
   return new Set(value.ids);
 }

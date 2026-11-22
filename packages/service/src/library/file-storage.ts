@@ -60,6 +60,7 @@ import type {
 } from "./storage.js";
 import { compareStamped, type Stamped } from "./clock.js";
 import { supersededHistoryRecord, supersededProfileRecord } from "./memory-records.js";
+import { RULE_RECORD_SCHEMAS, supersededRuleRecord } from "./rule-records.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
@@ -198,6 +199,7 @@ const RecordLine = Compile(
         }),
       ),
     }),
+    ...RULE_RECORD_SCHEMAS.map((schema) => Type.Object({ ...Stamp, ...schema.properties })),
   ]),
 );
 
@@ -410,19 +412,30 @@ export class FileStorage implements LibraryStorage {
     return join(this.#sourceFolder(sourceId), "fetched", writer);
   }
 
-  async appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
+  appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
+    return this.appendRecords(sourceId, [record]);
+  }
+
+  async appendRecords(sourceId: string, records: readonly SourceRecord[]): Promise<void> {
+    if (records.length === 0) return;
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
       await this.#removeAbandonedLogCopies(dirname(file));
-      if (
-        record.kind === "conversationDeleted" ||
-        (record.kind === "patches" && record.states.some((state) => state.erase))
-      ) {
-        await this.#rewriteLog(file, erasuresOf([record]), deletedConversations([record]), record);
+      if (records.some(erasesContent)) {
+        // The new records are this writer's newest, so the records they supersede are found among
+        // this writer's own records and the new ones.
+        const own = parseLog((await readTextIfExists(file)) ?? "");
+        await this.#rewriteLog(
+          file,
+          erasuresOf(records),
+          deletedConversations(records),
+          supersededRuleRecord([...own, ...records]),
+          records,
+        );
         return;
       }
-      await appendLog(file, [record]);
+      await appendLog(file, records);
     });
   }
 
@@ -456,10 +469,12 @@ export class FileStorage implements LibraryStorage {
       records,
       records.some((record) => record.kind === "removed" || record.kind === "cleared"),
       (stored) => {
-        if (!records.some((record) => record.kind === "paused")) return records;
+        const reported = (record: StampedHistoryRecord) =>
+          record.kind === "paused" || record.kind === "gloss";
+        if (!records.some(reported)) return records;
         const ids = new Set(stored.flatMap((record) => ("id" in record ? [record.id] : [])));
         return records.filter((record) => {
-          if (record.kind === "paused" && ids.has(record.id)) return false;
+          if (reported(record) && ids.has(record.id)) return false;
           if ("id" in record) ids.add(record.id);
           return true;
         });
@@ -719,14 +734,17 @@ export class FileStorage implements LibraryStorage {
     }
     if (options?.maintain === false) return records;
     // Records of this writer that a later erasure in any writer's log superseded hold content the
-    // reader deleted, and leave this writer's log now.
+    // reader deleted, and leave this writer's log now. Superseded rule records leave it as well,
+    // because they may hold a rule's earlier wording.
     const erasures = erasuresOf(records);
     const conversations = deletedConversations(records);
+    const superseded = supersededRuleRecord(records);
+    const compacts = records.some((record) => record.writer === this.#writer && superseded(record));
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await this.#removeAbandonedLogCopies(folder);
-      if (erasures.size > 0 || conversations.size > 0) {
-        await this.#rewriteLog(file, erasures, conversations);
+      if (erasures.size > 0 || conversations.size > 0 || compacts) {
+        await this.#rewriteLog(file, erasures, conversations, superseded);
       }
     });
     return records;
@@ -737,9 +755,9 @@ export class FileStorage implements LibraryStorage {
   }
 
   /**
-   * Rewrites this writer's log without the patch states that `erasures` supersede, appending
-   * `append` when given, and replaces the file in one step. A line that also holds other states
-   * keeps them, and every other record is kept as it is.
+   * Rewrites this writer's log without the patch states that `erasures` supersede and without the
+   * rule records that `superseded` names, appending `append`, and replaces the file in one step. A
+   * line that also holds other states keeps them, and every other record is kept as it is.
    *
    * An incomplete last line, left by an interrupted append, is kept and ended when it is a
    * readable record, as an append would keep it. A line that is not JSON is dropped wherever it
@@ -751,14 +769,16 @@ export class FileStorage implements LibraryStorage {
     file: string,
     erasures: ReadonlyMap<string, Stamped>,
     conversations: ReadonlySet<string>,
-    append?: SourceRecord,
+    superseded: (record: SourceRecord) => boolean,
+    append: readonly SourceRecord[] = [],
   ): Promise<void> {
     await this.#rewriteWriterLog(
       file,
-      append === undefined ? [] : [append],
+      append.filter((record) => !superseded(record)),
       (line, value, tail) => {
         if (!RecordLine.Check(value)) return tail ? undefined : line;
         const record = value;
+        if (superseded(record)) return undefined;
         if (record.kind !== "patches") return line;
         const states = record.states.filter((state) => {
           if (
@@ -995,6 +1015,27 @@ function parseJsonLine(line: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The complete records of a log's text, without its incomplete last line. */
+function parseLog(text: string): SourceRecord[] {
+  return text
+    .split("\n")
+    .slice(0, -1)
+    .flatMap((line) => {
+      const record = parseRecord(line);
+      return record === undefined ? [] : [record];
+    });
+}
+
+/** Whether appending the record removes earlier content from this writer's log at once. */
+function erasesContent(record: SourceRecord): boolean {
+  return (
+    record.kind === "conversationDeleted" ||
+    record.kind === "rule" ||
+    record.kind === "ruleDeleted" ||
+    (record.kind === "patches" && record.states.some((state) => state.erase))
+  );
 }
 
 function parseRecord(line: string): SourceRecord | undefined {
