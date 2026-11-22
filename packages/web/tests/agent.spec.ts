@@ -153,6 +153,21 @@ test("a streamed insertion reserves its place, holds the focused passage, and re
   expect(await other.evaluate(() => window.interleaf?.undo())).toBe(false);
 });
 
+test("a short term of several words is a word, so Meaning is offered for it", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await open(page);
+  await select(page, "p7", 7, 21);
+  await page.getByRole("button", { name: "Meaning", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  expect(peer.operationRequests[0]?.selection).toMatchObject({
+    kind: "word",
+    text: "reader follows",
+  });
+});
+
 test("a popover streams into its card and leaves nothing when dismissed", async ({
   page,
   context,

@@ -69,9 +69,19 @@ function EntryForm({
       </label>
       <label className="grid gap-1">
         {t("memory.entryText")}
+        {/*
+          Entries hold names and values such as "pnpm" or "localhost:5433", which the system's
+          autocorrection and writing suggestions would change. In the macOS web view a pending
+          suggestion also takes the first click after typing, so the button missed it.
+        */}
         <Input
           required
           disabled={busy}
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
+          {...{ writingsuggestions: "false" }}
           value={text}
           onChange={(event) => {
             setText(event.target.value);

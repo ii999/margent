@@ -62,7 +62,13 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
   await expect(profile).toContainText("Inferred · A fixed chapter");
   await expect(profile).toContainText("Inferred · Source not in this library");
   await profile.getByLabel("Category").selectOption("environment");
-  await profile.getByLabel("Profile entry").fill("Uses PostgreSQL");
+  const field = profile.getByLabel("Profile entry");
+  // Entry text is not autocorrected or completed, so typed values stay as typed and no pending
+  // suggestion takes the first click.
+  await expect(field).toHaveAttribute("spellcheck", "false");
+  await expect(field).toHaveAttribute("autocorrect", "off");
+  await expect(field).toHaveAttribute("writingsuggestions", "false");
+  await field.pressSequentially("Uses PostgreSQL");
   await profile.getByRole("button", { name: "Add entry" }).click();
   const row = profile.getByRole("listitem").filter({ hasText: "Uses PostgreSQL" });
   await expect(row).toBeVisible();
