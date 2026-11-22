@@ -33,40 +33,22 @@ async function runOutside(code: string): Promise<string> {
   }
 }
 
-/** The first lines the probe programs print, by the exit status that reports each from inside. */
-const OUTCOMES = [
-  "denied EPERM",
-  "denied ",
-  "connected",
-  "timeout",
-  "resolved",
-  "read ",
-  "listed ",
-  "wrote",
-] as const;
-
 /**
- * Runs a JavaScript program inside the sandbox and answers the start of its first printed line
- * from OUTCOMES. The verifier never answers what a run printed, so the program reports it through
- * its exit status.
+ * Runs a JavaScript program inside the sandbox and answers whether the first line it printed
+ * starts with `expected`. The verifier never answers what a run printed, so the program reports
+ * the comparison through whether it exits normally.
  */
-async function runInside(code: string): Promise<string> {
+async function reportsInside(code: string, expected: string): Promise<boolean> {
   const wrapped = `let first;
 console.log = (...parts) => { if (first === undefined) first = parts.join(" "); };
 process.on("beforeExit", () => {
-  const outcomes = ${JSON.stringify(OUTCOMES)};
-  const index = outcomes.findIndex((outcome) => first !== undefined && first.startsWith(outcome));
-  process.exit(10 + (index < 0 ? outcomes.length : index));
+  process.exit(first !== undefined && first.startsWith(${JSON.stringify(expected)}) ? 0 : 1);
 });
 ${code}`;
   const { verification } = await verifier.verify({ language: "js", code: wrapped, runnable: true });
-  if (verification.state !== "failed" || verification.level !== "run") {
-    throw new Error(
-      `The probe did not report through its exit status: ${JSON.stringify(verification)}`,
-    );
-  }
-  const status = Number(/status (\d+)/u.exec(verification.diagnostic)?.[1]);
-  return OUTCOMES[status - 10] ?? "unrecognized";
+  if (verification.state === "verified" && verification.level === "run") return true;
+  if (verification.state === "failed" && verification.level === "run") return false;
+  throw new Error(`The probe did not run: ${JSON.stringify(verification)}`);
 }
 
 function connectProgram(host: string, port: number): string {
@@ -148,12 +130,12 @@ describe("the verification sandbox denies the network", () => {
   );
 
   it("cannot connect to an outside address inside the sandbox", async () => {
-    expect(await runInside(connectProgram(OUTSIDE_HOST, 443))).toBe("denied EPERM");
+    expect(await reportsInside(connectProgram(OUTSIDE_HOST, 443), "denied EPERM")).toBe(true);
   }, 30_000);
 
   it("cannot connect to a listener on the loopback address, which accepts outside the sandbox", async () => {
     expect(await runOutside(connectProgram("127.0.0.1", port))).toBe("connected");
-    expect(await runInside(connectProgram("127.0.0.1", port))).toBe("denied EPERM");
+    expect(await reportsInside(connectProgram("127.0.0.1", port), "denied EPERM")).toBe(true);
   }, 30_000);
 
   it.skipIf(!online)(
@@ -165,7 +147,7 @@ describe("the verification sandbox denies the network", () => {
   );
 
   it("cannot resolve a host name inside the sandbox", async () => {
-    expect(await runInside(lookupProgram(OUTSIDE_NAME))).toMatch(/^denied /u);
+    expect(await reportsInside(lookupProgram(OUTSIDE_NAME), "denied ")).toBe(true);
   }, 30_000);
 });
 
@@ -201,20 +183,20 @@ describe("the verification sandbox confines files", () => {
 
   it("cannot read or list a library folder under the home directory", async () => {
     expect(await runOutside(readProgram(libraryFile))).toBe("read 24");
-    expect(await runInside(readProgram(libraryFile))).toBe("denied EPERM");
+    expect(await reportsInside(readProgram(libraryFile), "denied EPERM")).toBe(true);
     expect(await runOutside(listProgram(library))).toBe("listed 1");
-    expect(await runInside(listProgram(library))).toBe("denied EPERM");
+    expect(await reportsInside(listProgram(library), "denied EPERM")).toBe(true);
   }, 30_000);
 
   it("cannot read another file under the home directory or list the home directory", async () => {
     expect(await runOutside(readProgram(personalFile))).toBe("read 24");
-    expect(await runInside(readProgram(personalFile))).toBe("denied EPERM");
+    expect(await reportsInside(readProgram(personalFile), "denied EPERM")).toBe(true);
     expect(await runOutside(listProgram(home))).toMatch(/^listed \d+$/u);
-    expect(await runInside(listProgram(home))).toBe("denied EPERM");
+    expect(await reportsInside(listProgram(home), "denied EPERM")).toBe(true);
   }, 30_000);
 
   it("reads its own toolchain, which may lie under the home directory", async () => {
-    expect(await runInside(readProgram(process.execPath))).toBe("read ");
+    expect(await reportsInside(readProgram(process.execPath), "read ")).toBe(true);
   }, 30_000);
 
   it("cannot write outside its temporary directory, and writes inside it", async () => {
@@ -223,13 +205,13 @@ describe("the verification sandbox confines files", () => {
     expect(await readFile(control, "utf8")).toBe("escaped");
 
     const escape = join(outside, "escape.txt");
-    expect(await runInside(writeProgram(escape))).toBe("denied EPERM");
+    expect(await reportsInside(writeProgram(escape), "denied EPERM")).toBe(true);
     expect(existsSync(escape)).toBe(false);
     const homeEscape = join(personal, "escape.txt");
-    expect(await runInside(writeProgram(homeEscape))).toBe("denied EPERM");
+    expect(await reportsInside(writeProgram(homeEscape), "denied EPERM")).toBe(true);
     expect(existsSync(homeEscape)).toBe(false);
 
-    expect(await runInside(writeProgram("inside.txt"))).toBe("wrote");
+    expect(await reportsInside(writeProgram("inside.txt"), "wrote")).toBe(true);
   }, 30_000);
 });
 
@@ -285,6 +267,23 @@ describe("the verification sandbox limits a program", () => {
     });
     expect(result.verification).toMatchObject({ state: "verified", level: "run" });
     expect(await escapedAlive(marker)).toBe(false);
+  }, 30_000);
+
+  it("cannot make a file in its temporary directory immutable", async () => {
+    expect(
+      await reportsInside(
+        `const { execFileSync } = require("node:child_process");
+require("node:fs").writeFileSync("kept.txt", "x");
+try {
+  execFileSync("/usr/bin/chflags", ["uchg", "kept.txt"], { stdio: "ignore" });
+  console.log("wrote");
+} catch {
+  console.log("denied EPERM");
+}
+`,
+        "denied EPERM",
+      ),
+    ).toBe(true);
   }, 30_000);
 
   it("ends a program at the output limit", async () => {

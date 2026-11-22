@@ -71,6 +71,11 @@ export interface VerifierOptions {
   readonly searchPath?: readonly string[] | undefined;
   /** The sandbox-exec binary; /usr/bin/sandbox-exec by default. */
   readonly sandboxExec?: string | undefined;
+  /**
+   * Folders that no toolchain directory may contain, such as the library and the installation's
+   * data folder. The home directory is always one.
+   */
+  readonly protectedFolders?: readonly string[] | undefined;
 }
 
 /** At most this many verifications run at once. */
@@ -88,6 +93,7 @@ export class Verifier {
   readonly #log: Log;
   readonly #sandboxExec: string;
   readonly #home: string;
+  readonly #protectedFolders: readonly string[];
   readonly #toolchains: ToolchainCatalog;
   readonly #slots = new Slots(CONCURRENT_VERIFICATIONS);
   readonly #logged = new Set<ToolchainKind>();
@@ -97,6 +103,13 @@ export class Verifier {
     this.#log = options.log;
     this.#sandboxExec = options.sandboxExec ?? SANDBOX_EXEC;
     this.#home = realpathSync(homedir());
+    this.#protectedFolders = (options.protectedFolders ?? []).map((folder) => {
+      try {
+        return realpathSync(folder);
+      } catch {
+        return folder;
+      }
+    });
     this.#toolchains = new ToolchainCatalog({
       node: options.node ?? process.execPath,
       typeScriptCompiler: options.typeScriptCompiler,
@@ -153,6 +166,7 @@ export class Verifier {
       const env = environment(toolchain, temporaryDirectory);
 
       let passed: VerificationLevel = "syntax";
+      let first = true;
       for (const step of planSteps(toolchain, request.runnable, temporaryDirectory)) {
         const result = await runSandboxed({
           sandboxExec: this.#sandboxExec,
@@ -168,12 +182,16 @@ export class Verifier {
           request.signal?.throwIfAborted();
           throw new Error("A verification step was aborted without an aborted signal.");
         }
-        if (isSandboxRefusal(result)) {
+        // Every step of a verification runs under the same profile, so only the first can find
+        // it refused. A later step's stderr is the listing's own and may imitate a refusal. The
+        // log never carries a step's output.
+        if (first && isSandboxRefusal(result)) {
           this.#log(
-            `verification sandbox refused the profile for ${toolchain.kind}: ${firstLine(scrubber.scrub(result.stderr))}`,
+            `verification sandbox refused the profile for ${toolchain.kind} (sandbox-exec ${describeTermination(result)})`,
           );
           return unverified("noToolchain");
         }
+        first = false;
         const outcome = judge(step, result, toolchain, language, scrubber);
         if (outcome !== undefined) {
           return { verification: outcome };
@@ -190,10 +208,14 @@ export class Verifier {
 
   async #toolchain(kind: ToolchainKind): Promise<Toolchain | undefined> {
     const detection = await this.#toolchains.detect(kind);
-    // A toolchain installed directly in ~/bin or ~/lib would make the home directory, and with it
-    // the library folder, a readable root of the profile, so such a toolchain is not used.
+    // A toolchain installed directly in ~/bin or ~/lib, or one whose installation directory holds
+    // the library or the data folder, would make them readable roots of the profile, so such a
+    // toolchain is not used.
+    const protectedFolders = [this.#home, ...this.#protectedFolders];
     const covering = detection.found
-      ? detection.toolchain.roots.find((root) => covers(root, this.#home))
+      ? detection.toolchain.roots.find((root) =>
+          protectedFolders.some((folder) => covers(root, folder)),
+        )
       : undefined;
     if (!this.#logged.has(kind)) {
       this.#logged.add(kind);
@@ -201,7 +223,7 @@ export class Verifier {
         !detection.found
           ? `verification toolchain for ${kind} not available: ${detection.reason}`
           : covering !== undefined
-            ? `verification toolchain for ${kind} not used: its installation directory ${covering} contains the home directory`
+            ? `verification toolchain for ${kind} not used: its installation directory ${covering} contains the home directory, the library, or the data folder`
             : `verification toolchain for ${kind}: ${detection.toolchain.name}`,
       );
     }
@@ -268,7 +290,7 @@ export class Verifier {
         await rm(root, { recursive: true, force: true });
       } catch (error) {
         this.#log(
-          `verification workspace ${root} could not be removed: ${error instanceof Error ? error.message : String(error)}`,
+          `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
         );
       }
     }
@@ -344,7 +366,13 @@ function judge(
     if (language.missingPackage?.test(result.stderr) === true) {
       return unverified("packages").verification;
     }
-    return failed(`${STEP_NAMES[step.level]} ${describeTermination(result)}.`);
+    // Only whether the run ended normally is recorded, so the exit status carries nothing the
+    // program chose.
+    return failed(
+      termination.kind === "signaled"
+        ? `${STEP_NAMES.run} was ended by a signal.`
+        : `${STEP_NAMES.run} exited with a nonzero status.`,
+    );
   }
   if (termination.kind === "limit") {
     return failed(joinParts(limitMessage(step, termination.limit), result.stderr));

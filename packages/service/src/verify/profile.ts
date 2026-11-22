@@ -3,7 +3,8 @@
 // The profile denies everything by default and then allows:
 // - reading, mapping, and executing files under the system directories and the installation
 //   directories of the step's toolchain;
-// - reading and writing under the verification's temporary directory;
+// - reading and writing under the verification's temporary directory, except setting file flags,
+//   so that no file there can be made immutable and outlive the verification;
 // - reading the metadata of the ancestors of those directories and of the symbolic links on the
 //   way to them, so that path resolution (realpath, getcwd, dyld) can walk down to them;
 // - forking, signalling processes in the same sandbox, and reading sysctls.
@@ -79,6 +80,8 @@ ${subpaths})
 
 (allow file-read* file-write* file-map-executable process-exec
   (subpath ${quote(temporaryDirectory)}))
+
+(deny file-write-flags)
 `;
 }
 

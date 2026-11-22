@@ -216,10 +216,25 @@ describe("an unavailable sandbox", () => {
         .verification,
     ).toEqual({ state: "unverified", reason: "noToolchain" });
     expect(messages).toContainEqual(
-      expect.stringMatching(
-        /^verification sandbox refused the profile for javascript: sandbox-exec: unbound variable: x at \/.*\/profile\.sb$/u,
-      ),
+      "verification sandbox refused the profile for javascript (sandbox-exec exited with status 65)",
     );
+    expect(messages.join("\n")).not.toContain("unbound variable");
+  });
+
+  it("does not take a run that imitates a refusal for one, and logs nothing it printed", async () => {
+    const messages: string[] = [];
+    const logging = new Verifier({ log: (message) => messages.push(message) });
+    const { verification } = await logging.verify({
+      language: "js",
+      code: 'process.stderr.write("sandbox-exec: printed-token-3\\n");\nprocess.exit(65);\n',
+      runnable: true,
+    });
+    expect(verification).toMatchObject({
+      state: "failed",
+      level: "run",
+      diagnostic: "The program exited with a nonzero status.",
+    });
+    expect(messages.join("\n")).not.toContain("printed-token-3");
   });
 });
 
@@ -249,7 +264,7 @@ describeLanguage("javascript", "JavaScript", () => {
         state: "failed",
         level: "run",
         toolchain: `Node.js ${process.version}`,
-        diagnostic: "The program exited with status 3.",
+        diagnostic: "The program exited with a nonzero status.",
       });
     },
     TIMEOUT,
@@ -292,7 +307,7 @@ describeLanguage("javascript", "JavaScript", () => {
     async () => {
       const { verification } = await verify("js", 'throw new Error("broken");\n');
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toBe("The program exited with status 1.");
+      expect(diagnosticOf(verification)).toBe("The program exited with a nonzero status.");
     },
     TIMEOUT,
   );
@@ -398,7 +413,7 @@ describeLanguage("python", "Python", () => {
     async () => {
       const { verification } = await verify("py", "raise SystemExit(3)\n");
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toContain("status 3");
+      expect(diagnosticOf(verification)).toBe("The program exited with a nonzero status.");
     },
     TIMEOUT,
   );
@@ -451,7 +466,7 @@ describeLanguage("rust", "Rust", () => {
     async () => {
       const { verification } = await verify("rs", 'fn main() {\n    panic!("broken");\n}\n');
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toBe("The program exited with status 101.");
+      expect(diagnosticOf(verification)).toBe("The program exited with a nonzero status.");
     },
     TIMEOUT,
   );
@@ -548,7 +563,7 @@ describeLanguage("c", "C", () => {
     async () => {
       const { verification } = await verify("c", "int main(void) {\n    return 4;\n}\n");
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toContain("status 4");
+      expect(diagnosticOf(verification)).toBe("The program exited with a nonzero status.");
     },
     TIMEOUT,
   );
@@ -698,6 +713,23 @@ it("logs each toolchain once", () => {
 });
 
 describe("toolchain roots", () => {
+  it("does not use a toolchain whose installation directory holds a protected folder", async () => {
+    const messages: string[] = [];
+    const guarded = new Verifier({
+      log: (message) => messages.push(message),
+      protectedFolders: [join(dirname(process.execPath), "library")],
+    });
+    const { verification } = await guarded.verify({
+      language: "js",
+      code: "1;\n",
+      runnable: false,
+    });
+    expect(verification).toEqual({ state: "unverified", reason: "noToolchain" });
+    expect(messages).toContainEqual(
+      expect.stringContaining("verification toolchain for javascript not used"),
+    );
+  });
+
   it("counts a root that is the home directory or one of its ancestors as covering it", async () => {
     const { covers } = await import("./verifier.js");
     expect(covers("/Users/reader", "/Users/reader")).toBe(true);

@@ -391,7 +391,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
           tool(
             "check_code",
             "Check code",
-            "Check code in a sandbox with the reader's toolchain: its syntax, and for a compiled language whether it compiles. Answers the outcome and the checker's diagnostic. Code is never run.",
+            "Check the syntax of code in a sandbox with the reader's toolchain, without compiling or running it. Answers the outcome and the checker's diagnostic.",
             Type.Object({
               language: Type.String({ minLength: 1, maxLength: 40 }),
               code: Type.String({ maxLength: 100_000 }),

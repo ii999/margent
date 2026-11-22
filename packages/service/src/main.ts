@@ -85,6 +85,7 @@ async function run(): Promise<void> {
   const compiler = typeScriptCompiler();
   const verifier = new Verifier({
     log,
+    protectedFolders: [libraryFolder, config.dataFolder],
     ...(compiler === undefined ? {} : { typeScriptCompiler: compiler }),
   });
   let operations: Operations | undefined;
