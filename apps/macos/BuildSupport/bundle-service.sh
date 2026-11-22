@@ -37,6 +37,13 @@ mkdir -p "${contents}/Helpers" "${resources}/service" "${resources}/web"
 
 rsync -a --delete "${repo_root}/packages/web/dist/" "${resources}/web/"
 cp "${repo_root}/packages/service/dist/service.mjs" "${resources}/service/service.mjs"
+# The verifier of rewritten code listings runs the TypeScript compiler beside service.mjs. Only the
+# compiler, its command-line entry, and the standard library declarations are needed.
+typescript_dir=$(cd "${repo_root}/node_modules/typescript" && pwd -P)
+rsync -a --delete \
+	--exclude 'lib/*/' --exclude 'lib/*tsserver*' --exclude 'lib/typingsInstaller.js' \
+	--exclude 'lib/_typingsInstaller.js' --exclude 'lib/watchGuard.js' \
+	"${typescript_dir}/" "${resources}/service/typescript/"
 # A clone shares storage with the source until codesign rewrites the copy.
 # clonefile(2) does not replace an existing file, so the previous copy goes first.
 rm -f "${contents}/Helpers/node"
