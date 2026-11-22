@@ -49,9 +49,12 @@ rsync -a --delete \
 rm -f "${contents}/Helpers/node"
 cp -c "${node_binary}" "${contents}/Helpers/node"
 chmod 755 "${contents}/Helpers/node"
+# The verifier finds the helper that ends a verification's leftover processes beside node.
+cp "${repo_root}/packages/service/dist/interleaf-sandbox-sweep" "${contents}/Helpers/interleaf-sandbox-sweep"
+chmod 755 "${contents}/Helpers/interleaf-sandbox-sweep"
 
-# The nested runtime is signed on its own, with the hardened runtime and its own
-# entitlements, before Xcode signs the application around it.
+# The nested runtime and the sweep helper are signed on their own, with the hardened
+# runtime, before Xcode signs the application around them.
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ]; then
 	identity=${EXPANDED_CODE_SIGN_IDENTITY:--}
 	if [ "${identity}" = "-" ]; then
@@ -62,4 +65,6 @@ if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ]; then
 	codesign --force --sign "${identity}" --options runtime "${timestamp}" \
 		--entitlements "${SRCROOT}/BuildSupport/node.entitlements" \
 		"${contents}/Helpers/node"
+	codesign --force --sign "${identity}" --options runtime "${timestamp}" \
+		"${contents}/Helpers/interleaf-sandbox-sweep"
 fi

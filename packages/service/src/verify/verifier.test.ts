@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testSandboxSweep } from "../testing/sandbox-sweep.js";
 import { resolveLanguage } from "./languages.js";
 import { defaultSearchPath, ToolchainCatalog, type ToolchainKind } from "./toolchains.js";
 import { Verifier, type SettledVerification, type VerifyResult } from "./verifier.js";
@@ -18,8 +19,10 @@ const typeScriptCompiler = dirname(
 const home = realpathSync(homedir());
 const searchPath = defaultSearchPath(process.env["PATH"], home);
 const logged: string[] = [];
+const sandboxSweep = await testSandboxSweep();
 const verifier = new Verifier({
   log: (message) => logged.push(message),
+  sandboxSweep,
   typeScriptCompiler,
   searchPath,
 });
@@ -122,7 +125,7 @@ describe("language names", () => {
 
 describe("missing toolchains", () => {
   it("answers noToolchain for TypeScript without a compiler directory", async () => {
-    const without = new Verifier({ log: () => undefined, searchPath });
+    const without = new Verifier({ log: () => undefined, searchPath, sandboxSweep });
     expect(
       (await without.verify({ language: "ts", code: "", runnable: false })).verification,
     ).toEqual({
@@ -133,7 +136,11 @@ describe("missing toolchains", () => {
 
   it("answers noToolchain for a toolchain that is not on the search path", async () => {
     const messages: string[] = [];
-    const empty = new Verifier({ log: (message) => messages.push(message), searchPath: [] });
+    const empty = new Verifier({
+      log: (message) => messages.push(message),
+      searchPath: [],
+      sandboxSweep,
+    });
     for (const language of ["python", "rust", "go"]) {
       expect((await empty.verify({ language, code: "x", runnable: true })).verification).toEqual({
         state: "unverified",
@@ -164,6 +171,7 @@ describe("an unavailable sandbox", () => {
     const missing = join(dir, "missing-sandbox-exec");
     const without = new Verifier({
       log: (message) => messages.push(message),
+      sandboxSweep,
       sandboxExec: missing,
     });
     for (const language of ["js", "sh"]) {
@@ -174,6 +182,28 @@ describe("an unavailable sandbox", () => {
     expect(messages).toEqual([
       `verification sandbox unavailable, listings stay unverified: ${missing} is missing or not executable`,
     ]);
+  });
+
+  it("answers noToolchain and logs why without the sandbox sweep helper", async () => {
+    const messages: string[] = [];
+    const missing = join(dir, "missing-sandbox-sweep");
+    for (const sweep of [undefined, missing]) {
+      messages.length = 0;
+      const without = new Verifier({
+        log: (message) => messages.push(message),
+        sandboxSweep: sweep,
+      });
+      expect(
+        (await without.verify({ language: "js", code: "true", runnable: true })).verification,
+      ).toEqual({ state: "unverified", reason: "noToolchain" });
+      expect(messages).toEqual([
+        `verification sandbox unavailable, listings stay unverified: ${
+          sweep === undefined
+            ? "the sandbox sweep helper is not installed"
+            : `${missing} is missing or not executable`
+        }`,
+      ]);
+    }
   });
 
   it("answers noToolchain and logs why when sandbox-exec refuses the profile", async () => {
@@ -187,6 +217,7 @@ describe("an unavailable sandbox", () => {
     const messages: string[] = [];
     const refused = new Verifier({
       log: (message) => messages.push(message),
+      sandboxSweep,
       sandboxExec: refusing,
     });
     expect(
@@ -199,16 +230,17 @@ describe("an unavailable sandbox", () => {
   });
 
   it("answers noToolchain and logs why when sandbox-exec refuses a step's profile", async () => {
-    // Applies no sandbox to the probe that does nothing, and refuses every other step.
+    // Lets the real sandbox-exec run the probe, and refuses every other step.
     const refusingSteps = join(dir, "refusing-steps-sandbox-exec");
     await writeFile(
       refusingSteps,
-      '#!/bin/sh\nif [ "$3" = /usr/bin/true ]; then exit 0; fi\necho "sandbox-exec: unbound variable: x at $2" >&2\nexit 65\n',
+      '#!/bin/sh\nif [ "$3" = /bin/sh ]; then exec /usr/bin/sandbox-exec "$@"; fi\necho "sandbox-exec: unbound variable: x at $2" >&2\nexit 65\n',
     );
     await chmod(refusingSteps, 0o755);
     const messages: string[] = [];
     const refused = new Verifier({
       log: (message) => messages.push(message),
+      sandboxSweep,
       sandboxExec: refusingSteps,
     });
     expect(
@@ -223,7 +255,7 @@ describe("an unavailable sandbox", () => {
 
   it("does not take a run that imitates a refusal for one, and logs nothing it printed", async () => {
     const messages: string[] = [];
-    const logging = new Verifier({ log: (message) => messages.push(message) });
+    const logging = new Verifier({ log: (message) => messages.push(message), sandboxSweep });
     const { verification } = await logging.verify({
       language: "js",
       code: 'process.stderr.write("sandbox-exec: printed-token-3\\n");\nprocess.exit(65);\n',
@@ -717,6 +749,7 @@ describe("toolchain roots", () => {
     const messages: string[] = [];
     const guarded = new Verifier({
       log: (message) => messages.push(message),
+      sandboxSweep,
       protectedFolders: [join(dirname(process.execPath), "library")],
     });
     const { verification } = await guarded.verify({

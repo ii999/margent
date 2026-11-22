@@ -8,7 +8,10 @@
 //   verification;
 // - reading the metadata of the ancestors of those directories and of the symbolic links on the
 //   way to them, so that path resolution (realpath, getcwd, dyld) can walk down to them;
-// - forking, signalling processes in the same sandbox, and reading sysctls.
+// - forking, signalling processes in the same sandbox, and reading sysctls;
+// - looking up the Mach service named by the verification's marker, which no service registers.
+//   Together with the denial of TRUST_SERVICE it identifies the verification's processes to the
+//   sandbox sweep (native/sandbox-sweep.c), which ends those that outlive a step.
 // It cannot hide other processes of the reader: the kernel answers KERN_PROCARGS2, the arguments
 // and environment of any process of the same user, without consulting the sandbox, so a program
 // that runs here can read them. Isolating that needs a separate user account.
@@ -27,7 +30,12 @@ export interface ProfileOptions {
   readonly roots: readonly string[];
   /** Symbolic links the process follows on the way to the roots, such as /opt/homebrew/bin/rustc. */
   readonly links: readonly string[];
+  /** The Mach service name unique to the verification, which the sandbox sweep looks for. */
+  readonly marker: string;
 }
+
+/** The certificate trust service, which the profile denies; the sandbox sweep checks the denial. */
+export const TRUST_SERVICE = "com.apple.trustd.agent";
 
 /** System locations a compiler or interpreter needs. None of them holds the reader's data. */
 const SYSTEM_ROOTS: readonly string[] = [
@@ -46,7 +54,7 @@ const SYSTEM_ROOTS: readonly string[] = [
 const ROOT_LINKS: readonly string[] = ["/etc", "/tmp", "/var"];
 
 export function buildProfile(options: ProfileOptions): string {
-  const { temporaryDirectory, roots, links } = options;
+  const { temporaryDirectory, roots, links, marker } = options;
   for (const path of [temporaryDirectory, ...roots, ...links]) {
     if (!isAbsolute(path)) {
       throw new Error(`A sandbox profile path is not absolute: ${path}`);
@@ -84,8 +92,10 @@ ${subpaths})
 (allow file-read* file-write* file-map-executable process-exec
   (subpath ${quote(temporaryDirectory)}))
 
+(allow mach-lookup (global-name ${quote(marker)}))
+
 (deny file-write-flags file-write-acl)
-(deny mach-lookup (global-name "com.apple.trustd" "com.apple.trustd.agent"))
+(deny mach-lookup (global-name "com.apple.trustd" ${quote(TRUST_SERVICE)}))
 `;
 }
 

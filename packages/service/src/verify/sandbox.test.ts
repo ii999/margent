@@ -2,20 +2,22 @@
 // has a control that runs the same program outside the sandbox and shows that the action itself
 // works; the network controls are skipped when this computer is offline.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testSandboxSweep } from "../testing/sandbox-sweep.js";
 import { Verifier } from "./verifier.js";
 
 const execFileAsync = promisify(execFile);
 
 const home = realpathSync(homedir());
-const verifier = new Verifier({ log: () => undefined });
+const sandboxSweep = await testSandboxSweep();
+const verifier = new Verifier({ log: () => undefined, sandboxSweep });
 
 /** Runs a JavaScript program outside the sandbox, as the controls do, and answers its stdout. */
 async function runOutside(code: string): Promise<string> {
@@ -301,6 +303,74 @@ try {
         "denied EPERM",
       ),
     ).toBe(true);
+  }, 30_000);
+
+  it("ends a sleeping process that left the process group through a parent that exited at once", async () => {
+    const marker = newMarker();
+    // The shell lives for a moment only, so the sampler never sees the sleeper, whose parent is
+    // then launchd and whose process group is the shell's.
+    const sleeper = `${process.execPath} -e 'setTimeout(() => {}, 600000)' ${marker} &`;
+    const result = await verifier.verify({
+      language: "javascript",
+      code: `require("node:child_process").spawn("/bin/sh", ["-c", ${JSON.stringify(sleeper)}], { detached: true, stdio: "ignore" }).unref();
+setTimeout(() => process.exit(0), 1000);
+`,
+      runnable: true,
+    });
+    expect(result.verification).toMatchObject({ state: "verified", level: "run" });
+    expect(await escapedAlive(marker)).toBe(false);
+  }, 30_000);
+
+  it("still starts processes after the reader's own processes grow by hundreds", async () => {
+    const program = `require("node:child_process").execFileSync("/usr/bin/true");\n`;
+    const verify = () => verifier.verify({ language: "js", code: program, runnable: true });
+    expect((await verify()).verification).toMatchObject({ state: "verified", level: "run" });
+    const sleepers: ChildProcess[] = [];
+    try {
+      for (let index = 0; index < 600; index += 1) {
+        sleepers.push(spawn("/bin/sleep", ["120"], { stdio: "ignore" }));
+      }
+      expect((await verify()).verification).toMatchObject({ state: "verified", level: "run" });
+    } finally {
+      for (const sleeper of sleepers) sleeper.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("leaves the targets of symbolic links in a deep temporary directory unchanged when removing it", async () => {
+    const outsideDir = await mkdtemp(join(tmpdir(), "interleaf-verify-test-target-"));
+    const victim = join(outsideDir, "folder");
+    const victimFile = join(victim, "file");
+    const entry = "group:everyone deny delete";
+    try {
+      await mkdir(victim);
+      await writeFile(victimFile, "kept");
+      await execFileAsync("/bin/chmod", ["+a", entry, victim, victimFile]);
+      await chmod(victimFile, 0o400);
+      await chmod(victim, 0o500);
+      const result = await verifier.verify({
+        language: "js",
+        code: `const fs = require("node:fs");
+for (let depth = 0; depth < 40; depth += 1) {
+  fs.mkdirSync("d".repeat(200));
+  process.chdir("d".repeat(200));
+}
+fs.symlinkSync(${JSON.stringify(victim)}, "folder-link");
+fs.symlinkSync(${JSON.stringify(victimFile)}, "file-link");
+`,
+        runnable: true,
+      });
+      expect(result.verification).toMatchObject({ state: "verified", level: "run" });
+      for (const path of [victim, victimFile]) {
+        const { stdout } = await execFileAsync("/bin/ls", ["-led", path], { encoding: "utf8" });
+        expect(stdout).toContain(entry);
+      }
+      expect((await stat(victim)).mode & 0o777).toBe(0o500);
+      expect((await stat(victimFile)).mode & 0o777).toBe(0o400);
+    } finally {
+      await execFileAsync("/bin/chmod", ["-R", "-N", outsideDir]).catch(() => undefined);
+      await execFileAsync("/bin/chmod", ["-R", "u+rwx", outsideDir]).catch(() => undefined);
+      await rm(outsideDir, { recursive: true, force: true });
+    }
   }, 30_000);
 
   it("removes a temporary directory nested deeper than a path can name", async () => {

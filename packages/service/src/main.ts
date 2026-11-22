@@ -31,7 +31,7 @@ import { Library } from "./library/library.js";
 import { acquireLibraryLock } from "./library/lock.js";
 import { Rules } from "./rules/rules.js";
 import { startTransport } from "./transport.js";
-import { Verifier } from "./verify/index.js";
+import { locateSandboxSweep, Verifier } from "./verify/index.js";
 
 function log(message: string): void {
   process.stderr.write(`[service] ${message}\n`);
@@ -86,6 +86,7 @@ async function run(): Promise<void> {
   const verifier = new Verifier({
     log,
     protectedFolders: [libraryFolder, config.dataFolder],
+    sandboxSweep: locateSandboxSweep(import.meta.url),
     ...(compiler === undefined ? {} : { typeScriptCompiler: compiler }),
   });
   let operations: Operations | undefined;

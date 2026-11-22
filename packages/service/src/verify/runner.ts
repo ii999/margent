@@ -1,30 +1,28 @@
 // Runs one step of a verification under sandbox-exec with its limits.
 //
 // Each limit and where it is enforced:
-// - wall time: the step's first process leads a new process group, and the step's process tree
-//   is ended at the deadline;
+// - wall time: the step's first process leads a new process group, and the step's processes are
+//   ended at the deadline;
 // - output: the runner counts the bytes of stdout and stderr together, keeps those up to the
-//   limit, and ends the tree once the limit is exceeded;
+//   limit, and ends the step once the limit is exceeded;
 // - memory: macOS rejects RLIMIT_AS, RLIMIT_DATA, and RLIMIT_RSS, so the runner samples the
-//   resident size of the process tree every 100 ms and ends it above the limit;
+//   resident size of the process tree every 100 ms and ends the step above the limit;
 // - processes: RLIMIT_NPROC, which the kernel compares with the number of processes of the whole
-//   user, set by a bash wrapper before sandbox-exec to the user's current count plus the allowance,
-//   and never above the count when the service first verified plus PROCESS_CEILING. A process that
-//   leaves the group and sleeps outlives the step, and the ceiling keeps such processes from
-//   accumulating across verifications: once they fill it, steps can start no further process;
+//   user, set by a bash wrapper before sandbox-exec to the user's current count plus the allowance;
 // - file size: RLIMIT_FSIZE, set by the same wrapper, so that no single file in the temporary
 //   directory grows without bound;
-// - processor time: RLIMIT_CPU, set by the same wrapper to four times the wall time. Every
-//   descendant inherits it, so a process that leaves the group before the sampler sees it ends
-//   once it has used that much processor time; one that sleeps uses none and stays until it exits
-//   or the reader logs out, bounded in number by the process ceiling.
-// Ending the tree kills the process group and every descendant the sampler saw, including one
-// that left the group; the step's promise settles only after they are gone.
+// - processor time: RLIMIT_CPU, set by the same wrapper to four times the wall time, which every
+//   descendant inherits.
+// Ending a step kills its process group. Once the step's first process has exited, the sandbox
+// sweep ends every process left in the verification's sandbox, including those that left the
+// group or whose parent exited, and the step's promise settles only after they are gone. No
+// process of a step outlives it.
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { userInfo } from "node:os";
 import { ProcessTree, userProcessCount } from "./process-tree.js";
+import { sweepSandbox, type SandboxSweep } from "./sweep.js";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -66,6 +64,8 @@ export interface StepResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly elapsedMs: number;
+  /** The processes the sandbox sweep found still running after the step's first process exited. */
+  readonly sweptProcesses: number;
 }
 
 export interface SandboxedCommand {
@@ -79,18 +79,14 @@ export interface SandboxedCommand {
   readonly env: Readonly<Record<string, string>>;
   /** The SBPL profile file, outside the temporary directory. */
   readonly profile: string;
+  /** The sweep that ends the processes of the profile's verification. */
+  readonly sweep: SandboxSweep;
   readonly stdin?: string | undefined;
   readonly limits: StepLimits;
   readonly signal?: AbortSignal | undefined;
 }
 
 const MEMORY_SAMPLE_MS = 100;
-/**
- * The most processes that verifications may add to the reader's count when the service first
- * verified, across all steps and including processes that outlived their step.
- */
-const PROCESS_CEILING = 512;
-let baselineProcesses: number | undefined;
 /** The processor time each process of a step may use, as a multiple of the step's wall time. */
 const CPU_TIME_FACTOR = 4;
 /** How long the runner waits for the output pipes to close once every process has ended. */
@@ -115,9 +111,7 @@ const WRAPPER = [
 export async function runSandboxed(command: SandboxedCommand): Promise<StepResult> {
   command.signal?.throwIfAborted();
   const { limits } = command;
-  const current = await userProcessCount(userInfo().uid);
-  baselineProcesses ??= current;
-  const processes = Math.min(current + limits.processes, baselineProcesses + PROCESS_CEILING);
+  const processes = (await userProcessCount(userInfo().uid)) + limits.processes;
   const started = performance.now();
   const child = spawn(
     "/bin/bash",
@@ -225,9 +219,8 @@ export async function runSandboxed(command: SandboxedCommand): Promise<StepResul
     clearInterval(sampler);
     command.signal?.removeEventListener("abort", onAbort);
   }
-  await tree.terminate();
-  // Every process is gone, so the pipes close at once unless a process the sampler never saw
-  // holds them; such a process cannot keep the step open.
+  const sweptProcesses = await sweepSandbox(command.sweep);
+  // Every process is gone, so the pipes close at once; the grace bounds the wait all the same.
   let grace: NodeJS.Timeout | undefined;
   await Promise.race([
     closed,
@@ -253,5 +246,6 @@ export async function runSandboxed(command: SandboxedCommand): Promise<StepResul
     stdout: Buffer.concat(output.stdout).toString("utf8"),
     stderr: Buffer.concat(output.stderr).toString("utf8"),
     elapsedMs: Math.round(performance.now() - started),
+    sweptProcesses,
   };
 }

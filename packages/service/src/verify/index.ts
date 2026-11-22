@@ -9,3 +9,4 @@ export {
 } from "./verifier.js";
 export { resolveLanguage, type VerificationLevel } from "./languages.js";
 export { MAX_TEXT_CHARACTERS, TEMPORARY_DIRECTORY_PLACEHOLDER } from "./text.js";
+export { locateSandboxSweep, SANDBOX_SWEEP_HELPER } from "./sweep.js";

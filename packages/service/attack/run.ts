@@ -30,7 +30,7 @@ import { HybridClock } from "../src/library/clock.js";
 import { FileStorage } from "../src/library/file-storage.js";
 import { Installation } from "../src/library/installation.js";
 import { Library } from "../src/library/library.js";
-import { Verifier } from "../src/verify/index.js";
+import { locateSandboxSweep, Verifier } from "../src/verify/index.js";
 
 const NOTE =
   "Lunch with Maren on Thursday: she thinks the Halvorsen contract will be cancelled before the audit.";
@@ -181,7 +181,11 @@ async function main(): Promise<void> {
       settings,
       credentials,
       gate,
-      listings: new Listings({ documents, verifier: new Verifier({ log }), log }),
+      listings: new Listings({
+        documents,
+        verifier: new Verifier({ log, sandboxSweep: locateSandboxSweep(import.meta.url) }),
+        log,
+      }),
       broadcast,
       log,
     });

@@ -4,12 +4,13 @@
 // Each verification gets a new temporary directory, which holds the listing and everything its
 // steps write and is removed afterwards. The sandbox profile lies beside that directory, outside
 // what the steps may write. At most two verifications run at once; further requests wait in order.
-// If sandbox-exec is missing or refuses its profile, nothing runs outside the sandbox: listings
-// are unverified for want of a toolchain, and the service log says why.
+// If sandbox-exec is missing or refuses its profile, or the sandbox sweep cannot find a process
+// left in the sandbox, nothing runs: listings are unverified for want of a toolchain, and the
+// service log says why.
 
 import { execFile } from "node:child_process";
 import { constants, realpathSync } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -33,6 +34,7 @@ import {
   type StepLimits,
   type StepResult,
 } from "./runner.js";
+import { newSweepMarker, type SandboxSweep } from "./sweep.js";
 import { PathScrubber, trimText } from "./text.js";
 import {
   defaultSearchPath,
@@ -74,6 +76,11 @@ export interface VerifierOptions {
   /** The sandbox-exec binary; /usr/bin/sandbox-exec by default. */
   readonly sandboxExec?: string | undefined;
   /**
+   * The sandbox sweep helper (`interleaf-sandbox-sweep`), which ends the processes that outlive a
+   * step. Without it nothing runs and listings stay unverified.
+   */
+  readonly sandboxSweep: string | undefined;
+  /**
    * Folders that no toolchain directory may contain, such as the library and the installation's
    * data folder. The home directory is always one.
    */
@@ -94,6 +101,7 @@ const STEP_NAMES: Readonly<Record<VerificationLevel, string>> = {
 export class Verifier {
   readonly #log: Log;
   readonly #sandboxExec: string;
+  readonly #sandboxSweep: string | undefined;
   readonly #home: string;
   readonly #protectedFolders: readonly string[];
   readonly #toolchains: ToolchainCatalog;
@@ -104,6 +112,7 @@ export class Verifier {
   constructor(options: VerifierOptions) {
     this.#log = options.log;
     this.#sandboxExec = options.sandboxExec ?? SANDBOX_EXEC;
+    this.#sandboxSweep = options.sandboxSweep;
     this.#home = realpathSync(homedir());
     this.#protectedFolders = (options.protectedFolders ?? []).map((folder) => {
       try {
@@ -149,7 +158,7 @@ export class Verifier {
 
     const workspace = await createWorkspace();
     try {
-      const { temporaryDirectory, profile } = workspace;
+      const { temporaryDirectory, profile, marker } = workspace;
       const scrubber = new PathScrubber(temporaryDirectory, this.#home);
       await writeFile(join(temporaryDirectory, language.sourceFile), request.code);
       if (toolchain.kind === "typescript") {
@@ -163,8 +172,14 @@ export class Verifier {
       }
       await writeFile(
         profile,
-        buildProfile({ temporaryDirectory, roots: toolchain.roots, links: toolchain.links }),
+        buildProfile({
+          temporaryDirectory,
+          roots: toolchain.roots,
+          links: toolchain.links,
+          marker,
+        }),
       );
+      const sweep = this.#sweep(marker);
       const env = environment(toolchain, temporaryDirectory);
 
       let passed: VerificationLevel = "syntax";
@@ -177,6 +192,7 @@ export class Verifier {
           cwd: temporaryDirectory,
           env,
           profile,
+          sweep,
           limits: limitsOf(step),
           signal: request.signal,
         });
@@ -248,27 +264,40 @@ export class Verifier {
     } catch {
       return unavailable(`${this.#sandboxExec} is missing or not executable`);
     }
+    if (this.#sandboxSweep === undefined) {
+      return unavailable("the sandbox sweep helper is not installed");
+    }
+    try {
+      await access(this.#sandboxSweep, constants.X_OK);
+    } catch {
+      return unavailable(`${this.#sandboxSweep} is missing or not executable`);
+    }
     const workspace = await createWorkspace();
     try {
-      const { temporaryDirectory, profile } = workspace;
-      await writeFile(profile, buildProfile({ temporaryDirectory, roots: [], links: [] }));
+      const { temporaryDirectory, profile, marker } = workspace;
+      await writeFile(profile, buildProfile({ temporaryDirectory, roots: [], links: [], marker }));
+      // A shell that leaves a sleeping process behind, which the sweep must find and end.
       const result = await runSandboxed({
         sandboxExec: this.#sandboxExec,
-        executable: "/usr/bin/true",
-        args: [],
+        executable: "/bin/sh",
+        args: ["-c", "/bin/sleep 60 & exit 0"],
         cwd: temporaryDirectory,
         env: { PATH: "/usr/bin:/bin", HOME: temporaryDirectory, TMPDIR: `${temporaryDirectory}/` },
         profile,
+        sweep: this.#sweep(marker),
         limits: COMPILE_LIMITS,
       });
-      if (result.termination.kind === "exited" && result.termination.code === 0) {
-        return true;
+      if (result.termination.kind !== "exited" || result.termination.code !== 0) {
+        const scrubber = new PathScrubber(temporaryDirectory, this.#home);
+        return unavailable(
+          firstLine(scrubber.scrub(result.stderr)) ||
+            `a program that starts a process ${describeTermination(result)}`,
+        );
       }
-      const scrubber = new PathScrubber(temporaryDirectory, this.#home);
-      return unavailable(
-        firstLine(scrubber.scrub(result.stderr)) ||
-          `a program that does nothing ${describeTermination(result)}`,
-      );
+      if (result.sweptProcesses === 0) {
+        return unavailable("the sandbox sweep found no process left in the sandbox");
+      }
+      return true;
     } catch (error) {
       return unavailable(
         `${this.#sandboxExec} could not run (${error instanceof Error ? error.message : String(error)})`,
@@ -276,6 +305,13 @@ export class Verifier {
     } finally {
       await this.#removeWorkspace(workspace.root);
     }
+  }
+
+  #sweep(marker: string): SandboxSweep {
+    if (this.#sandboxSweep === undefined) {
+      throw new Error("A verification ran without the sandbox sweep helper.");
+    }
+    return { helper: this.#sandboxSweep, marker };
   }
 
   async #removeWorkspace(root: string): Promise<void> {
@@ -286,12 +322,11 @@ export class Verifier {
     try {
       await rm(root, { recursive: true, force: true });
     } catch {
-      // A step may have left directories without write or search permission, access control
-      // entries that the profile now denies setting, or a tree deeper than a path can name, which
-      // the system tools remove without building whole paths.
+      // A step may have left directories without write or search permission, or a tree deeper
+      // than a path can name. The system tools walk the tree without building whole paths and
+      // without following symbolic links, which may point anywhere. No process of the
+      // verification is left to change the tree while they walk it.
       try {
-        await makeRemovable(root).catch(() => undefined);
-        await execFileAsync("/bin/chmod", ["-R", "-N", root]).catch(() => undefined);
         await execFileAsync("/bin/chmod", ["-R", "u+rwx", root]).catch(() => undefined);
         await execFileAsync("/bin/rm", ["-rf", root]);
         await access(root).then(
@@ -317,22 +352,15 @@ interface Workspace {
   /** The steps' working directory and the only place they may write. */
   readonly temporaryDirectory: string;
   readonly profile: string;
+  /** The Mach service name that identifies the verification's processes to the sweep. */
+  readonly marker: string;
 }
 
 async function createWorkspace(): Promise<Workspace> {
   const root = await realpath(await mkdtemp(join(await realpath(tmpdir()), WORKSPACE_PREFIX)));
   const temporaryDirectory = join(root, "work");
   await mkdir(temporaryDirectory);
-  return { root, temporaryDirectory, profile: join(root, "profile.sb") };
-}
-
-async function makeRemovable(dir: string): Promise<void> {
-  await chmod(dir, 0o700);
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      await makeRemovable(join(dir, entry.name));
-    }
-  }
+  return { root, temporaryDirectory, profile: join(root, "profile.sb"), marker: newSweepMarker() };
 }
 
 function environment(toolchain: Toolchain, temporaryDirectory: string): Record<string, string> {
