@@ -17,6 +17,14 @@ import {
 import type { BrowserContext, WebSocketRoute } from "@playwright/test";
 import { termKey } from "@interleaf/protocol";
 import type {
+  AgentStatus,
+  CreateRuleRequest,
+  GlossReport,
+  ReadingWindow,
+  Rule,
+  RuleMessage,
+  RuleRejection,
+  UpdateRuleRequest,
   AllowPatchItemRequest,
   AllowPopoverItemRequest,
   AllowRejection,
@@ -320,8 +328,22 @@ export async function library(
     readonly profile?: readonly ProfileEntry[];
     readonly history?: HistoryResponse;
     readonly dropFirstPauseResponse?: boolean;
+    readonly dropFirstGlossResponse?: boolean;
+    readonly rules?: readonly Rule[];
+    readonly agent?: AgentStatus;
   } = {},
 ) {
+  let rules: Rule[] = [...(options.rules ?? [])];
+  const ruleRequests = {
+    created: [] as CreateRuleRequest[],
+    updated: [] as { readonly ruleId: string; readonly body: UpdateRuleRequest }[],
+    deleted: [] as string[],
+    retried: [] as string[],
+  };
+  let ruleRejection: { readonly status: number; readonly body: RuleRejection } | undefined;
+  const readingWindows: ReadingWindow[] = [];
+  const glossReports: GlossReport[] = [];
+  let dropGlossResponse = options.dropFirstGlossResponse;
   const fixtureChapter = options.chapter ?? chapter;
   const chapters = [fixtureChapter, ...(options.otherChapters ?? [])];
   const profile = new Map(options.profile?.map((entry) => [entry.id, entry]));
@@ -459,6 +481,7 @@ export async function library(
           }
         }
         if (message.type === "unsubscribeLayer") sockets.delete(socket);
+        if (message.type === "readingWindow") readingWindows.push(message);
       });
       socket.onClose(() => {
         eventSockets.delete(socket);
@@ -473,7 +496,76 @@ export async function library(
     const conversationsPath = `/api/sources/${sourceId}/conversations`;
     const chatId = path.split("/")[5] ?? "";
     const chat = conversations.get(chatId);
-    if (path === conversationsPath && method === "GET") {
+    const rulesPath = `/api/sources/${sourceId}/rules`;
+    const ruleId = path.startsWith(`${rulesPath}/`) ? (path.split("/")[5] ?? "") : "";
+    const rule = rules.find((entry) => entry.id === ruleId);
+    if (path === rulesPath && method === "GET") {
+      await route.fulfill({ json: { versionId, rules } });
+    } else if (path === rulesPath && method === "POST") {
+      const body = route.request().postDataJSON() as CreateRuleRequest;
+      ruleRequests.created.push(body);
+      if (ruleRejection !== undefined) {
+        await route.fulfill({ status: ruleRejection.status, json: ruleRejection.body });
+        return;
+      }
+      const now = Date.now();
+      const created: Rule = {
+        id: crypto.randomUUID(),
+        versionId: body.versionId,
+        parameters: body.parameters,
+        wording: body.wording,
+        scope: body.scope,
+        state: "active",
+        revision: "0".repeat(64),
+        createdAt: now,
+        updatedAt: now,
+      };
+      rules.push(created);
+      broadcast({ type: "rulesChanged", sourceId });
+      await route.fulfill({ status: 201, json: { rule: created } });
+    } else if (path.startsWith(`${rulesPath}/`) && rule === undefined) {
+      await route.fulfill({ status: 404, json: { error: "notFound" } });
+    } else if (rule !== undefined && path.endsWith("/retry") && method === "POST") {
+      ruleRequests.retried.push(rule.id);
+      await route.fulfill({ status: 204 });
+    } else if (rule !== undefined && method === "PATCH") {
+      const body = route.request().postDataJSON() as UpdateRuleRequest;
+      ruleRequests.updated.push({ ruleId: rule.id, body });
+      if (ruleRejection !== undefined) {
+        await route.fulfill({ status: ruleRejection.status, json: ruleRejection.body });
+        return;
+      }
+      const updated: Rule = { ...rule, ...body, updatedAt: Date.now() };
+      rules = rules.map((entry) => (entry.id === rule.id ? updated : entry));
+      broadcast({ type: "rulesChanged", sourceId });
+      await route.fulfill({ json: { rule: updated } });
+    } else if (rule !== undefined && method === "DELETE") {
+      ruleRequests.deleted.push(rule.id);
+      rules = rules.filter((entry) => entry.id !== rule.id);
+      const owned = layer.patches.filter(
+        (patch) => patch.trigger.kind === "rule" && patch.trigger.ruleId === rule.id,
+      );
+      if (owned.length > 0)
+        apply({
+          operations: owned.map((patch) => ({
+            type: "remove",
+            patchId: patch.id,
+            expected: patch,
+          })),
+        });
+      broadcast({ type: "rulesChanged", sourceId });
+      if (owned.length > 0) await route.fulfill({ json: { epoch: "test", sequence } });
+      else await route.fulfill({ status: 204 });
+    } else if (path === `/api/sources/${sourceId}/history/glosses` && method === "POST") {
+      const report = route.request().postDataJSON() as GlossReport;
+      if (!glossReports.some(({ id }) => id === report.id)) glossReports.push(report);
+      if (dropGlossResponse) {
+        dropGlossResponse = false;
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.fulfill({ status: 204 });
+    } else if (path === conversationsPath && method === "GET") {
       await route.fulfill({
         json: { conversations: [...summaries.values()].sort((a, b) => b.updatedAt - a.updatedAt) },
       });
@@ -692,7 +784,13 @@ export async function library(
       await route.fulfill({ json: settings });
     } else if (path === "/api/agent" && method === "GET") {
       await route.fulfill({
-        json: { providers: [], model: null, chosen: null, models: [], refusedEndpoints: [] },
+        json: options.agent ?? {
+          providers: [],
+          model: null,
+          chosen: null,
+          models: [],
+          refusedEndpoints: [],
+        },
       });
     } else if (path.endsWith("/scan") && method === "POST") {
       scanRequests.push(sourceId);
@@ -832,6 +930,24 @@ export async function library(
   return {
     apply,
     pauses,
+    ruleRequests,
+    readingWindows,
+    glossReports,
+    get rules(): readonly Rule[] {
+      return rules;
+    },
+    /** Sends a message about the rules to every window, as the service does. */
+    ruleEvent(message: RuleMessage) {
+      broadcast(message);
+    },
+    /** Commits patches of rules to the layer, as the service does for a rule's results. */
+    addRulePatches(patches: readonly Patch[]) {
+      const result = apply({ operations: patches.map((patch) => ({ type: "add", patch })) });
+      if (!result.ok) throw new Error("The rule patches could not be added");
+    },
+    setRuleRejection(value: { readonly status: number; readonly body: RuleRejection } | undefined) {
+      ruleRejection = value;
+    },
     async disconnect() {
       const closing = Array.from(eventSockets, (socket) => socket.close());
       eventSockets.clear();
