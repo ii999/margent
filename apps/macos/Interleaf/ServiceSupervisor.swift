@@ -21,6 +21,9 @@ final class ServiceSupervisor {
     private var current: ServiceProcess?
     private var recentStarts: [ContinuousClock.Instant] = []
     private var isStopping = false
+    /// Counts the credential reads started, so that a read that finishes after a later one
+    /// started does not replace the later one's credentials.
+    private var credentialReads = 0
 
     init(onEvent: @escaping (Event) -> Void) {
         self.onEvent = onEvent
@@ -29,13 +32,19 @@ final class ServiceSupervisor {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sendCredentials() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.sendCredentials() }
+            }
         }
     }
 
     /// Hands the running service the credentials in the Keychain.
-    private func sendCredentials() {
-        let handover = ModelCredentials.handover()
+    private func sendCredentials() async {
+        credentialReads += 1
+        let read = credentialReads
+        let handover = await ModelCredentials.handover()
+        guard read == credentialReads else { return }
         current?.send(credentials: handover.credentials, agreed: handover.agreed, endpoints: handover.endpoints)
     }
 
@@ -65,8 +74,10 @@ final class ServiceSupervisor {
             }
             current = process
             let endpoint = try await process.start(secret: secret, dataFolder: dataFolder)
-            sendCredentials()
+            // The web view opens without waiting for the keys; the service tells it when they
+            // arrive.
             onEvent(.ready(endpoint, secret))
+            await sendCredentials()
         } catch {
             current = nil
             guard !isStopping else { return }
@@ -114,5 +125,5 @@ enum ServiceSupervisorError: Error, LocalizedError {
 }
 
 enum Logging {
-    static let subsystem = Bundle.main.bundleIdentifier ?? "app.interleaf.Interleaf"
+    nonisolated static let subsystem = Bundle.main.bundleIdentifier ?? "app.interleaf.Interleaf"
 }
