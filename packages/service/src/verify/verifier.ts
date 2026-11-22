@@ -1,5 +1,5 @@
 // The verifier of code listings: checks a listing with the reader's toolchain under the sandbox
-// and answers its verification outcome with the output of the last step that ran.
+// and answers its verification outcome.
 //
 // Each verification gets a new temporary directory, which holds the listing and everything its
 // steps write and is removed afterwards. The sandbox profile lies beside that directory, outside
@@ -48,17 +48,17 @@ export interface VerifyRequest {
   readonly code: string;
   /** Whether the listing is a complete program that can run as it stands. */
   readonly runnable: boolean;
-  /** Standard input of the program's run. */
-  readonly stdin?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
+/**
+ * The outcome of a verification. It holds no output of a program's run: a program that runs can
+ * read the arguments and environment of the reader's other processes, which the sandbox cannot
+ * hide, so whatever it prints stays in the verifier. Diagnostics of syntax checks and compilation
+ * are the toolchain's output about the listing.
+ */
 export interface VerifyResult {
   readonly verification: SettledVerification;
-  /** Standard output of the last step that ran, at most 4,000 characters. */
-  readonly stdout: string;
-  /** Standard error of the last step that ran, at most 4,000 characters. */
-  readonly stderr: string;
 }
 
 export interface VerifierOptions {
@@ -153,7 +153,6 @@ export class Verifier {
       const env = environment(toolchain, temporaryDirectory);
 
       let passed: VerificationLevel = "syntax";
-      let last: StepResult | undefined;
       for (const step of planSteps(toolchain, request.runnable, temporaryDirectory)) {
         const result = await runSandboxed({
           sandboxExec: this.#sandboxExec,
@@ -162,15 +161,9 @@ export class Verifier {
           cwd: temporaryDirectory,
           env,
           profile,
-          stdin: step.level === "run" ? request.stdin : undefined,
           limits: limitsOf(step),
           signal: request.signal,
         });
-        last = result;
-        const streams = {
-          stdout: trimText(scrubber.scrub(result.stdout)),
-          stderr: trimText(scrubber.scrub(result.stderr)),
-        };
         if (result.termination.kind === "aborted") {
           request.signal?.throwIfAborted();
           throw new Error("A verification step was aborted without an aborted signal.");
@@ -183,14 +176,12 @@ export class Verifier {
         }
         const outcome = judge(step, result, toolchain, language, scrubber);
         if (outcome !== undefined) {
-          return { verification: outcome, ...streams };
+          return { verification: outcome };
         }
         passed = step.level;
       }
       return {
         verification: { state: "verified", level: passed, toolchain: toolchain.name },
-        stdout: trimText(scrubber.scrub(last?.stdout ?? "")),
-        stderr: trimText(scrubber.scrub(last?.stderr ?? "")),
       };
     } finally {
       await this.#removeWorkspace(workspace.root);
@@ -347,17 +338,23 @@ function judge(
     toolchain: toolchain.name,
     diagnostic: trimText(scrubber.scrub(diagnostic.trim())),
   });
+  // A run's output is never part of a diagnostic; only how the run ended is.
+  if (step.level === "run") {
+    if (termination.kind === "limit") return failed(limitMessage(step, termination.limit));
+    if (language.missingPackage?.test(result.stderr) === true) {
+      return unverified("packages").verification;
+    }
+    return failed(`${STEP_NAMES[step.level]} ${describeTermination(result)}.`);
+  }
   if (termination.kind === "limit") {
     return failed(joinParts(limitMessage(step, termination.limit), result.stderr));
   }
-  const output = step.level === "run" ? result.stderr : joinParts(result.stdout, result.stderr);
+  const output = joinParts(result.stdout, result.stderr);
   if (language.missingPackage?.test(output) === true) {
     return unverified("packages", trimText(scrubber.scrub(output.trim()))).verification;
   }
   return failed(
-    step.level === "run" || output.trim() === ""
-      ? joinParts(`${STEP_NAMES[step.level]} ${describeTermination(result)}.`, output)
-      : output,
+    output.trim() === "" ? `${STEP_NAMES[step.level]} ${describeTermination(result)}.` : output,
   );
 }
 
@@ -405,8 +402,6 @@ function unverified(
       diagnostic === undefined
         ? { state: "unverified", reason }
         : { state: "unverified", reason, diagnostic },
-    stdout: "",
-    stderr: "",
   };
 }
 

@@ -10,7 +10,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Verifier, type VerifyResult } from "./verifier.js";
+import { Verifier } from "./verifier.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -33,11 +33,40 @@ async function runOutside(code: string): Promise<string> {
   }
 }
 
-/** Runs a JavaScript program inside the sandbox and answers its stdout; the program must pass. */
+/** The first lines the probe programs print, by the exit status that reports each from inside. */
+const OUTCOMES = [
+  "denied EPERM",
+  "denied ",
+  "connected",
+  "timeout",
+  "resolved",
+  "read ",
+  "listed ",
+  "wrote",
+] as const;
+
+/**
+ * Runs a JavaScript program inside the sandbox and answers the start of its first printed line
+ * from OUTCOMES. The verifier never answers what a run printed, so the program reports it through
+ * its exit status.
+ */
 async function runInside(code: string): Promise<string> {
-  const result = await verifier.verify({ language: "js", code, runnable: true });
-  expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-  return result.stdout.trim();
+  const wrapped = `let first;
+console.log = (...parts) => { if (first === undefined) first = parts.join(" "); };
+process.on("beforeExit", () => {
+  const outcomes = ${JSON.stringify(OUTCOMES)};
+  const index = outcomes.findIndex((outcome) => first !== undefined && first.startsWith(outcome));
+  process.exit(10 + (index < 0 ? outcomes.length : index));
+});
+${code}`;
+  const { verification } = await verifier.verify({ language: "js", code: wrapped, runnable: true });
+  if (verification.state !== "failed" || verification.level !== "run") {
+    throw new Error(
+      `The probe did not report through its exit status: ${JSON.stringify(verification)}`,
+    );
+  }
+  const status = Number(/status (\d+)/u.exec(verification.diagnostic)?.[1]);
+  return OUTCOMES[status - 10] ?? "unrecognized";
 }
 
 function connectProgram(host: string, port: number): string {
@@ -185,7 +214,7 @@ describe("the verification sandbox confines files", () => {
   }, 30_000);
 
   it("reads its own toolchain, which may lie under the home directory", async () => {
-    expect(await runInside(readProgram(process.execPath))).toMatch(/^read \d+$/u);
+    expect(await runInside(readProgram(process.execPath))).toBe("read ");
   }, 30_000);
 
   it("cannot write outside its temporary directory, and writes inside it", async () => {
@@ -204,35 +233,37 @@ describe("the verification sandbox confines files", () => {
   }, 30_000);
 });
 
-function isAlive(pid: number): boolean {
+/**
+ * Starts a shell in a session of its own (Node.js calls setsid for a detached child) whose
+ * arguments carry `marker`, so the test finds it from outside.
+ */
+function startEscapedChild(marker: string): string {
+  return `const { spawn } = require("node:child_process");
+const child = spawn("/bin/sh", ["-c", "sleep 600; :", ${JSON.stringify(marker)}], { detached: true, stdio: "ignore" });
+child.unref();
+`;
+}
+
+function newMarker(): string {
+  return `interleaf-escaped-${String(Math.random()).slice(2)}`;
+}
+
+async function escapedAlive(marker: string): Promise<boolean> {
   try {
-    process.kill(pid, 0);
+    await execFileAsync("/usr/bin/pgrep", ["-f", marker]);
     return true;
   } catch {
     return false;
   }
 }
 
-/** Starts /bin/sleep in a session of its own (Node.js calls setsid for a detached child). */
-const START_ESCAPED_CHILD = `const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const child = spawn("/bin/sleep", ["600"], { detached: true, stdio: "ignore" });
-child.unref();
-fs.writeSync(1, "escaped " + child.pid + "\\n");
-`;
-
-function escapedPid(result: VerifyResult): number {
-  const pid = Number(/escaped (\d+)/u.exec(result.stdout)?.[1]);
-  expect(Number.isInteger(pid)).toBe(true);
-  return pid;
-}
-
 describe("the verification sandbox limits a program", () => {
   it("ends a program at its time limit, with a descendant that left the process group", async () => {
+    const marker = newMarker();
     const started = Date.now();
     const result = await verifier.verify({
       language: "javascript",
-      code: `${START_ESCAPED_CHILD}for (;;) {}\n`,
+      code: `${startEscapedChild(marker)}for (;;) {}\n`,
       runnable: true,
     });
     const elapsed = Date.now() - started;
@@ -242,17 +273,18 @@ describe("the verification sandbox limits a program", () => {
     );
     expect(elapsed).toBeGreaterThanOrEqual(10_000);
     expect(elapsed).toBeLessThan(15_000);
-    expect(isAlive(escapedPid(result))).toBe(false);
+    expect(await escapedAlive(marker)).toBe(false);
   }, 30_000);
 
   it("ends a descendant that left the process group when the program exits", async () => {
+    const marker = newMarker();
     const result = await verifier.verify({
       language: "javascript",
-      code: `${START_ESCAPED_CHILD}setTimeout(() => process.exit(0), 500);\n`,
+      code: `${startEscapedChild(marker)}setTimeout(() => process.exit(0), 500);\n`,
       runnable: true,
     });
     expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-    expect(isAlive(escapedPid(result))).toBe(false);
+    expect(await escapedAlive(marker)).toBe(false);
   }, 30_000);
 
   it("ends a program at the output limit", async () => {
@@ -265,7 +297,6 @@ describe("the verification sandbox limits a program", () => {
     expect(result.verification.state === "failed" && result.verification.diagnostic).toContain(
       "output exceeded the limit of 64 KiB",
     );
-    expect(result.stdout.length).toBeLessThanOrEqual(4_000);
   }, 30_000);
 
   it("ends a program above the memory bound", async () => {
@@ -283,9 +314,13 @@ describe("the verification sandbox limits a program", () => {
 
 describe("the verification sandbox limits processor time", () => {
   it("limits the processor time of every process, which a descendant that leaves the group keeps", async () => {
-    const output = await runInside(`const { execSync } = require("node:child_process");
-console.log(execSync("ulimit -t", { shell: "/bin/sh", encoding: "utf8" }).trim());
-`);
-    expect(output).toBe("40");
+    const { verification } = await verifier.verify({
+      language: "js",
+      code: `const { execSync } = require("node:child_process");
+process.exit(execSync("ulimit -t", { shell: "/bin/sh", encoding: "utf8" }).trim() === "40" ? 0 : 1);
+`,
+      runnable: true,
+    });
+    expect(verification).toMatchObject({ state: "verified", level: "run" });
   });
 });

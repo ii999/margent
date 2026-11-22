@@ -63,7 +63,7 @@ export interface ConversationOptions {
   readonly credentials: Credentials;
   readonly gate: Gate;
   readonly operations: Operations;
-  /** Checks and runs code for the session tools `check_code` and `run_code`. */
+  /** Checks code for the session tool `check_code`. */
   readonly verifier: ListingVerifier;
   readonly broadcast: Broadcast;
   readonly sendToWindow: SendToWindow;

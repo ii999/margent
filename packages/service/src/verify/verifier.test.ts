@@ -10,7 +10,6 @@ import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveLanguage } from "./languages.js";
 import { defaultSearchPath, ToolchainCatalog, type ToolchainKind } from "./toolchains.js";
-import { TEMPORARY_DIRECTORY_PLACEHOLDER } from "./text.js";
 import { Verifier, type SettledVerification, type VerifyResult } from "./verifier.js";
 
 const typeScriptCompiler = dirname(
@@ -64,13 +63,8 @@ function describeLanguage(kind: ToolchainKind, title: string, tests: () => void)
   }
 }
 
-async function verify(
-  language: string,
-  code: string,
-  runnable = true,
-  stdin?: string,
-): Promise<VerifyResult> {
-  return verifier.verify({ language, code, runnable, stdin });
+async function verify(language: string, code: string, runnable = true): Promise<VerifyResult> {
+  return verifier.verify({ language, code, runnable });
 }
 
 function diagnosticOf(verification: SettledVerification): string {
@@ -231,7 +225,7 @@ describe("an unavailable sandbox", () => {
 
 describeLanguage("javascript", "JavaScript", () => {
   it(
-    "verifies a program at run level and captures its output",
+    "verifies a program at run level and answers nothing it printed",
     async () => {
       const result = await verify("js", 'console.log("hello", 6 * 7);\n');
       expect(result.verification).toEqual({
@@ -239,22 +233,24 @@ describeLanguage("javascript", "JavaScript", () => {
         level: "run",
         toolchain: `Node.js ${process.version}`,
       });
-      expect(result.stdout).toBe("hello 42\n");
+      expect(Object.keys(result)).toEqual(["verification"]);
     },
     TIMEOUT,
   );
 
   it(
-    "passes standard input to the run",
+    "leaves what a failing run printed out of its diagnostic",
     async () => {
-      const result = await verify(
-        "javascript",
-        'process.stdin.on("data", (chunk) => process.stdout.write(String(chunk).toUpperCase()));\n',
-        true,
-        "shout\n",
+      const { verification } = await verify(
+        "js",
+        'console.log("printed-token-1");\nconsole.error("printed-token-2");\nprocess.exit(3);\n',
       );
-      expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("SHOUT\n");
+      expect(verification).toEqual({
+        state: "failed",
+        level: "run",
+        toolchain: `Node.js ${process.version}`,
+        diagnostic: "The program exited with status 3.",
+      });
     },
     TIMEOUT,
   );
@@ -267,7 +263,6 @@ describeLanguage("javascript", "JavaScript", () => {
         'import { join } from "node:path";\nconsole.log(join("a", await Promise.resolve("b")));\n',
       );
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("a/b\n");
     },
     TIMEOUT,
   );
@@ -293,13 +288,11 @@ describeLanguage("javascript", "JavaScript", () => {
   );
 
   it(
-    "fails a program that throws at run level, naming its file by the placeholder",
+    "fails a program that throws at run level, with how it ended as the diagnostic",
     async () => {
       const { verification } = await verify("js", 'throw new Error("broken");\n');
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toContain("The program exited with status 1.");
-      expect(diagnosticOf(verification)).toContain(`${TEMPORARY_DIRECTORY_PLACEHOLDER}/main.js`);
-      expectScrubbed(verification);
+      expect(diagnosticOf(verification)).toBe("The program exited with status 1.");
     },
     TIMEOUT,
   );
@@ -311,9 +304,8 @@ describeLanguage("javascript", "JavaScript", () => {
         "js",
         'import pad from "interleaf-missing-package";\nconsole.log(pad);\n',
       );
-      expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
-      expect(diagnosticOf(verification)).toContain("interleaf-missing-package");
-      expectScrubbed(verification);
+      // The run reported the missing package; what it printed stays in the verifier.
+      expect(verification).toEqual({ state: "unverified", reason: "packages" });
     },
     TIMEOUT,
   );
@@ -332,7 +324,6 @@ describeLanguage("typescript", "TypeScript", () => {
         "toolchain",
         expect.stringMatching(/^TypeScript /u),
       );
-      expect(result.stdout).toBe("RED\n");
     },
     TIMEOUT,
   );
@@ -383,16 +374,10 @@ describeLanguage("typescript", "TypeScript", () => {
 
 describeLanguage("python", "Python", () => {
   it(
-    "verifies a program at run level with standard input",
+    "verifies a program at run level",
     async () => {
-      const result = await verify(
-        "py",
-        "import sys\nprint(sum(int(x) for x in sys.stdin.read().split()))\n",
-        true,
-        "6 7 29\n",
-      );
+      const result = await verify("py", "print(sum(int(x) for x in [6, 7, 29]))\n");
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -422,9 +407,7 @@ describeLanguage("python", "Python", () => {
     "answers packages for a missing module",
     async () => {
       const { verification } = await verify("py", "import interleaf_missing_module\n");
-      expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
-      expect(diagnosticOf(verification)).toContain("ModuleNotFoundError");
-      expectScrubbed(verification);
+      expect(verification).toEqual({ state: "unverified", reason: "packages" });
     },
     TIMEOUT,
   );
@@ -440,7 +423,6 @@ describeLanguage("rust", "Rust", () => {
       );
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
       expect(result.verification).toHaveProperty("toolchain", expect.stringMatching(/^rustc /u));
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -469,7 +451,7 @@ describeLanguage("rust", "Rust", () => {
     async () => {
       const { verification } = await verify("rs", 'fn main() {\n    panic!("broken");\n}\n');
       expect(verification).toMatchObject({ state: "failed", level: "run" });
-      expect(diagnosticOf(verification)).toContain("broken");
+      expect(diagnosticOf(verification)).toBe("The program exited with status 101.");
     },
     TIMEOUT,
   );
@@ -497,7 +479,6 @@ describeLanguage("go", "Go", () => {
         'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println(6 * 7) }\n',
       );
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -547,7 +528,6 @@ describeLanguage("c", "C", () => {
         '#include <stdio.h>\n\nint main(void) {\n    printf("%d\\n", 6 * 7);\n    return 0;\n}\n',
       );
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -595,7 +575,6 @@ describeLanguage("cpp", "C++", () => {
         "#include <iostream>\n#include <vector>\n\nint main() {\n    std::vector<int> v{6, 7};\n    std::cout << v[0] * v[1] << '\\n';\n}\n",
       );
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -620,7 +599,6 @@ describeLanguage("swift", "Swift", () => {
     async () => {
       const result = await verify("swift", "let factors = [6, 7]\nprint(factors.reduce(1, *))\n");
       expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-      expect(result.stdout).toBe("42\n");
     },
     TIMEOUT,
   );
@@ -680,19 +658,15 @@ describeLanguage("javascript", "the queue", () => {
   it(
     "runs at most two verifications at once",
     async () => {
-      const program = `const started = Date.now();
-setTimeout(() => console.log(started + " " + Date.now()), 700);
-`;
-      const results = await Promise.all([1, 2, 3, 4].map(() => verify("js", program)));
-      const spans = results.map((result) => {
+      // Three programs that each take 700 ms finish in one round with three slots and need two
+      // rounds with two.
+      const program = "setTimeout(() => undefined, 700);\n";
+      const started = performance.now();
+      const results = await Promise.all([1, 2, 3].map(() => verify("js", program)));
+      for (const result of results) {
         expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-        const [start, end] = result.stdout.trim().split(" ").map(Number);
-        return { start: start ?? 0, end: end ?? 0 };
-      });
-      for (const { start } of spans) {
-        const running = spans.filter((span) => span.start <= start && start < span.end);
-        expect(running.length).toBeLessThanOrEqual(2);
       }
+      expect(performance.now() - started).toBeGreaterThanOrEqual(1400);
     },
     TIMEOUT,
   );

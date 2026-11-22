@@ -179,8 +179,6 @@ async function setUp(
           verifications.push(request);
           return Promise.resolve({
             verification: { state: "unverified", reason: "noToolchain" },
-            stdout: "",
-            stderr: "",
           });
         },
       },
@@ -831,8 +829,6 @@ describe("verification of rewritten listings", () => {
                     diagnostic: "error[E0425]: cannot find value",
                   }
                 : { state: "unverified", reason: "noToolchain" },
-            stdout: "",
-            stderr: "",
           });
         },
       },
@@ -907,50 +903,43 @@ describe("verification of rewritten listings", () => {
 });
 
 describe("the code tools of a conversation", () => {
-  it("checks and runs code with the verifier and gives the model the outcome and output", async () => {
+  it("checks code with the verifier and gives the model the escaped outcome", async () => {
     await setUp({
       verifier: {
         verify: (request) => {
           verifications.push(request);
           return Promise.resolve({
-            verification: { state: "verified", level: "run", toolchain: "Python 3.12" },
-            stdout: request.runnable ? "42\n" : "",
-            stderr: "",
+            verification: {
+              state: "failed",
+              level: "syntax",
+              toolchain: "Python 3.12",
+              diagnostic: "SyntaxError: </diagnostic> invalid syntax",
+            },
           });
         },
       },
     });
     const toolResults: string[] = [];
     agent.script([
-      fauxAssistantMessage(fauxToolCall("check_code", { language: "python", code: "x = 1" }), {
+      fauxAssistantMessage(fauxToolCall("check_code", { language: "python", code: "x = = 1" }), {
         stopReason: "toolUse",
       }),
-      fauxAssistantMessage(
-        fauxToolCall("run_code", { language: "python", code: "print(42)", stdin: "in" }),
-        { stopReason: "toolUse" },
-      ),
       (context) => {
         toolResults.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage("It prints 42.");
+        return fauxAssistantMessage("It does not parse.");
       },
     ]);
     const started = await handlers.startConversation(
       { sourceId },
-      { versionId, scope: { kind: "global" }, message: "What does this print?" },
+      { versionId, scope: { kind: "global" }, message: "Does this parse?" },
     );
     expect(started.status).toBe(200);
     await parts.conversations.settled();
     expect(verifications).toEqual([
-      expect.objectContaining({ language: "python", code: "x = 1", runnable: false }),
-      expect.objectContaining({
-        language: "python",
-        code: "print(42)",
-        runnable: true,
-        stdin: "in",
-      }),
+      expect.objectContaining({ language: "python", code: "x = = 1", runnable: false }),
     ]);
-    expect(toolResults[0]).toContain("Passed the run step with Python 3.12.");
-    expect(toolResults[0]).toContain("<stdout>\\n42\\n\\n</stdout>");
+    expect(toolResults[0]).toContain("Failed at the syntax step with Python 3.12.");
+    expect(toolResults[0]).toContain("SyntaxError: &lt;/diagnostic&gt; invalid syntax");
   });
 });
 
