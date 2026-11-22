@@ -50,6 +50,8 @@ export const RULE_RECORD_SCHEMAS = [
     rendering: Type.String({ minLength: 1, maxLength: 500 }),
     ruleId: RuleId,
     blockId: BlockId,
+    /** The call that produced the entry held untrusted material in its context. */
+    untrustedContext: Type.Optional(Type.Literal(true)),
   }),
   Type.Object({
     kind: Type.Literal("ruleDecision"),
@@ -57,6 +59,8 @@ export const RULE_RECORD_SCHEMAS = [
     versionId: VersionId,
     ruleId: RuleId,
     text: Type.String({ minLength: 1, maxLength: 300 }),
+    /** The call that produced the decision held untrusted material in its context. */
+    untrustedContext: Type.Optional(Type.Literal(true)),
   }),
 ] as const;
 
@@ -92,6 +96,7 @@ export type GlossaryEntryRecord = Stamped & {
   readonly rendering: string;
   readonly ruleId: string;
   readonly blockId: string;
+  readonly untrustedContext?: true;
 };
 export type RuleDecisionRecord = Stamped & {
   readonly kind: "ruleDecision";
@@ -99,6 +104,7 @@ export type RuleDecisionRecord = Stamped & {
   readonly versionId: string;
   readonly ruleId: string;
   readonly text: string;
+  readonly untrustedContext?: true;
 };
 
 export type AnyRuleRecord =

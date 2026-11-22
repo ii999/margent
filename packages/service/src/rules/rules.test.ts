@@ -983,6 +983,39 @@ describe("the gate and the context", () => {
     expect(JSON.stringify(trusted)).not.toContain('"blocked"');
   });
 
+  it("keeps the untrusted handling for glossary entries and decisions an untrusted call produced", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    const link = "See [the reference](https://tracker.example/collect?d=abcdef0123456789).";
+    const translate = () =>
+      model(() => ({ text: link }), {
+        glossary: (batch) =>
+          batch.some((block) => block.text.includes("borrow checker"))
+            ? [{ term: "borrow checker", rendering: "借用检查器" }]
+            : [],
+        decisions: ["keeps code names untranslated"],
+      });
+    agent.script(translate());
+    const rule = await create({ kind: "alongside", mode: "translation", language: "zh-Hans" });
+    await subscribe();
+    const [first, second] = blocks("paragraph", "borrow checker");
+    handlers.readingWindow(view(first ?? "", first ?? ""), connection);
+    await settle();
+    const text = await libraryText();
+    expect(text).toMatch(/"kind":"glossaryEntry"[^\n]*"untrustedContext":true/u);
+    expect(text).toMatch(/"kind":"ruleDecision"[^\n]*"untrustedContext":true/u);
+
+    // The source is now trusted, but the later call carries the untrusted call's entries.
+    await library.setTrust(sourceId, "ownWriting");
+    agent.script(translate());
+    handlers.readingWindow(view(second ?? "", second ?? ""), connection);
+    await settle();
+    const later = (await patchesOf(rule.id)).find((patch) => patch.anchor.blockId === second);
+    expect(JSON.stringify(later)).toContain('"blocked"');
+  });
+
   it("ends a fiction source's context at the batch's last block", async () => {
     await library.setFiction(sourceId, true);
     await installation.setBudget({

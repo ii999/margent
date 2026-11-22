@@ -871,13 +871,16 @@ export class Rules {
     const texts = items.map(({ input }) => termText(input.text));
     const occurs = (term: string) => texts.some((text) => termOccurrences(text, term).length > 0);
     const purpose = glossaryPurpose(rule.parameters);
-    const glossary =
+    const glossaryEntries =
       purpose === undefined
         ? []
-        : ruleSet
-            .glossary(versionId, purpose)
-            .filter((entry) => occurs(entry.term))
-            .map(({ term, rendering }) => ({ term, rendering }));
+        : ruleSet.glossary(versionId, purpose).filter((entry) => occurs(entry.term));
+    const glossary = glossaryEntries.map(({ term, rendering }) => ({ term, rendering }));
+    const decisions = ruleSet.decisions(versionId, rule.id).slice(0, PROMPT_DECISIONS);
+    // Entries and decisions that an untrusted call produced carry its untrusted material on.
+    const untrustedRecords = [...glossaryEntries, ...decisions].some(
+      (record) => record.untrustedContext === true,
+    );
     const batchIds = new Set(items.map(({ blockId }) => blockId));
     let glossed: string[] | undefined;
     let glossHistory: Parameters<typeof rulePrompt>[0]["glossHistory"];
@@ -908,10 +911,7 @@ export class Rules {
         readSoFar: context.readSoFar,
         profile: memoryPrompt.profile,
         glossary,
-        decisions: ruleSet
-          .decisions(versionId, rule.id)
-          .slice(0, PROMPT_DECISIONS)
-          .map(({ text }) => text),
+        decisions: decisions.map(({ text }) => text),
         ...(glossed === undefined ? {} : { glossed }),
         ...(glossHistory === undefined ? {} : { glossHistory }),
         blocks,
@@ -925,7 +925,7 @@ export class Rules {
         sourceId,
         inContext: new Set([sourceId]),
         memory,
-        untrusted: summary.trust === "untrusted" || memoryPrompt.untrusted,
+        untrusted: summary.trust === "untrusted" || memoryPrompt.untrusted || untrustedRecords,
         request: {
           request: [kindInstruction(rule.parameters), rule.wording].filter(Boolean).join("\n"),
         },
@@ -964,7 +964,7 @@ export class Rules {
     );
     for (let attempt = 1; ; attempt += 1) {
       call.controller.signal.throwIfAborted();
-      const outcome = await this.#commitResults(call, drafts, parsed);
+      const outcome = await this.#commitResults(call, drafts, parsed, gate.untrusted);
       if (outcome !== "rejected") return outcome;
       if (attempt >= COMMIT_ATTEMPTS) {
         const landed = items.map(({ blockId }) => ({
@@ -985,7 +985,10 @@ export class Rules {
     call: Call,
     drafts: Drafts,
     parsed: Extract<ReturnType<typeof parseAnswer>, { ok: true }>,
+    /** Whether the call held untrusted material, which its glossary entries and decisions carry on. */
+    untrusted: boolean,
   ): Promise<Landed[] | "rejected"> {
+    const taint = untrusted ? { untrustedContext: true as const } : {};
     const { documents, library } = this.#options;
     const { rule, items, sourceId, versionId } = call;
     const snapshot = await this.#snapshot(sourceId);
@@ -1101,12 +1104,20 @@ export class Rules {
           rendering,
           ruleId: rule.id,
           blockId: home.blockId,
+          ...taint,
         });
         added.set(home.blockId, [...(added.get(home.blockId) ?? []), id]);
       }
     }
     for (const text of landed.length > 0 ? parsed.decisions : []) {
-      entries.push({ kind: "ruleDecision", id: randomUUID(), versionId, ruleId: rule.id, text });
+      entries.push({
+        kind: "ruleDecision",
+        id: randomUUID(),
+        versionId,
+        ruleId: rule.id,
+        text,
+        ...taint,
+      });
     }
     await this.#recordResults(call, snapshot.layer, landed, added, entries, patchIds);
     for (const patch of put) {

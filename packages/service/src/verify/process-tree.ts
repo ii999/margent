@@ -29,6 +29,11 @@ export class ProcessTree {
   readonly #group: number;
   /** Start times of the processes seen in the tree, by process ID. */
   readonly #seen = new Map<number, string>();
+  /**
+   * Whether a sample found the process group empty. A process group ID can be reused once the
+   * group has no member, so from then on the group is neither signalled nor used to find members.
+   */
+  #groupGone = false;
 
   /** @param group the process group ID, which is the process ID of the step's first process */
   constructor(group: number) {
@@ -46,7 +51,7 @@ export class ProcessTree {
    * `terminate`, which first checks that each one is still the process that was seen.
    */
   killGroup(): void {
-    signal(-this.#group);
+    if (!this.#groupGone) signal(-this.#group);
   }
 
   /**
@@ -58,8 +63,8 @@ export class ProcessTree {
   async terminate(): Promise<void> {
     let alive: ProcessRow[] = [];
     for (let attempt = 0; attempt < TERMINATE_ATTEMPTS; attempt += 1) {
-      signal(-this.#group);
       alive = this.#members(await listProcesses()).filter((row) => !row.zombie);
+      this.killGroup();
       if (alive.length === 0) {
         return;
       }
@@ -84,8 +89,12 @@ export class ProcessTree {
       }
     }
     const members = new Map<number, ProcessRow>();
+    if (!this.#groupGone && !rows.some((row) => row.pgid === this.#group)) {
+      this.#groupGone = true;
+    }
     const queue = rows.filter(
-      (row) => row.pgid === this.#group || this.#seen.get(row.pid) === row.started,
+      (row) =>
+        (!this.#groupGone && row.pgid === this.#group) || this.#seen.get(row.pid) === row.started,
     );
     for (let row = queue.pop(); row !== undefined; row = queue.pop()) {
       if (members.has(row.pid)) {

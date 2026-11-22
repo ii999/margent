@@ -199,15 +199,22 @@ export class Verifier {
 
   async #toolchain(kind: ToolchainKind): Promise<Toolchain | undefined> {
     const detection = await this.#toolchains.detect(kind);
+    // A toolchain installed directly in ~/bin or ~/lib would make the home directory, and with it
+    // the library folder, a readable root of the profile, so such a toolchain is not used.
+    const covering = detection.found
+      ? detection.toolchain.roots.find((root) => covers(root, this.#home))
+      : undefined;
     if (!this.#logged.has(kind)) {
       this.#logged.add(kind);
       this.#log(
-        detection.found
-          ? `verification toolchain for ${kind}: ${detection.toolchain.name}`
-          : `verification toolchain for ${kind} not available: ${detection.reason}`,
+        !detection.found
+          ? `verification toolchain for ${kind} not available: ${detection.reason}`
+          : covering !== undefined
+            ? `verification toolchain for ${kind} not used: its installation directory ${covering} contains the home directory`
+            : `verification toolchain for ${kind}: ${detection.toolchain.name}`,
       );
     }
-    return detection.found ? detection.toolchain : undefined;
+    return detection.found && covering === undefined ? detection.toolchain : undefined;
   }
 
   /** Whether sandbox-exec applies a profile here, checked once with a program that does nothing. */
@@ -460,4 +467,9 @@ class Slots {
       }
     };
   }
+}
+
+/** Whether the directory `root` is `path` or one of its ancestors. */
+export function covers(root: string, path: string): boolean {
+  return root === "/" || root === path || path.startsWith(`${root}/`);
 }

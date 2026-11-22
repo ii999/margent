@@ -280,3 +280,12 @@ describe("the verification sandbox limits a program", () => {
     );
   }, 30_000);
 });
+
+describe("the verification sandbox limits processor time", () => {
+  it("limits the processor time of every process, which a descendant that leaves the group keeps", async () => {
+    const output = await runInside(`const { execSync } = require("node:child_process");
+console.log(execSync("ulimit -t", { shell: "/bin/sh", encoding: "utf8" }).trim());
+`);
+    expect(output).toBe("40");
+  });
+});

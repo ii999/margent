@@ -10,7 +10,10 @@
 // - processes: RLIMIT_NPROC, which the kernel compares with the number of processes of the whole
 //   user, set by a bash wrapper before sandbox-exec to the user's current count plus the allowance;
 // - file size: RLIMIT_FSIZE, set by the same wrapper, so that no single file in the temporary
-//   directory grows without bound.
+//   directory grows without bound;
+// - processor time: RLIMIT_CPU, set by the same wrapper to four times the wall time. Every
+//   descendant inherits it, so a process that leaves the group before the sampler sees it still
+//   ends once it has used that much processor time.
 // Ending the tree kills the process group and every descendant the sampler saw, including one
 // that left the group; the step's promise settles only after they are gone.
 
@@ -78,16 +81,18 @@ export interface SandboxedCommand {
 }
 
 const MEMORY_SAMPLE_MS = 100;
+/** The processor time each process of a step may use, as a multiple of the step's wall time. */
+const CPU_TIME_FACTOR = 4;
 /** How long the runner waits for the output pipes to close once every process has ended. */
 const PIPE_GRACE_MS = 500;
 
 // bash outside POSIX mode counts `ulimit -f` in KiB. A process limit above the user's hard limit
 // cannot be set, so the wrapper keeps the hard limit in that case.
 const WRAPPER = [
-  "processes=$1; file_kib=$2; sandbox=$3; profile=$4; shift 4",
+  "processes=$1; file_kib=$2; cpu=$3; sandbox=$4; profile=$5; shift 5",
   "hard=$(ulimit -H -u)",
   'if [ "$hard" != unlimited ] && [ "$hard" -lt "$processes" ]; then processes=$hard; fi',
-  'ulimit -S -H -u "$processes" && ulimit -S -H -f "$file_kib" &&',
+  'ulimit -S -H -u "$processes" && ulimit -S -H -f "$file_kib" && ulimit -S -H -t "$cpu" &&',
   'exec "$sandbox" -f "$profile" "$@"',
 ].join("\n");
 
@@ -110,6 +115,7 @@ export async function runSandboxed(command: SandboxedCommand): Promise<StepResul
       "bash",
       String(processes),
       String(Math.ceil(limits.fileBytes / 1024)),
+      String(Math.ceil((CPU_TIME_FACTOR * limits.timeMs) / 1000)),
       command.sandboxExec,
       command.profile,
       command.executable,

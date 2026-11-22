@@ -722,3 +722,14 @@ it("logs each toolchain once", () => {
   );
   expect(javascript).toHaveLength(1);
 });
+
+describe("toolchain roots", () => {
+  it("counts a root that is the home directory or one of its ancestors as covering it", async () => {
+    const { covers } = await import("./verifier.js");
+    expect(covers("/Users/reader", "/Users/reader")).toBe(true);
+    expect(covers("/Users", "/Users/reader")).toBe(true);
+    expect(covers("/", "/Users/reader")).toBe(true);
+    expect(covers("/Users/reader/.local/share/fnm", "/Users/reader")).toBe(false);
+    expect(covers("/Users/read", "/Users/reader")).toBe(false);
+  });
+});

@@ -7,6 +7,9 @@
 // - reading the metadata of the ancestors of those directories and of the symbolic links on the
 //   way to them, so that path resolution (realpath, getcwd, dyld) can walk down to them;
 // - forking, signalling processes in the same sandbox, and reading sysctls.
+// It cannot hide other processes of the reader: the kernel answers KERN_PROCARGS2, the arguments
+// and environment of any process of the same user, without consulting the sandbox, so a program
+// that runs here can read them. Isolating that needs a separate user account.
 // No network operation is allowed, so every socket outside the syslog socket that system.sb
 // permits is denied. The library folder, the installation folder, and the rest of the home
 // directory are covered by the default denial.
