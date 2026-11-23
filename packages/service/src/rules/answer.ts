@@ -304,6 +304,10 @@ export function parseAnswer(
 
 const UNEXPECTED_FORM = "The model's result for this block does not have the expected form.";
 
+// The detail goes to the service log. It holds only schema property names, array indices, and the
+// schema's messages, because no result schema validates properties it does not declare; a schema
+// that restricts unknown keys would put the model's key names into the instance path.
+
 function unexpected(
   validator: { Errors(value: unknown): readonly { instancePath: string; message: string }[] },
   value: unknown,

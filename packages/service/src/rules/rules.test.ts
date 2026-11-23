@@ -22,6 +22,7 @@ import type {
   ServerMessage,
 } from "@interleaf/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { estimateTokens } from "../agent/context.js";
 import type { ListingVerifier } from "../agent/listings.js";
 import { createHandlers, type EventsConnection, type Handlers, type Parts } from "../api.js";
 import { HybridClock } from "../library/clock.js";
@@ -165,9 +166,12 @@ async function setUp(
   options: {
     readonly verifier?: ListingVerifier;
     readonly retryDelays?: readonly number[];
+    readonly maxTokens?: number;
   } = {},
 ): Promise<void> {
-  agent = await createScriptedAgent({});
+  agent = await createScriptedAgent(
+    options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+  );
   parts = createParts(
     library,
     installation,
@@ -479,7 +483,8 @@ describe("the scheduler", () => {
     expect(await modifiedBlocks(rule.id)).toEqual([paragraph]);
   });
 
-  it("gives a call the model's whole output limit, and fails a block whose answer was cut off there", async () => {
+  it("gives a call room for reasoning within the model's output limit, and fails a block whose answer was cut off there", async () => {
+    await setUp({ maxTokens: 1_000_000 });
     const paragraph = blocks("paragraph")[0] ?? "";
     const requested: (number | undefined)[] = [];
     // A reasoning model that spends the output limit before it finishes the JSON answer.
@@ -493,9 +498,11 @@ describe("the scheduler", () => {
       { kind: "block", blockId: paragraph },
     );
     await settle();
-    expect(requested).toEqual([8192]);
+    // 16,000 tokens for reasoning and three times the input, far below the model's limit.
+    const limit = 16_000 + 3 * estimateTokens(leaves.get(paragraph)?.text ?? "");
+    expect(requested).toEqual([limit]);
     expect(await modifiedBlocks(rule.id)).toEqual([]);
-    const message = "The model's answer was cut off at its output limit of 8192 tokens.";
+    const message = `The model's answer was cut off at its output limit of ${String(limit)} tokens.`;
     expect(messages).toContainEqual(
       expect.objectContaining({
         type: "ruleApplied",

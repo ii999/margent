@@ -42,6 +42,8 @@ export interface ScriptedAgent {
 export async function createScriptedAgent(options: {
   readonly tokensPerSecond?: number;
   readonly contextWindow?: number;
+  /** The model's output limit; 8192 by default. */
+  readonly maxTokens?: number;
   readonly withCredential?: boolean;
 }): Promise<ScriptedAgent> {
   const faux = fauxProvider({
@@ -50,7 +52,7 @@ export async function createScriptedAgent(options: {
       {
         id: SCRIPTED_MODEL,
         contextWindow: options.contextWindow ?? 200_000,
-        maxTokens: 8192,
+        maxTokens: options.maxTokens ?? 8192,
       },
     ],
     ...(options.tokensPerSecond === undefined ? {} : { tokensPerSecond: options.tokensPerSecond }),

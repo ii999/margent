@@ -773,13 +773,12 @@ export class Rules {
     const { runtime, credentials } = this.#options;
     const { rule, items, sourceId } = call;
     const prepared = await this.#prepare(snapshot, rule, items);
+    const limit = outputLimit(call.model, items);
     const completion = await runtime.complete({
       model: call.model,
       systemPrompt: prepared.systemPrompt,
       prompt: prepared.prompt(),
-      // A reasoning model spends part of the output on its reasoning, and a cut-off answer has no
-      // usable result, so the call may use the model's whole output limit.
-      maxTokens: call.model.maxTokens,
+      maxTokens: limit,
       cacheKey: prepared.cacheKey,
       signal: call.controller.signal,
       onText: () => undefined,
@@ -809,7 +808,7 @@ export class Rules {
       return;
     }
     const parsed = completion.cutOff
-      ? cutOffAnswer(call.model)
+      ? cutOffAnswer(limit)
       : parseAnswer(
           completion.text,
           rule.parameters,
@@ -1372,11 +1371,12 @@ export class Rules {
       code: listingCode(patch),
       diagnostic,
     });
+    const limit = outputLimit(snapshot.model, [item]);
     const completion = await runtime.complete({
       model: snapshot.model,
       systemPrompt: prepared.systemPrompt,
       prompt: prepared.prompt(),
-      maxTokens: snapshot.model.maxTokens,
+      maxTokens: limit,
       cacheKey: prepared.cacheKey,
       signal: new AbortController().signal,
       onText: () => undefined,
@@ -1384,7 +1384,7 @@ export class Rules {
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);
     if (completion.kind !== "completed") return undefined;
     const parsed = completion.cutOff
-      ? cutOffAnswer(snapshot.model)
+      ? cutOffAnswer(limit)
       : parseAnswer(completion.text, rule.parameters, [
           { id: blockId, type: state.input.block.type },
         ]);
@@ -1604,11 +1604,29 @@ function applyingMessage(call: Call): ServerMessage {
   };
 }
 
-/** The answer of a call that stopped at the model's output limit. */
-function cutOffAnswer(model: ModelInfo): { readonly ok: false; readonly message: string } {
+/**
+ * The tokens a reasoning model may spend on its reasoning in one rule call, besides its answer. A
+ * call that glosses three paragraphs with deepseek-flash reasoned for 8,000 to 10,500 tokens.
+ */
+const REASONING_ALLOWANCE = 16_000;
+
+/**
+ * The output limit of a rule call: the reasoning allowance and three times the batch's input, so
+ * that a rewritten block fits, within the model's own limit. A cut-off answer has no usable
+ * result; the bound keeps a document that pushes the model to answer at length, or a model that
+ * repeats itself, from making every automatic call run to a limit of hundreds of thousands of
+ * tokens.
+ */
+function outputLimit(model: ModelInfo, items: readonly BatchItem[]): number {
+  const input = items.reduce((sum, { input: { text } }) => sum + estimateTokens(text), 0);
+  return Math.min(model.maxTokens, REASONING_ALLOWANCE + 3 * input);
+}
+
+/** The answer of a call that stopped at its output limit. */
+function cutOffAnswer(limit: number): { readonly ok: false; readonly message: string } {
   return {
     ok: false,
-    message: `The model's answer was cut off at its output limit of ${String(model.maxTokens)} tokens.`,
+    message: `The model's answer was cut off at its output limit of ${String(limit)} tokens.`,
   };
 }
 
