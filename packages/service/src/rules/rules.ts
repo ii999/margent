@@ -70,6 +70,7 @@ import {
   PROMPT_DECISIONS,
   rulePrompt,
   type BlockResult,
+  type ResultFailure,
   type PromptBlock,
 } from "./answer.js";
 import {
@@ -818,6 +819,12 @@ export class Rules {
       this.#options.log(
         `a rule call for ${String(items.length)} block(s) with ${call.model.id} gave no usable answer: ${parsed.message}`,
       );
+    else
+      for (const [blockId, result] of parsed.blocks)
+        if (result !== null && "failed" in result && result.detail !== undefined)
+          this.#options.log(
+            `a rule result for block ${blockId} with ${call.model.id} does not have the expected form ${result.detail}`,
+          );
     for (const { blockId } of items) this.#backoff.delete(runningKey(sourceId, rule.id, blockId));
     const landed = await this.#options.operations.holdingFetched(sourceId, () =>
       this.#land(call, snapshot, prepared.gate, parsed),
@@ -1621,7 +1628,7 @@ function glossedTerms(layer: PatchLayer, ruleId: string, except: ReadonlySet<str
 
 /** The content of each block's result, converted from Markdown, for the gate. */
 function draftsOf(
-  results: ReadonlyMap<string, BlockResult | null | { readonly failed: string }>,
+  results: ReadonlyMap<string, BlockResult | null | ResultFailure>,
   items: readonly BatchItem[],
 ): Map<string, DraftResult> {
   const drafts = new Map<string, DraftResult>();

@@ -26,19 +26,15 @@ const PassagesResult = Compile(
     ),
   }),
 );
-const GlossResult = Compile(
-  Type.Object({
-    glosses: Type.Array(
-      Type.Object({
-        term: Type.String({ minLength: 1, maxLength: 100 }),
-        subject: GlossSubject,
-        short: Type.String({ minLength: 1 }),
-        explanation: Type.String(),
-        outside: Type.Boolean(),
-      }),
-    ),
-  }),
-);
+const GlossItemSchema = Type.Object({
+  term: Type.String({ minLength: 1, maxLength: 100 }),
+  subject: GlossSubject,
+  short: Type.String({ minLength: 1 }),
+  explanation: Type.String(),
+  outside: Type.Boolean(),
+});
+const GlossItem = Compile(GlossItemSchema);
+const GlossResult = Compile(Type.Object({ glosses: Type.Array(GlossItemSchema) }));
 const AlongsideResult = Compile(Type.Object({ text: Type.String({ minLength: 1 }) }));
 const Envelope = Compile(
   Type.Object({
@@ -248,12 +244,21 @@ function escape(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+/**
+ * A block whose result could not be read: the message for the reader, and for the service log
+ * where in the result the expected form was not met, which carries no text of the model.
+ */
+export interface ResultFailure {
+  readonly failed: string;
+  readonly detail?: string;
+}
+
 /** The parsed answer of a rule call, or why it could not be read. */
 export type ParsedAnswer =
   | {
       readonly ok: true;
       /** The result of each block of the batch: a result, null for no change, or a failure. */
-      readonly blocks: ReadonlyMap<string, BlockResult | null | { readonly failed: string }>;
+      readonly blocks: ReadonlyMap<string, BlockResult | null | ResultFailure>;
       readonly glossary: readonly { readonly term: string; readonly rendering: string }[];
       readonly decisions: readonly string[];
     }
@@ -273,7 +278,7 @@ export function parseAnswer(
   if (!Envelope.Check(value))
     return { ok: false, message: "The model's answer does not list the blocks of the batch." };
   const answered = new Map(value.blocks.map((block) => [block.id, block.result]));
-  const results = new Map<string, BlockResult | null | { readonly failed: string }>();
+  const results = new Map<string, BlockResult | null | ResultFailure>();
   for (const block of blocks) {
     if (!answered.has(block.id)) {
       results.set(block.id, { failed: "The model's answer left out this block." });
@@ -284,12 +289,7 @@ export function parseAnswer(
       results.set(block.id, null);
       continue;
     }
-    const form = resultForm(parameters, block.type);
-    const parsed = readResult(form, result);
-    results.set(
-      block.id,
-      parsed ?? { failed: "The model's result for this block does not have the expected form." },
-    );
+    results.set(block.id, readResult(resultForm(parameters, block.type), result));
   }
   return {
     ok: true,
@@ -302,25 +302,60 @@ export function parseAnswer(
   };
 }
 
-function readResult(form: ResultForm, value: unknown): BlockResult | undefined {
+const UNEXPECTED_FORM = "The model's result for this block does not have the expected form.";
+
+function unexpected(
+  validator: { Errors(value: unknown): readonly { instancePath: string; message: string }[] },
+  value: unknown,
+): ResultFailure {
+  const [first] = validator.Errors(value);
+  return first === undefined
+    ? { failed: UNEXPECTED_FORM }
+    : { failed: UNEXPECTED_FORM, detail: `at ${first.instancePath || "/"}: ${first.message}` };
+}
+
+/**
+ * The result of a block in the form its rule takes. A gloss result keeps the glosses that have the
+ * expected form and drops the others; one without any gloss is no change.
+ */
+function readResult(form: ResultForm, value: unknown): BlockResult | null | ResultFailure {
   switch (form) {
     case "code":
-      return CodeResult.Check(value) ? { form, result: value } : undefined;
+      return CodeResult.Check(value) ? { form, result: value } : unexpected(CodeResult, value);
     case "passages":
-      return PassagesResult.Check(value) ? { form, result: value } : undefined;
-    case "glosses":
-      if (!GlossResult.Check(value)) return undefined;
+      return PassagesResult.Check(value)
+        ? { form, result: value }
+        : unexpected(PassagesResult, value);
+    case "glosses": {
+      const list: unknown =
+        typeof value === "object" && value !== null && !Array.isArray(value)
+          ? (value as { readonly glosses?: unknown }).glosses
+          : value;
+      if (
+        list === undefined &&
+        typeof value === "object" &&
+        value !== null &&
+        Object.keys(value).length === 0
+      )
+        return null;
+      if (!Array.isArray(list)) return unexpected(GlossResult, value);
+      if (list.length === 0) return null;
+      const glosses = list.filter((item) => GlossItem.Check(item));
+      if (glosses.length === 0) return unexpected(GlossItem, list[0]);
       return {
         form,
         result: {
-          glosses: value.glosses.map((gloss) => ({
+          glosses: glosses.map((gloss) => ({
             ...gloss,
             short: gloss.short.trim().slice(0, GLOSS_SHORT_LENGTH),
           })),
         },
       };
+    }
     case "alongside":
-      return AlongsideResult.Check(value) ? { form, result: value } : undefined;
+      return AlongsideResult.Check(value)
+        ? { form, result: value }
+        : unexpected(AlongsideResult, value);
   }
 }
 

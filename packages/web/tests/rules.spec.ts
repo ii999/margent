@@ -603,6 +603,29 @@ test("only a verified listing shows a check mark; a failed one shows its diagnos
   await expect(rewrite("c5").locator(".rewrite-header > *")).toHaveCount(1);
 });
 
+test("a rule's result can be pinned and unpinned from its patch details", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [codeRewrite("r-c1", "c1", "print('one')")], {
+    chapter: examples,
+    rules: [rustRule],
+    agent: withModel,
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Patches", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Inspect patch" }).click();
+  const details = page.getByRole("dialog");
+  await details.getByRole("button", { name: "Pin", exact: true }).click();
+  await expect
+    .poll(() => peer.layer.patches.find((patch) => patch.id === "r-c1")?.pinned)
+    .toBe(true);
+  await details.getByRole("button", { name: "Unpin" }).click();
+  await expect
+    .poll(() => peer.layer.patches.find((patch) => patch.id === "r-c1")?.pinned)
+    .toBe(false);
+});
+
 test("glosses show their short text after the term, open a card, and are reported as opened or passed", async ({
   page,
   context,

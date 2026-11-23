@@ -766,6 +766,49 @@ describe("consistency", () => {
     expect(entries).toHaveLength(1);
   });
 
+  it("keeps the glosses of a block that have the expected form, and logs where a result has none", async () => {
+    const valid = {
+      term: "borrow checker",
+      subject: "terms",
+      short: "Rust's check of references",
+      explanation: "The part of the compiler that checks references.",
+      outside: true,
+    };
+    agent.script(
+      model((block) => {
+        if (block.text.includes("borrow checker"))
+          return { glosses: [{ ...valid, outside: "yes" }, valid] };
+        // Every other paragraph answers a gloss without the expected form, or an empty object.
+        return block.id === blocks("paragraph")[0] ? { glosses: [{ term: "x" }] } : {};
+      }),
+    );
+    const rule = await create({ kind: "gloss", subjects: ["terms"] });
+    await readAll();
+    expect(
+      (await patchesOf(rule.id)).map((patch) => patch.operation === "gloss" && patch.term),
+    ).toEqual(["borrow checker"]);
+    const first = blocks("paragraph")[0] ?? "";
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "ruleApplied",
+        ruleId: rule.id,
+        results: expect.arrayContaining([
+          {
+            blockId: first,
+            outcome: "failed",
+            message: "The model's result for this block does not have the expected form.",
+          },
+        ]) as unknown,
+      }),
+    );
+    expect(
+      logged.filter((line) =>
+        line.startsWith(`a rule result for block ${first} with ${SCRIPTED_MODEL}`),
+      ),
+    ).toHaveLength(1);
+    expect(logged.join("\n")).not.toContain('"x"');
+  });
+
   it("glosses a term once, on its first occurrence, and stops after the reader passed it three times", async () => {
     const glosses = () =>
       model((block) =>
