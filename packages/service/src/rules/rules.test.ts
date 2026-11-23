@@ -28,7 +28,12 @@ import { HybridClock } from "../library/clock.js";
 import { FileStorage } from "../library/file-storage.js";
 import { Installation } from "../library/installation.js";
 import { Library } from "../library/library.js";
-import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
+import {
+  createParts,
+  createScriptedAgent,
+  SCRIPTED_MODEL,
+  type ScriptedAgent,
+} from "../testing/agent.js";
 import type { VerifyRequest } from "../verify/index.js";
 
 const SETUP = `# Setup
@@ -472,6 +477,41 @@ describe("the scheduler", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     await settle();
     expect(await modifiedBlocks(rule.id)).toEqual([paragraph]);
+  });
+
+  it("gives a call the model's whole output limit, and fails a block whose answer was cut off there", async () => {
+    const paragraph = blocks("paragraph")[0] ?? "";
+    const requested: (number | undefined)[] = [];
+    // A reasoning model that spends the output limit before it finishes the JSON answer.
+    const cutOff: FauxResponseStep = (_context, options) => {
+      requested.push(options?.maxTokens);
+      return fauxAssistantMessage('{"blocks": [{"id": ', { stopReason: "length" });
+    };
+    agent.script([cutOff]);
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    expect(requested).toEqual([8192]);
+    expect(await modifiedBlocks(rule.id)).toEqual([]);
+    const message = "The model's answer was cut off at its output limit of 8192 tokens.";
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "ruleApplied",
+        ruleId: rule.id,
+        results: [
+          expect.objectContaining({
+            blockId: paragraph,
+            outcome: "failed",
+            message: expect.stringContaining(message) as unknown,
+          }),
+        ],
+      }),
+    );
+    expect(logged).toContain(
+      `a rule call for 1 block(s) with ${SCRIPTED_MODEL} gave no usable answer: ${message}`,
+    );
   });
 
   it("stacks a later rule's transform on the earlier rule's result", async () => {

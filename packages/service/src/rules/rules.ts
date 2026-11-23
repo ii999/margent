@@ -776,7 +776,9 @@ export class Rules {
       model: call.model,
       systemPrompt: prepared.systemPrompt,
       prompt: prepared.prompt(),
-      maxTokens: maxTokens(call.model, items),
+      // A reasoning model spends part of the output on its reasoning, and a cut-off answer has no
+      // usable result, so the call may use the model's whole output limit.
+      maxTokens: call.model.maxTokens,
       cacheKey: prepared.cacheKey,
       signal: call.controller.signal,
       onText: () => undefined,
@@ -805,11 +807,17 @@ export class Rules {
       });
       return;
     }
-    const parsed = parseAnswer(
-      completion.text,
-      rule.parameters,
-      items.map(({ blockId, input }) => ({ id: blockId, type: input.block.type })),
-    );
+    const parsed = completion.cutOff
+      ? cutOffAnswer(call.model)
+      : parseAnswer(
+          completion.text,
+          rule.parameters,
+          items.map(({ blockId, input }) => ({ id: blockId, type: input.block.type })),
+        );
+    if (!parsed.ok)
+      this.#options.log(
+        `a rule call for ${String(items.length)} block(s) with ${call.model.id} gave no usable answer: ${parsed.message}`,
+      );
     for (const { blockId } of items) this.#backoff.delete(runningKey(sourceId, rule.id, blockId));
     const landed = await this.#options.operations.holdingFetched(sourceId, () =>
       this.#land(call, snapshot, prepared.gate, parsed),
@@ -1361,16 +1369,22 @@ export class Rules {
       model: snapshot.model,
       systemPrompt: prepared.systemPrompt,
       prompt: prepared.prompt(),
-      maxTokens: maxTokens(snapshot.model, [item]),
+      maxTokens: snapshot.model.maxTokens,
       cacheKey: prepared.cacheKey,
       signal: new AbortController().signal,
       onText: () => undefined,
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);
     if (completion.kind !== "completed") return undefined;
-    const parsed = parseAnswer(completion.text, rule.parameters, [
-      { id: blockId, type: state.input.block.type },
-    ]);
+    const parsed = completion.cutOff
+      ? cutOffAnswer(snapshot.model)
+      : parseAnswer(completion.text, rule.parameters, [
+          { id: blockId, type: state.input.block.type },
+        ]);
+    if (!parsed.ok)
+      this.#options.log(
+        `a repair call for a listing with ${snapshot.model.id} gave no usable answer: ${parsed.message}`,
+      );
     const result = parsed.ok ? parsed.blocks.get(blockId) : undefined;
     if (result == null || !("form" in result) || result.form !== "code") return undefined;
     const code = result.result.code;
@@ -1583,9 +1597,12 @@ function applyingMessage(call: Call): ServerMessage {
   };
 }
 
-function maxTokens(model: ModelInfo, items: readonly BatchItem[]): number {
-  const tokens = items.reduce((sum, { input }) => sum + estimateTokens(input.text), 0);
-  return Math.min(model.maxTokens, Math.max(1024, tokens * 3 + 512));
+/** The answer of a call that stopped at the model's output limit. */
+function cutOffAnswer(model: ModelInfo): { readonly ok: false; readonly message: string } {
+  return {
+    ok: false,
+    message: `The model's answer was cut off at its output limit of ${String(model.maxTokens)} tokens.`,
+  };
 }
 
 /** The terms that a rule glosses on blocks outside `except`, by term key. */

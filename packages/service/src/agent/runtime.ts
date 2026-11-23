@@ -46,7 +46,13 @@ export interface CompletionRequest {
  * call that failed or was cancelled after the provider began to answer.
  */
 export type CompletionOutcome =
-  | { readonly kind: "completed"; readonly text: string; readonly usage: CallUsage }
+  | {
+      readonly kind: "completed";
+      readonly text: string;
+      readonly usage: CallUsage;
+      /** Whether the answer stopped at the output limit, so that its text may be incomplete. */
+      readonly cutOff: boolean;
+    }
   | { readonly kind: "failed"; readonly message: string; readonly usage?: CallUsage }
   | { readonly kind: "cancelled"; readonly usage?: CallUsage };
 
