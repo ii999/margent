@@ -34,7 +34,10 @@ import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
-import { explanationRevisions, type ProfileRevision } from "../library/memory-records.js";
+import {
+  explanationDependencies,
+  type ExplanationDependencies,
+} from "../library/memory-records.js";
 import { versionTextOf } from "../rules/chain.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
@@ -72,7 +75,7 @@ interface RunningOperation {
    */
   readonly explanation?: {
     readonly term: string;
-    readonly profile: ProfileRevision[];
+    readonly dependencies: ExplanationDependencies;
   };
   /** For a translation of a whole code listing, the language its rewrite is verified in. */
   readonly listingLanguage?: string;
@@ -263,7 +266,7 @@ export class Operations {
         ? {
             explanation: {
               term,
-              profile: explanationRevisions(snapshot.revisions, memoryPrompt.bodies),
+              dependencies: explanationDependencies(snapshot.revisions, memoryPrompt.bodies),
             },
           }
         : {}),
@@ -656,7 +659,7 @@ export class Operations {
         text: historyText(body),
         body,
         ...(operation.gate.untrusted ? { untrustedContext: true } : {}),
-        profile: explanation.profile,
+        ...explanation.dependencies,
       });
     } catch (error) {
       this.#options.log(

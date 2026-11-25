@@ -96,9 +96,13 @@ export class ReaderMemory {
 
   snapshot(): Promise<ReaderMemorySnapshot> {
     return this.#serialized(async () => {
-      const profile = await this.#readProfile();
-      const history = await this.#readHistory();
-      const { revisions } = this.#profile;
+      // One read of the profile gives the entries of the prompt, their revisions, and the stale
+      // explanations that the history leaves out, so a profile log published meanwhile cannot set
+      // them apart.
+      await this.#loadProfile();
+      await this.#loadHistory();
+      const { entries: profile, revisions } = this.#profile;
+      const history = this.#history.events;
       if (
         this.#snapshot?.profile === profile &&
         this.#snapshot.revisions === revisions &&

@@ -23,6 +23,10 @@ export function latestProfileRecords(
   return latest;
 }
 
+/**
+ * The entry records that profile compaction drops: those a later record of the same entry
+ * supersedes. Removal records stay, because `staleExplanations` reads every removal of an entry.
+ */
 export function supersededProfileRecord(
   records: readonly StampedProfileRecord[],
 ): (record: StampedProfileRecord) => boolean {
@@ -51,18 +55,35 @@ export function entryRevision(record: Extract<StampedProfileRecord, { kind: "ent
   return record.revision ?? { time: record.time, counter: record.counter, writer: record.writer };
 }
 
+/** What a new explanation depends on, as its history record names it. */
+export interface ExplanationDependencies {
+  readonly profile: ProfileRevision[];
+  readonly anyChangeAfter?: Stamped;
+}
+
 /**
- * The revisions that a new explanation depends on: those of the profile in its prompt, and those
- * that the earlier explanations whose bodies its prompt holds depend on, because the new
- * explanation can repeat their text. An earlier explanation recorded without revisions is live only
- * while no entry has changed since it was made, so the profile in the prompt already holds the
- * revisions it was made with.
+ * What a new explanation depends on: the revisions of the profile in its prompt, and what the
+ * earlier explanations whose bodies its prompt holds depend on, because the new explanation can
+ * repeat their text. An earlier explanation recorded without revisions depends on every entry
+ * stamped before it, which the earliest such stamp carries forward.
  */
-export function explanationRevisions(
+export function explanationDependencies(
   profile: readonly ProfileRevision[],
   earlier: readonly Explanation[],
-): ProfileRevision[] {
+): ExplanationDependencies {
   const revisions = new Map<string, ProfileRevision>();
+  let anyChangeAfter: Stamped | undefined;
+  for (const event of earlier) {
+    const cutoff =
+      event.profile === undefined
+        ? { time: event.time, counter: event.counter, writer: event.writer }
+        : event.anyChangeAfter;
+    if (
+      cutoff !== undefined &&
+      (anyChangeAfter === undefined || compareStamped(cutoff, anyChangeAfter) < 0)
+    )
+      anyChangeAfter = cutoff;
+  }
   for (const dependency of [...profile, ...earlier.flatMap((event) => event.profile ?? [])]) {
     const { id, revision } = dependency;
     revisions.set(
@@ -70,47 +91,63 @@ export function explanationRevisions(
       dependency,
     );
   }
-  return [...revisions.values()];
+  return {
+    profile: [...revisions.values()],
+    ...(anyChangeAfter === undefined ? {} : { anyChangeAfter }),
+  };
 }
 
 /**
  * The explanations that the profile records make stale. An explanation can restate the profile
  * entries it depends on, so it leaves the history when one of them is edited or removed:
  *
- * - An explanation that names the revisions it depends on is stale when the latest record of one
- *   of those entries orders after the named revision and removes the entry or gives it another
- *   revision. An entry whose named revision has not arrived yet, or that no read record names,
- *   leaves the explanation live.
- * - An explanation without them is stale when the revision of an edit, or a removal, of any entry
- *   is stamped after it. An entry record whose `updatedAt` is later than its `createdAt` holds an
- *   edit.
+ * - An explanation that names the revisions it depends on is stale when a removal record of one of
+ *   those entries orders after the named revision, whatever record follows the removal, or when
+ *   the latest record of the entry orders after the named revision and gives it another revision.
+ *   An entry whose named revision has not arrived yet, or that no read record names, leaves the
+ *   explanation live. Profile compaction keeps every removal record, so the removal stays known.
+ * - An explanation without them, and one that names an `anyChangeAfter` stamp, is stale when the
+ *   revision of an edit, or a removal, of any entry is stamped after it or after that stamp. An
+ *   entry record whose `updatedAt` is later than its `createdAt` holds an edit.
  *
  * Adding an entry, and saving an inferred entry unchanged, leave every explanation live.
  */
 export function staleExplanations(records: readonly StampedProfileRecord[]): HistoryErasure {
   const latest = latestProfileRecords(records);
+  const removals = new Map<string, Stamped>();
   let change: Stamped | undefined;
+  const changedAt = (stamp: Stamped) => {
+    if (change === undefined || compareStamped(stamp, change) > 0) change = stamp;
+  };
+  for (const record of records) {
+    if (record.kind !== "entryRemoved") continue;
+    const removal = removals.get(record.id);
+    if (removal === undefined || compareStamped(record, removal) > 0)
+      removals.set(record.id, record);
+    changedAt(record);
+  }
   for (const record of latest.values()) {
-    const changed =
-      record.kind === "entryRemoved"
-        ? record
-        : record.entry.updatedAt > record.entry.createdAt
-          ? entryRevision(record)
-          : undefined;
-    if (changed !== undefined && (change === undefined || compareStamped(changed, change) > 0))
-      change = changed;
+    if (record.kind === "entry" && record.entry.updatedAt > record.entry.createdAt)
+      changedAt(entryRevision(record));
   }
   if (change === undefined) return NOTHING_STALE;
-  const latestChange = change;
+  const latestChange: Stamped = change;
   return (record) => {
     if (record.kind !== "explained") return false;
     if (record.profile === undefined) return compareStamped(latestChange, record) > 0;
+    if (
+      record.anyChangeAfter !== undefined &&
+      compareStamped(latestChange, record.anyChangeAfter) > 0
+    )
+      return true;
     return record.profile.some(({ id, revision }) => {
+      const removal = removals.get(id);
+      if (removal !== undefined && compareStamped(removal, revision) > 0) return true;
       const state = latest.get(id);
       return (
-        state !== undefined &&
+        state?.kind === "entry" &&
         compareStamped(state, revision) > 0 &&
-        (state.kind === "entryRemoved" || compareStamped(entryRevision(state), revision) !== 0)
+        compareStamped(entryRevision(state), revision) !== 0
       );
     });
   };

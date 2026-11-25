@@ -1146,6 +1146,139 @@ it("makes an explanation stale with the earlier explanations its prompt holds", 
   expect(await explainedTexts()).toEqual([]);
 });
 
+it("records the revisions of the profile in the prompt when a peer publishes during the snapshot", async () => {
+  const memory = library.readerMemory;
+  const peerStorage = new FileStorage(path(), peer);
+  const peerText = "A peer entry published while the snapshot is read";
+  const published: StampedProfileRecord = {
+    kind: "entry",
+    writer: peer,
+    time: 200,
+    counter: 0,
+    entry: {
+      id: randomUUID(),
+      category: "style",
+      text: peerText,
+      origin: "stated",
+      createdAt: 200,
+      updatedAt: 200,
+    },
+  };
+  // The peer's profile log appears right after the snapshot's first read of the profile.
+  let armed = false;
+  const readProfileRecords = storage.readProfileRecords.bind(storage);
+  vi.spyOn(storage, "readProfileRecords").mockImplementation(async () => {
+    const records = await readProfileRecords();
+    if (armed) {
+      armed = false;
+      await peerStorage.writeProfileRecords([published]);
+    }
+    return records;
+  });
+  const snapshot = memory.snapshot.bind(memory);
+  vi.spyOn(memory, "snapshot").mockImplementationOnce(() => {
+    armed = true;
+    return snapshot();
+  });
+  const text = "An explanation made without the peer entry.";
+  agent.script([
+    (context) => {
+      expect(JSON.stringify(context.messages)).not.toContain(peerText);
+      return fauxAssistantMessage(text);
+    },
+  ]);
+  await operate();
+  expect(await memory.profile()).toMatchObject([{ text: peerText }]);
+
+  await peerStorage.writeProfileRecords([
+    { kind: "entryRemoved", id: published.entry.id, writer: peer, time: 300, counter: 0 },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toEqual({ status: 200, body: { entries: [] } });
+  expect(await historyLog()).toContain(text);
+  expect(await explainedTexts()).toEqual([text]);
+});
+
+it("erases an explanation whose entry was removed although another writer confirmed it later", async () => {
+  const added = await library.readerMemory.addEntry(
+    { category: "environment", text: environment },
+    { sourceId, conversationId: randomUUID() },
+  );
+  if (added.kind !== "added") throw new Error("The inferred entry was not added.");
+  const { id, category, text: entryText, createdAt, updatedAt } = added.entry;
+  const { revision } = await revisionOf(id);
+  const earlier = "An explanation made with the inferred entry.";
+  agent.script([fauxAssistantMessage(earlier)]);
+  await operate();
+
+  const deleting = "peer000001";
+  const confirming = "peer000002";
+  await new FileStorage(path(), deleting).writeProfileRecords([
+    { kind: "entryRemoved", id, writer: deleting, time: 300, counter: 0 },
+  ]);
+  await new FileStorage(path(), confirming).writeProfileRecords([
+    {
+      kind: "entry",
+      entry: { id, category, text: entryText, origin: "stated", createdAt, updatedAt },
+      revision,
+      writer: confirming,
+      time: 400,
+      counter: 0,
+    },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toMatchObject({
+    status: 200,
+    body: { entries: [{ id, origin: "stated" }] },
+  });
+  expect(await historyLog()).not.toContain(earlier);
+  expect(await explainedTexts()).toEqual([]);
+});
+
+it("makes an explanation stale with an earlier explanation recorded without its prompt's profile", async () => {
+  const other = await openPeer();
+  const earlier = "An explanation the other writer recorded without the entries of its prompt.";
+  await other.readerMemory.record({
+    kind: "explained",
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text: earlier,
+    body: [paragraph(earlier)],
+  });
+  const derived = "A follow-up that can repeat the earlier explanation.";
+  agent.script([
+    (context) => {
+      expect(JSON.stringify(context.messages)).toContain(earlier);
+      return fauxAssistantMessage(derived);
+    },
+  ]);
+  await operate();
+  expect(await explainedTexts()).toEqual([derived, earlier]);
+
+  // An edit of an entry that this writer's profile never held.
+  const editing = "peer000002";
+  await new FileStorage(path(), editing).writeProfileRecords([
+    {
+      kind: "entry",
+      entry: {
+        id: randomUUID(),
+        category: "style",
+        text: remembered,
+        origin: "stated",
+        createdAt: 100,
+        updatedAt: 300,
+      },
+      writer: editing,
+      time: 300,
+      counter: 0,
+    },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toMatchObject({ status: 200 });
+  expect(await historyLog()).not.toContain(derived);
+  expect(await explainedTexts()).toEqual([]);
+});
+
 it("erases an explanation recorded without its prompt's profile after a later edit", async () => {
   const entry = await addProfile(environment);
   const text = "An explanation recorded without the entries of its prompt.";

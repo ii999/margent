@@ -171,6 +171,11 @@ export const HistoryRecord = Type.Union([
      * record without it counts as made with every entry stamped before it.
      */
     profile: Type.Optional(Type.Array(object({ id: MemoryId, revision: RecordStamp }))),
+    /**
+     * The earliest stamp of the earlier explanations without `profile` whose bodies the prompt of
+     * the call held. The explanation counts as made with every entry stamped before it too.
+     */
+    anyChangeAfter: Type.Optional(RecordStamp),
   }),
   object({
     kind: Type.Literal("asked"),
