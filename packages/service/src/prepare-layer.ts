@@ -11,7 +11,7 @@ import {
   type Patch,
   type SourceVersion,
 } from "@interleaf/document";
-import { HybridClock } from "./library/clock.js";
+import { HybridClock, latestOf } from "./library/clock.js";
 import { FileStorage } from "./library/file-storage.js";
 import { Installation } from "./library/installation.js";
 import { Library } from "./library/library.js";
@@ -185,11 +185,19 @@ export async function prepareLayer(
       throw new Error(
         `The prepared layer conflicts with existing patches (${applied.error.reason.kind}).`,
       );
+    // The prepared patches follow every earlier record of the same patches, however far ahead.
+    const ids = new Set(patches.map(({ id }) => id));
+    const superseded = (await storage.readRecords(sourceId, { maintain: false })).filter(
+      (record) =>
+        record.kind === "patches" &&
+        record.versionId === versionId &&
+        record.states.some(({ patchId }) => ids.has(patchId)),
+    );
     await storage.appendRecord(sourceId, {
       kind: "patches",
       versionId,
       writer,
-      ...clock.tick(),
+      ...clock.tickAfter(latestOf(superseded)),
       states: patches.map((patch) => ({ patchId: patch.id, patch, erase: true })),
     });
   } finally {

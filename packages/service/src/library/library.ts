@@ -35,15 +35,29 @@ import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
-import { compareStamped, type HybridClock } from "./clock.js";
+import {
+  compareTimestamps,
+  compareStamped,
+  latestOf,
+  type HybridClock,
+  type Stamped,
+  type Timestamp,
+} from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import { ReaderMemory } from "./reader-memory.js";
-import { ruleSetOf, type AnyRuleRecord, type RuleSet } from "./rule-records.js";
+import {
+  isRuleRecord,
+  ruleSetOf,
+  ruleStateOf,
+  type RuleSet,
+  type UnstampedRuleRecord,
+} from "./rule-records.js";
 import type {
   ConversationDeletion,
   LibraryStorage,
+  PatchRecord,
   ScanRecord,
   SourceRecord,
   StampedConversationRecord,
@@ -76,13 +90,6 @@ export interface LibraryOptions {
 }
 
 export type PositionOutcome = "stored" | "notFound" | "unresolved";
-
-/** A rule record before the clock stamps it. */
-export type UnstampedRuleRecord = AnyRuleRecord extends infer Record
-  ? Record extends AnyRuleRecord
-    ? Omit<Record, "time" | "counter" | "writer">
-    : never
-  : never;
 
 type DeletionMarker = Extract<StampedConversationRecord, { kind: "deleted" }>;
 interface ObservedDeletion {
@@ -117,6 +124,10 @@ export class Library {
   readonly #committedStaged = new Map<string, Set<string>>();
   readonly #startingPassages = new Set<string>();
   readonly #deletedConversations = new Map<string, Map<string, ObservedDeletion>>();
+  /** The latest record read or written of each patch, by source and `version\0patch`. */
+  readonly #patchStamps = new Map<string, Map<string, Timestamp>>();
+  /** The latest record read or written of each conversation, by `source/conversation`. */
+  readonly #conversationStamps = new Map<string, Timestamp>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -254,21 +265,21 @@ export class Library {
     records: readonly ConversationRecord[],
   ): Promise<boolean> {
     if (this.isConversationDeleted(sourceId, id)) return false;
-    const saved = await this.#storage.appendConversation(
-      sourceId,
-      id,
-      records.map((record) => ({
-        ...record,
-        ...this.#clock.tick(),
-        writer: this.#installation.writerId,
-      })),
-      {
-        canAppend: () => !this.isConversationDeleted(sourceId, id),
-        observe: (record) => {
-          this.#observeConversationRecord(sourceId, id, record);
-        },
+    // A conversation folds its records in order, so each new record follows every record of the
+    // conversation this writer has read.
+    let previous = this.#conversationStamps.get(`${sourceId}/${id}`);
+    const stamped = records.map((record) => {
+      const stamp = this.#stamp(previous);
+      previous = stamp;
+      return { ...record, ...stamp };
+    });
+    const saved = await this.#storage.appendConversation(sourceId, id, stamped, {
+      canAppend: () => !this.isConversationDeleted(sourceId, id),
+      observe: (record) => {
+        this.#observeConversationRecord(sourceId, id, record);
       },
-    );
+    });
+    if (saved) for (const record of stamped) this.#noteConversationStamp(sourceId, id, record);
     return saved && !this.isConversationDeleted(sourceId, id);
   }
 
@@ -284,7 +295,15 @@ export class Library {
     record: StampedConversationRecord,
   ): void {
     this.#clock.observe(record);
+    this.#noteConversationStamp(sourceId, id, record);
     if (record.kind === "deleted") this.#observeDeletion(sourceId, id, { marker: record });
+  }
+
+  #noteConversationStamp(sourceId: string, id: string, record: Timestamp): void {
+    const key = `${sourceId}/${id}`;
+    const known = this.#conversationStamps.get(key);
+    if (known === undefined || compareTimestamps(record, known) > 0)
+      this.#conversationStamps.set(key, { time: record.time, counter: record.counter });
   }
 
   #observeDeletion(
@@ -343,8 +362,7 @@ export class Library {
     const deletion: ConversationDeletion = {
       kind: "conversationDeleted",
       conversationId,
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(),
     };
     await this.#storage.appendRecord(sourceId, deletion);
     return deletion;
@@ -375,17 +393,24 @@ export class Library {
       .flatMap(fetchedAssets)
       .filter((asset) => asset.startsWith(ownPrefix))
       .map((asset) => asset.slice(ownPrefix.length));
-    await this.#storage.appendRecord(sourceId, {
+    // Each patch's new state or removal follows the patch's latest record that this writer read.
+    const known = this.#patchStamps.get(sourceId);
+    const superseded = [...touched.keys()].flatMap((id) => {
+      const stamp = known?.get(patchKey(versionId, id));
+      return stamp === undefined ? [] : [stamp];
+    });
+    const record: PatchRecord = {
       kind: "patches",
       versionId,
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(latestOf(superseded)),
       states: [...touched].map(([patchId, erase]) => ({
         patchId,
         erase,
         patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
       })),
-    });
+    };
+    await this.#storage.appendRecord(sourceId, record);
+    this.#notePatchStamps(sourceId, record);
     if (removedReferences.length > 0) this.#rememberCommittedStages(sourceId, removedReferences);
   }
 
@@ -441,28 +466,42 @@ export class Library {
   }
 
   /**
-   * Appends rule records to this writer's log of a source, stamped in order. A rule's new state or
-   * its deletion first reads every writer's log, so that its stamp follows every record it
-   * supersedes, and rewrites this writer's log without them in the same step.
+   * Appends rule records to this writer's log of a source, stamped in order. The records are
+   * stamped after every writer's records of the states they supersede, which `ruleStateOf` names.
+   * A rule's new state or its deletion also rewrites this writer's log without the records it
+   * supersedes in the same step.
    */
   async recordRules(sourceId: string, records: readonly UnstampedRuleRecord[]): Promise<void> {
-    if (records.some((record) => record.kind === "rule" || record.kind === "ruleDeleted"))
-      await this.#observeRecords(sourceId);
+    const erasing = records.some(
+      (record) => record.kind === "rule" || record.kind === "ruleDeleted",
+    );
+    const latest = new Map<string, Timestamp>();
+    for (const record of await this.#observeRecords(
+      sourceId,
+      erasing ? undefined : { maintain: false },
+    )) {
+      if (!isRuleRecord(record)) continue;
+      const state = ruleStateOf(record);
+      const known = state === undefined ? undefined : latest.get(state);
+      if (state !== undefined && (known === undefined || compareTimestamps(record, known) > 0))
+        latest.set(state, record);
+    }
+    let previous: Timestamp | undefined;
     await this.#storage.appendRecords(
       sourceId,
-      records.map((record) => ({
-        ...record,
-        ...this.#clock.tick(),
-        writer: this.#installation.writerId,
-      })),
+      records.map((record) => {
+        const state = ruleStateOf(record);
+        const stamp = this.#stamp(previous, state === undefined ? undefined : latest.get(state));
+        previous = stamp;
+        return { ...record, ...stamp };
+      }),
     );
   }
 
   /** Appends the usage of one model call to this writer's usage log. */
   async recordUsage(usage: CallUsage, operation: string, sourceId: string): Promise<void> {
     await this.#storage.appendUsage({
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(),
       kind: "usage",
       ...usage,
       operation,
@@ -519,10 +558,9 @@ export class Library {
     if (source === undefined) {
       return undefined;
     }
-    await this.#observeRecords(sourceId);
+    const records = await this.#observeRecords(sourceId);
     const record: SourceRecord = {
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(latestOf(records.filter((record) => record.kind === "trust"))),
       kind: "trust",
       trust,
     };
@@ -539,10 +577,9 @@ export class Library {
     if (source === undefined) {
       return undefined;
     }
-    await this.#observeRecords(sourceId);
+    const records = await this.#observeRecords(sourceId);
     await this.#storage.appendRecord(sourceId, {
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(latestOf(records.filter((record) => record.kind === "fiction"))),
       kind: "fiction",
       fiction,
     });
@@ -599,10 +636,12 @@ export class Library {
     versionId: string,
     scan: Pick<ScanRecord, "outcome" | "reason" | "flagged">,
   ): Promise<void> {
-    await this.#observeRecords(sourceId);
+    const records = await this.#observeRecords(sourceId);
+    const scans = records.filter(
+      (record) => record.kind === "scan" && record.versionId === versionId,
+    );
     await this.#storage.appendRecord(sourceId, {
-      ...this.#clock.tick(),
-      writer: this.#installation.writerId,
+      ...this.#stamp(latestOf(scans)),
       kind: "scan",
       versionId,
       outcome: scan.outcome,
@@ -1013,12 +1052,35 @@ export class Library {
       ...options,
       observe: (record) => {
         this.#clock.observe(record);
+        if (record.kind === "patches") this.#notePatchStamps(sourceId, record);
         if (record.kind === "conversationDeleted")
           this.#observeDeletion(sourceId, record.conversationId, { record });
       },
     });
     if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
     return records;
+  }
+
+  #notePatchStamps(sourceId: string, record: PatchRecord): void {
+    let known = this.#patchStamps.get(sourceId);
+    if (known === undefined) {
+      known = new Map();
+      this.#patchStamps.set(sourceId, known);
+    }
+    for (const { patchId } of record.states) {
+      const key = patchKey(record.versionId, patchId);
+      const latest = known.get(key);
+      if (latest === undefined || compareTimestamps(record, latest) > 0)
+        known.set(key, { time: record.time, counter: record.counter });
+    }
+  }
+
+  /**
+   * A stamp for a new record of this writer. A record that supersedes others passes the latest of
+   * them, so that it orders after them even when they are dated beyond the clock's drift bound.
+   */
+  #stamp(...superseded: readonly (Timestamp | undefined)[]): Stamped {
+    return { ...this.#clock.tickAfter(...superseded), writer: this.#installation.writerId };
   }
 
   #version(sourceId: string, versionId: string): Promise<SourceVersion> {
@@ -1105,6 +1167,10 @@ function containsBlock(blocks: readonly Block[], blockId: string): boolean {
     (block) =>
       block.id === blockId || (!isLeafBlock(block) && containsBlock(childBlocks(block), blockId)),
   );
+}
+
+function patchKey(versionId: string, patchId: string): string {
+  return `${versionId}\u0000${patchId}`;
 }
 
 function deletionMarker({ writer, time, counter }: ConversationDeletion) {

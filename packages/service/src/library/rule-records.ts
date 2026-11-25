@@ -115,6 +115,13 @@ export type AnyRuleRecord =
   | GlossaryEntryRecord
   | RuleDecisionRecord;
 
+/** A rule record before the clock stamps it. */
+export type UnstampedRuleRecord = AnyRuleRecord extends infer Record
+  ? Record extends AnyRuleRecord
+    ? Omit<Record, "time" | "counter" | "writer">
+    : never
+  : never;
+
 const RULE_KINDS: ReadonlySet<string> = new Set([
   "rule",
   "ruleDeleted",
@@ -143,6 +150,25 @@ export function canonicalJson(value: unknown): string {
     return `{${entries.map(([key, child]) => `${JSON.stringify(key)}:${canonicalJson(child)}`).join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+/**
+ * The state whose earlier records a rule record supersedes: a rule's wording and parameters, the
+ * result of a rule and block, or the decisions of a rule, whose newest apply. Undefined for a
+ * record whose effect does not depend on its place in the order: a deletion, an exclusion, and a
+ * glossary entry, of which the earliest applies.
+ */
+export function ruleStateOf(record: UnstampedRuleRecord): string | undefined {
+  switch (record.kind) {
+    case "rule":
+      return `rule\u0000${record.rule.id}`;
+    case "ruleResult":
+      return `result\u0000${record.versionId}\u0000${itemKey(record.ruleId, record.blockId)}`;
+    case "ruleDecision":
+      return `decision\u0000${record.versionId}\u0000${record.ruleId}`;
+    default:
+      return undefined;
+  }
 }
 
 export function itemKey(ruleId: string, blockId: string): string {

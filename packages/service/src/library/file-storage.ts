@@ -58,7 +58,7 @@ import type {
   UsageRecord,
   VersionMetadata,
 } from "./storage.js";
-import { compareStamped, type Stamped } from "./clock.js";
+import { COUNTER_LIMIT, compareStamped, TIME_LIMIT, type Stamped } from "./clock.js";
 import { supersededHistoryRecord, supersededProfileRecord } from "./memory-records.js";
 import { RULE_RECORD_SCHEMAS, supersededRuleRecord } from "./rule-records.js";
 import { DiagnosticError } from "../diagnostics.js";
@@ -88,9 +88,10 @@ const VersionFile = Compile(
   }),
 );
 
+/** A record's stamp. A line whose time or counter lies outside the clock's bounds is unreadable. */
 const Stamp = {
-  time: Type.Number(),
-  counter: Type.Integer({ minimum: 0 }),
+  time: Type.Integer({ minimum: 0, maximum: TIME_LIMIT }),
+  counter: Type.Integer({ minimum: 0, exclusiveMaximum: COUNTER_LIMIT }),
   writer: Type.String({ pattern: ID_PATTERN.source }),
 };
 const conversationId = Compile(ConversationId);

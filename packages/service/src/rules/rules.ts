@@ -53,7 +53,7 @@ import type { EventsConnection, HandlerResult } from "../api.js";
 import { describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
-import type { Library, UnstampedRuleRecord } from "../library/library.js";
+import type { Library } from "../library/library.js";
 import { glossMeetings } from "../library/memory-records.js";
 import {
   canonicalJson,
@@ -61,6 +61,7 @@ import {
   ruleRevision,
   type RuleResultRecord,
   type RuleSet,
+  type UnstampedRuleRecord,
 } from "../library/rule-records.js";
 import type { Installation } from "../library/installation.js";
 import {
