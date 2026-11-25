@@ -10,10 +10,12 @@ import {
   type ProfileEntryRequest,
   type HistoryRecord,
 } from "@interleaf/protocol";
+import { describeError } from "../diagnostics.js";
 import { normalize } from "../gate/material.js";
 import { latestOf, type HybridClock, type Stamped, type Timestamp } from "./clock.js";
 import type { Installation } from "./installation.js";
 import {
+  entryRevision,
   latestProfileRecords,
   liveHistoryRecords,
   staleExplanations,
@@ -21,6 +23,7 @@ import {
   type Explanation,
   type HistoryErasure,
   type HistoryEvent,
+  type ProfileRevision,
 } from "./memory-records.js";
 import type { LibraryStorage, StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 
@@ -38,6 +41,8 @@ type AddResult =
 
 export interface ReaderMemorySnapshot {
   readonly profile: readonly ProfileEntry[];
+  /** The revision of each entry of `profile`. */
+  readonly revisions: readonly ProfileRevision[];
   readonly history: readonly HistoryEvent[];
 }
 
@@ -53,13 +58,19 @@ export class ReaderMemory {
   #profile: {
     records: readonly StampedProfileRecord[];
     entries: ProfileEntry[];
+    revisions: ProfileRevision[];
     stale: HistoryErasure;
-  } = { records: [], entries: [], stale: staleExplanations([]) };
+  } = { records: [], entries: [], revisions: [], stale: staleExplanations([]) };
+  /**
+   * The history as last read, with the erasure it was read with. While that erasure is not the
+   * profile's, this writer's history log may still hold stale explanations, and the next read of
+   * the profile or the history maintains it.
+   */
   #history: {
     records: readonly StampedHistoryRecord[];
     events: HistoryEvent[];
     stale: HistoryErasure;
-  } = { records: [], events: [], stale: staleExplanations([]) };
+  } = { records: [], events: [], stale: this.#profile.stale };
   #snapshot?: ReaderMemorySnapshot;
 
   constructor(
@@ -87,11 +98,42 @@ export class ReaderMemory {
     return this.#serialized(async () => {
       const profile = await this.#readProfile();
       const history = await this.#readHistory();
-      if (this.#snapshot?.profile === profile && this.#snapshot.history === history) {
+      const { revisions } = this.#profile;
+      if (
+        this.#snapshot?.profile === profile &&
+        this.#snapshot.revisions === revisions &&
+        this.#snapshot.history === history
+      ) {
         return this.#snapshot;
       }
-      this.#snapshot = { profile, history };
+      this.#snapshot = { profile, revisions, history };
       return this.#snapshot;
+    });
+  }
+
+  /**
+   * The stale explanations as the profile last read names them. A history captured earlier, such
+   * as an operation's snapshot, is filtered with it before use.
+   */
+  get erasure(): HistoryErasure {
+    return this.#profile.stale;
+  }
+
+  /**
+   * Maintains this writer's history log, which removes erased records and the records of removed
+   * sources. When the profile cannot be read, the profile as last read decides which explanations
+   * are stale, so that the records of removed sources still leave the log.
+   */
+  maintainHistory(): Promise<void> {
+    return this.#serialized(async () => {
+      try {
+        await this.#loadProfile();
+      } catch (error) {
+        this.#log(
+          `the reader profile could not be read; the reading history was maintained with the profile as last read: ${describeError(error)}`,
+        );
+      }
+      await this.#loadHistory();
     });
   }
 
@@ -130,15 +172,36 @@ export class ReaderMemory {
   updateEntry(id: string, request: ProfileEntryRequest): Promise<ProfileEntry | undefined> {
     return this.#serialized(async () => {
       const existing = (await this.#readProfile()).find((entry) => entry.id === id);
-      if (existing === undefined) return undefined;
-      const stamp = this.#stamp(this.#latestProfileRecord(id));
+      const latest = this.#latestProfileRecord(id);
+      if (existing === undefined || latest?.kind !== "entry") return undefined;
+      const unchanged = request.category === existing.category && request.text === existing.text;
+      if (unchanged && existing.origin === "stated") return existing;
+      const stamp = this.#stamp(latest);
+      if (unchanged) {
+        // The reader confirms an inferred entry as their own. Its text stays the same, so the
+        // explanations made with it stay too.
+        const entry: ProfileEntry = {
+          ...request,
+          id,
+          origin: "stated",
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+        };
+        await this.#writeProfile({
+          ...stamp,
+          kind: "entry",
+          entry,
+          revision: entryRevision(latest),
+        });
+        return entry;
+      }
       const entry: ProfileEntry = {
         ...request,
         id,
         origin: "stated",
         createdAt: existing.createdAt,
-        // Every state of an entry has its own `updatedAt`, by which an explanation names the state
-        // it was made with, also when the clock ticks within one millisecond.
+        // An edit's `updatedAt` is later than its `createdAt`, by which the explanations recorded
+        // without the revisions of their prompt recognize it, also within one millisecond.
         updatedAt: Math.max(stamp.time, existing.updatedAt + 1),
       };
       await this.#writeProfile({ ...stamp, kind: "entry", entry }, true);
@@ -148,7 +211,10 @@ export class ReaderMemory {
 
   deleteEntry(id: string): Promise<boolean> {
     return this.#serialized(async () => {
-      if (!(await this.#readProfile()).some((entry) => entry.id === id)) return false;
+      // A repeated deletion of a removed entry succeeds once the profile read has completed the
+      // history maintenance that the first deletion may have left pending.
+      if (!(await this.#readProfile()).some((entry) => entry.id === id))
+        return this.#latestProfileRecord(id)?.kind === "entryRemoved";
       await this.#writeProfile(
         { ...this.#stamp(this.#latestProfileRecord(id)), kind: "entryRemoved", id },
         true,
@@ -275,21 +341,21 @@ export class ReaderMemory {
   }
 
   /**
-   * The profile. A read that brings a change of it also reads the history, which removes from this
-   * writer's history log the explanations that the change makes stale.
+   * The profile. While a change of it has not yet been applied to the history, a read also reads
+   * the history, which removes from this writer's history log the explanations that the change
+   * makes stale.
    */
   async #readProfile(): Promise<readonly ProfileEntry[]> {
-    if (await this.#loadProfile()) await this.#loadHistory();
+    await this.#loadProfile();
+    if (this.#history.stale !== this.#profile.stale) await this.#loadHistory();
     return this.#profile.entries;
   }
 
-  /** Reads the profile records and returns whether they changed. */
-  async #loadProfile(): Promise<boolean> {
+  async #loadProfile(): Promise<void> {
     const records = await this.#storage.readProfileRecords();
-    if (this.#profile.records === records) return false;
+    if (this.#profile.records === records) return;
     for (const record of records) this.#clock.observe(record);
     this.#setProfile(records);
-    return true;
   }
 
   async #writeProfile(record: StampedProfileRecord, erases = false): Promise<void> {
@@ -299,7 +365,8 @@ export class ReaderMemory {
   }
 
   #setProfile(records: readonly StampedProfileRecord[]): void {
-    const entries = [...latestProfileRecords(records).values()]
+    const latest = latestProfileRecords(records);
+    const entries = [...latest.values()]
       .flatMap((record) => (record.kind === "entry" ? [record.entry] : []))
       .sort(
         (a, b) =>
@@ -307,10 +374,17 @@ export class ReaderMemory {
           a.createdAt - b.createdAt ||
           a.id.localeCompare(b.id),
       );
+    const revisions = entries.flatMap((entry): ProfileRevision[] => {
+      const record = latest.get(entry.id);
+      return record?.kind === "entry" ? [{ id: entry.id, revision: entryRevision(record) }] : [];
+    });
     const changed = !isDeepStrictEqual(this.#profile.entries, entries);
     this.#profile = {
       records,
       entries: changed ? entries : this.#profile.entries,
+      revisions: isDeepStrictEqual(this.#profile.revisions, revisions)
+        ? this.#profile.revisions
+        : revisions,
       stale: staleExplanations(records),
     };
     if (changed) this.onChanged("profile");

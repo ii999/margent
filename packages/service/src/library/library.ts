@@ -47,6 +47,7 @@ import { conversationOf, type StoredConversation } from "./conversation-records.
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import { ReaderMemory, type ReaderMemorySnapshot } from "./reader-memory.js";
+import type { HistoryErasure } from "./memory-records.js";
 import {
   isRuleRecord,
   ruleSetOf,
@@ -124,7 +125,11 @@ export class Library {
   /** Memory snapshots without the history of removed sources, by the snapshot they filter. */
   readonly #liveMemory = new WeakMap<
     ReaderMemorySnapshot,
-    { readonly removed: number; readonly live: ReaderMemorySnapshot }
+    {
+      readonly removed: number;
+      readonly erasure: HistoryErasure;
+      readonly live: ReaderMemorySnapshot;
+    }
   >();
   /** The running erasure of each removed source's folder. */
   readonly #erasing = new Map<string, Promise<void>>();
@@ -182,16 +187,20 @@ export class Library {
   }
 
   /**
-   * A memory snapshot without the history of removed sources. A snapshot taken before a removal
-   * may still hold that history, so every use of a snapshot filters it first.
+   * A memory snapshot without the history of removed sources and without explanations that a
+   * later profile change made stale. A snapshot taken before a removal or such a change may still
+   * hold that history, so every use of a snapshot filters it first.
    */
   liveMemory(snapshot: ReaderMemorySnapshot): ReaderMemorySnapshot {
     const removed = this.#removedSources.size;
+    const erasure = this.readerMemory.erasure;
     const cached = this.#liveMemory.get(snapshot);
-    if (cached?.removed === removed) return cached.live;
-    const history = snapshot.history.filter((event) => !this.#removedSources.has(event.sourceId));
+    if (cached?.removed === removed && cached.erasure === erasure) return cached.live;
+    const history = snapshot.history.filter(
+      (event) => !this.#removedSources.has(event.sourceId) && !erasure(event),
+    );
     const live = history.length === snapshot.history.length ? snapshot : { ...snapshot, history };
-    this.#liveMemory.set(snapshot, { removed, live });
+    this.#liveMemory.set(snapshot, { removed, erasure, live });
     return live;
   }
 
@@ -322,10 +331,10 @@ export class Library {
     return erasing;
   }
 
-  /** Reads the history, which rewrites this writer's log without the removed sources' records. */
+  /** Rewrites this writer's history log without the removed sources' records. */
   async #eraseRemovedHistory(): Promise<void> {
     try {
-      await this.readerMemory.history();
+      await this.readerMemory.maintainHistory();
     } catch (error) {
       this.#log(
         `the reading history of a removed source could not be erased; the next read of the history tries again: ${describeError(error)}`,

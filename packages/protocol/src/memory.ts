@@ -124,9 +124,29 @@ export const MemoryRejection = Type.Union([
 ]);
 export type MemoryRejection = Static<typeof MemoryRejection>;
 
+/**
+ * The place of a record in the library's total order: its hybrid clock time and counter and the
+ * writer that stamped it.
+ */
+export const RecordStamp = object({
+  time: Type.Integer({ minimum: 0 }),
+  counter: Type.Integer({ minimum: 0 }),
+  writer: Id,
+});
+export type RecordStamp = Static<typeof RecordStamp>;
+
 /** The payload of one record in a writer's profile log, before clock and writer metadata. */
 export const ProfileRecord = Type.Union([
-  object({ kind: Type.Literal("entry"), entry: ProfileEntry }),
+  object({
+    kind: Type.Literal("entry"),
+    entry: ProfileEntry,
+    /**
+     * The earlier record that gave the entry its category and text, when this record keeps them:
+     * saving an inferred entry unchanged makes it stated without a new revision. Without it, the
+     * record itself is the revision.
+     */
+    revision: Type.Optional(RecordStamp),
+  }),
   object({ kind: Type.Literal("entryRemoved"), id: MemoryId }),
 ]);
 export type ProfileRecord = Static<typeof ProfileRecord>;
@@ -145,10 +165,12 @@ export const HistoryRecord = Type.Union([
     /** The model call that produced the explanation held untrusted material in its context. */
     untrustedContext: Type.Optional(Type.Literal(true)),
     /**
-     * The ID and `updatedAt` of every profile entry in the prompt of the call that produced the
-     * explanation. A record without it counts as made with every entry stamped before it.
+     * The revisions of profile entries the explanation can restate: for every entry in the prompt
+     * of the call that produced it, and every entry that an earlier explanation in that prompt
+     * names, the entry's ID and the stamp of the record that gave it its category and text. A
+     * record without it counts as made with every entry stamped before it.
      */
-    profile: Type.Optional(Type.Array(object({ id: MemoryId, updatedAt: Type.Number() }))),
+    profile: Type.Optional(Type.Array(object({ id: MemoryId, revision: RecordStamp }))),
   }),
   object({
     kind: Type.Literal("asked"),

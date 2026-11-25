@@ -34,6 +34,7 @@ import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
+import { explanationRevisions, type ProfileRevision } from "../library/memory-records.js";
 import { versionTextOf } from "../rules/chain.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
@@ -66,12 +67,12 @@ interface RunningOperation {
   readonly anchor: Anchor;
   readonly targetWords: number;
   /**
-   * For a result that the history records as an explanation, its term and the profile entries of
-   * its prompt by ID and `updatedAt`.
+   * For a result that the history records as an explanation, its term and the profile revisions
+   * it depends on.
    */
   readonly explanation?: {
     readonly term: string;
-    readonly profile: { readonly id: string; readonly updatedAt: number }[];
+    readonly profile: ProfileRevision[];
   };
   /** For a translation of a whole code listing, the language its rewrite is verified in. */
   readonly listingLanguage?: string;
@@ -262,7 +263,7 @@ export class Operations {
         ? {
             explanation: {
               term,
-              profile: snapshot.profile.map(({ id, updatedAt }) => ({ id, updatedAt })),
+              profile: explanationRevisions(snapshot.revisions, memoryPrompt.bodies),
             },
           }
         : {}),

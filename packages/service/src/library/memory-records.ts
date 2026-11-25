@@ -1,5 +1,5 @@
 import { termKey } from "@interleaf/protocol";
-import { compareStamped } from "./clock.js";
+import { compareStamped, type Stamped } from "./clock.js";
 import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 
 export type HistoryEvent = Extract<StampedHistoryRecord, { sourceId: string }>;
@@ -40,35 +40,77 @@ export type HistoryErasure = (record: StampedHistoryRecord) => boolean;
 /** Names no record. */
 export const NOTHING_STALE: HistoryErasure = () => false;
 
+/** A revision of a profile entry: its ID and the stamp of the record that gave its category and text. */
+export interface ProfileRevision {
+  readonly id: string;
+  readonly revision: Stamped;
+}
+
+/** The revision that an entry record carries: the earlier record it names, or the record itself. */
+export function entryRevision(record: Extract<StampedProfileRecord, { kind: "entry" }>): Stamped {
+  return record.revision ?? { time: record.time, counter: record.counter, writer: record.writer };
+}
+
 /**
- * The explanations that the profile records make stale. An explanation restates the profile its
- * call received, so it leaves the history when one of those entries is edited or removed:
+ * The revisions that a new explanation depends on: those of the profile in its prompt, and those
+ * that the earlier explanations whose bodies its prompt holds depend on, because the new
+ * explanation can repeat their text. An earlier explanation recorded without revisions is live only
+ * while no entry has changed since it was made, so the profile in the prompt already holds the
+ * revisions it was made with.
+ */
+export function explanationRevisions(
+  profile: readonly ProfileRevision[],
+  earlier: readonly Explanation[],
+): ProfileRevision[] {
+  const revisions = new Map<string, ProfileRevision>();
+  for (const dependency of [...profile, ...earlier.flatMap((event) => event.profile ?? [])]) {
+    const { id, revision } = dependency;
+    revisions.set(
+      JSON.stringify([id, revision.time, revision.counter, revision.writer]),
+      dependency,
+    );
+  }
+  return [...revisions.values()];
+}
+
+/**
+ * The explanations that the profile records make stale. An explanation can restate the profile
+ * entries it depends on, so it leaves the history when one of them is edited or removed:
  *
- * - An explanation that names the entries of its prompt is stale when one of them has since been
- *   removed or holds a later `updatedAt`. An entry that no read record names yet is one whose
- *   records have not arrived from the writer that added it, which leaves the explanation live.
- * - An explanation without them is stale when an edit or a removal of any entry is stamped after
- *   it.
+ * - An explanation that names the revisions it depends on is stale when the latest record of one
+ *   of those entries orders after the named revision and removes the entry or gives it another
+ *   revision. An entry whose named revision has not arrived yet, or that no read record names,
+ *   leaves the explanation live.
+ * - An explanation without them is stale when the revision of an edit, or a removal, of any entry
+ *   is stamped after it. An entry record whose `updatedAt` is later than its `createdAt` holds an
+ *   edit.
  *
- * Adding an entry leaves every explanation live.
+ * Adding an entry, and saving an inferred entry unchanged, leave every explanation live.
  */
 export function staleExplanations(records: readonly StampedProfileRecord[]): HistoryErasure {
   const latest = latestProfileRecords(records);
-  let change: StampedProfileRecord | undefined;
+  let change: Stamped | undefined;
   for (const record of latest.values()) {
-    const changes =
-      record.kind === "entryRemoved" || record.entry.updatedAt > record.entry.createdAt;
-    if (changes && (change === undefined || compareStamped(record, change) > 0)) change = record;
+    const changed =
+      record.kind === "entryRemoved"
+        ? record
+        : record.entry.updatedAt > record.entry.createdAt
+          ? entryRevision(record)
+          : undefined;
+    if (changed !== undefined && (change === undefined || compareStamped(changed, change) > 0))
+      change = changed;
   }
   if (change === undefined) return NOTHING_STALE;
   const latestChange = change;
   return (record) => {
     if (record.kind !== "explained") return false;
     if (record.profile === undefined) return compareStamped(latestChange, record) > 0;
-    return record.profile.some(({ id, updatedAt }) => {
+    return record.profile.some(({ id, revision }) => {
       const state = latest.get(id);
       return (
-        state !== undefined && (state.kind === "entryRemoved" || state.entry.updatedAt > updatedAt)
+        state !== undefined &&
+        compareStamped(state, revision) > 0 &&
+        (state.kind === "entryRemoved" || compareStamped(entryRevision(state), revision) !== 0)
       );
     });
   };
