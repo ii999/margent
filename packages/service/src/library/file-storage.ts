@@ -357,8 +357,8 @@ export class FileStorage implements LibraryStorage {
   async appendRemoval(record: SourceRemoval): Promise<void> {
     const folder = join(this.#root, "removals");
     const file = this.#ownRemovalLog;
-    // Reads of the removal logs take the same turn, and they see only the records that are
-    // durable, so none sees this record before its publication succeeded.
+    // Reads of the removal logs take the same turn, so none sees this record while its
+    // publication is in progress.
     await this.#serialized(folder, async () => {
       // The log on disk is read again first, so that the replacement keeps the records of a log
       // that synchronization brought.
@@ -375,8 +375,9 @@ export class FileStorage implements LibraryStorage {
         await syncFolder(folder);
         await syncFolder(this.#root);
       } catch (error) {
-        // The new log is visible but not known to be durable. No read of this service acts on
-        // it, and the previous content goes back where the disk allows it.
+        // The new log is visible but not known to be durable, and this publication acts on
+        // nothing. The previous content goes back where the disk allows it; where it does not, a
+        // later read finds the record in the log and acts on it then.
         await writeFileAtomic(file, removalLines(previous), this.#logCopyPrefix)
           .then(() => syncFolder(folder))
           .catch(() => undefined);

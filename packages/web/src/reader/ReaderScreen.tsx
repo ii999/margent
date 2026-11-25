@@ -809,10 +809,16 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     // window was disconnected, so their outcome is checked again.
     const reconnections = connection.reconnections;
     const reconnected = (): boolean => connection.reconnections !== reconnections;
+    // A removal answered for the source counts whenever it arrives: the window shows one source
+    // for as long as it is mounted, so a newer load attempt changes nothing about it. Other
+    // outcomes of a superseded attempt are dropped.
     const fail = (error: unknown, failure: LoadState): void => {
+      if (isSourceRemoved(error)) {
+        setRemoved(true);
+        return;
+      }
       if (cancelled()) return;
-      if (isSourceRemoved(error)) setRemoved(true);
-      else if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
+      if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
       else setState(failure);
     };
     call("document", { sourceId }, null).then(
@@ -822,17 +828,17 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         }
         titleRef.current = response.source.title;
         // Each chapter's failure is handled as it arrives: a removal answered for any chapter
-        // returns to the library, also after another chapter's failure was shown, and the first
-        // other failure shows the load error. The batch only tells whether every chapter loaded.
+        // returns to the library, also after another chapter's failure was shown or a newer
+        // attempt began, and the first other failure shows the load error. The batch only tells
+        // whether every chapter loaded.
         let failed = false;
         const requests = response.chapters.map((chapter) =>
           call("chapter", { sourceId, chapterId: chapter.id }, null),
         );
         for (const pending of requests) {
           void pending.catch((error: unknown) => {
-            if (cancelled()) return;
             if (isSourceRemoved(error)) {
-              setRemoved(true);
+              fail(error, "failed");
             } else if (!failed) {
               failed = true;
               fail(error, "failed");

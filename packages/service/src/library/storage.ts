@@ -230,9 +230,11 @@ export interface LibraryStorage {
   readRemovals(): Promise<readonly SourceRemoval[]>;
   /**
    * Adds a removal record to this writer's removal log and makes it durable on disk. No read of
-   * the removal logs in this process sees the record before it is durable, and a failure leaves
-   * the record out of every read. It fails without writing when this writer's existing removal
-   * log cannot be read, so that no record of it is lost.
+   * the removal logs in this process sees the record while the addition is in progress. When the
+   * addition fails, nothing acts on the record as part of it, and the previous log is put back
+   * where the disk allows; when that is not possible, the log on disk still holds the record and
+   * a later read observes it. It fails without writing when this writer's existing removal log
+   * cannot be read, so that no record of it is lost.
    */
   appendRemoval(record: SourceRemoval): Promise<void>;
   /** Removes a source's whole folder, every writer's files in it, without following links. */

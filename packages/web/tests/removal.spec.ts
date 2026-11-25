@@ -207,3 +207,36 @@ test("a removal answered for one chapter is seen while another chapter's answer 
   await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#/");
 });
+
+test("a removal answered for a chapter of an earlier load attempt still counts", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], {
+    otherChapters: [
+      {
+        id: "second",
+        title: "A second chapter",
+        blocks: [{ type: "paragraph", id: "second-1", content: [{ type: "text", text: "Two" }] }],
+      },
+    ],
+  });
+  peer.failChapter("chapter", "internal");
+  const secondRead = peer.holdChapter("second");
+  const lost = page.getByText("The connection to the Interleaf service was lost.");
+  await page.goto(`/#/read/${sourceId}`);
+  await secondRead.held;
+  await expect(page.getByText("The document could not be loaded.")).toBeVisible();
+
+  // The window reconnects and starts a new load, whose document read is held, before the
+  // second chapter of the first load answers that the source was removed.
+  peer.removeSourceUnannounced();
+  const documentRead = peer.holdDocument();
+  await peer.disconnect();
+  await expect(lost).toBeVisible();
+  await expect(lost).toHaveCount(0);
+  await documentRead.held;
+  await secondRead.answerRemoved();
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});

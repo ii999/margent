@@ -415,6 +415,11 @@ export async function library(
   >();
   /** Chapters whose reads are never answered, as when a response stalls. */
   const stalledChapters = new Set<string>();
+  /** Chapters whose reads wait until the test answers them, with the reads waiting. */
+  const heldChapters = new Map<
+    string,
+    { readonly routes: Route[]; readonly entered: () => void }
+  >();
   /** Reads of the source that wait, while held, until they fail as the network fails them. */
   let documentHold: { readonly routes: Route[]; readonly entered: () => void } | undefined;
   const popovers = new Map<string, readonly Block[]>();
@@ -918,6 +923,10 @@ export async function library(
     else if (path.includes("/chapters/") && (removed || removeAtChapterRead)) {
       removed = true;
       await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
+    } else if (path.includes("/chapters/") && heldChapters.has(path.split("/").at(-1) ?? "")) {
+      const hold = heldChapters.get(path.split("/").at(-1) ?? "");
+      hold?.routes.push(route);
+      hold?.entered();
     } else if (path.includes("/chapters/") && stalledChapters.has(path.split("/").at(-1) ?? "")) {
       // The response never arrives.
     } else if (path.includes("/chapters/") && chapterErrors.has(path.split("/").at(-1) ?? "")) {
@@ -1116,6 +1125,27 @@ export async function library(
      */
     removeSourceAtChapterRead() {
       removeAtChapterRead = true;
+    },
+    /**
+     * Holds the reads of one chapter; answers when the first is held, and a function that answers
+     * every held read that the source was removed.
+     */
+    holdChapter(chapterId: string): { held: Promise<void>; answerRemoved: () => Promise<void> } {
+      const routes: Route[] = [];
+      let entered: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      heldChapters.set(chapterId, { routes, entered });
+      return {
+        held,
+        answerRemoved: async () => {
+          heldChapters.delete(chapterId);
+          await Promise.all(
+            routes.map((route) => route.fulfill({ status: 410, json: { error: "sourceRemoved" } })),
+          );
+        },
+      };
     },
     /** Leaves the reads of one chapter without an answer. */
     stallChapter(chapterId: string) {
