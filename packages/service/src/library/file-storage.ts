@@ -1037,12 +1037,22 @@ export class FileStorage implements LibraryStorage {
         if (record !== undefined) records.push(record);
       }
     };
+    const completeLines = (text: string) => text.split("\n").slice(0, -1);
+    const names = await listFolder(folder);
+    const ownName = `${this.#writer}.jsonl`;
+    // This writer's log is read once, and the hold files are compared with that same text, so a
+    // rewrite that publishes meanwhile cannot make a record count twice.
+    const own = new Set(completeLines((await readTextIfExists(join(folder, ownName))) ?? ""));
+    add([...own]);
     const prefix = `.${this.#logCopyPrefix}`;
-    for (const name of await listFolder(folder)) {
-      if (name.endsWith(".jsonl")) {
-        add(((await readTextIfExists(join(folder, name))) ?? "").split("\n").slice(0, -1));
+    for (const name of names) {
+      if (name.endsWith(".jsonl") && name !== ownName) {
+        add(completeLines((await readTextIfExists(join(folder, name))) ?? ""));
       } else if (name.startsWith(prefix) && name.endsWith(HELD_SUFFIX)) {
-        add(await this.#unmergedHeldLines(folder, name));
+        const held = completeLines(await this.#unappliedHold(folder, name));
+        const unmerged = held.filter((line) => !own.has(line));
+        for (const line of unmerged) own.add(line);
+        add(unmerged);
       }
     }
     return records;
@@ -1182,9 +1192,10 @@ export class FileStorage implements LibraryStorage {
    *
    * A hold file left behind is removed when it holds the text its rewrite expected, which that
    * rewrite already applied to the log or left in place. Any other hold file is a copy that
-   * replaced the log during the rewrite: its lines are added to the log in a rewrite that keeps
-   * every line of the log, except an unfinished last line that `check` does not accept, and adds
-   * those not in it, and the hold file is removed once that rewrite is published. The next
+   * replaced the log during the rewrite: its lines are added to the log in a rewrite that drops
+   * only lines that are not JSON and an unfinished last line that `check` does not accept, from
+   * the log and the hold file alike, and adds the lines of the hold file that the log does not
+   * hold. The hold file is removed once that rewrite is published. The next
    * maintenance of the log treats the added lines as it treats records of any copy that arrives.
    * Returns whether a log was published.
    */
@@ -1220,17 +1231,6 @@ export class FileStorage implements LibraryStorage {
     const held = (await readTextIfExists(join(folder, name))) ?? "";
     const digest = name.slice(`.${this.#logCopyPrefix}`.length).split(".")[0];
     return createHash("sha256").update(held).digest("hex").slice(0, 32) === digest ? "" : held;
-  }
-
-  /**
-   * The complete lines of a hold file of this writer's log in `folder` that the log does not hold
-   * complete, as a read that leaves maintenance to later sees them.
-   */
-  async #unmergedHeldLines(folder: string, name: string): Promise<string[]> {
-    const held = (await this.#unappliedHold(folder, name)).split("\n").slice(0, -1);
-    const log = (await readTextIfExists(join(folder, `${this.#writer}.jsonl`))) ?? "";
-    const present = new Set(log.split("\n").slice(0, -1));
-    return held.filter((line) => !present.has(line));
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {

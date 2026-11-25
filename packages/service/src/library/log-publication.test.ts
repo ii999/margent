@@ -18,6 +18,9 @@ const interleaved = vi.hoisted(() => ({
   beforePublishing: [] as { path: string; change: () => Promise<void> }[],
   /** Runs before the next read of a hold file. */
   beforeReadingHold: undefined as (() => Promise<void>) | undefined,
+  /** Runs before the next read through `readTextIfExists` that follows a read of the path. */
+  afterReading: undefined as
+    { path: string; seen: boolean; change: () => Promise<void> } | undefined,
   /** Runs before a read of the path through `readTextIfExists`, after `skip` reads of it. */
   beforeReading: undefined as
     { path: string; skip: number; change: () => Promise<void> } | undefined,
@@ -52,6 +55,11 @@ vi.mock("./files.js", async (importOriginal) => {
   return {
     ...files,
     readTextIfExists: async (path: string) => {
+      const following = interleaved.afterReading;
+      if (following?.seen === true) {
+        interleaved.afterReading = undefined;
+        await following.change();
+      } else if (following?.path === path) following.seen = true;
       const pending = interleaved.beforeReading;
       if (pending?.path === path) {
         if (pending.skip > 0) pending.skip -= 1;
@@ -82,6 +90,7 @@ beforeEach(async () => {
   interleaved.beforePublishing = [];
   interleaved.beforeReadingHold = undefined;
   interleaved.beforeReading = undefined;
+  interleaved.afterReading = undefined;
 });
 
 afterEach(async () => {
@@ -342,4 +351,29 @@ it("recovers a held record once when the log ends with that record unfinished", 
   expect(await readFile(log, "utf8")).toBe(text);
   const read = await storage.readRecords(sourceId);
   expect(read.filter((record) => record.kind === "ruleDecision")).toHaveLength(DECISION_LIMIT);
+});
+
+it("counts a held decision once when a rewrite publishes it while a read parses the logs", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const decisions = Array.from({ length: DECISION_LIMIT }, (_, index): RuleDecisionRecord => ({
+    kind: "ruleDecision",
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    versionId,
+    ruleId: "00000000-0000-4000-8000-000000000001",
+    text: "A decision.",
+    writer,
+    time: index + 1,
+    counter: 0,
+  }));
+  const lines = decisions.map((decision) => line(decision));
+  await writeFile(log, lines.slice(0, -1).join(""));
+  // A rewrite carries the newest decision from a copy it held and publishes it right after the
+  // read first reads this writer's log, before the rewrite removes its hold file.
+  await leaveHold(lines.join(""));
+  interleaved.afterReading = { path: log, seen: false, change: () => restore(log, lines.join("")) };
+  const records = await new FileStorage(root, writer).readRecords(sourceId);
+  expect(interleaved.afterReading).toBeUndefined();
+  expect(records.filter((record) => record.kind === "ruleDecision")).toHaveLength(DECISION_LIMIT);
+  expect(await readFile(log, "utf8")).toBe(lines.join(""));
 });
