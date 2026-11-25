@@ -37,9 +37,12 @@ export async function writeFileAtomic(
 /**
  * Replaces the file at `path` as `writeFileAtomic` does, and keeps the file that the replacement
  * displaces: just before the rename, the file at `path` is hard-linked as `holdName` in the same
- * folder. Returns the path of that hold file, or `undefined` when no regular file was at `path`.
- * The hold file is the displaced file unless another file replaced it between the link and the
- * rename, which no atomic exchange available to Node can rule out.
+ * folder. Returns the path of that hold file, or `undefined` when nothing was displaced. When no
+ * file is at `path`, the new file is linked into place, which fails rather than replace a file
+ * that appears meanwhile, and that file is then held and replaced in turn. A symbolic link at
+ * `path` is replaced without a hold, without writing through it. The hold file is the displaced
+ * file unless another file replaced it between the link and the rename, which no atomic exchange
+ * available to Node can rule out.
  */
 export async function replaceFileHolding(
   path: string,
@@ -60,17 +63,27 @@ export async function replaceFileHolding(
     } finally {
       await handle.close();
     }
-    // A symbolic link at the path is replaced as it is, without writing through it.
-    const target = await lstat(path).catch((error: unknown) => {
-      if (isNotFound(error)) return undefined;
-      throw error;
-    });
-    if (target?.isFile() === true) {
+    for (;;) {
+      const target = await lstat(path).catch((error: unknown) => {
+        if (isNotFound(error)) return undefined;
+        throw error;
+      });
+      if (target?.isSymbolicLink() === true) break;
+      if (target !== undefined) {
+        try {
+          await link(path, hold);
+          held = hold;
+          break;
+        } catch (error) {
+          if (!isNotFound(error)) throw error;
+        }
+      }
       try {
-        await link(path, hold);
-        held = hold;
+        await link(temporary, path);
+        await rm(temporary, { force: true });
+        return undefined;
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        if (errorCode(error) !== "EEXIST") throw error;
       }
     }
     await rename(temporary, path);

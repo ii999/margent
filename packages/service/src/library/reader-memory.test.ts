@@ -25,7 +25,7 @@ import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
  */
 const interleaved = vi.hoisted(() => ({
   before: undefined as { path: string; change: () => Promise<void> } | undefined,
-  beforePublishing: undefined as { path: string; change: () => Promise<void> } | undefined,
+  beforePublishing: [] as { path: string; change: () => Promise<void> }[],
 }));
 
 vi.mock("./files.js", async (importOriginal) => {
@@ -41,11 +41,9 @@ vi.mock("./files.js", async (importOriginal) => {
       return files.readTextIfExists(path);
     },
     replaceFileHolding: async (path: string, data: string, prefix: string, holdName: string) => {
-      const pending = interleaved.beforePublishing;
-      if (pending?.path === path) {
-        interleaved.beforePublishing = undefined;
-        await pending.change();
-      }
+      const index = interleaved.beforePublishing.findIndex((pending) => pending.path === path);
+      const pending = index < 0 ? undefined : interleaved.beforePublishing.splice(index, 1)[0];
+      if (pending !== undefined) await pending.change();
       return files.replaceFileHolding(path, data, prefix, holdName);
     },
   } satisfies typeof Files;
@@ -874,18 +872,18 @@ it("keeps the records of a restored history log that arrives while a deletion re
   // A copy of the log, with the record to delete and one more, replaces it after the deletion read
   // the log and before it publishes the rewritten log.
   const log = readerLog("history");
-  interleaved.beforePublishing = {
+  interleaved.beforePublishing.push({
     path: log,
     change: async () => {
       const copy = join(folder, "restored-history.jsonl");
       await writeFile(copy, (await readFile(log, "utf8")) + `${JSON.stringify(record)}\n`);
       await rename(copy, log);
     },
-  };
+  });
   expect(await handlers.deleteHistoryRecord({ recordId: target.id }, null)).toEqual({
     status: 204,
   });
-  expect(interleaved.beforePublishing).toBeUndefined();
+  expect(interleaved.beforePublishing).toEqual([]);
 
   const text = await readFile(log, "utf8");
   expect(text).not.toContain(deleted);
@@ -895,6 +893,53 @@ it("keeps the records of a restored history log that arrives while a deletion re
   expect((await readdir(path("reader", "history"))).filter((name) => name.startsWith("."))).toEqual(
     [],
   );
+});
+
+/** Explains the term twice and returns the IDs of the two history records, the first one first. */
+async function twoExplanations(first: string, second: string) {
+  agent.script([fauxAssistantMessage(first)]);
+  await operate();
+  agent.script([fauxAssistantMessage(second)]);
+  await operate();
+  const ids = (await library.readerMemory.history()).flatMap((event) =>
+    event.kind === "explained" ? [{ id: event.id, text: event.text }] : [],
+  );
+  const id = (text: string) => {
+    const match = ids.find((event) => event.text === text);
+    if (match === undefined) throw new Error("The explanation was not recorded.");
+    return match.id;
+  };
+  return [id(first), id(second)] as const;
+}
+
+/** Replaces a file in one step, as a synchronization tool that restores a copy does. */
+async function restoreCopy(file: string, text: string) {
+  const copy = join(folder, "restored-copy.jsonl");
+  await writeFile(copy, text);
+  await rename(copy, file);
+}
+
+it("keeps a record of a newer version that a restored copy completes while a deletion rewrites the log", async () => {
+  const [deleted] = await twoExplanations("An explanation that the reader deletes.", "Another.");
+  const log = readerLog("history");
+  // A record of a kind that this version does not know, whose newline has not arrived yet.
+  const future = JSON.stringify({
+    kind: "futureKind",
+    id: randomUUID(),
+    writer: installation.writerId,
+    time: 500,
+    counter: 0,
+  });
+  await writeFile(log, (await readFile(log, "utf8")) + future);
+  interleaved.beforePublishing.push({
+    path: log,
+    change: async () => restoreCopy(log, (await readFile(log, "utf8")) + "\n"),
+  });
+  expect(await handlers.deleteHistoryRecord({ recordId: deleted }, null)).toEqual({ status: 204 });
+  expect(interleaved.beforePublishing).toEqual([]);
+  const text = await readFile(log, "utf8");
+  expect(text).toContain(future);
+  expect(text).not.toContain("An explanation that the reader deletes.");
 });
 
 it("recovers the hold files of a profile rewrite that a stopped service left behind", async () => {
