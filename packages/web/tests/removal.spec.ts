@@ -187,3 +187,23 @@ test("a first read that fails after a reconnection is made again and finds a mis
   ).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#/");
 });
+
+test("a removal answered for one chapter is seen while another chapter's answer stalls", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], {
+    otherChapters: [
+      {
+        id: "second",
+        title: "A second chapter",
+        blocks: [{ type: "paragraph", id: "second-1", content: [{ type: "text", text: "Two" }] }],
+      },
+    ],
+  });
+  peer.stallChapter("chapter");
+  peer.failChapter("second", "sourceRemoved");
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});

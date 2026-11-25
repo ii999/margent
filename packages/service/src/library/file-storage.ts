@@ -362,7 +362,10 @@ export class FileStorage implements LibraryStorage {
     await this.#serialized(folder, async () => {
       // The log on disk is read again first, so that the replacement keeps the records of a log
       // that synchronization brought.
-      const { records: previous } = await this.#loadOwnRemovals();
+      const { records: previous, readFailure } = await this.#loadOwnRemovals();
+      // A replacement written without the records of a log that could not be read would lose
+      // them, so the removal fails instead.
+      if (readFailure !== undefined) throw readFailure;
       const next = [...previous, record];
       await mkdir(folder, { recursive: true });
       // The file and its content are synced before the rename, so a failure up to here leaves
@@ -465,9 +468,12 @@ export class FileStorage implements LibraryStorage {
   async #loadOwnRemovals(): Promise<{
     readonly records: readonly SourceRemoval[];
     readonly failure: unknown;
+    /** The error of reading the log on disk, whose records may then be missing from `records`. */
+    readonly readFailure: Error | undefined;
   }> {
     const folder = join(this.#root, "removals");
     let failure: unknown;
+    let readFailure: Error | undefined;
     if (!this.#ownCopiesRemoved) {
       try {
         await this.#removeAbandonedLogCopies(folder);
@@ -493,7 +499,10 @@ export class FileStorage implements LibraryStorage {
         this.#ownUnsynced = true;
       }
     } catch (error) {
-      if (!isNotFound(error)) failure ??= error;
+      if (!isNotFound(error)) {
+        readFailure = error instanceof Error ? error : new Error(String(error));
+        failure ??= error;
+      }
     }
     if (this.#ownUnsynced) {
       try {
@@ -504,7 +513,7 @@ export class FileStorage implements LibraryStorage {
         failure ??= error;
       }
     }
-    return { records: this.#ownRemovals, failure };
+    return { records: this.#ownRemovals, failure, readFailure };
   }
 
   #markRemoved(sourceId: string): void {

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -326,6 +327,34 @@ it("applies this writer's removal log when its folder cannot be synced at startu
   expect(restarted.isSourceRemoved(sourceId)).toBe(true);
   expect(existsSync(join(root, "sources", sourceId))).toBe(false);
   expect((await restarted.list()).map(({ id }) => id)).toEqual([other.sourceId]);
+});
+
+it("keeps this writer's removal log that cannot be read, and fails a removal meanwhile", async () => {
+  const { sourceId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  await new FileStorage(root, installation.writerId).appendRemoval({
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  });
+  const removalLog = join(root, "removals", `${installation.writerId}.jsonl`);
+  const committed = await readFile(removalLog, "utf8");
+  // The log can be written but not read.
+  await chmod(removalLog, 0o200);
+  try {
+    const reopened = new FileStorage(root, installation.writerId);
+    await reopened.initialize();
+    const restarted = new Library({ storage: reopened, installation, clock: new HybridClock() });
+    await restarted.reconcileRemovals();
+
+    await expect(restarted.removeSource(other.sourceId)).rejects.toThrow("EACCES");
+    expect(existsSync(join(root, "sources", other.sourceId))).toBe(true);
+  } finally {
+    await chmod(removalLog, 0o600);
+  }
+  expect(await readFile(removalLog, "utf8")).toBe(committed);
 });
 
 it("honours this writer's removal log that arrives after the first read, and keeps it", async () => {

@@ -14,7 +14,7 @@ import { access, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { isNotFound } from "../library/files.js";
+import { entryExists, isNotFound } from "../library/files.js";
 import type { Log } from "../transport.js";
 import {
   planSteps,
@@ -360,8 +360,9 @@ export class Verifier {
   async #retryKeptWorkspaces(): Promise<void> {
     for (const [root, removed] of this.#keptWorkspaces) {
       if (!(await this.#removeWorkspace(root))) continue;
-      this.#keptWorkspaces.delete(root);
-      removed?.();
+      // Retries that run at once may both remove a workspace; only the one that ends its pending
+      // entry reports it.
+      if (this.#keptWorkspaces.delete(root)) removed?.();
     }
   }
 
@@ -370,12 +371,27 @@ export class Verifier {
    * confirmed to be gone. A failure is logged.
    */
   async #removeWorkspace(root: string): Promise<boolean> {
+    const unconfirmed = (error: unknown): false => {
+      this.#log(
+        `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
+      );
+      return false;
+    };
+    // Only the absence of the workspace at the path it was created at confirms its removal.
+    try {
+      if (!(await entryExists(root))) return true;
+    } catch (error) {
+      return unconfirmed(error);
+    }
     try {
       // Nothing is deleted unless the workspace lies in the verifier's own folder and has a
       // workspace's name. A failure to look the folder up leaves the removal unconfirmed.
       const folder = await workspaceFolder({ create: false });
-      if (folder === undefined) return true;
-      if (dirname(root) !== folder || !WORKSPACE_NAME.test(basename(root))) {
+      if (
+        folder === undefined ||
+        dirname(root) !== folder ||
+        !WORKSPACE_NAME.test(basename(root))
+      ) {
         throw Object.assign(new Error("not a verification workspace"), { code: "EINVAL" });
       }
       const entry = await lstat(root);
@@ -392,14 +408,12 @@ export class Verifier {
         await execFileAsync("/bin/chmod", ["-R", "u+rwx", root]).catch(() => undefined);
         await execFileAsync("/bin/rm", ["-rf", root]);
       }
-      await lstat(root);
-      throw Object.assign(new Error("still present"), { code: "EEXIST" });
+      if (await entryExists(root)) {
+        throw Object.assign(new Error("still present"), { code: "EEXIST" });
+      }
+      return true;
     } catch (error) {
-      if (isNotFound(error)) return true;
-      this.#log(
-        `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
-      );
-      return false;
+      return unconfirmed(error);
     }
   }
 }

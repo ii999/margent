@@ -821,21 +821,26 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           return;
         }
         titleRef.current = response.source.title;
-        // Every chapter's answer is looked at, so that a removal answered for one of them is
-        // seen even when another failed first.
-        const answers = await Promise.allSettled(
-          response.chapters.map((chapter) =>
-            call("chapter", { sourceId, chapterId: chapter.id }, null),
-          ),
+        // Each chapter's failure is handled as it arrives: a removal answered for any chapter
+        // returns to the library, also after another chapter's failure was shown, and the first
+        // other failure shows the load error. The batch only tells whether every chapter loaded.
+        let failed = false;
+        const requests = response.chapters.map((chapter) =>
+          call("chapter", { sourceId, chapterId: chapter.id }, null),
         );
-        if (cancelled()) return;
-        const errors = answers.flatMap((answer) =>
-          answer.status === "rejected" ? [answer.reason as unknown] : [],
-        );
-        if (errors.length > 0) {
-          fail(errors.find(isSourceRemoved) ?? errors[0], "failed");
-          return;
+        for (const pending of requests) {
+          void pending.catch((error: unknown) => {
+            if (cancelled()) return;
+            if (isSourceRemoved(error)) {
+              setRemoved(true);
+            } else if (!failed) {
+              failed = true;
+              fail(error, "failed");
+            }
+          });
         }
+        const answers = await Promise.allSettled(requests);
+        if (cancelled() || answers.some((answer) => answer.status === "rejected")) return;
         const chapters = answers.flatMap((answer) =>
           answer.status === "fulfilled" && answer.value !== null ? [answer.value] : [],
         );

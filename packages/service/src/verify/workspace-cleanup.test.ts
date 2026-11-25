@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import type * as FileSystem from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, sep } from "node:path";
 import { expect, it, vi } from "vitest";
 import { testSandboxSweep } from "../testing/sandbox-sweep.js";
@@ -13,6 +14,8 @@ const fault = vi.hoisted(() => ({
   armed: false,
   failing: false,
   workspace: undefined as string | undefined,
+  /** Whether the temporary directory cannot be resolved, as when its link is missing. */
+  temporaryMissing: false,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -28,6 +31,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         fault.workspace = dirname(dirname(path));
       }
     }) as typeof fs.writeFile,
+    realpath: (async (...args: Parameters<typeof fs.realpath>) => {
+      if (fault.temporaryMissing && args[0] === tmpdir()) {
+        throw Object.assign(new Error("ENOENT: no such file or directory, realpath"), {
+          code: "ENOENT",
+        });
+      }
+      return fs.realpath(...args);
+    }) as typeof fs.realpath,
     lstat: (async (...args: Parameters<typeof fs.lstat>) => {
       const [path] = args;
       if (fault.failing && typeof path === "string" && basename(path) === WORKSPACE_FOLDER) {
@@ -64,8 +75,18 @@ it("keeps a workspace pending when its folder cannot be looked up, and removes i
     true,
   );
 
-  // The lookup works again, and the next verification removes the pending workspace.
+  // The temporary directory cannot be resolved during the next attempt, which proves nothing
+  // about the workspace's own path, so it stays pending.
   fault.failing = false;
+  fault.temporaryMissing = true;
+  await expect(
+    verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false }),
+  ).rejects.toThrow("ENOENT");
+  expect(existsSync(workspace)).toBe(true);
+  expect(events).toEqual(["kept"]);
+
+  // The lookup works again, and the next verification removes the pending workspace.
+  fault.temporaryMissing = false;
   await verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false });
   expect(existsSync(workspace)).toBe(false);
   expect(events).toEqual(["kept", "removed"]);

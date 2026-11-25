@@ -413,6 +413,8 @@ export async function library(
     string,
     { readonly error: "internal" | "sourceRemoved"; readonly delayMs: number }
   >();
+  /** Chapters whose reads are never answered, as when a response stalls. */
+  const stalledChapters = new Set<string>();
   /** Reads of the source that wait, while held, until they fail as the network fails them. */
   let documentHold: { readonly routes: Route[]; readonly entered: () => void } | undefined;
   const popovers = new Map<string, readonly Block[]>();
@@ -916,6 +918,8 @@ export async function library(
     else if (path.includes("/chapters/") && (removed || removeAtChapterRead)) {
       removed = true;
       await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
+    } else if (path.includes("/chapters/") && stalledChapters.has(path.split("/").at(-1) ?? "")) {
+      // The response never arrives.
     } else if (path.includes("/chapters/") && chapterErrors.has(path.split("/").at(-1) ?? "")) {
       const answer = chapterErrors.get(path.split("/").at(-1) ?? "");
       if (answer === undefined) throw new Error("Expected a chapter error.");
@@ -1112,6 +1116,10 @@ export async function library(
      */
     removeSourceAtChapterRead() {
       removeAtChapterRead = true;
+    },
+    /** Leaves the reads of one chapter without an answer. */
+    stallChapter(chapterId: string) {
+      stalledChapters.add(chapterId);
     },
     /** Answers reads of one chapter with an error after a delay. */
     failChapter(chapterId: string, error: "internal" | "sourceRemoved", delayMs = 0) {
