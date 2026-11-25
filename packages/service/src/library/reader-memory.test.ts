@@ -15,8 +15,29 @@ import { startTransport } from "../transport.js";
 import { HybridClock } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
 import { Installation } from "./installation.js";
+import type * as Files from "./files.js";
 import { Library } from "./library.js";
 import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
+
+/** A change of a log that a test makes right before the storage reads that log to rewrite it. */
+const interleaved = vi.hoisted(() => ({
+  before: undefined as { path: string; change: () => Promise<void> } | undefined,
+}));
+
+vi.mock("./files.js", async (importOriginal) => {
+  const files = await importOriginal<typeof Files>();
+  return {
+    ...files,
+    readTextIfExists: async (path: string) => {
+      const pending = interleaved.before;
+      if (pending?.path === path) {
+        interleaved.before = undefined;
+        await pending.change();
+      }
+      return files.readTextIfExists(path);
+    },
+  } satisfies typeof Files;
+});
 
 const sourceId = "source0001";
 const otherSource = "source0002";
@@ -44,6 +65,15 @@ function path(...parts: string[]): string {
 
 function readerLog(part: "profile" | "history", writer = installation.writerId): string {
   return path("reader", part, writer + ".jsonl");
+}
+
+/** Writes a writer's profile log as synchronization delivers it, without compacting it. */
+async function publishProfileLog(writer: string, records: readonly StampedProfileRecord[]) {
+  await mkdir(path("reader", "profile"), { recursive: true });
+  await writeFile(
+    readerLog("profile", writer),
+    records.map((record) => `${JSON.stringify(record)}\n`).join(""),
+  );
 }
 
 async function snapshotFiles() {
@@ -1215,7 +1245,7 @@ it("keeps an entry removed and erases its explanation although another writer co
   await new FileStorage(path(), deleting).writeProfileRecords([
     { kind: "entryRemoved", id, writer: deleting, time: 300, counter: 0 },
   ]);
-  await new FileStorage(path(), confirming).writeProfileRecords([
+  await publishProfileLog(confirming, [
     {
       kind: "entry",
       entry: { id, category, text: entryText, origin: "stated", createdAt, updatedAt },
@@ -1225,6 +1255,7 @@ it("keeps an entry removed and erases its explanation although another writer co
       counter: 0,
     },
   ]);
+  expect(await readFile(readerLog("profile", confirming), "utf8")).toContain(entryText);
   // The confirmation keeps the revision that the removal orders after, so the entry stays removed.
   expect(await handlers.readerProfile({}, null)).toEqual({ status: 200, body: { entries: [] } });
   expect(await readFile(readerLog("profile"), "utf8")).not.toContain(entryText);
@@ -1255,7 +1286,7 @@ it("keeps an edit in force and on disk when another writer later confirms the ea
 
   // A writer that had not read the edit confirms the inferred entry, stamped after the edit.
   const confirming = "peer000002";
-  await new FileStorage(path(), confirming).writeProfileRecords([
+  await publishProfileLog(confirming, [
     {
       kind: "entry",
       entry: { id, category, text: environment, origin: "stated", createdAt, updatedAt },
@@ -1265,6 +1296,7 @@ it("keeps an edit in force and on disk when another writer later confirms the ea
       counter: 0,
     },
   ]);
+  expect(await readFile(readerLog("profile", confirming), "utf8")).toContain(environment);
   expect(await handlers.readerProfile({}, null)).toMatchObject({
     status: 200,
     body: { entries: [{ id, text: edited }] },
@@ -1272,6 +1304,62 @@ it("keeps an edit in force and on disk when another writer later confirms the ea
   expect(await readFile(readerLog("profile"), "utf8")).toContain(edited);
   expect(await historyLog()).toContain(later);
   expect(await explainedTexts()).toEqual([later]);
+});
+
+it("keeps the profile records that reach the writer's log between its scan and its rewrite", async () => {
+  const entry = await addProfile(environment);
+  const own = installation.writerId;
+  const edited = "Package manager npm on this workstation";
+  const restored: StampedProfileRecord[] = [
+    {
+      kind: "entry",
+      entry: { ...entry, text: edited, updatedAt: 500 },
+      writer: own,
+      time: 500,
+      counter: 0,
+    },
+    {
+      kind: "entry",
+      entry: { ...entry, id: randomUUID(), text: remembered, createdAt: 500, updatedAt: 500 },
+      writer: own,
+      time: 500,
+      counter: 1,
+    },
+  ];
+  // A peer record makes the next read maintain this writer's log. A restored copy of the log, with
+  // an edit and an entry that the read's scan has not seen, replaces it before the rewrite reads it.
+  await publishProfileLog(peer, [
+    {
+      kind: "entry",
+      entry: {
+        ...entry,
+        id: randomUUID(),
+        text: "Reads on a train",
+        createdAt: 200,
+        updatedAt: 200,
+      },
+      writer: peer,
+      time: 200,
+      counter: 0,
+    },
+  ]);
+  const log = readerLog("profile");
+  interleaved.before = {
+    path: log,
+    change: async () => {
+      const current = await readFile(log, "utf8");
+      await writeFile(log, current + restored.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    },
+  };
+  await handlers.readerProfile({}, null);
+  expect(interleaved.before).toBeUndefined();
+
+  const text = await readFile(log, "utf8");
+  expect(text).toContain(edited);
+  expect(text).toContain(remembered);
+  expect((await library.readerMemory.profile()).map(({ text }) => text).sort()).toEqual(
+    [edited, remembered, "Reads on a train"].sort(),
+  );
 });
 
 it("keeps an explanation whose revision is in transit when a confirmation of an earlier revision and an unrelated removal arrive", async () => {

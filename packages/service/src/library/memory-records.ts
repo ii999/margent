@@ -21,6 +21,8 @@ export interface ProfileEntryState {
    * Absent when the entry is removed.
    */
   readonly current?: EntryRecord;
+  /** The entry record that ranks highest, which is `current` unless the entry is removed. */
+  readonly latest?: EntryRecord;
   /** The latest revision that any record of the entry carries. */
   readonly revision?: Stamped;
   /** The latest removal record of the entry. */
@@ -62,6 +64,7 @@ export function profileEntryStates(
       revision === undefined || (removal !== undefined && compareStamped(removal, revision) > 0);
     states.set(id, {
       ...(removed ? {} : { current: entry }),
+      ...(entry === undefined ? {} : { latest: entry }),
       ...(revision === undefined ? {} : { revision }),
       ...(removal === undefined ? {} : { removal }),
       last,
@@ -71,9 +74,11 @@ export function profileEntryStates(
 }
 
 /**
- * The records that profile compaction drops: an entry record other than its entry's current one,
- * and every entry record of a removed entry. Removal records stay, because a removal decides
- * against every revision it orders after.
+ * The records that profile compaction drops: an entry record that a known entry record of the same
+ * entry outranks, or whose revision a known removal orders after. Removal records stay, because a
+ * removal decides against every revision it orders after. The rewrite applies this to the log as
+ * it reads it again, so a record that the given records do not hold, or that outranks all of them,
+ * stays.
  */
 export function supersededProfileRecord(
   records: readonly StampedProfileRecord[],
@@ -81,9 +86,12 @@ export function supersededProfileRecord(
   const states = profileEntryStates(records);
   return (record) => {
     if (record.kind !== "entry") return false;
-    const current = states.get(record.entry.id)?.current;
-    // The records may be parsed again from the log, so the current record is found by its stamp.
-    return current === undefined || compareStamped(current, record) !== 0;
+    const state = states.get(record.entry.id);
+    if (state === undefined) return false;
+    return (
+      (state.removal !== undefined && compareStamped(state.removal, entryRevision(record)) > 0) ||
+      (state.latest !== undefined && compareEntryRecords(state.latest, record) > 0)
+    );
   };
 }
 
