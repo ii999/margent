@@ -7,34 +7,83 @@ export type Explanation = Extract<HistoryEvent, { kind: "explained" }>;
 
 const HISTORY_LIMIT = 2_000;
 
+type EntryRecord = Extract<StampedProfileRecord, { kind: "entry" }>;
+
 function profileId(record: StampedProfileRecord): string {
   return record.kind === "entry" ? record.entry.id : record.id;
 }
 
-export function latestProfileRecords(
-  records: readonly StampedProfileRecord[],
-): ReadonlyMap<string, StampedProfileRecord> {
-  const latest = new Map<string, StampedProfileRecord>();
-  for (const record of records) {
-    const id = profileId(record);
-    const previous = latest.get(id);
-    if (previous === undefined || compareStamped(record, previous) > 0) latest.set(id, record);
-  }
-  return latest;
+/** What the records of one profile entry establish. */
+export interface ProfileEntryState {
+  /**
+   * The record that gives the entry's current state: of the entry records with the latest
+   * revision, the one stamped last, so a confirmation applies only to the revision it names.
+   * Absent when the entry is removed.
+   */
+  readonly current?: EntryRecord;
+  /** The latest revision that any record of the entry carries. */
+  readonly revision?: Stamped;
+  /** The latest removal record of the entry. */
+  readonly removal?: Stamped;
+  /** The latest record of the entry of any kind, which a new record of it orders after. */
+  readonly last: Stamped;
+}
+
+/** Orders entry records by their revision, and records of one revision by their own stamp. */
+function compareEntryRecords(a: EntryRecord, b: EntryRecord): number {
+  return compareStamped(entryRevision(a), entryRevision(b)) || compareStamped(a, b);
 }
 
 /**
- * The entry records that profile compaction drops: those a later record of the same entry
- * supersedes. Removal records stay, because `staleExplanations` reads every removal of an entry.
+ * The state of every profile entry that the records name. An entry is removed when its latest
+ * removal orders after its latest revision; a confirmation, which keeps an earlier revision, never
+ * outranks an edit or a removal.
+ */
+export function profileEntryStates(
+  records: readonly StampedProfileRecord[],
+): ReadonlyMap<string, ProfileEntryState> {
+  const top = new Map<string, { entry?: EntryRecord; removal?: Stamped; last: Stamped }>();
+  for (const record of records) {
+    const id = profileId(record);
+    const known = top.get(id) ?? { last: record };
+    if (compareStamped(record, known.last) > 0) known.last = record;
+    if (record.kind === "entryRemoved") {
+      if (known.removal === undefined || compareStamped(record, known.removal) > 0)
+        known.removal = record;
+    } else if (known.entry === undefined || compareEntryRecords(record, known.entry) > 0) {
+      known.entry = record;
+    }
+    top.set(id, known);
+  }
+  const states = new Map<string, ProfileEntryState>();
+  for (const [id, { entry, removal, last }] of top) {
+    const revision = entry === undefined ? undefined : entryRevision(entry);
+    const removed =
+      revision === undefined || (removal !== undefined && compareStamped(removal, revision) > 0);
+    states.set(id, {
+      ...(removed ? {} : { current: entry }),
+      ...(revision === undefined ? {} : { revision }),
+      ...(removal === undefined ? {} : { removal }),
+      last,
+    });
+  }
+  return states;
+}
+
+/**
+ * The records that profile compaction drops: an entry record other than its entry's current one,
+ * and every entry record of a removed entry. Removal records stay, because a removal decides
+ * against every revision it orders after.
  */
 export function supersededProfileRecord(
   records: readonly StampedProfileRecord[],
 ): (record: StampedProfileRecord) => boolean {
-  const latest = latestProfileRecords(records);
+  const states = profileEntryStates(records);
   return (record) => {
     if (record.kind !== "entry") return false;
-    const newest = latest.get(record.entry.id);
-    return newest !== undefined && compareStamped(newest, record) > 0;
+    const current = states.get(record.entry.id)?.current;
+    // The records may be parsed again from the log, so the current record is found by its stamp.
+    return current === undefined || compareStamped(current, record) !== 0;
   };
 }
 
@@ -51,7 +100,7 @@ export interface ProfileRevision {
 }
 
 /** The revision that an entry record carries: the earlier record it names, or the record itself. */
-export function entryRevision(record: Extract<StampedProfileRecord, { kind: "entry" }>): Stamped {
+export function entryRevision(record: EntryRecord): Stamped {
   return record.revision ?? { time: record.time, counter: record.counter, writer: record.writer };
 }
 
@@ -101,11 +150,10 @@ export function explanationDependencies(
  * The explanations that the profile records make stale. An explanation can restate the profile
  * entries it depends on, so it leaves the history when one of them is edited or removed:
  *
- * - An explanation that names the revisions it depends on is stale when a removal record of one of
- *   those entries orders after the named revision, whatever record follows the removal, or when
- *   the latest record of the entry orders after the named revision and gives it another revision.
- *   An entry whose named revision has not arrived yet, or that no read record names, leaves the
- *   explanation live. Profile compaction keeps every removal record, so the removal stays known.
+ * - An explanation that names the revisions it depends on is stale when the latest removal, or the
+ *   latest revision, of one of those entries orders after the named revision. An entry whose named
+ *   revision has not arrived yet, or that no read record names, leaves the explanation live.
+ *   Confirmations keep an earlier revision and so never make an explanation stale.
  * - An explanation without them, and one that names an `anyChangeAfter` stamp, is stale when the
  *   revision of an edit, or a removal, of any entry is stamped after it or after that stamp. An
  *   entry record whose `updatedAt` is later than its `createdAt` holds an edit.
@@ -113,25 +161,20 @@ export function explanationDependencies(
  * Adding an entry, and saving an inferred entry unchanged, leave every explanation live.
  */
 export function staleExplanations(records: readonly StampedProfileRecord[]): HistoryErasure {
-  const latest = latestProfileRecords(records);
-  const removals = new Map<string, Stamped>();
+  const states = profileEntryStates(records);
   let change: Stamped | undefined;
-  const changedAt = (stamp: Stamped) => {
-    if (change === undefined || compareStamped(stamp, change) > 0) change = stamp;
+  const changedAt = (stamp: Stamped | undefined) => {
+    if (stamp !== undefined && (change === undefined || compareStamped(stamp, change) > 0))
+      change = stamp;
   };
   for (const record of records) {
-    if (record.kind !== "entryRemoved") continue;
-    const removal = removals.get(record.id);
-    if (removal === undefined || compareStamped(record, removal) > 0)
-      removals.set(record.id, record);
-    changedAt(record);
-  }
-  for (const record of latest.values()) {
-    if (record.kind === "entry" && record.entry.updatedAt > record.entry.createdAt)
-      changedAt(entryRevision(record));
+    if (record.kind === "entryRemoved") changedAt(record);
+    else if (record.entry.updatedAt > record.entry.createdAt) changedAt(entryRevision(record));
   }
   if (change === undefined) return NOTHING_STALE;
   const latestChange: Stamped = change;
+  const after = (stamp: Stamped | undefined, revision: Stamped) =>
+    stamp !== undefined && compareStamped(stamp, revision) > 0;
   return (record) => {
     if (record.kind !== "explained") return false;
     if (record.profile === undefined) return compareStamped(latestChange, record) > 0;
@@ -141,14 +184,8 @@ export function staleExplanations(records: readonly StampedProfileRecord[]): His
     )
       return true;
     return record.profile.some(({ id, revision }) => {
-      const removal = removals.get(id);
-      if (removal !== undefined && compareStamped(removal, revision) > 0) return true;
-      const state = latest.get(id);
-      return (
-        state?.kind === "entry" &&
-        compareStamped(state, revision) > 0 &&
-        compareStamped(entryRevision(state), revision) !== 0
-      );
+      const state = states.get(id);
+      return after(state?.removal, revision) || after(state?.revision, revision);
     });
   };
 }

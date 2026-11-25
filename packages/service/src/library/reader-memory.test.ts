@@ -1198,7 +1198,7 @@ it("records the revisions of the profile in the prompt when a peer publishes dur
   expect(await explainedTexts()).toEqual([text]);
 });
 
-it("erases an explanation whose entry was removed although another writer confirmed it later", async () => {
+it("keeps an entry removed and erases its explanation although another writer confirmed it later", async () => {
   const added = await library.readerMemory.addEntry(
     { category: "environment", text: environment },
     { sourceId, conversationId: randomUUID() },
@@ -1225,12 +1225,146 @@ it("erases an explanation whose entry was removed although another writer confir
       counter: 0,
     },
   ]);
-  expect(await handlers.readerProfile({}, null)).toMatchObject({
-    status: 200,
-    body: { entries: [{ id, origin: "stated" }] },
-  });
+  // The confirmation keeps the revision that the removal orders after, so the entry stays removed.
+  expect(await handlers.readerProfile({}, null)).toEqual({ status: 200, body: { entries: [] } });
+  expect(await readFile(readerLog("profile"), "utf8")).not.toContain(entryText);
   expect(await historyLog()).not.toContain(earlier);
   expect(await explainedTexts()).toEqual([]);
+});
+
+it("keeps an edit in force and on disk when another writer later confirms the earlier text", async () => {
+  const added = await library.readerMemory.addEntry(
+    { category: "environment", text: environment },
+    { sourceId, conversationId: randomUUID() },
+  );
+  if (added.kind !== "added") throw new Error("The inferred entry was not added.");
+  const { id, category, createdAt, updatedAt } = added.entry;
+  const { revision: original } = await revisionOf(id);
+  const earlier = "An explanation made with the inferred entry.";
+  agent.script([fauxAssistantMessage(earlier)]);
+  await operate();
+
+  const edited = "Package manager npm on this workstation";
+  expect(
+    await handlers.updateProfileEntry({ entryId: id }, { category, text: edited }),
+  ).toMatchObject({ status: 200 });
+  const later = "An explanation made with the edited entry.";
+  agent.script([fauxAssistantMessage(later)]);
+  await operate();
+  const { revision: edit } = await revisionOf(id);
+
+  // A writer that had not read the edit confirms the inferred entry, stamped after the edit.
+  const confirming = "peer000002";
+  await new FileStorage(path(), confirming).writeProfileRecords([
+    {
+      kind: "entry",
+      entry: { id, category, text: environment, origin: "stated", createdAt, updatedAt },
+      revision: original,
+      writer: confirming,
+      time: edit.time + 100,
+      counter: 0,
+    },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toMatchObject({
+    status: 200,
+    body: { entries: [{ id, text: edited }] },
+  });
+  expect(await readFile(readerLog("profile"), "utf8")).toContain(edited);
+  expect(await historyLog()).toContain(later);
+  expect(await explainedTexts()).toEqual([later]);
+});
+
+it("keeps an explanation whose revision is in transit when a confirmation of an earlier revision and an unrelated removal arrive", async () => {
+  const other = await openPeer();
+  const entryId = randomUUID();
+  const base = {
+    id: entryId,
+    category: "environment" as const,
+    from: { sourceId, conversationId: randomUUID() },
+  };
+  const unrelated = randomUUID();
+  await new FileStorage(path(), "peer000003").writeProfileRecords([
+    {
+      kind: "entry",
+      entry: {
+        ...base,
+        id: unrelated,
+        text: remembered,
+        origin: "inferred",
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      writer: "peer000003",
+      time: 100,
+      counter: 1,
+    },
+  ]);
+  expect(await library.readerMemory.deleteEntry(unrelated)).toBe(true);
+
+  // Another writer explains the term with an edit of an entry whose records have not arrived here.
+  const edit = { time: 300, counter: 0, writer: "peer000004" };
+  const derived = "An explanation made with the edited entry.";
+  await other.readerMemory.record({
+    kind: "explained",
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text: derived,
+    body: [paragraph(derived)],
+    profile: [{ id: entryId, revision: edit }],
+  });
+  const followUp = "A follow-up that can repeat the explanation of the edited entry.";
+  agent.script([
+    (context) => {
+      expect(JSON.stringify(context.messages)).toContain(derived);
+      expect(JSON.stringify(context.messages)).not.toContain(environment);
+      return fauxAssistantMessage(followUp);
+    },
+  ]);
+  await operate();
+
+  // The entry's original record arrives with a confirmation of it by a writer that never read the
+  // edit, stamped after the edit.
+  const original = { time: 100, counter: 0, writer: "peer000006" };
+  const originalEntry = { ...base, text: environment, createdAt: 100, updatedAt: 100 };
+  await new FileStorage(path(), original.writer).writeProfileRecords([
+    { kind: "entry", entry: { ...originalEntry, origin: "inferred" }, ...original },
+  ]);
+  await new FileStorage(path(), "peer000005").writeProfileRecords([
+    {
+      kind: "entry",
+      entry: { ...originalEntry, origin: "stated" },
+      revision: original,
+      writer: "peer000005",
+      time: 400,
+      counter: 0,
+    },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toMatchObject({
+    status: 200,
+    body: { entries: [{ id: entryId, text: environment, origin: "stated" }] },
+  });
+  expect(await historyLog()).toContain(followUp);
+  expect(await explainedTexts()).toEqual([followUp, derived]);
+
+  // The edit arrives. It is the revision both explanations were made with, and the confirmation of
+  // the earlier revision does not outrank it.
+  const editedText = "Package manager npm on this workstation";
+  await new FileStorage(path(), edit.writer).writeProfileRecords([
+    {
+      kind: "entry",
+      entry: { ...base, text: editedText, origin: "stated", createdAt: 100, updatedAt: 300 },
+      ...edit,
+    },
+  ]);
+  expect(await handlers.readerProfile({}, null)).toMatchObject({
+    status: 200,
+    body: { entries: [{ id: entryId, text: editedText }] },
+  });
+  expect(await historyLog()).toContain(followUp);
+  expect(await explainedTexts()).toEqual([followUp, derived]);
 });
 
 it("makes an explanation stale with an earlier explanation recorded without its prompt's profile", async () => {

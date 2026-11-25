@@ -16,13 +16,14 @@ import { latestOf, type HybridClock, type Stamped, type Timestamp } from "./cloc
 import type { Installation } from "./installation.js";
 import {
   entryRevision,
-  latestProfileRecords,
+  profileEntryStates,
   liveHistoryRecords,
   staleExplanations,
   supersededHistoryRecord,
   type Explanation,
   type HistoryErasure,
   type HistoryEvent,
+  type ProfileEntryState,
   type ProfileRevision,
 } from "./memory-records.js";
 import type { LibraryStorage, StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
@@ -176,11 +177,11 @@ export class ReaderMemory {
   updateEntry(id: string, request: ProfileEntryRequest): Promise<ProfileEntry | undefined> {
     return this.#serialized(async () => {
       const existing = (await this.#readProfile()).find((entry) => entry.id === id);
-      const latest = this.#latestProfileRecord(id);
-      if (existing === undefined || latest?.kind !== "entry") return undefined;
+      const state = this.#entryState(id);
+      if (existing === undefined || state?.current === undefined) return undefined;
       const unchanged = request.category === existing.category && request.text === existing.text;
       if (unchanged && existing.origin === "stated") return existing;
-      const stamp = this.#stamp(latest);
+      const stamp = this.#stamp(state.last);
       if (unchanged) {
         // The reader confirms an inferred entry as their own. Its text stays the same, so the
         // explanations made with it stay too.
@@ -195,7 +196,7 @@ export class ReaderMemory {
           ...stamp,
           kind: "entry",
           entry,
-          revision: entryRevision(latest),
+          revision: entryRevision(state.current),
         });
         return entry;
       }
@@ -218,9 +219,9 @@ export class ReaderMemory {
       // A repeated deletion of a removed entry succeeds once the profile read has completed the
       // history maintenance that the first deletion may have left pending.
       if (!(await this.#readProfile()).some((entry) => entry.id === id))
-        return this.#latestProfileRecord(id)?.kind === "entryRemoved";
+        return this.#entryState(id)?.removal !== undefined;
       await this.#writeProfile(
-        { ...this.#stamp(this.#latestProfileRecord(id)), kind: "entryRemoved", id },
+        { ...this.#stamp(this.#entryState(id)?.last), kind: "entryRemoved", id },
         true,
       );
       return true;
@@ -369,9 +370,9 @@ export class ReaderMemory {
   }
 
   #setProfile(records: readonly StampedProfileRecord[]): void {
-    const latest = latestProfileRecords(records);
-    const entries = [...latest.values()]
-      .flatMap((record) => (record.kind === "entry" ? [record.entry] : []))
+    const states = profileEntryStates(records);
+    const entries = [...states.values()]
+      .flatMap(({ current }) => (current === undefined ? [] : [current.entry]))
       .sort(
         (a, b) =>
           CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
@@ -379,8 +380,8 @@ export class ReaderMemory {
           a.id.localeCompare(b.id),
       );
     const revisions = entries.flatMap((entry): ProfileRevision[] => {
-      const record = latest.get(entry.id);
-      return record?.kind === "entry" ? [{ id: entry.id, revision: entryRevision(record) }] : [];
+      const revision = states.get(entry.id)?.revision;
+      return revision === undefined ? [] : [{ id: entry.id, revision }];
     });
     const changed = !isDeepStrictEqual(this.#profile.entries, entries);
     this.#profile = {
@@ -431,9 +432,9 @@ export class ReaderMemory {
     if (changed) this.onChanged("history");
   }
 
-  /** The latest record of a profile entry in every writer's log. */
-  #latestProfileRecord(id: string): StampedProfileRecord | undefined {
-    return latestProfileRecords(this.#profile.records).get(id);
+  /** The state of a profile entry from every writer's log. */
+  #entryState(id: string): ProfileEntryState | undefined {
+    return profileEntryStates(this.#profile.records).get(id);
   }
 
   /**
