@@ -75,7 +75,7 @@ async function run(): Promise<void> {
 
   const storage = new FileStorage(libraryFolder, installation.writerId);
   await storage.initialize();
-  const library = new Library({ storage, installation, clock: new HybridClock() });
+  const library = new Library({ storage, installation, clock: new HybridClock(), log });
   const runtime = await PiRuntime.create({ credentials });
   const agent = new AgentSettings({
     runtime,

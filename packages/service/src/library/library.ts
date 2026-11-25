@@ -87,6 +87,8 @@ export interface LibraryOptions {
   /** The network client for web pages and remote images. Defaults to the global `fetch`. */
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => number;
+  /** Receives diagnostic lines, such as a history record that could not be written. */
+  readonly log?: (message: string) => void;
 }
 
 export type PositionOutcome = "stored" | "notFound" | "unresolved";
@@ -135,7 +137,12 @@ export class Library {
     this.#clock = options.clock;
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
-    this.readerMemory = new ReaderMemory(options.storage, options.clock, options.installation);
+    this.readerMemory = new ReaderMemory(
+      options.storage,
+      options.clock,
+      options.installation,
+      options.log,
+    );
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {

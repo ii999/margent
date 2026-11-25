@@ -366,3 +366,46 @@ describe("records dated beyond the clock's drift bound", () => {
     expect((await library.list())[0]).toMatchObject({ trust: "untrusted", trustBasis: "default" });
   });
 });
+
+describe("history records at the end of the clock's range", () => {
+  const peer = "zzzzzzzzzz";
+  const end = { time: Number.MAX_SAFE_INTEGER, counter: COUNTER_LIMIT - 1, writer: peer };
+  const passage = { sourceId: "aaaaaaaaaa", versionId: "bbbbbbbbbb", blockId: "p1" };
+
+  async function openWithLog(): Promise<{ library: Library; root: string; lines: string[] }> {
+    const lines: string[] = [];
+    const installation = await Installation.open(data);
+    const root = installation.settings.library;
+    const storage = new FileStorage(root, installation.writerId);
+    await storage.initialize();
+    const library = new Library({
+      storage,
+      installation,
+      clock: new HybridClock(),
+      log: (line) => lines.push(line),
+    });
+    return { library, root, lines };
+  }
+
+  it("records new events after another writer's event stamped at the end of the range", async () => {
+    const { library, root } = await openWithLog();
+    await new FileStorage(root, peer).writeHistoryRecords([
+      { ...end, kind: "asked", id: randomUUID(), ...passage, via: "meaning" },
+    ]);
+    await library.readerMemory.record({ kind: "paused", ...passage });
+    expect((await library.readerMemory.history()).map(({ kind }) => kind).sort()).toEqual([
+      "asked",
+      "paused",
+    ]);
+  });
+
+  it("logs and skips an event that cannot follow a clearing stamped at the end of the range", async () => {
+    const { library, root, lines } = await openWithLog();
+    await new FileStorage(root, peer).writeHistoryRecords([{ ...end, kind: "cleared" }]);
+    await library.readerMemory.record({ kind: "paused", ...passage });
+    expect(await library.readerMemory.history()).toEqual([]);
+    expect(lines).toEqual([
+      "a paused history record was not written: a history record of another writer is stamped at the end of the clock's range",
+    ]);
+  });
+});
