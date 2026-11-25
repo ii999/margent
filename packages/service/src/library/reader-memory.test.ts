@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,9 +19,13 @@ import type * as Files from "./files.js";
 import { Library } from "./library.js";
 import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 
-/** A change of a log that a test makes right before the storage reads that log to rewrite it. */
+/**
+ * A change of a log that a test makes right before the storage reads that log to rewrite it, or
+ * right before the rewrite publishes its replacement.
+ */
 const interleaved = vi.hoisted(() => ({
   before: undefined as { path: string; change: () => Promise<void> } | undefined,
+  beforePublishing: undefined as { path: string; change: () => Promise<void> } | undefined,
 }));
 
 vi.mock("./files.js", async (importOriginal) => {
@@ -35,6 +39,14 @@ vi.mock("./files.js", async (importOriginal) => {
         await pending.change();
       }
       return files.readTextIfExists(path);
+    },
+    replaceFileHolding: async (path: string, data: string, prefix: string, holdName: string) => {
+      const pending = interleaved.beforePublishing;
+      if (pending?.path === path) {
+        interleaved.beforePublishing = undefined;
+        await pending.change();
+      }
+      return files.replaceFileHolding(path, data, prefix, holdName);
     },
   } satisfies typeof Files;
 });
@@ -829,6 +841,97 @@ it("recreates externally deleted history while running and after restart", async
   await operate("background");
   expect(await readFile(readerLog("history"), "utf8")).toContain(
     "An explanation written after restart.",
+  );
+});
+
+it("keeps the records of a restored history log that arrives while a deletion rewrites it", async () => {
+  const deleted = "An explanation that the reader deletes.";
+  const kept = "An explanation that stays.";
+  agent.script([fauxAssistantMessage(deleted)]);
+  await operate();
+  agent.script([fauxAssistantMessage(kept)]);
+  await operate();
+  const target = (await library.readerMemory.history()).find(
+    (event) => event.kind === "explained" && event.text === deleted,
+  );
+  if (target === undefined) throw new Error("The explanation was not recorded.");
+  const restored = "An explanation that only the restored copy of the log holds.";
+  const record: StampedHistoryRecord = {
+    kind: "explained",
+    id: randomUUID(),
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text: restored,
+    body: [paragraph(restored)],
+    profile: [],
+    writer: installation.writerId,
+    time: 500,
+    counter: 0,
+  };
+  // A copy of the log, with the record to delete and one more, replaces it after the deletion read
+  // the log and before it publishes the rewritten log.
+  const log = readerLog("history");
+  interleaved.beforePublishing = {
+    path: log,
+    change: async () => {
+      const copy = join(folder, "restored-history.jsonl");
+      await writeFile(copy, (await readFile(log, "utf8")) + `${JSON.stringify(record)}\n`);
+      await rename(copy, log);
+    },
+  };
+  expect(await handlers.deleteHistoryRecord({ recordId: target.id }, null)).toEqual({
+    status: 204,
+  });
+  expect(interleaved.beforePublishing).toBeUndefined();
+
+  const text = await readFile(log, "utf8");
+  expect(text).not.toContain(deleted);
+  expect(text).toContain(kept);
+  expect(text).toContain(restored);
+  expect(await explainedTexts()).toEqual([restored, kept]);
+  expect((await readdir(path("reader", "history"))).filter((name) => name.startsWith("."))).toEqual(
+    [],
+  );
+});
+
+it("recovers the hold files of a profile rewrite that a stopped service left behind", async () => {
+  const deleted = await addProfile("Unique text of an entry deleted before the service stopped");
+  const before = await readFile(readerLog("profile"), "utf8");
+  expect(await handlers.deleteProfileEntry({ entryId: deleted.id }, null)).toEqual({ status: 204 });
+  const restored: StampedProfileRecord = {
+    kind: "entry",
+    entry: { ...deleted, id: randomUUID(), text: "Unique text that only a restored copy holds" },
+    writer: installation.writerId,
+    time: 500,
+    counter: 0,
+  };
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
+  const hold = (text: string, name: string) =>
+    writeFile(
+      path("reader", "profile", `.${installation.writerId}.${digest(text)}.${name}.held`),
+      text,
+    );
+  // The log that the deletion read, which the deletion already applied, and a copy that replaced
+  // the log during a rewrite.
+  await hold(before, "aaaaaaaaaaaa");
+  await hold(before + `${JSON.stringify(restored)}\n`, "bbbbbbbbbbbb");
+  await writeFile(
+    path("reader", "profile", `.${installation.writerId}.${digest(before)}.cccccccccccc.held`),
+    before + `${JSON.stringify(restored)}\n`,
+  );
+
+  await startService();
+  expect((await library.readerMemory.profile()).map(({ text }) => text)).toEqual([
+    restored.entry.text,
+  ]);
+  const text = await readFile(readerLog("profile"), "utf8");
+  expect(text).not.toContain(deleted.text);
+  expect(text).toContain(restored.entry.text);
+  expect((await readdir(path("reader", "profile"))).filter((name) => name.startsWith("."))).toEqual(
+    [],
   );
 });
 

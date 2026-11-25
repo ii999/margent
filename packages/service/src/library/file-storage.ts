@@ -18,6 +18,7 @@
 // that changes belongs to one writer, so no two writers ever change the same file. The one
 // exception is the folder of a removed source, which every writer removes whole.
 
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFile,
   mkdir,
@@ -48,6 +49,7 @@ import {
   isNotFound,
   parseFailure,
   readTextIfExists,
+  replaceFileHolding,
   syncFolder,
   writeFileAtomic,
 } from "./files.js";
@@ -1078,26 +1080,71 @@ export class FileStorage implements LibraryStorage {
     added: readonly Stamped[],
     keep: (line: string, value: unknown, tail: boolean) => string | undefined,
   ): Promise<void> {
-    const lines = ((await readTextIfExists(file)) ?? "").split("\n");
-    const tail = lines.pop() ?? "";
-    if (tail !== "") lines.push(tail);
-    let changed = tail !== "" || added.length > 0;
-    const kept: string[] = [];
-    for (const [index, line] of lines.entries()) {
-      const value = parseJsonLine(line);
-      const incomplete = tail !== "" && index === lines.length - 1;
-      const next = value === undefined ? undefined : keep(line, value, incomplete);
-      if (next !== line) changed = true;
-      if (next !== undefined) kept.push(next);
-    }
-    if (changed) {
-      kept.push(...added.map((record) => JSON.stringify(record)));
-      await writeFileAtomic(
+    await this.#rewriteLines(
+      file,
+      added.map((record) => JSON.stringify(record)),
+      keep,
+    );
+  }
+
+  /**
+   * Rewrites this writer's log with the lines that `keep` keeps and `added` after them. The new
+   * log keeps the file it displaces, and when that file is not the one this rewrite read, such as a
+   * copy that synchronization or a restore put in place meanwhile, the lines of it that the rewrite
+   * did not read pass `keep` too and are written in a further rewrite, so no record that only that
+   * copy holds is lost.
+   */
+  async #rewriteLines(
+    file: string,
+    added: readonly string[],
+    keep: (line: string, value: unknown, tail: boolean) => string | undefined,
+  ): Promise<void> {
+    let text = (await readTextIfExists(file)) ?? "";
+    const initial = keptLines(text, keep);
+    let { kept } = initial;
+    let extra = added;
+    if (!initial.changed && extra.length === 0) return;
+    // The hold file whose lines `extra` carries, removed once they are published.
+    let carried: string | undefined;
+    for (;;) {
+      const lines = [...kept, ...extra];
+      const hold = await replaceFileHolding(
         file,
-        kept.length > 0 ? `${kept.join("\n")}\n` : "",
+        lines.length > 0 ? `${lines.join("\n")}\n` : "",
         this.#logCopyPrefix,
+        this.#holdName(text),
       );
+      if (carried !== undefined) await rm(carried, { force: true });
+      if (hold === undefined) return;
+      const held = await readFile(hold, "utf8");
+      if (held === text) {
+        await rm(hold, { force: true });
+        return;
+      }
+      const read = new Set(text.split("\n"));
+      const published = new Set(lines);
+      const arrived = keptLines(held, keep, (line) => !read.has(line)).kept.filter(
+        (line) => !published.has(line),
+      );
+      if (arrived.length === 0) {
+        await rm(hold, { force: true });
+        return;
+      }
+      carried = hold;
+      text = (await readTextIfExists(file)) ?? "";
+      ({ kept } = keptLines(text, keep));
+      const current = new Set(kept);
+      extra = arrived.filter((line) => !current.has(line));
     }
+  }
+
+  /**
+   * The name of a hold file of this writer's log: it names the digest of the text that the rewrite
+   * read, which tells a hold file of the read log from a copy that replaced it.
+   */
+  #holdName(text: string): string {
+    const digest = createHash("sha256").update(text).digest("hex").slice(0, 32);
+    return `.${this.#logCopyPrefix}${digest}.${randomBytes(6).toString("hex")}${HELD_SUFFIX}`;
   }
 
   /** The start of the names of the temporary copies of this writer's logs. */
@@ -1110,12 +1157,33 @@ export class FileStorage implements LibraryStorage {
    * ended before renaming them into place. Such a copy can hold content that a later deletion
    * removed from the log. Only one service runs for a writer, and rewrites of one log are
    * serialized, so no copy of this writer exists while this runs inside `#serialized`.
+   *
+   * A hold file left behind is removed when it holds the text its rewrite read, which that rewrite
+   * already applied to the log or left in place. Any other hold file is a copy that replaced the
+   * log during the rewrite: its lines that the log lacks are added to the log first, and the next
+   * maintenance of the log treats them as it treats records of any copy that arrives.
    */
   async #removeAbandonedLogCopies(folder: string): Promise<void> {
     const prefix = `.${this.#logCopyPrefix}`;
     for (const name of await listFolder(folder)) {
-      if (name.startsWith(prefix) && name.endsWith(".tmp")) {
+      if (!name.startsWith(prefix)) continue;
+      if (name.endsWith(".tmp")) {
         await rm(join(folder, name), { force: true });
+      } else if (name.endsWith(HELD_SUFFIX)) {
+        const hold = join(folder, name);
+        const held = (await readTextIfExists(hold)) ?? "";
+        const digest = name.slice(prefix.length).split(".")[0];
+        if (createHash("sha256").update(held).digest("hex").slice(0, 32) !== digest) {
+          const file = join(folder, `${this.#writer}.jsonl`);
+          const present = new Set(((await readTextIfExists(file)) ?? "").split("\n"));
+          const missing = keptLines(
+            held,
+            (line) => line,
+            (line) => !present.has(line),
+          ).kept;
+          if (missing.length > 0) await this.#rewriteLines(file, missing, (line) => line);
+        }
+        await rm(hold, { force: true });
       }
     }
   }
@@ -1395,4 +1463,32 @@ function erasuresOf(records: readonly SourceRecord[]): Map<string, Stamped> {
     }
   }
   return erasures;
+}
+
+/** The suffix of the hold files of this writer's logs. */
+const HELD_SUFFIX = ".held";
+
+/**
+ * The lines of a log that `keep` keeps, for the lines that `select` selects, and whether any line
+ * was dropped or changed, or the log ends without a newline.
+ */
+function keptLines(
+  text: string,
+  keep: (line: string, value: unknown, tail: boolean) => string | undefined,
+  select: (line: string) => boolean = () => true,
+): { kept: string[]; changed: boolean } {
+  const lines = text.split("\n");
+  const tail = lines.pop() ?? "";
+  if (tail !== "") lines.push(tail);
+  let changed = tail !== "";
+  const kept: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (!select(line)) continue;
+    const value = parseJsonLine(line);
+    const incomplete = tail !== "" && index === lines.length - 1;
+    const next = value === undefined ? undefined : keep(line, value, incomplete);
+    if (next !== line) changed = true;
+    if (next !== undefined) kept.push(next);
+  }
+  return { kept, changed };
 }

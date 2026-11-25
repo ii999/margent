@@ -34,6 +34,54 @@ export async function writeFileAtomic(
   }
 }
 
+/**
+ * Replaces the file at `path` as `writeFileAtomic` does, and keeps the file that the replacement
+ * displaces: just before the rename, the file at `path` is hard-linked as `holdName` in the same
+ * folder. Returns the path of that hold file, or `undefined` when no regular file was at `path`.
+ * The hold file is the displaced file unless another file replaced it between the link and the
+ * rename, which no atomic exchange available to Node can rule out.
+ */
+export async function replaceFileHolding(
+  path: string,
+  data: string,
+  temporaryPrefix: string,
+  holdName: string,
+): Promise<string | undefined> {
+  const folder = dirname(path);
+  await mkdir(folder, { recursive: true });
+  const temporary = join(folder, `.${temporaryPrefix}${randomBytes(6).toString("hex")}.tmp`);
+  const hold = join(folder, holdName);
+  let held: string | undefined;
+  try {
+    const handle = await open(temporary, "wx");
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // A symbolic link at the path is replaced as it is, without writing through it.
+    const target = await lstat(path).catch((error: unknown) => {
+      if (isNotFound(error)) return undefined;
+      throw error;
+    });
+    if (target?.isFile() === true) {
+      try {
+        await link(path, hold);
+        held = hold;
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    }
+    await rename(temporary, path);
+    return held;
+  } catch (error) {
+    await rm(temporary, { force: true });
+    if (held !== undefined) await rm(held, { force: true });
+    throw error;
+  }
+}
+
 /** Makes the entries of a folder, such as a file just created in it, durable on disk. */
 export async function syncFolder(folder: string): Promise<void> {
   const handle = await open(folder, "r");
