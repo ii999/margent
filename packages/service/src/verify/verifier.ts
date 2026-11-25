@@ -59,6 +59,8 @@ export interface VerifyRequest {
    * because it could not be removed. The verifier keeps trying to remove it.
    */
   readonly onWorkspaceKept?: (() => void) | undefined;
+  /** Called when a later attempt removed a workspace for which `onWorkspaceKept` was called. */
+  readonly onKeptWorkspaceRemoved?: (() => void) | undefined;
 }
 
 /**
@@ -122,7 +124,7 @@ export class Verifier {
   readonly #slots = new Slots(CONCURRENT_VERIFICATIONS);
   readonly #logged = new Set<ToolchainKind>();
   /** Workspaces of this service that could not be removed, tried again after each verification. */
-  readonly #keptWorkspaces = new Set<string>();
+  readonly #keptWorkspaces = new Map<string, (() => void) | undefined>();
   #sandbox: Promise<boolean> | undefined;
 
   constructor(options: VerifierOptions) {
@@ -238,7 +240,7 @@ export class Verifier {
       };
     } finally {
       if (!(await this.#removeWorkspace(workspace.root))) {
-        this.#keptWorkspaces.add(workspace.root);
+        this.#keptWorkspaces.set(workspace.root, request.onKeptWorkspaceRemoved);
         request.onWorkspaceKept?.();
       }
     }
@@ -323,7 +325,8 @@ export class Verifier {
         `${this.#sandboxExec} could not run (${error instanceof Error ? error.message : String(error)})`,
       );
     } finally {
-      if (!(await this.#removeWorkspace(workspace.root))) this.#keptWorkspaces.add(workspace.root);
+      if (!(await this.#removeWorkspace(workspace.root)))
+        this.#keptWorkspaces.set(workspace.root, undefined);
     }
   }
 
@@ -338,7 +341,8 @@ export class Verifier {
    * Removes the workspaces that a service which is no longer running left in the workspace
    * folder, such as one ended during a verification. A workspace can hold a listing's code. Only
    * an entry that is a directory, whose name has exactly the form the verifier gives it, and whose
-   * process is confirmed to be gone is removed.
+   * process is confirmed to be gone is removed. An entry that cannot be removed is logged, and the
+   * sweep goes on.
    */
   async removeAbandonedWorkspaces(): Promise<void> {
     const folder = await workspaceFolder({ create: false });
@@ -354,8 +358,10 @@ export class Verifier {
 
   /** Tries again to remove the workspaces of this service that could not be removed. */
   async #retryKeptWorkspaces(): Promise<void> {
-    for (const root of this.#keptWorkspaces) {
-      if (await this.#removeWorkspace(root)) this.#keptWorkspaces.delete(root);
+    for (const [root, removed] of this.#keptWorkspaces) {
+      if (!(await this.#removeWorkspace(root))) continue;
+      this.#keptWorkspaces.delete(root);
+      removed?.();
     }
   }
 
@@ -364,11 +370,14 @@ export class Verifier {
    * confirmed to be gone. A failure is logged.
    */
   async #removeWorkspace(root: string): Promise<boolean> {
-    const folder = await workspaceFolder({ create: false });
-    if (folder === undefined || dirname(root) !== folder || !WORKSPACE_NAME.test(basename(root))) {
-      throw new Error(`Refusing to remove ${root}, which is not a verification workspace.`);
-    }
     try {
+      // Nothing is deleted unless the workspace lies in the verifier's own folder and has a
+      // workspace's name. A failure to look the folder up leaves the removal unconfirmed.
+      const folder = await workspaceFolder({ create: false });
+      if (folder === undefined) return true;
+      if (dirname(root) !== folder || !WORKSPACE_NAME.test(basename(root))) {
+        throw Object.assign(new Error("not a verification workspace"), { code: "EINVAL" });
+      }
       const entry = await lstat(root);
       if (!entry.isDirectory()) {
         throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" });

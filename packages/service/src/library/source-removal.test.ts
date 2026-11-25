@@ -297,6 +297,69 @@ it("erases nothing when the removal record cannot be made durable, and succeeds 
   expect(JSON.parse(records[0] ?? "")).toMatchObject({ sourceId });
 });
 
+it("applies this writer's removal log when its folder cannot be synced at startup", async () => {
+  const { sourceId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  // The previous run published its record and ended before it erased anything.
+  await new FileStorage(root, installation.writerId).appendRemoval({
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  });
+  faults.removalsFolderSync = true;
+  const logged: string[] = [];
+  const reopened = new FileStorage(root, installation.writerId);
+  await reopened.initialize();
+  const restarted = new Library({
+    storage: reopened,
+    installation,
+    clock: new HybridClock(),
+    log: (message) => logged.push(message),
+  });
+
+  await restarted.reconcileRemovals();
+
+  expect(faults.removalsFolderSync).toBe(false);
+  expect(logged.some((message) => message.includes("EIO"))).toBe(true);
+  expect(restarted.isSourceRemoved(sourceId)).toBe(true);
+  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
+  expect((await restarted.list()).map(({ id }) => id)).toEqual([other.sourceId]);
+});
+
+it("honours this writer's removal log that arrives after the first read, and keeps it", async () => {
+  const { sourceId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  expect((await library.list()).map(({ id }) => id).sort()).toEqual(
+    [sourceId, other.sourceId].sort(),
+  );
+  // Synchronization brings this installation's removal log, written on an earlier setup.
+  const removalLog = join(root, "removals", `${installation.writerId}.jsonl`);
+  const arrived = {
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  };
+  await mkdir(join(root, "removals"), { recursive: true });
+  await writeFile(removalLog, `${JSON.stringify(arrived)}\n`);
+
+  expect((await library.list()).map(({ id }) => id)).toEqual([other.sourceId]);
+  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
+
+  expect(await handlers.removeSource({ sourceId: other.sourceId }, null)).toEqual({
+    status: 200,
+    body: null,
+  });
+  const records = (await readFile(removalLog, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { sourceId: string }).sourceId);
+  expect(records).toEqual([sourceId, other.sourceId]);
+});
+
 it("answers 410 to a removal that finds another writer's removal record first", async () => {
   const { sourceId } = await importNote("note.md");
   const peer = await openPeer();

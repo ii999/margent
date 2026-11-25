@@ -224,7 +224,16 @@ export class Library {
    * and this writer's history log loses its records. The folder of every removed source that is
    * on disk, wholly or in part, is erased again.
    */
-  async #removalsRead({ records, lingering, unprobed }: RemovalsRead): Promise<void> {
+  async #removalsRead({
+    records,
+    lingering,
+    unprobed,
+    ownLogFailure,
+  }: RemovalsRead): Promise<void> {
+    if (ownLogFailure !== undefined)
+      this.#log(
+        `this installation's removal log could not be read or made durable; its removals still apply and the next read tries again: ${describeError(ownLogFailure)}`,
+      );
     for (const { sourceId, error } of unprobed)
       this.#log(
         `the folder of removed source ${sourceId} could not be looked up; the next read of the library tries again: ${describeError(error)}`,

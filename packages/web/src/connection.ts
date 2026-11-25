@@ -44,6 +44,7 @@ export class Connection {
   }
   #state: ConnectionState = "connecting";
   #attempt = 0;
+  #connections = 0;
   readonly #listeners = new Set<Listener>();
   readonly #stateListeners = new Set<StateListener>();
 
@@ -61,6 +62,15 @@ export class Connection {
 
   get state(): ConnectionState {
     return this.#state;
+  }
+
+  /**
+   * How many times the connection was established again after its first `hello`. A request that
+   * began before the count changed may have missed the events sent while the window was
+   * disconnected.
+   */
+  get reconnections(): number {
+    return Math.max(0, this.#connections - 1);
   }
 
   onMessage(listener: Listener): () => void {
@@ -86,6 +96,7 @@ export class Connection {
         return;
       }
       if (message.type === "hello") {
+        this.#connections += 1;
         this.#attempt = 0;
         this.#setState("connected");
         for (const layer of this.#layers.values()) layer.subscribe();

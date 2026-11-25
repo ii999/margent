@@ -82,6 +82,12 @@ export interface RemovalsRead {
    * lingering as well, so that its erasure is tried.
    */
   readonly unprobed: readonly { readonly sourceId: string; readonly error: unknown }[];
+  /**
+   * The error of reading this writer's own removal log, of making its records durable, or of
+   * removing its leftover temporary copies, or undefined. The records read stay in `records`, and
+   * the next read tries again.
+   */
+  readonly ownLogFailure: unknown;
 }
 
 /** Permanently removes a conversation and its patch, even if either log arrives later. */

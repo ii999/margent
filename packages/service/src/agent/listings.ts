@@ -34,8 +34,8 @@ export class Listings {
   readonly #sources = new Map<string, AbortController>();
   /** The verifications of each source's code that are running, with their workspaces. */
   readonly #checks = new Map<string, Set<Promise<unknown>>>();
-  /** The sources of which a verification ended with its workspace still on disk. */
-  readonly #kept = new Set<string>();
+  /** The number of workspaces of each source that are still on disk after their verification. */
+  readonly #kept = new Map<string, number>();
 
   constructor(options: ListingsOptions) {
     this.#options = options;
@@ -46,7 +46,7 @@ export class Listings {
       this.#sources.delete(sourceId);
       const checks = this.#checks.get(sourceId);
       if (checks !== undefined) await Promise.allSettled([...checks]);
-      if (this.#kept.delete(sourceId))
+      if (this.#kept.has(sourceId))
         options.log(
           `a verification workspace with code of removed source ${sourceId} could not be erased yet; the verifier removes it after a later verification or when the service starts again`,
         );
@@ -97,8 +97,14 @@ export class Listings {
       ...request,
       signal,
       onWorkspaceKept: () => {
-        this.#kept.add(sourceId);
+        this.#kept.set(sourceId, (this.#kept.get(sourceId) ?? 0) + 1);
         request.onWorkspaceKept?.();
+      },
+      onKeptWorkspaceRemoved: () => {
+        const left = (this.#kept.get(sourceId) ?? 1) - 1;
+        if (left > 0) this.#kept.set(sourceId, left);
+        else this.#kept.delete(sourceId);
+        request.onKeptWorkspaceRemoved?.();
       },
     });
     this.#running.add(run);

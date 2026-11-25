@@ -271,10 +271,17 @@ export class FileStorage implements LibraryStorage {
   /** The removal logs of the other writers, by file, as last read. */
   #removalFiles = new Map<string, RemovalFile>();
   /**
-   * This writer's removal records as they were last made durable, or undefined until the log on
-   * disk has been read and made durable. A record joins only after its publication succeeded.
+   * This writer's removal records: those it published and those read from its log on disk, such
+   * as a log that synchronization brought. A record of this process joins only after its
+   * publication succeeded.
    */
-  #ownRemovals: readonly SourceRemoval[] | undefined;
+  #ownRemovals: readonly SourceRemoval[] = [];
+  /** This writer's removal log as last read from disk. */
+  #ownFile: RemovalFile | undefined;
+  /** Whether records read from this writer's log on disk wait for the sync that makes them durable. */
+  #ownUnsynced = false;
+  /** Whether the temporary copies of this writer's removal log that a run left were removed. */
+  #ownCopiesRemoved = false;
   /** The sources that a removal record read or written so far names. It never shrinks. */
   readonly #removed = new Set<string>();
   #removalObserver: ((read: RemovalsRead) => Promise<void>) | undefined;
@@ -353,7 +360,9 @@ export class FileStorage implements LibraryStorage {
     // Reads of the removal logs take the same turn, and they see only the records that are
     // durable, so none sees this record before its publication succeeded.
     await this.#serialized(folder, async () => {
-      const previous = await this.#loadOwnRemovals();
+      // The log on disk is read again first, so that the replacement keeps the records of a log
+      // that synchronization brought.
+      const { records: previous } = await this.#loadOwnRemovals();
       const next = [...previous, record];
       await mkdir(folder, { recursive: true });
       // The file and its content are synced before the rename, so a failure up to here leaves
@@ -371,6 +380,7 @@ export class FileStorage implements LibraryStorage {
         throw error;
       }
       this.#ownRemovals = next;
+      this.#ownUnsynced = false;
       this.#markRemoved(record.sourceId);
     });
   }
@@ -390,7 +400,7 @@ export class FileStorage implements LibraryStorage {
    * folder cannot be looked up counts as on disk, so that the observer's erasure tries it.
    */
   async #loadRemovals(): Promise<readonly SourceRemoval[]> {
-    const records = await this.#readRemovalLogs();
+    const { records, ownLogFailure } = await this.#readRemovalLogs();
     const lingering: string[] = [];
     const unprobed: { sourceId: string; error: unknown }[] = [];
     for (const sourceId of this.#removed) {
@@ -401,11 +411,14 @@ export class FileStorage implements LibraryStorage {
         unprobed.push({ sourceId, error });
       }
     }
-    await this.#removalObserver?.({ records, lingering, unprobed });
+    await this.#removalObserver?.({ records, lingering, unprobed, ownLogFailure });
     return records;
   }
 
-  #readRemovalLogs(): Promise<readonly SourceRemoval[]> {
+  #readRemovalLogs(): Promise<{
+    readonly records: readonly SourceRemoval[];
+    readonly ownLogFailure: unknown;
+  }> {
     const folder = join(this.#root, "removals");
     return this.#serialized(folder, async () => {
       const files = new Map<string, RemovalFile>();
@@ -431,12 +444,10 @@ export class FileStorage implements LibraryStorage {
         }
       }
       this.#removalFiles = files;
-      // A failure to make this writer's own log durable leaves its records out of this read; the
-      // next read tries again.
-      const own = await this.#loadOwnRemovals().catch(() => []);
-      const records = [...own, ...[...files.values()].flatMap((entry) => entry.records)];
+      const own = await this.#loadOwnRemovals();
+      const records = [...own.records, ...[...files.values()].flatMap((entry) => entry.records)];
       for (const { sourceId } of records) this.#markRemoved(sourceId);
-      return records;
+      return { records, ownLogFailure: own.failure };
     });
   }
 
@@ -445,21 +456,55 @@ export class FileStorage implements LibraryStorage {
   }
 
   /**
-   * This writer's removal records. The log found on disk when the service starts may be one that
-   * an earlier run published without making it durable, so it is synced with its folders before
-   * any of its records counts. The caller holds the removal logs' turn.
+   * This writer's removal records, with those of its log on disk merged in. The log on disk may
+   * be one that an earlier run published without making it durable, or one that synchronization
+   * brought, so its new records are synced with their folders. A failure to sync them or to
+   * remove leftover temporary copies keeps every record and is answered as `failure`; the next
+   * read tries again. The caller holds the removal logs' turn.
    */
-  async #loadOwnRemovals(): Promise<readonly SourceRemoval[]> {
-    if (this.#ownRemovals !== undefined) return this.#ownRemovals;
-    await this.#removeAbandonedLogCopies(join(this.#root, "removals"));
-    const text = await readTextIfExists(this.#ownRemovalLog);
-    const records = text === undefined ? [] : parseRemovals(text, this.#writer);
-    if (records.length > 0) {
-      await syncFolder(join(this.#root, "removals"));
-      await syncFolder(this.#root);
+  async #loadOwnRemovals(): Promise<{
+    readonly records: readonly SourceRemoval[];
+    readonly failure: unknown;
+  }> {
+    const folder = join(this.#root, "removals");
+    let failure: unknown;
+    if (!this.#ownCopiesRemoved) {
+      try {
+        await this.#removeAbandonedLogCopies(folder);
+        this.#ownCopiesRemoved = true;
+      } catch (error) {
+        failure = error;
+      }
     }
-    this.#ownRemovals = records;
-    return records;
+    const file = this.#ownRemovalLog;
+    try {
+      const { size, mtimeMs, ctimeMs, ino } = await stat(file);
+      const signature = [size, mtimeMs, ctimeMs, ino].join(":");
+      if (this.#ownFile?.signature !== signature) {
+        this.#ownFile = {
+          signature,
+          records: parseRemovals(await readFile(file, "utf8"), this.#writer),
+        };
+      }
+      const known = new Set(this.#ownRemovals.map(({ sourceId }) => sourceId));
+      const arrived = this.#ownFile.records.filter(({ sourceId }) => !known.has(sourceId));
+      if (arrived.length > 0) {
+        this.#ownRemovals = [...this.#ownRemovals, ...arrived];
+        this.#ownUnsynced = true;
+      }
+    } catch (error) {
+      if (!isNotFound(error)) failure ??= error;
+    }
+    if (this.#ownUnsynced) {
+      try {
+        await syncFolder(folder);
+        await syncFolder(this.#root);
+        this.#ownUnsynced = false;
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    return { records: this.#ownRemovals, failure };
   }
 
   #markRemoved(sourceId: string): void {

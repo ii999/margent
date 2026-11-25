@@ -143,3 +143,47 @@ test("a reader window whose first load failed loads the document when it connect
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
   expect(new URL(page.url()).hash).toBe(`#/read/${sourceId}`);
 });
+
+test("a removal answered for one chapter is seen when another chapter failed first", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], {
+    otherChapters: [
+      {
+        id: "second",
+        title: "A second chapter",
+        blocks: [{ type: "paragraph", id: "second-1", content: [{ type: "text", text: "Two" }] }],
+      },
+    ],
+  });
+  peer.failChapter("chapter", "internal");
+  peer.failChapter("second", "sourceRemoved", 300);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});
+
+test("a first read that fails after a reconnection is made again and finds a missed removal", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  const documentRead = peer.holdDocument();
+  const lost = page.getByText("The connection to the Interleaf service was lost.");
+  await page.goto(`/#/read/${sourceId}`);
+  await documentRead.held;
+  await expect(lost).toHaveCount(0);
+
+  // The window is disconnected while its read waits, the source is removed meanwhile, and the
+  // window connects again before the read fails.
+  peer.removeSourceUnannounced();
+  await peer.disconnect();
+  await expect(lost).toBeVisible();
+  await expect(lost).toHaveCount(0);
+  await documentRead.fail();
+  await expect(
+    page.getByText("The document you were reading was removed from the library."),
+  ).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});
