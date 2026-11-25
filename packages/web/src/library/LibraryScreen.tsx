@@ -8,12 +8,14 @@ import {
   PenLineIcon,
   PlusIcon,
   SettingsIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { call } from "../api.js";
+import { call, ServiceError } from "../api.js";
 import { navigate, type AppContext } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +53,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
+  const [removing, setRemoving] = useState<SourceSummary | undefined>();
 
   const load = useCallback(() => {
     call("library", {}, null).then(
@@ -163,6 +166,23 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
       <div>
         <ConnectionNotice state={app.connectionState} />
+        {app.notice !== undefined && (
+          <div
+            role="status"
+            className="flex items-center gap-2 border-b border-line bg-surface px-4 py-2.5 text-[13px]"
+          >
+            <p className="m-0 min-w-0 flex-1">{app.notice}</p>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                app.setNotice(undefined);
+              }}
+            >
+              {t("action.dismiss")}
+            </Button>
+          </div>
+        )}
         {outcomes.length > 0 && (
           <ImportOutcomes
             outcomes={outcomes}
@@ -185,7 +205,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
         {sources !== undefined && sources.length > 0 && (
           <ul className="mx-auto grid max-w-[1100px] list-none grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5 p-0">
             {sources.map((source) => (
-              <SourceCard key={source.id} source={source} />
+              <SourceCard key={source.id} source={source} onRemove={setRemoving} />
             ))}
           </ul>
         )}
@@ -221,11 +241,84 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           setDialog(open ? "settings" : undefined);
         }}
       />
+      {removing !== undefined && (
+        <RemoveSourceDialog
+          source={removing}
+          onClose={() => {
+            setRemoving(undefined);
+          }}
+          onRemoved={() => {
+            setRemoving(undefined);
+            setSources((current) => current?.filter((source) => source.id !== removing.id));
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function SourceCard({ source }: { source: SourceSummary }) {
+/** Asks the reader to confirm the removal of a source, with Cancel as the default. */
+function RemoveSourceDialog({
+  source,
+  onClose,
+  onRemoved,
+}: {
+  source: SourceSummary;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const remove = async (): Promise<void> => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await call("removeSource", { sourceId: source.id }, null);
+      onRemoved();
+    } catch (error) {
+      // Another window or computer removed the source first.
+      if (error instanceof ServiceError && error.status === 404) onRemoved();
+      else setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent closeLabel={t("action.close")}>
+        <DialogTitle>{t("library.removeTitle", { title: source.title })}</DialogTitle>
+        <DialogDescription>{t("library.removeBody")}</DialogDescription>
+        {failed && (
+          <p role="alert" className="m-0 text-xs text-warn">
+            {t("library.removeFailed")}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            {t("agent.cancel")}
+          </Button>
+          <Button variant="destructive" onClick={() => void remove()} disabled={busy}>
+            {t("library.removeConfirm")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SourceCard({
+  source,
+  onRemove,
+}: {
+  source: SourceSummary;
+  onRemove: (source: SourceSummary) => void;
+}) {
   const t = useT();
   const [scanError, setScanError] = useState<string | undefined>();
   const [scanning, setScanning] = useState(false);
@@ -374,6 +467,16 @@ function SourceCard({ source }: { source: SourceSummary }) {
           >
             <BookOpenIcon />
             {t(source.fiction ? "fiction.unmark" : "fiction.mark")}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-warn [&_svg]:text-warn"
+            onSelect={() => {
+              onRemove(source);
+            }}
+          >
+            <Trash2Icon />
+            {t("library.remove")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

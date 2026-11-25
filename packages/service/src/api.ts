@@ -93,6 +93,12 @@ export function createHandlers(parts: Parts): Handlers {
   memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
   };
+  // The service's parts registered their own listeners when they were created, so they have
+  // stopped the source's work by the time the windows hear of the removal.
+  library.onSourceRemoved((sourceId) => {
+    broadcast({ type: "sourceRemoved", sourceId });
+    broadcast({ type: "libraryChanged" });
+  });
   return {
     subscribeLayer: async (request, deliver, connection) => {
       const found = await documents.subscribe(request, deliver, () => {
@@ -143,6 +149,9 @@ export function createHandlers(parts: Parts): Handlers {
       broadcast({ type: "libraryChanged" });
       return { status: 200, body: { source } };
     },
+
+    removeSource: async ({ sourceId }) =>
+      (await library.removeSource(sourceId)) ? { status: 200, body: null } : NOT_FOUND,
 
     setSourceFiction: async (params, body) => {
       const source = await library.setFiction(params.sourceId, body.fiction);

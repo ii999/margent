@@ -400,11 +400,19 @@ export async function library(
   const budgetRequests: BudgetSettings[] = [];
   const gateRequests: GateSettings[] = [];
   const scanRequests: string[] = [];
+  const removeRequests: string[] = [];
+  let removed = false;
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
+  };
+  /** Removes the source and tells every window, as the service does. */
+  const removeSource = () => {
+    removed = true;
+    broadcast({ type: "sourceRemoved", sourceId });
+    broadcast({ type: "libraryChanged" });
   };
   const changeChat = (conversationId: string) => {
     broadcast({ type: "conversationChanged", sourceId, conversationId });
@@ -499,7 +507,15 @@ export async function library(
     const rulesPath = `/api/sources/${sourceId}/rules`;
     const ruleId = path.startsWith(`${rulesPath}/`) ? (path.split("/")[5] ?? "") : "";
     const rule = rules.find((entry) => entry.id === ruleId);
-    if (path === rulesPath && method === "GET") {
+    if (path === `/api/sources/${sourceId}` && (method === "DELETE" || removed)) {
+      if (method === "DELETE") removeRequests.push(sourceId);
+      if (removed) {
+        await route.fulfill({ status: 404, json: { error: "notFound" } });
+        return;
+      }
+      removeSource();
+      await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    } else if (path === rulesPath && method === "GET") {
       await route.fulfill({ json: { versionId, rules } });
     } else if (path === rulesPath && method === "POST") {
       const body = route.request().postDataJSON() as CreateRuleRequest;
@@ -762,7 +778,7 @@ export async function library(
       }
       await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
-      await route.fulfill({ json: { sources: [sourceSummary] } });
+      await route.fulfill({ json: { sources: removed ? [] : [sourceSummary] } });
     } else if (path === "/api/settings" && method === "GET") {
       await route.fulfill({ json: settings });
     } else if (path === "/api/settings/budget" && method === "PUT") {
@@ -1050,6 +1066,9 @@ export async function library(
     },
     allowPatchRequests,
     allowPopoverRequests,
+    removeRequests,
+    /** Removes the source as another computer that shares the library does. */
+    removeSource,
     budgetRequests,
     gateRequests,
     scanRequests,

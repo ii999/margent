@@ -228,6 +228,24 @@ export class Rules {
     options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) => {
       this.#clientCommitted(sourceId, versionId, previous, transaction);
     };
+    options.library.onSourceRemoved((sourceId) => {
+      this.#forget(sourceId);
+    });
+  }
+
+  /** Cancels the calls of a removed source and drops its reading sessions and schedule. */
+  #forget(sourceId: string): void {
+    for (const call of this.#calls.values()) {
+      if (call.sourceId === sourceId) call.controller.abort();
+    }
+    for (const [key, session] of this.#sessions) {
+      if (session.sourceId === sourceId) this.#sessions.delete(key);
+    }
+    this.#previewSources.delete(sourceId);
+    this.#signatures.delete(sourceId);
+    const prefix = `${sourceId}\u0000`;
+    for (const key of this.#backoff.keys()) if (key.startsWith(prefix)) this.#backoff.delete(key);
+    for (const key of this.#retry) if (key.startsWith(prefix)) this.#retry.delete(key);
   }
 
   // Routes.
@@ -712,7 +730,13 @@ export class Rules {
 
   #start(snapshot: Snapshot, rule: Rule, items: readonly BatchItem[]): void {
     const model = snapshot.model;
-    if (items.length === 0 || model === undefined) return;
+    // The source may have been removed while the scheduler read it.
+    if (
+      items.length === 0 ||
+      model === undefined ||
+      this.#options.library.isSourceRemoved(snapshot.sourceId)
+    )
+      return;
     const call: Call = {
       id: randomUUID(),
       sourceId: snapshot.sourceId,
@@ -1327,8 +1351,9 @@ export class Rules {
   ): Promise<void> {
     const { listings } = this.#options;
     const code = listingCode(patch);
+    const signal = listings.signal(call.sourceId);
     try {
-      const verification = await listings.check({ ...request, code });
+      const verification = await listings.check({ ...request, code, signal });
       if (verification.state === "failed") {
         const repaired = await this.#repair(call, patch, verification.diagnostic);
         if (repaired !== undefined) {
@@ -1336,6 +1361,7 @@ export class Rules {
             language: request.language,
             runnable: repaired.runnable,
             code: repaired.code,
+            signal,
           });
           await listings.record(call.sourceId, call.versionId, patch.id, repaired.code, again);
           return;
@@ -1343,6 +1369,7 @@ export class Rules {
       }
       await listings.record(call.sourceId, call.versionId, patch.id, code, verification);
     } catch (error) {
+      if (signal.aborted) return;
       this.#options.log(`a rewritten listing was not verified: ${describeError(error)}`);
     }
   }
@@ -1379,7 +1406,7 @@ export class Rules {
       prompt: prepared.prompt(),
       maxTokens: limit,
       cacheKey: prepared.cacheKey,
-      signal: new AbortController().signal,
+      signal: this.#options.listings.signal(call.sourceId),
       onText: () => undefined,
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);

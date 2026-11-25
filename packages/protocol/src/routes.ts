@@ -153,6 +153,17 @@ export const routes = {
     SourceParams,
     NoBody,
   ),
+  /**
+   * Removes a source from the library and erases its content, its records, its conversations, and
+   * its reading positions. Other computers that share the library remove it when they next read
+   * the library. Answered with null, or with status 404 when the library has no such source.
+   */
+  removeSource: route<"DELETE", typeof SourceParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/sources/:sourceId",
+    SourceParams,
+    NoBody,
+  ),
   chapter: route<"GET", typeof ChapterParams, typeof NoBody, ChapterResponse>(
     "GET",
     "/api/sources/:sourceId/chapters/:chapterId",

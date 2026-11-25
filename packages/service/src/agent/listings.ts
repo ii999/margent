@@ -30,9 +30,25 @@ export function listingCode(patch: RewritePatch): string {
 export class Listings {
   readonly #options: ListingsOptions;
   readonly #running = new Set<Promise<unknown>>();
+  /** Stops the verifications of a source when it is removed, by source. */
+  readonly #sources = new Map<string, AbortController>();
 
   constructor(options: ListingsOptions) {
     this.#options = options;
+    options.documents.library.onSourceRemoved((sourceId) => {
+      this.#sources.get(sourceId)?.abort();
+      this.#sources.delete(sourceId);
+    });
+  }
+
+  /** A signal that aborts when the source is removed. */
+  signal(sourceId: string): AbortSignal {
+    let controller = this.#sources.get(sourceId);
+    if (controller === undefined) {
+      controller = new AbortController();
+      this.#sources.set(sourceId, controller);
+    }
+    return controller.signal;
   }
 
   /**
@@ -88,14 +104,16 @@ export class Listings {
     request: { readonly language: string; readonly runnable: boolean },
   ): Promise<void> {
     const code = listingCode(patch);
+    const signal = this.signal(sourceId);
     const work = (async () => {
-      const verification = await this.check({ ...request, code });
+      const verification = await this.check({ ...request, code, signal });
       await this.record(sourceId, versionId, patch.id, code, verification);
     })();
     this.#running.add(work);
     try {
       await work;
     } catch (error) {
+      if (signal.aborted) return;
       this.#options.log(
         `the verification of a code listing was not recorded: ${describeError(error)}`,
       );

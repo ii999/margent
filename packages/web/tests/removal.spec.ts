@@ -1,0 +1,54 @@
+import { expect, test } from "@playwright/test";
+import { library, sourceId } from "./library.js";
+
+test("removing a source asks for confirmation, keeps the source on Cancel, and removes it on Remove", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await page.goto("/#/");
+  const card = page.getByRole("listitem").filter({ hasText: "A fixed chapter" });
+  await expect(card).toBeVisible();
+
+  // The removal is reachable by keyboard, and Cancel is the default.
+  await page.getByRole("button", { name: "Actions for “A fixed chapter”" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Remove…" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Remove “A fixed chapter”?" });
+  await expect(dialog).toContainText(
+    "erases the document with its notes, agent results, rules, conversations, the reading history for it, and reading positions",
+  );
+  await expect(dialog).toContainText("This cannot be undone.");
+  await expect(dialog).toContainText(
+    "Other computers that share this library remove it the next time they read the library.",
+  );
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toBeVisible();
+  expect(peer.removeRequests).toEqual([]);
+
+  await page.getByRole("button", { name: "Actions for “A fixed chapter”" }).click();
+  await page.getByRole("menuitem", { name: "Remove…" }).click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(peer.removeRequests).toEqual([sourceId]);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText("Your library is empty")).toBeVisible();
+});
+
+test("a reader window returns to the library when another computer removes its source", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  peer.removeSource();
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  await expect(page.getByText("Your library is empty")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});

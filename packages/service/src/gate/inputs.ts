@@ -105,6 +105,14 @@ export class GateInputs {
     this.#conversations.delete(sourceId);
   }
 
+  /** Drops the indexes of a removed source's text and conversations. */
+  sourceRemoved(sourceId: string): void {
+    for (const key of this.#versions.keys()) {
+      if (key.startsWith(`${sourceId}/`)) this.#versions.delete(key);
+    }
+    this.#conversations.delete(sourceId);
+  }
+
   /**
    * The policy inputs for agent output whose context held the sources `inContext`. Their text is
    * not protected material, because the agent read it; every other source's text is.

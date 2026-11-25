@@ -76,6 +76,9 @@ export class Gate {
   constructor(options: GateOptions) {
     this.#options = options;
     this.#inputs = new GateInputs(options.library);
+    options.library.onSourceRemoved((sourceId) => {
+      this.#inputs.sourceRemoved(sourceId);
+    });
     this.#fetcher = new ImageFetcher({
       documents: options.documents,
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),

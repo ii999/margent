@@ -117,6 +117,20 @@ export class Operations {
       this.#replay(sourceId, deliver);
     };
     options.documents.keptFetched = (sourceId) => this.#keptFetched(sourceId);
+    options.library.onSourceRemoved((sourceId) => {
+      this.#forget(sourceId);
+    });
+  }
+
+  /** Cancels the running operations of a removed source and drops its kept popovers. */
+  #forget(sourceId: string): void {
+    for (const operation of this.#running.values()) {
+      if (operation.sourceId === sourceId) operation.controller.abort();
+    }
+    for (const [operationId, popover] of this.#popovers) {
+      if (popover.sourceId === sourceId) this.#popovers.delete(operationId);
+    }
+    this.#cleanupAfterLanding.delete(sourceId);
   }
 
   async start(
@@ -243,6 +257,8 @@ export class Operations {
       cancellable: true,
       text: "",
     };
+    // The source may have been removed while the operation was prepared.
+    if (library.isSourceRemoved(sourceId)) return { status: 404, body: { error: "notFound" } };
     this.#running.set(operation.id, operation);
     this.#options.broadcast(startedMessage(operation));
 

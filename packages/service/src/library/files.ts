@@ -34,6 +34,16 @@ export async function writeFileAtomic(
   }
 }
 
+/** Makes the entries of a folder, such as a file just created in it, durable on disk. */
+export async function syncFolder(folder: string): Promise<void> {
+  const handle = await open(folder, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Creates the file at `path` with `data` unless a file exists there. The data goes to a temporary
  * file first, which is then linked into place, so the file never exists half written. Returns

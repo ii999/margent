@@ -11,10 +11,12 @@
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
 //   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
 //   reader/{profile,history}/<writer>.jsonl       Reader memory
+//   removals/<writer>.jsonl                       Sources removed from the library
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
-// that changes belongs to one writer, so no two writers ever change the same file.
+// that changes belongs to one writer, so no two writers ever change the same file. The one
+// exception is the folder of a removed source, which every writer removes whole.
 
 import {
   appendFile,
@@ -41,13 +43,20 @@ import {
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
-import { isNotFound, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
+import {
+  isNotFound,
+  parseFailure,
+  readTextIfExists,
+  syncFolder,
+  writeFileAtomic,
+} from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import type {
   FetchedFiles,
   LibraryStorage,
   NewVersion,
   SourceRecord,
+  SourceRemoval,
   StampedConversationRecord,
   StampedHistoryRecord,
   StampedProfileRecord,
@@ -116,6 +125,19 @@ const historyLine = Compile(
     ),
   ),
 );
+
+const RemovalLine = Compile(
+  Type.Object({
+    ...Stamp,
+    kind: Type.Literal("sourceRemoved"),
+    sourceId: Type.String({ pattern: ID_PATTERN.source }),
+  }),
+);
+
+interface RemovalFile {
+  readonly signature: string;
+  readonly records: readonly SourceRemoval[];
+}
 
 interface MemoryLogFile<Record> {
   readonly signature: string;
@@ -228,10 +250,26 @@ export class FileStorage implements LibraryStorage {
     (value): value is StampedProfileRecord => profileLine.Check(value),
     supersededProfileRecord,
   );
+  // A history record of a removed source leaves this writer's log as a superseded one does.
   readonly #history = memoryLog<StampedHistoryRecord>(
     (value): value is StampedHistoryRecord => historyLine.Check(value),
-    supersededHistoryRecord,
+    (records, writer) => {
+      const superseded = supersededHistoryRecord(records, writer);
+      return (record) =>
+        superseded(record) || ("sourceId" in record && this.#removed.has(record.sourceId));
+    },
   );
+  /** The history records of the last read without those of removed sources. */
+  #liveHistory?: {
+    readonly records: readonly StampedHistoryRecord[];
+    readonly removed: number;
+    readonly live: readonly StampedHistoryRecord[];
+  };
+  /** Every writer's removal log, cached by each file's identity, size, and times. */
+  #removalFiles = new Map<string, RemovalFile>();
+  #removalRecords: readonly SourceRemoval[] = [];
+  /** The sources that a removal record read or written so far names. It never shrinks. */
+  readonly #removed = new Set<string>();
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -259,9 +297,10 @@ export class FileStorage implements LibraryStorage {
   }
 
   async listSources(): Promise<StoredSource[]> {
+    await this.#loadRemovals();
     const sources: StoredSource[] = [];
     for (const id of await listFolder(join(this.#root, "sources"))) {
-      if (!ID_PATTERN.test(id)) {
+      if (!ID_PATTERN.test(id) || this.#removed.has(id)) {
         continue;
       }
       const source = await this.readSource(id);
@@ -273,6 +312,7 @@ export class FileStorage implements LibraryStorage {
   }
 
   async readSource(sourceId: string): Promise<StoredSource | undefined> {
+    if (this.#removed.has(sourceId)) return undefined;
     const folder = join(this.#sourceFolder(sourceId), "versions");
     const versions: StoredVersion[] = [];
     for (const id of await listFolder(folder)) {
@@ -289,6 +329,88 @@ export class FileStorage implements LibraryStorage {
     }
     versions.sort((a, b) => a.metadata.importedAt - b.metadata.importedAt);
     return { id: sourceId, versions };
+  }
+
+  readRemovals(): Promise<readonly SourceRemoval[]> {
+    return this.#loadRemovals();
+  }
+
+  async lingeringRemovals(): Promise<string[]> {
+    return (await listFolder(join(this.#root, "sources"))).filter((id) => this.#removed.has(id));
+  }
+
+  async appendRemoval(record: SourceRemoval): Promise<void> {
+    const folder = join(this.#root, "removals");
+    const file = join(folder, `${this.#writer}.jsonl`);
+    await this.#serialized(file, async () => {
+      await mkdir(folder, { recursive: true });
+      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+      const handle = await open(file, "a");
+      try {
+        await handle.appendFile(`${prefix}${JSON.stringify(record)}\n`);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      // The record must survive a crash before any of the source's files are erased.
+      await syncFolder(folder);
+    });
+    this.#markRemoved(record.sourceId);
+  }
+
+  async eraseSource(sourceId: string): Promise<void> {
+    const folder = this.#sourceFolder(sourceId);
+    // A recursive `rm` removes a symbolic link itself and never what the link points to.
+    await rm(folder, { recursive: true, force: true });
+    for (const pending of this.#pendingConversationFolderRemovals) {
+      if (pending.startsWith(`${folder}/`)) this.#pendingConversationFolderRemovals.delete(pending);
+    }
+  }
+
+  /** Reads every writer's removal log again where it changed, and notes the removed sources. */
+  #loadRemovals(): Promise<readonly SourceRemoval[]> {
+    const folder = join(this.#root, "removals");
+    return this.#serialized(folder, async () => {
+      const files = new Map<string, RemovalFile>();
+      let changed = false;
+      for (const name of await listFolder(folder)) {
+        if (!name.endsWith(".jsonl")) continue;
+        const writer = name.slice(0, -6);
+        if (!ID_PATTERN.test(writer)) continue;
+        const file = join(folder, name);
+        try {
+          const { size, mtimeMs, ctimeMs, ino } = await stat(file);
+          const signature = [size, mtimeMs, ctimeMs, ino].join(":");
+          const cached = this.#removalFiles.get(file);
+          if (cached?.signature === signature) {
+            files.set(file, cached);
+            continue;
+          }
+          const records = (await readFile(file, "utf8")).split("\n").flatMap((line) => {
+            const value = parseJsonLine(line);
+            return RemovalLine.Check(value) && value.writer === writer ? [value] : [];
+          });
+          files.set(file, { signature, records });
+          changed = true;
+        } catch (error) {
+          if (!isNotFound(error)) throw error;
+        }
+      }
+      if (changed || files.size !== this.#removalFiles.size) {
+        this.#removalFiles = files;
+        this.#removalRecords = [...files.values()].flatMap(({ records }) => records);
+        for (const { sourceId } of this.#removalRecords) this.#markRemoved(sourceId);
+      }
+      return this.#removalRecords;
+    });
+  }
+
+  #markRemoved(sourceId: string): void {
+    if (this.#removed.has(sourceId)) return;
+    this.#removed.add(sourceId);
+    // The next read of the history maintains this writer's log again, which drops the source's
+    // records from it.
+    delete this.#history.maintained;
   }
 
   async writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void> {
@@ -459,11 +581,33 @@ export class FileStorage implements LibraryStorage {
     await this.#writeMemoryRecords("profile", this.#profile, records, erases);
   }
 
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
-    return this.#readMemoryRecords("history", this.#history);
+  async readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
+    await this.#loadRemovals();
+    return this.#withoutRemovedSources(await this.#readMemoryRecords("history", this.#history));
   }
 
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
+  /**
+   * The history records without those of removed sources, which other writers' logs may still
+   * hold. The same records give the same array while no further source is removed.
+   */
+  #withoutRemovedSources(
+    records: readonly StampedHistoryRecord[],
+  ): readonly StampedHistoryRecord[] {
+    const cached = this.#liveHistory;
+    if (cached?.records === records && cached.removed === this.#removed.size) return cached.live;
+    const live = records.filter(
+      (record) => !("sourceId" in record) || !this.#removed.has(record.sourceId),
+    );
+    this.#liveHistory = {
+      records,
+      removed: this.#removed.size,
+      live: live.length === records.length ? records : live,
+    };
+    return this.#liveHistory.live;
+  }
+
+  async writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
+    await this.#loadRemovals();
     return this.#writeMemoryRecords(
       "history",
       this.#history,

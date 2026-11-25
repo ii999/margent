@@ -138,6 +138,19 @@ export class Conversations {
       this.#forget(sourceId, id);
       if (options.documents.observeConversationDeletion(sourceId, id)) this.#changed(sourceId, id);
     };
+    options.library.onSourceRemoved((sourceId) => {
+      this.#forgetSource(sourceId);
+    });
+  }
+
+  /** Cancels the running and waiting answers of a removed source and ends its sessions. */
+  #forgetSource(sourceId: string): void {
+    for (const active of this.#active.values()) {
+      if (active.sourceId === sourceId) this.#forget(sourceId, active.id);
+    }
+    for (const [id, live] of this.#sessions) {
+      if (live.state.active.sourceId === sourceId) this.#dispose(id);
+    }
   }
 
   /** Replays the current answer to a new subscriber in the same event turn as its layer snapshot. */
@@ -572,7 +585,10 @@ export class Conversations {
     prepared: Prepared,
     history: StoredConversation["history"],
   ): void {
-    const active: Active = { sourceId, id, turn, deleted: false };
+    // The source may have been removed while the turn was prepared.
+    const removed = this.#options.library.isSourceRemoved(sourceId);
+    if (removed) turn.controller.abort();
+    const active: Active = { sourceId, id, turn, deleted: removed };
     this.#active.set(id, active);
     const work = this.#drive(active, prepared, history)
       .catch((error: unknown) =>

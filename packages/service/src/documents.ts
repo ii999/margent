@@ -55,7 +55,21 @@ export class Documents {
     readonly library: Library,
     readonly broadcast: (message: ServerMessage) => void,
     readonly log: (message: string) => void = () => undefined,
-  ) {}
+  ) {
+    library.onSourceRemoved((sourceId) => {
+      this.#forget(sourceId);
+    });
+  }
+
+  /**
+   * Drops the open document and layer of a removed source. A later load finds no source, so a
+   * queued action of the source answers that it is not found.
+   */
+  #forget(sourceId: string): void {
+    this.#open.delete(sourceId);
+    this.#subscribed.delete(sourceId);
+    this.#deletedConversations.delete(sourceId);
+  }
 
   /** The current version of a source and its layer, or undefined for an unknown source. */
   current(
@@ -73,10 +87,11 @@ export class Documents {
 
   #run<T>(sourceId: string, action: () => T | Promise<T>): Promise<T> {
     const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
-    this.#queues.set(
-      sourceId,
-      next.catch(() => undefined),
-    );
+    const barrier = next.catch(() => undefined);
+    this.#queues.set(sourceId, barrier);
+    void barrier.then(() => {
+      if (this.#queues.get(sourceId) === barrier) this.#queues.delete(sourceId);
+    });
     return next;
   }
 

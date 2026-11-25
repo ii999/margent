@@ -62,6 +62,16 @@ export interface StoredSource {
 export type SourceRecord =
   PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion | AnyRuleRecord;
 
+/**
+ * Permanently removes a source from the library, whichever writer's log holds the record. It holds
+ * IDs only, and it is never pruned, so that a copy of the source's folder that synchronization
+ * brings back later is removed again.
+ */
+export type SourceRemoval = Stamped & {
+  readonly kind: "sourceRemoved";
+  readonly sourceId: string;
+};
+
 /** Permanently removes a conversation and its patch, even if either log arrives later. */
 export type ConversationDeletion = Stamped & {
   readonly kind: "conversationDeleted";
@@ -155,10 +165,14 @@ interface ReadLogOptions<Record> {
 export interface LibraryStorage {
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
+  /**
+   * The history records of every writer without the records of removed sources. A read also
+   * removes this writer's records that are superseded or belong to a removed source.
+   */
   readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
   /**
-   * Skips pauses and gloss reports whose ID is already in any writer's log. Returns whether it
-   * wrote a record.
+   * Skips pauses and gloss reports whose ID is already in any writer's log, and records of
+   * removed sources. Returns whether it wrote a record.
    */
   writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
@@ -184,8 +198,18 @@ export interface LibraryStorage {
   ): Promise<void>;
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
+  /** The sources of the library, without the removed ones. */
   listSources(): Promise<StoredSource[]>;
+  /** A source, or undefined when it is missing or a removal record read so far names it. */
   readSource(sourceId: string): Promise<StoredSource | undefined>;
+  /** The removal records of every writer's removal log. */
+  readRemovals(): Promise<readonly SourceRemoval[]>;
+  /** The removed sources of which a folder is still on disk, wholly or in part. */
+  lingeringRemovals(): Promise<string[]>;
+  /** Appends a removal record to this writer's removal log and makes it durable on disk. */
+  appendRemoval(record: SourceRemoval): Promise<void>;
+  /** Removes a source's whole folder, every writer's files in it, without following links. */
+  eraseSource(sourceId: string): Promise<void>;
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;

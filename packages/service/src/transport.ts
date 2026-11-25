@@ -142,11 +142,12 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   const broadcast: Broadcast = (message, source) => {
     const text = JSON.stringify(message);
     for (const client of events.clients) {
+      // Every window hears of a removal, also one whose subscription to the source is pending.
       const sourceId =
         source ??
         (message.type === "layerSnapshot"
           ? message.snapshot.sourceId
-          : "sourceId" in message
+          : message.type !== "sourceRemoved" && "sourceId" in message
             ? message.sourceId
             : undefined);
       if (
