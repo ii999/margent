@@ -18,6 +18,9 @@ const interleaved = vi.hoisted(() => ({
   beforePublishing: [] as { path: string; change: () => Promise<void> }[],
   /** Runs before the next read of a hold file. */
   beforeReadingHold: undefined as (() => Promise<void>) | undefined,
+  /** Runs before a read of the path through `readTextIfExists`, after `skip` reads of it. */
+  beforeReading: undefined as
+    { path: string; skip: number; change: () => Promise<void> } | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -48,6 +51,17 @@ vi.mock("./files.js", async (importOriginal) => {
   const files = await importOriginal<typeof Files>();
   return {
     ...files,
+    readTextIfExists: async (path: string) => {
+      const pending = interleaved.beforeReading;
+      if (pending?.path === path) {
+        if (pending.skip > 0) pending.skip -= 1;
+        else {
+          interleaved.beforeReading = undefined;
+          await pending.change();
+        }
+      }
+      return files.readTextIfExists(path);
+    },
     replaceFileHolding: async (path: string, data: string, prefix: string, holdName: string) => {
       const index = interleaved.beforePublishing.findIndex((pending) => pending.path === path);
       const pending = index < 0 ? undefined : interleaved.beforePublishing.splice(index, 1)[0];
@@ -67,6 +81,7 @@ beforeEach(async () => {
   interleaved.missingLookup = undefined;
   interleaved.beforePublishing = [];
   interleaved.beforeReadingHold = undefined;
+  interleaved.beforeReading = undefined;
 });
 
 afterEach(async () => {
@@ -217,4 +232,114 @@ it("keeps a rewrite's own records when a second copy replaces the log after its 
     [line(erased), line(fiction), line(later)].map((item) => item.trimEnd()).sort(),
   );
   expect(await readdir(recordsFolder())).toEqual([`${writer}.jsonl`]);
+});
+
+/** The patch states of one patch that a later erasure supersedes, and that erasure. */
+function erasedPatch() {
+  const states = (erase: boolean) => [{ patchId: "patch00001", patch: null, erase }];
+  const shown: SourceRecord = {
+    kind: "patches",
+    versionId,
+    states: states(false),
+    writer,
+    time: 1,
+    counter: 0,
+  };
+  const erased: SourceRecord = {
+    kind: "patches",
+    versionId,
+    states: states(true),
+    writer,
+    time: 2,
+    counter: 0,
+  };
+  return { shown, erased };
+}
+
+/** A hold file of an interrupted rewrite that a copy replacing the log left with `text`. */
+async function leaveHold(text: string): Promise<string> {
+  const name = `.${writer}.${"0".repeat(32)}.aaaaaaaaaaaa.held`;
+  await writeFile(join(recordsFolder(), name), text);
+  return name;
+}
+
+it("returns the records of a copy that replaces the log after the read parsed it and before maintenance", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const { shown, erased } = erasedPatch();
+  await writeFile(log, line(shown) + line(erased));
+  // The first read of the log is the read's own parse; the copy arrives before the maintenance
+  // rewrite reads the log.
+  interleaved.beforeReading = {
+    path: log,
+    skip: 1,
+    change: () => restore(log, line(shown) + line(erased) + line(fiction)),
+  };
+  const observed: SourceRecord[] = [];
+  const records = await new FileStorage(root, writer).readRecords(sourceId, {
+    observe: (record) => observed.push(record),
+  });
+  expect(interleaved.beforeReading).toBeUndefined();
+  expect(records).toEqual(expect.arrayContaining([erased, fiction]));
+  expect(observed).toEqual(records);
+  expect(await readFile(log, "utf8")).toBe(line(erased) + line(fiction));
+});
+
+it("returns the records of a copy that replaces the log while a read recovers a hold file", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const later: SourceRecord = { ...trust, time: 30 };
+  await writeFile(log, line(trust));
+  await leaveHold(line(trust) + line(fiction));
+  interleaved.beforePublishing.push({
+    path: log,
+    change: () => restore(log, line(trust) + line(later)),
+  });
+  const records = await new FileStorage(root, writer).readRecords(sourceId);
+  expect(interleaved.beforePublishing).toEqual([]);
+  expect(records).toEqual(expect.arrayContaining([trust, fiction, later]));
+  expect((await readFile(log, "utf8")).split("\n").filter(Boolean).sort()).toEqual(
+    [line(trust), line(fiction), line(later)].map((item) => item.trimEnd()).sort(),
+  );
+  expect(await readdir(recordsFolder())).toEqual([`${writer}.jsonl`]);
+});
+
+it("keeps every held record when a copy replaces the log before the recovery rewrite reads it", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const later: SourceRecord = { ...trust, time: 30 };
+  const appended: SourceRecord = { ...fiction, fiction: false, time: 40 };
+  await writeFile(log, line(trust));
+  await leaveHold(line(trust) + line(fiction));
+  interleaved.beforeReading = { path: log, skip: 0, change: () => restore(log, line(later)) };
+  await new FileStorage(root, writer).appendRecords(sourceId, [appended]);
+  expect(interleaved.beforeReading).toBeUndefined();
+  expect((await readFile(log, "utf8")).split("\n").filter(Boolean).sort()).toEqual(
+    [line(trust), line(fiction), line(later), line(appended)].map((item) => item.trimEnd()).sort(),
+  );
+  expect(await readdir(recordsFolder())).toEqual([`${writer}.jsonl`]);
+});
+
+it("recovers a held record once when the log ends with that record unfinished", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const decisions = Array.from({ length: DECISION_LIMIT }, (_, index): RuleDecisionRecord => ({
+    kind: "ruleDecision",
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    versionId,
+    ruleId: "00000000-0000-4000-8000-000000000001",
+    text: "A decision.",
+    writer,
+    time: index + 1,
+    counter: 0,
+  }));
+  const text = decisions.map((decision) => line(decision)).join("");
+  await writeFile(log, text.slice(0, -1));
+  await leaveHold(text);
+  const storage = new FileStorage(root, writer);
+  await storage.readRecords(sourceId);
+  await storage.readRecords(sourceId);
+  expect(await readFile(log, "utf8")).toBe(text);
+  const read = await storage.readRecords(sourceId);
+  expect(read.filter((record) => record.kind === "ruleDecision")).toHaveLength(DECISION_LIMIT);
 });

@@ -666,7 +666,7 @@ export class FileStorage implements LibraryStorage {
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
-      await this.#removeAbandonedLogCopies(dirname(file));
+      await this.#removeAbandonedLogCopies(dirname(file), (value) => RecordLine.Check(value));
       if (records.some(erasesContent)) {
         // The new records are this writer's newest, so the records they supersede are found among
         // this writer's own records and the new ones.
@@ -769,7 +769,7 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
+      await this.#removeAbandonedLogCopies(folder, log.check);
       const records = await this.#loadMemoryRecords(folder, log);
       if (records === log.maintained) return records;
       const superseded = log.superseded(records, this.#writer);
@@ -793,7 +793,7 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
+      await this.#removeAbandonedLogCopies(folder, log.check);
       const records = await this.#loadMemoryRecords(folder, log);
       const added = selectAdded?.(records) ?? requested;
       if (added.length === 0) return false;
@@ -1008,14 +1008,18 @@ export class FileStorage implements LibraryStorage {
       const compacts = records.some(
         (record) => record.writer === this.#writer && superseded(record),
       );
-      const merged = await this.#serialized(file, async () => {
-        await this.#removeAbandonedLogCopies(folder);
-        return erasures.size > 0 || conversations.size > 0 || compacts
-          ? this.#rewriteLog(file, erasures, conversations, superseded)
-          : false;
+      const published = await this.#serialized(file, async () => {
+        const recovered = await this.#removeAbandonedLogCopies(folder, (value) =>
+          RecordLine.Check(value),
+        );
+        const rewritten =
+          (erasures.size > 0 || conversations.size > 0 || compacts) &&
+          (await this.#rewriteLog(file, erasures, conversations, superseded));
+        return recovered || rewritten;
       });
-      // A copy that replaced the log during the rewrite added records that this read lacks.
-      if (!merged) return observed(records, options?.observe);
+      // A publication can add records of a copy that arrived after this read parsed the logs, so
+      // the logs are read again until maintenance publishes nothing.
+      if (!published) return observed(records, options?.observe);
     }
   }
 
@@ -1102,8 +1106,8 @@ export class FileStorage implements LibraryStorage {
   }
 
   /**
-   * Rewrites this writer's log with the lines that `keep` keeps and `added` after them, and
-   * returns whether lines of a copy that replaced the log meanwhile were added. Each publication
+   * Rewrites this writer's log with the lines that `keep` keeps and those of `added` that it does
+   * not keep already, and returns whether it published a new log. Each publication
    * keeps the file it displaces. When that file is not the one this rewrite expected there, the
    * text it read or else the text it last published, such as a copy that synchronization or a
    * restore put in place, its lines pass `keep` and those not yet published are added in a further
@@ -1117,10 +1121,14 @@ export class FileStorage implements LibraryStorage {
   ): Promise<boolean> {
     let expected = (await readTextIfExists(file)) ?? "";
     const initial = keptLines(expected, keep);
-    if (!initial.changed && added.length === 0) return false;
-    const lines = [...initial.kept, ...added];
-    const present = new Set(lines);
-    let merged = false;
+    const present = new Set(initial.kept);
+    const lines = [...initial.kept];
+    for (const line of added) {
+      if (present.has(line)) continue;
+      present.add(line);
+      lines.push(line);
+    }
+    if (!initial.changed && lines.length === initial.kept.length) return false;
     // The hold file whose lines the next publication carries, removed once it is published.
     let carried: string | undefined;
     for (;;) {
@@ -1132,7 +1140,7 @@ export class FileStorage implements LibraryStorage {
         this.#holdName(expected),
       );
       if (carried !== undefined) await rm(carried, { force: true });
-      if (hold === undefined) return merged;
+      if (hold === undefined) return true;
       const held = await readFile(hold, "utf8");
       const arrived: string[] = [];
       if (held !== expected) {
@@ -1144,10 +1152,9 @@ export class FileStorage implements LibraryStorage {
       }
       if (arrived.length === 0) {
         await rm(hold, { force: true });
-        return merged;
+        return true;
       }
       lines.push(...arrived);
-      merged = true;
       carried = hold;
       expected = text;
     }
@@ -1173,39 +1180,57 @@ export class FileStorage implements LibraryStorage {
    * removed from the log. Only one service runs for a writer, and rewrites of one log are
    * serialized, so no copy of this writer exists while this runs inside `#serialized`.
    *
-   * A hold file left behind is removed when it holds the text its rewrite read, which that rewrite
-   * already applied to the log or left in place. Any other hold file is a copy that replaced the
-   * log during the rewrite: its lines that the log lacks are added to the log first, and the next
-   * maintenance of the log treats them as it treats records of any copy that arrives.
+   * A hold file left behind is removed when it holds the text its rewrite expected, which that
+   * rewrite already applied to the log or left in place. Any other hold file is a copy that
+   * replaced the log during the rewrite: its lines are added to the log in a rewrite that keeps
+   * every line of the log, except an unfinished last line that `check` does not accept, and adds
+   * those not in it, and the hold file is removed once that rewrite is published. The next
+   * maintenance of the log treats the added lines as it treats records of any copy that arrives.
+   * Returns whether a log was published.
    */
-  async #removeAbandonedLogCopies(folder: string): Promise<void> {
+  async #removeAbandonedLogCopies(
+    folder: string,
+    check: (value: unknown) => boolean = () => true,
+  ): Promise<boolean> {
     const prefix = `.${this.#logCopyPrefix}`;
+    const keep = (line: string, value: unknown, tail: boolean) =>
+      tail && !check(value) ? undefined : line;
+    let published = false;
     for (const name of await listFolder(folder)) {
       if (!name.startsWith(prefix)) continue;
       if (name.endsWith(".tmp")) {
         await rm(join(folder, name), { force: true });
       } else if (name.endsWith(HELD_SUFFIX)) {
-        const hold = join(folder, name);
-        const missing = await this.#unmergedHeldLines(folder, name);
-        if (missing.length > 0)
-          await this.#rewriteLines(join(folder, `${this.#writer}.jsonl`), missing, (line) => line);
-        await rm(hold, { force: true });
+        const lines = keptLines(await this.#unappliedHold(folder, name), keep).kept;
+        if (lines.length > 0) {
+          const file = join(folder, `${this.#writer}.jsonl`);
+          if (await this.#rewriteLines(file, lines, keep)) published = true;
+        }
+        await rm(join(folder, name), { force: true });
       }
     }
+    return published;
   }
 
   /**
-   * The lines of a hold file of this writer's log in `folder` that the log lacks: none when the
-   * hold file holds the text its rewrite expected, which the log already reflects. A line counts
-   * as present only when the log holds it complete.
+   * The text of a hold file of this writer's log in `folder`, or nothing when the hold file holds
+   * the text its rewrite expected, which the log already reflects.
    */
-  async #unmergedHeldLines(folder: string, name: string): Promise<string[]> {
+  async #unappliedHold(folder: string, name: string): Promise<string> {
     const held = (await readTextIfExists(join(folder, name))) ?? "";
     const digest = name.slice(`.${this.#logCopyPrefix}`.length).split(".")[0];
-    if (createHash("sha256").update(held).digest("hex").slice(0, 32) === digest) return [];
+    return createHash("sha256").update(held).digest("hex").slice(0, 32) === digest ? "" : held;
+  }
+
+  /**
+   * The complete lines of a hold file of this writer's log in `folder` that the log does not hold
+   * complete, as a read that leaves maintenance to later sees them.
+   */
+  async #unmergedHeldLines(folder: string, name: string): Promise<string[]> {
+    const held = (await this.#unappliedHold(folder, name)).split("\n").slice(0, -1);
     const log = (await readTextIfExists(join(folder, `${this.#writer}.jsonl`))) ?? "";
     const present = new Set(log.split("\n").slice(0, -1));
-    return keptLines(held, (line) => line).kept.filter((line) => !present.has(line));
+    return held.filter((line) => !present.has(line));
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {
