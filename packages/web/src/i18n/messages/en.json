@@ -19,6 +19,8 @@
   "memory.deleteEntry": "Delete profile entry",
   "memory.removeExplanation": "Remove explanation",
   "memory.confirmDelete": "Permanently delete the profile entry “{text}”?",
+  "memory.deleteExplanations": "The explanations Interleaf made while this entry was in your profile are removed from your reading history too.",
+  "memory.editExplanations": "Saving the change also removes from your reading history the explanations Interleaf made while the earlier text of this entry was in your profile.",
   "memory.confirmRemove": "Permanently remove this explanation of “{text}” from your reading history?",
   "memory.confirmClear": "This permanently deletes all earlier explanations and records of passages where you paused or asked a question.",
   "memory.deletionTiming": "Interleaf removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Interleaf reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.",

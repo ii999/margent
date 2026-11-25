@@ -510,11 +510,34 @@ it.each(["entry", "explanation"] as const)(
   async (kind) => {
     await writeSource(otherSource, versionId);
     const originalText = "Foreign memory supplied to the generating call.";
-    const original = await library.readerMemory.addEntry(
-      { category: "style", text: originalText },
-      { sourceId: otherSource, conversationId: randomUUID() },
-    );
-    if (original.kind === "profileFull") throw new Error("The original memory was not added.");
+    // An explanation leaves the history with a profile entry of its prompt, so the explanation
+    // derives from an earlier explanation in another source.
+    let removeOriginal: () => Promise<unknown>;
+    if (kind === "entry") {
+      const original = await library.readerMemory.addEntry(
+        { category: "style", text: originalText },
+        { sourceId: otherSource, conversationId: randomUUID() },
+      );
+      if (original.kind === "profileFull") throw new Error("The original memory was not added.");
+      removeOriginal = () => handlers.deleteProfileEntry({ entryId: original.entry.id }, null);
+    } else {
+      const original = randomUUID();
+      await library.readerMemory.record(
+        {
+          kind: "explained",
+          sourceId: otherSource,
+          versionId,
+          blockId,
+          term,
+          action: "meaning",
+          text: originalText,
+          body: [paragraph(originalText)],
+          profile: [],
+        },
+        original,
+      );
+      removeOriginal = () => handlers.deleteHistoryRecord({ recordId: original }, null);
+    }
     const derivedText = "Text derived from the foreign memory.";
     expect((await library.summary(sourceId))?.trust).toBe("ownWriting");
     agent.script([
@@ -535,9 +558,7 @@ it.each(["entry", "explanation"] as const)(
       await operate();
     }
 
-    expect(await handlers.deleteProfileEntry({ entryId: original.entry.id }, null)).toEqual({
-      status: 204,
-    });
+    expect(await removeOriginal()).toEqual({ status: 204 });
     await startService();
     if (kind === "entry") {
       expect(await library.readerMemory.profile()).toMatchObject([
@@ -929,6 +950,103 @@ it("erases deleted profile text from each writer's log when that writer reads th
   expect((await libraryFiles()).join("\n")).toContain(remembered);
   expect(await other.readerMemory.profile()).toEqual([]);
   expect((await libraryFiles()).join("\n")).not.toContain(remembered);
+});
+
+async function explainedTexts(memory = library.readerMemory): Promise<string[]> {
+  return (await memory.history()).flatMap((event) =>
+    event.kind === "explained" ? [event.text] : [],
+  );
+}
+
+it.each(["edit", "delete"] as const)(
+  "erases the explanations made with an entry's earlier text when the reader chooses to %s it",
+  async (change) => {
+    const entry = await addProfile(environment);
+    const earlier = "An explanation made with the earlier entry.";
+    agent.script([fauxAssistantMessage(earlier)]);
+    await operate();
+    await addProfile(remembered);
+    expect(await explainedTexts()).toEqual([earlier]);
+    expect(await readFile(readerLog("history"), "utf8")).toContain(earlier);
+
+    if (change === "edit") {
+      expect(
+        await handlers.updateProfileEntry(
+          { entryId: entry.id },
+          { category: "environment", text: "Package manager npm on this workstation" },
+        ),
+      ).toMatchObject({ status: 200 });
+    } else {
+      expect(await handlers.deleteProfileEntry({ entryId: entry.id }, null)).toEqual({
+        status: 204,
+      });
+    }
+    expect(await explainedTexts()).toEqual([]);
+    expect(await readFile(readerLog("history"), "utf8")).not.toContain(earlier);
+
+    const later = "An explanation made after the change.";
+    agent.script([fauxAssistantMessage(later)]);
+    await operate();
+    expect(await explainedTexts()).toEqual([later]);
+    expect(await readFile(readerLog("history"), "utf8")).toContain(later);
+  },
+);
+
+it("erases a writer's own stale explanation when it reads another writer's profile change", async () => {
+  const entry = await addProfile(environment);
+  const other = await openPeer();
+  const text = "An explanation the other writer made with the earlier entry.";
+  await other.readerMemory.record({
+    kind: "explained",
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text,
+    body: [paragraph(text)],
+    profile: [{ id: entry.id, updatedAt: entry.updatedAt }],
+  });
+  expect(await explainedTexts()).toEqual([text]);
+
+  expect(
+    await handlers.updateProfileEntry(
+      { entryId: entry.id },
+      { category: "style", text: remembered },
+    ),
+  ).toMatchObject({ status: 200 });
+  expect(await explainedTexts()).toEqual([]);
+  expect((await libraryFiles()).join("\n")).toContain(text);
+
+  expect(await other.readerMemory.profile()).toMatchObject([{ id: entry.id, text: remembered }]);
+  expect(await explainedTexts(other.readerMemory)).toEqual([]);
+  expect((await libraryFiles()).join("\n")).not.toContain(text);
+});
+
+it("erases an explanation recorded without its prompt's profile after a later edit", async () => {
+  const entry = await addProfile(environment);
+  const text = "An explanation recorded without the entries of its prompt.";
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId,
+    versionId,
+    blockId,
+    term,
+    action: "meaning",
+    text,
+    body: [paragraph(text)],
+  });
+  await addProfile(remembered);
+  expect(await explainedTexts()).toEqual([text]);
+
+  expect(
+    await handlers.updateProfileEntry(
+      { entryId: entry.id },
+      { category: "environment", text: "Package manager npm on this workstation" },
+    ),
+  ).toMatchObject({ status: 200 });
+  expect(await explainedTexts()).toEqual([]);
+  expect(await readFile(readerLog("history"), "utf8")).not.toContain(text);
 });
 
 it("preserves concurrent profile additions at the per-writer limit and refuses further additions", async () => {

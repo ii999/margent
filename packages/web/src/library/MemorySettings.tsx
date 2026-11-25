@@ -40,6 +40,7 @@ function EntryForm({
   const [text, setText] = useState(entry?.text ?? "");
   const trimmed = text.trim();
   const tooLong = Array.from(trimmed).length > 500;
+  const changed = entry !== undefined && (category !== entry.category || trimmed !== entry.text);
   return (
     <form
       className="grid gap-2 rounded-md border border-line p-2 text-xs"
@@ -93,6 +94,7 @@ function EntryForm({
           {t("memory.tooLong")}
         </span>
       )}
+      {changed && <p className="m-0 text-ink2">{t("memory.editExplanations")}</p>}
       <div className="flex gap-2">
         <Button size="sm" type="submit" disabled={busy || !trimmed || tooLong}>
           {t(entry ? "memory.save" : "memory.add")}
@@ -311,6 +313,7 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                 : t(removal.kind === "profile" ? "memory.confirmDelete" : "memory.confirmRemove", {
                     text: removal.text,
                   })}{" "}
+              {removal.kind === "profile" && <>{t("memory.deleteExplanations")} </>}
               {t("memory.deletionTiming")}
             </DialogDescription>
             {error && (

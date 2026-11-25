@@ -14,6 +14,7 @@ import type {
   TrustLevel,
 } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
+import type { HistoryErasure } from "./memory-records.js";
 import type { AnyRuleRecord } from "./rule-records.js";
 
 /** The description of a source version, written once with it. */
@@ -185,14 +186,18 @@ export interface LibraryStorage {
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
   /**
    * The history records of every writer without the records of removed sources. A read also
-   * removes this writer's records that are superseded or belong to a removed source.
+   * removes this writer's records that are superseded, that `stale` names, or that belong to a
+   * removed source.
    */
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
+  readHistoryRecords(stale?: HistoryErasure): Promise<readonly StampedHistoryRecord[]>;
   /**
-   * Skips pauses and gloss reports whose ID is already in any writer's log, and records of
-   * removed sources. Returns whether it wrote a record.
+   * Skips pauses and gloss reports whose ID is already in any writer's log, records that `stale`
+   * names, and records of removed sources. Returns whether it wrote a record.
    */
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
+  writeHistoryRecords(
+    records: readonly StampedHistoryRecord[],
+    stale?: HistoryErasure,
+  ): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
   readConversation(
     sourceId: string,

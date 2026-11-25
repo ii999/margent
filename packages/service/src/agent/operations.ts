@@ -65,7 +65,14 @@ interface RunningOperation {
   readonly form: LandingForm;
   readonly anchor: Anchor;
   readonly targetWords: number;
-  readonly explainedTerm?: string;
+  /**
+   * For a result that the history records as an explanation, its term and the profile entries of
+   * its prompt by ID and `updatedAt`.
+   */
+  readonly explanation?: {
+    readonly term: string;
+    readonly profile: { readonly id: string; readonly updatedAt: number }[];
+  };
   /** For a translation of a whole code listing, the language its rewrite is verified in. */
   readonly listingLanguage?: string;
   readonly controller: AbortController;
@@ -251,7 +258,14 @@ export class Operations {
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
-      ...(recordsExplanation ? { explainedTerm: term } : {}),
+      ...(recordsExplanation
+        ? {
+            explanation: {
+              term,
+              profile: snapshot.profile.map(({ id, updatedAt }) => ({ id, updatedAt })),
+            },
+          }
+        : {}),
       ...(listingLanguage === undefined ? {} : { listingLanguage }),
       controller: new AbortController(),
       cancellable: true,
@@ -627,8 +641,8 @@ export class Operations {
     operation: RunningOperation,
     delivered: readonly Block[],
   ): Promise<void> {
-    const term = operation.explainedTerm;
-    if (term === undefined) return;
+    const explanation = operation.explanation;
+    if (explanation === undefined) return;
     try {
       const body = historyBody(delivered);
       await this.#options.library.readerMemory.record({
@@ -636,11 +650,12 @@ export class Operations {
         sourceId: operation.sourceId,
         versionId: operation.versionId,
         blockId: operation.anchor.blockId,
-        term,
+        term: explanation.term,
         action: operation.action,
         text: historyText(body),
         body,
         ...(operation.gate.untrusted ? { untrustedContext: true } : {}),
+        profile: explanation.profile,
       });
     } catch (error) {
       this.#options.log(

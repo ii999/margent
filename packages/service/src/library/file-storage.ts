@@ -70,7 +70,12 @@ import type {
   VersionMetadata,
 } from "./storage.js";
 import { COUNTER_LIMIT, compareStamped, TIME_LIMIT, type Stamped } from "./clock.js";
-import { supersededHistoryRecord, supersededProfileRecord } from "./memory-records.js";
+import {
+  NOTHING_STALE,
+  supersededHistoryRecord,
+  supersededProfileRecord,
+  type HistoryErasure,
+} from "./memory-records.js";
 import { RULE_RECORD_SCHEMAS, supersededRuleRecord } from "./rule-records.js";
 import { DiagnosticError } from "../diagnostics.js";
 
@@ -252,15 +257,18 @@ export class FileStorage implements LibraryStorage {
     (value): value is StampedProfileRecord => profileLine.Check(value),
     supersededProfileRecord,
   );
-  // A history record of a removed source leaves this writer's log as a superseded one does.
+  // A stale explanation and a history record of a removed source leave this writer's log as a
+  // superseded record does.
   readonly #history = memoryLog<StampedHistoryRecord>(
     (value): value is StampedHistoryRecord => historyLine.Check(value),
     (records, writer) => {
-      const superseded = supersededHistoryRecord(records, writer);
+      const superseded = supersededHistoryRecord(records, writer, this.#staleHistory);
       return (record) =>
         superseded(record) || ("sourceId" in record && this.#removed.has(record.sourceId));
     },
   );
+  /** The stale explanations as the latest read or write of the history named them. */
+  #staleHistory: HistoryErasure = NOTHING_STALE;
   /** The history records of the last read without those of removed sources. */
   #liveHistory?: {
     readonly records: readonly StampedHistoryRecord[];
@@ -693,8 +701,9 @@ export class FileStorage implements LibraryStorage {
     await this.#writeMemoryRecords("profile", this.#profile, records, erases);
   }
 
-  async readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
+  async readHistoryRecords(stale?: HistoryErasure): Promise<readonly StampedHistoryRecord[]> {
     await this.#loadRemovals();
+    this.#useStaleHistory(stale);
     return this.#withoutRemovedSources(await this.#readMemoryRecords("history", this.#history));
   }
 
@@ -718,8 +727,12 @@ export class FileStorage implements LibraryStorage {
     return this.#liveHistory.live;
   }
 
-  async writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
+  async writeHistoryRecords(
+    records: readonly StampedHistoryRecord[],
+    stale?: HistoryErasure,
+  ): Promise<boolean> {
     await this.#loadRemovals();
+    this.#useStaleHistory(stale);
     return this.#writeMemoryRecords(
       "history",
       this.#history,
@@ -737,6 +750,14 @@ export class FileStorage implements LibraryStorage {
         });
       },
     );
+  }
+
+  #useStaleHistory(stale: HistoryErasure = NOTHING_STALE): void {
+    if (stale === this.#staleHistory) return;
+    this.#staleHistory = stale;
+    // The next read of the history maintains this writer's log again, which drops the
+    // explanations that became stale from it.
+    delete this.#history.maintained;
   }
 
   async #readMemoryRecords<Record extends Stamped>(

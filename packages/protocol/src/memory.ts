@@ -144,6 +144,11 @@ export const HistoryRecord = Type.Union([
     body: Type.Array(BlockSchema),
     /** The model call that produced the explanation held untrusted material in its context. */
     untrustedContext: Type.Optional(Type.Literal(true)),
+    /**
+     * The ID and `updatedAt` of every profile entry in the prompt of the call that produced the
+     * explanation. A record without it counts as made with every entry stamped before it.
+     */
+    profile: Type.Optional(Type.Array(object({ id: MemoryId, updatedAt: Type.Number() }))),
   }),
   object({
     kind: Type.Literal("asked"),

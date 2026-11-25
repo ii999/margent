@@ -16,8 +16,10 @@ import type { Installation } from "./installation.js";
 import {
   latestProfileRecords,
   liveHistoryRecords,
+  staleExplanations,
   supersededHistoryRecord,
   type Explanation,
+  type HistoryErasure,
   type HistoryEvent,
 } from "./memory-records.js";
 import type { LibraryStorage, StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
@@ -48,14 +50,16 @@ export class ReaderMemory {
   readonly #writer: string;
   readonly #log: (message: string) => void;
   #pending: Promise<unknown> = Promise.resolve();
-  #profile: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] } = {
-    records: [],
-    entries: [],
-  };
-  #history: { records: readonly StampedHistoryRecord[]; events: HistoryEvent[] } = {
-    records: [],
-    events: [],
-  };
+  #profile: {
+    records: readonly StampedProfileRecord[];
+    entries: ProfileEntry[];
+    stale: HistoryErasure;
+  } = { records: [], entries: [], stale: staleExplanations([]) };
+  #history: {
+    records: readonly StampedHistoryRecord[];
+    events: HistoryEvent[];
+    stale: HistoryErasure;
+  } = { records: [], events: [], stale: staleExplanations([]) };
   #snapshot?: ReaderMemorySnapshot;
 
   constructor(
@@ -133,7 +137,9 @@ export class ReaderMemory {
         id,
         origin: "stated",
         createdAt: existing.createdAt,
-        updatedAt: stamp.time,
+        // Every state of an entry has its own `updatedAt`, by which an explanation names the state
+        // it was made with, also when the clock ticks within one millisecond.
+        updatedAt: Math.max(stamp.time, existing.updatedAt + 1),
       };
       await this.#writeProfile({ ...stamp, kind: "entry", entry }, true);
       return entry;
@@ -166,7 +172,15 @@ export class ReaderMemory {
         );
         return;
       }
-      await this.#writeHistory({ ...stamp, ...event, id });
+      const record: StampedHistoryRecord = { ...stamp, ...event, id };
+      // An explanation whose call received an entry that was edited or removed meanwhile is stale.
+      if (this.#profile.stale(record)) {
+        this.#log(
+          "an explanation was not written to the reading history: a profile entry in its prompt was edited or deleted while it was made",
+        );
+        return;
+      }
+      await this.#writeHistory(record);
     });
   }
 
@@ -260,18 +274,28 @@ export class ReaderMemory {
     );
   }
 
+  /**
+   * The profile. A read that brings a change of it also reads the history, which removes from this
+   * writer's history log the explanations that the change makes stale.
+   */
   async #readProfile(): Promise<readonly ProfileEntry[]> {
-    const records = await this.#storage.readProfileRecords();
-    if (this.#profile.records !== records) {
-      for (const record of records) this.#clock.observe(record);
-      this.#setProfile(records);
-    }
+    if (await this.#loadProfile()) await this.#loadHistory();
     return this.#profile.entries;
+  }
+
+  /** Reads the profile records and returns whether they changed. */
+  async #loadProfile(): Promise<boolean> {
+    const records = await this.#storage.readProfileRecords();
+    if (this.#profile.records === records) return false;
+    for (const record of records) this.#clock.observe(record);
+    this.#setProfile(records);
+    return true;
   }
 
   async #writeProfile(record: StampedProfileRecord, erases = false): Promise<void> {
     await this.#storage.writeProfileRecords([record], erases);
     this.#setProfile([...this.#profile.records, record]);
+    if (erases) await this.#loadHistory();
   }
 
   #setProfile(records: readonly StampedProfileRecord[]): void {
@@ -284,33 +308,48 @@ export class ReaderMemory {
           a.id.localeCompare(b.id),
       );
     const changed = !isDeepStrictEqual(this.#profile.entries, entries);
-    this.#profile = { records, entries: changed ? entries : this.#profile.entries };
+    this.#profile = {
+      records,
+      entries: changed ? entries : this.#profile.entries,
+      stale: staleExplanations(records),
+    };
     if (changed) this.onChanged("profile");
   }
 
+  /** The history without the explanations that the profile as read makes stale. */
   async #readHistory(): Promise<readonly HistoryEvent[]> {
-    const records = await this.#storage.readHistoryRecords();
-    if (this.#history.records !== records) {
-      for (const record of records) this.#clock.observe(record);
-      this.#setHistory(records);
-    }
+    await this.#loadProfile();
+    await this.#loadHistory();
     return this.#history.events;
   }
 
+  async #loadHistory(): Promise<void> {
+    const { stale } = this.#profile;
+    const records = await this.#storage.readHistoryRecords(stale);
+    if (this.#history.records !== records || this.#history.stale !== stale) {
+      for (const record of records) this.#clock.observe(record);
+      this.#setHistory(records, stale);
+    }
+  }
+
   async #writeHistory(record: StampedHistoryRecord): Promise<void> {
-    if (!(await this.#storage.writeHistoryRecords([record]))) {
+    const { stale } = this.#profile;
+    if (!(await this.#storage.writeHistoryRecords([record], stale))) {
       await this.#readHistory();
       return;
     }
     const records = [...this.#history.records, record];
-    const superseded = supersededHistoryRecord(records, this.#writer);
-    this.#setHistory(records.filter((item) => item.writer !== this.#writer || !superseded(item)));
+    const superseded = supersededHistoryRecord(records, this.#writer, stale);
+    this.#setHistory(
+      records.filter((item) => item.writer !== this.#writer || !superseded(item)),
+      stale,
+    );
   }
 
-  #setHistory(records: readonly StampedHistoryRecord[]): void {
-    const events = liveHistoryRecords(records);
+  #setHistory(records: readonly StampedHistoryRecord[], stale: HistoryErasure): void {
+    const events = liveHistoryRecords(records, stale);
     const changed = !isDeepStrictEqual(this.#history.events, events);
-    this.#history = { records, events: changed ? events : this.#history.events };
+    this.#history = { records, events: changed ? events : this.#history.events, stale };
     if (changed) this.onChanged("history");
   }
 
