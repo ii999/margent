@@ -355,8 +355,10 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
         if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
         throw error;
       }
-      // The removal that a request makes is answered as the route defines.
-      return name !== "removeSource" && library.isSourceRemoved(sourceId) ? SOURCE_REMOVED : result;
+      // A successful removal is answered as the route defines; any other answer about a source
+      // that is removed, such as a removal that found another writer's record first, says so.
+      const removedHere = name === "removeSource" && result.status === 200;
+      return !removedHere && library.isSourceRemoved(sourceId) ? SOURCE_REMOVED : result;
     };
   }
   return answering as Handlers;

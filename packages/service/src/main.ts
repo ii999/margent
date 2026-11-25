@@ -127,7 +127,7 @@ async function run(): Promise<void> {
         credentials,
         gate,
         operations,
-        verifier,
+        listings,
         broadcast,
         sendToWindow,
         log,
@@ -163,8 +163,12 @@ async function run(): Promise<void> {
         broadcast,
       });
     },
-    asset: (sourceId, versionId, name) => library.asset(sourceId, versionId, name),
-    fetched: (sourceId, writer, name) => library.fetched(sourceId, writer, name),
+    asset: async (sourceId, versionId, name) =>
+      (await library.asset(sourceId, versionId, name)) ??
+      (library.isSourceRemoved(sourceId) ? "sourceRemoved" : undefined),
+    fetched: async (sourceId, writer, name) =>
+      (await library.fetched(sourceId, writer, name)) ??
+      (library.isSourceRemoved(sourceId) ? "sourceRemoved" : undefined),
   });
   channel.listen(
     (message) => {

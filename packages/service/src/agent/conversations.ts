@@ -32,7 +32,7 @@ import type { Broadcast, SendToWindow } from "../transport.js";
 import type { AgentSettings } from "./agent.js";
 import { assembleContext, readableBlocks } from "./context.js";
 import type { Credentials } from "./credentials.js";
-import type { ListingVerifier } from "./listings.js";
+import type { Listings } from "./listings.js";
 import type { Operations } from "./operations.js";
 import { answerBlocks } from "./output.js";
 import {
@@ -63,8 +63,8 @@ export interface ConversationOptions {
   readonly credentials: Credentials;
   readonly gate: Gate;
   readonly operations: Operations;
-  /** Checks code for the session tool `check_code`. */
-  readonly verifier: ListingVerifier;
+  /** Checks code for the session tool `check_code`, as code of the conversation's source. */
+  readonly listings: Listings;
   readonly broadcast: Broadcast;
   readonly sendToWindow: SendToWindow;
   readonly log: (message: string) => void;
@@ -922,7 +922,10 @@ export class Conversations {
       // The output of code the agent checks or runs is content of the conversation's source for
       // the gate, so a conversation about an untrusted source keeps the gate's untrusted handling.
       verify: (request) =>
-        this.#options.verifier.verify({ ...request, signal: state.active.turn.controller.signal }),
+        this.#options.listings.verify(sourceId, {
+          ...request,
+          signal: state.active.turn.controller.signal,
+        }),
       now: Date.now,
     });
     const session = await runtime.startSession({

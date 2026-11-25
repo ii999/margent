@@ -140,7 +140,7 @@ export function createParts(
     credentials: agent.credentials,
     gate,
     operations,
-    verifier,
+    listings,
     broadcast,
     sendToWindow: options.sendToWindow ?? (() => false),
     log,

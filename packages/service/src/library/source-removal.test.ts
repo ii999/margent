@@ -14,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { SourceVersion } from "@interleaf/document";
 import type { ServerMessage } from "@interleaf/protocol";
@@ -22,9 +22,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type Handlers, type Parts } from "../api.js";
 import { Listings } from "../agent/listings.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
-import { Verifier } from "../verify/index.js";
+import { Verifier, WORKSPACE_FOLDER } from "../verify/index.js";
 import { HybridClock } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
+import type * as Files from "./files.js";
 import { Installation } from "./installation.js";
 import { Library } from "./library.js";
 import type { SourceRecord } from "./storage.js";
@@ -34,6 +35,42 @@ const NOTE = `# Notes on reading
 The first paragraph explains why the reader keeps notes in plain text files.
 `;
 const REMOVED = { status: 410, body: { error: "sourceRemoved" } };
+
+/** Failures of the disk that a test injects into the library's file operations. */
+const faults = vi.hoisted(() => ({
+  /** Fails the next publication of a removal log before its new content is renamed into place. */
+  removalLogSync: false,
+  /** Fails the next sync of the removals folder, after a removal log was renamed into place. */
+  removalsFolderSync: false,
+  /** A path whose lookup fails with an I/O error. */
+  unreadable: undefined as string | undefined,
+}));
+
+vi.mock("./files.js", async (importOriginal) => {
+  const files = await importOriginal<typeof Files>();
+  const ioError = (): Error => Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+  return {
+    ...files,
+    writeFileAtomic: async (path: string, data: string | Uint8Array, prefix?: string) => {
+      if (faults.removalLogSync && path.includes(`${sep}removals${sep}`)) {
+        faults.removalLogSync = false;
+        throw ioError();
+      }
+      await files.writeFileAtomic(path, data, prefix);
+    },
+    syncFolder: async (path: string) => {
+      if (faults.removalsFolderSync && path.endsWith(`${sep}removals`)) {
+        faults.removalsFolderSync = false;
+        throw ioError();
+      }
+      await files.syncFolder(path);
+    },
+    entryExists: async (path: string) => {
+      if (path === faults.unreadable) throw ioError();
+      return files.entryExists(path);
+    },
+  } satisfies typeof Files;
+});
 
 /** A storage whose reads of a source's document or records can be held, to interleave a removal. */
 class HoldingStorage extends FileStorage {
@@ -106,6 +143,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  faults.removalLogSync = false;
+  faults.removalsFolderSync = false;
+  faults.unreadable = undefined;
   parts.conversations.cancelAll();
   await parts.conversations.settled();
   await parts.operations.settled();
@@ -222,6 +262,79 @@ it("erases the source's folder and history records without following links, and 
     status: 404,
     body: { error: "notFound" },
   });
+});
+
+it("erases nothing when the removal record cannot be made durable, and succeeds when tried again", async () => {
+  const { sourceId } = await importNote("note.md");
+  const sourceFolder = join(root, "sources", sourceId);
+  const removalLog = join(root, "removals", `${installation.writerId}.jsonl`);
+
+  // The new log fails to sync before it replaces the previous one.
+  faults.removalLogSync = true;
+  const removal = handlers.removeSource({ sourceId }, null);
+  const concurrent = library.list();
+  await expect(removal).rejects.toThrow("EIO");
+  expect((await concurrent).map(({ id }) => id)).toEqual([sourceId]);
+  expect(existsSync(sourceFolder)).toBe(true);
+  expect(await library.summary(sourceId)).toMatchObject({ id: sourceId });
+  expect(library.isSourceRemoved(sourceId)).toBe(false);
+  const reopened = await openLibrary(installation);
+  await reopened.reconcileRemovals();
+  expect(existsSync(sourceFolder)).toBe(true);
+
+  // The log replaced the previous one, and its folder fails to sync.
+  faults.removalsFolderSync = true;
+  await expect(handlers.removeSource({ sourceId }, null)).rejects.toThrow("EIO");
+  expect((await library.list()).map(({ id }) => id)).toEqual([sourceId]);
+  expect(existsSync(sourceFolder)).toBe(true);
+  expect(await readFile(removalLog, "utf8").catch(() => "")).not.toContain(sourceId);
+  expect(events).not.toContainEqual({ type: "sourceRemoved", sourceId });
+
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
+  expect(existsSync(sourceFolder)).toBe(false);
+  const records = (await readFile(removalLog, "utf8")).trim().split("\n");
+  expect(records).toHaveLength(1);
+  expect(JSON.parse(records[0] ?? "")).toMatchObject({ sourceId });
+});
+
+it("answers 410 to a removal that finds another writer's removal record first", async () => {
+  const { sourceId } = await importNote("note.md");
+  const peer = await openPeer();
+  expect(await peer.library.removeSource(sourceId)).toBe(true);
+  expect(library.isSourceRemoved(sourceId)).toBe(false);
+
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual(REMOVED);
+});
+
+it("observes a removal whose folder cannot be looked up, and opens the library", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const { conversationId, messageId, release } = await heldConversation(sourceId, versionId);
+  const peer = await openPeer();
+  expect(await peer.library.removeSource(sourceId)).toBe(true);
+  faults.unreadable = join(root, "sources", sourceId);
+  const logged: string[] = [];
+  const reopened = new FileStorage(root, installation.writerId);
+  await reopened.initialize();
+  const observing = new Library({
+    storage: reopened,
+    installation,
+    clock: new HybridClock(),
+    log: (message) => logged.push(message),
+  });
+
+  await expect(observing.reconcileRemovals()).resolves.toBeUndefined();
+  expect(observing.isSourceRemoved(sourceId)).toBe(true);
+  expect(logged.some((message) => message.includes(sourceId))).toBe(true);
+
+  await library.readerMemory.history();
+  expect(events).toContainEqual({
+    type: "conversationEnded",
+    conversationId,
+    messageId,
+    outcome: { kind: "cancelled" },
+  });
+  release();
+  await parts.conversations.settled();
 });
 
 it("lets another writer remove a folder that reappears and its own history records of the source", async () => {
@@ -456,27 +569,39 @@ it("waits for a verification of the source to end before the removal completes",
   expect(listings.signal(sourceId).aborted).toBe(true);
 });
 
-it("removes abandoned verification workspaces at startup and keeps other folders", async () => {
+it("removes abandoned verification workspaces at startup and keeps everything else", async () => {
   const parent = await realpath(tmpdir());
-  const ended = spawnSync(process.execPath, ["-e", ""]).pid;
-  const suffix = crypto.randomUUID().slice(0, 8);
-  const abandoned = join(parent, `interleaf-verify-${String(ended)}-${suffix}`);
-  const running = join(parent, `interleaf-verify-${String(process.pid)}-${suffix}`);
-  const unrelated = join(parent, `interleaf-other-${suffix}`);
+  const workspaces = join(parent, WORKSPACE_FOLDER);
+  await mkdir(workspaces, { recursive: true, mode: 0o700 });
+  const ended = String(spawnSync(process.execPath, ["-e", ""]).pid);
+  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6);
+  const abandoned = join(workspaces, `${ended}-${suffix}`);
+  // A name that a workspace never has, a live service's workspace, and a folder outside the
+  // workspace folder named as workspaces were named earlier.
+  const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
+  const running = join(workspaces, `${String(process.pid)}-${suffix}`);
+  const outside = join(parent, `interleaf-verify-${ended}-${suffix}`);
+  const target = join(folder, "target");
+  const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
+  const created = [abandoned, lookalike, running, outside];
   try {
-    for (const directory of [abandoned, running, unrelated]) {
+    for (const directory of [...created, target]) {
       await mkdir(join(directory, "work"), { recursive: true });
       await writeFile(join(directory, "work", "listing.py"), "print(1)");
     }
+    await symlink(target, link);
     await new Verifier({
       log: () => undefined,
       sandboxSweep: undefined,
     }).removeAbandonedWorkspaces();
     expect(existsSync(abandoned)).toBe(false);
+    expect(existsSync(lookalike)).toBe(true);
     expect(existsSync(running)).toBe(true);
-    expect(existsSync(unrelated)).toBe(true);
+    expect(existsSync(outside)).toBe(true);
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(join(target, "work", "listing.py"), "utf8")).toBe("print(1)");
   } finally {
-    for (const directory of [abandoned, running, unrelated])
-      await rm(directory, { recursive: true, force: true });
+    for (const directory of created) await rm(directory, { recursive: true, force: true });
+    await rm(link, { force: true });
   }
 });

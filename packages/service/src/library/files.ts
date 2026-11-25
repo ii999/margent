@@ -1,7 +1,7 @@
 // File operations that the library's files need.
 
 import { randomBytes } from "node:crypto";
-import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
@@ -79,6 +79,21 @@ export function parseFailure(error: unknown): string {
     return `line ${String(error.line)}, column ${String(error.column)}`;
   }
   return "the content is malformed";
+}
+
+/**
+ * Whether a folder entry exists at `path`, without following a link there.
+ *
+ * @throws the error of the lookup when it fails for a reason other than a missing entry
+ */
+export async function entryExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
 }
 
 /** Reads a UTF-8 file, or returns undefined when it does not exist. */

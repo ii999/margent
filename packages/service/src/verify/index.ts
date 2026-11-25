@@ -1,6 +1,7 @@
 export type { Verification } from "@interleaf/document";
 export {
   CONCURRENT_VERIFICATIONS,
+  WORKSPACE_FOLDER,
   Verifier,
   type SettledVerification,
   type VerifierOptions,

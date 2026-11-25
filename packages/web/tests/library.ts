@@ -404,6 +404,10 @@ export async function library(
   let removed = false;
   /** Whether the next read of the source answers that it is not available. */
   let missingOnce = false;
+  /** Whether the next chapter read finds the source removed, without the windows being told. */
+  let removeAtChapterRead = false;
+  /** Whether chapter reads fail as with an error of the service. */
+  let chaptersFail = false;
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
@@ -899,11 +903,16 @@ export async function library(
       operationRequests.push(route.request().postDataJSON() as OperationRequest);
       await route.fulfill({ json: { operationId: `op${String(operationRequests.length)}` } });
     } else if (path.endsWith("/position")) await route.fulfill({ status: 204 });
+    else if (path.includes("/chapters/") && (removed || removeAtChapterRead)) {
+      removed = true;
+      await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
+    } else if (path.includes("/chapters/") && chaptersFail)
+      await route.fulfill({ status: 500, json: { error: "internal" } });
     else if (path.includes("/chapters/")) {
       await route.fulfill({
         json: { versionId, chapter: chapters.find((ch) => ch.id === path.split("/").at(-1)) },
       });
-    } else
+    } else {
       await route.fulfill({
         json: {
           source: sourceSummary,
@@ -911,6 +920,7 @@ export async function library(
           flagged,
         },
       });
+    }
   });
   /** Plays the service's part in operation `operationId` of request `index`. */
   const operation = (operationId: string, request: OperationRequest) => ({
@@ -1077,6 +1087,17 @@ export async function library(
     /** Removes the source without telling the windows, as while they are disconnected. */
     removeSourceUnannounced() {
       removed = true;
+    },
+    /**
+     * Removes the source without telling the windows when a window next reads a chapter, after it
+     * has read the document.
+     */
+    removeSourceAtChapterRead() {
+      removeAtChapterRead = true;
+    },
+    /** Makes chapter reads fail, or succeed again. */
+    failChapters(value: boolean) {
+      chaptersFail = value;
     },
     /**
      * Answers the next read of the source that it is not available, as a service that cannot read

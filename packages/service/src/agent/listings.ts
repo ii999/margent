@@ -32,18 +32,24 @@ export class Listings {
   readonly #running = new Set<Promise<unknown>>();
   /** Stops the verifications of a source when it is removed, by source. */
   readonly #sources = new Map<string, AbortController>();
-  /** The verifications of each source that are running, with their workspaces. */
+  /** The verifications of each source's code that are running, with their workspaces. */
   readonly #checks = new Map<string, Set<Promise<unknown>>>();
+  /** The sources of which a verification ended with its workspace still on disk. */
+  readonly #kept = new Set<string>();
 
   constructor(options: ListingsOptions) {
     this.#options = options;
     // The removal of a source completes once its verifications have ended and removed the
     // workspaces that hold its code.
-    options.documents.library.onSourceRemoved((sourceId) => {
+    options.documents.library.onSourceRemoved(async (sourceId) => {
       this.#sources.get(sourceId)?.abort();
       this.#sources.delete(sourceId);
       const checks = this.#checks.get(sourceId);
-      return checks === undefined ? undefined : Promise.allSettled([...checks]);
+      if (checks !== undefined) await Promise.allSettled([...checks]);
+      if (this.#kept.delete(sourceId))
+        options.log(
+          `a verification workspace with code of removed source ${sourceId} could not be erased yet; the verifier removes it after a later verification or when the service starts again`,
+        );
     });
   }
 
@@ -64,8 +70,37 @@ export class Listings {
    * unverified with that reason as the diagnostic, and the service log says why.
    */
   async check(request: VerifyRequest, sourceId: string): Promise<SettledVerification> {
-    request.signal?.throwIfAborted();
-    const run = this.#options.verifier.verify(request);
+    try {
+      return (await this.verify(sourceId, request)).verification;
+    } catch (error) {
+      request.signal?.throwIfAborted();
+      const reason = describeError(error);
+      this.#options.log(`a code listing could not be verified: ${reason}`);
+      return { state: "unverified", reason: "noToolchain", diagnostic: reason };
+    }
+  }
+
+  /**
+   * Verifies code of a source, as every part of the service that verifies such code does, so
+   * that the source's removal waits for the verification to end and remove its workspace. The
+   * verification stops when the request's signal aborts or the source is removed.
+   *
+   * @throws the abort reason when the verification stops, or the verifier's error
+   */
+  async verify(sourceId: string, request: VerifyRequest): Promise<VerifyResult> {
+    const signal =
+      request.signal === undefined
+        ? this.signal(sourceId)
+        : AbortSignal.any([request.signal, this.signal(sourceId)]);
+    signal.throwIfAborted();
+    const run = this.#options.verifier.verify({
+      ...request,
+      signal,
+      onWorkspaceKept: () => {
+        this.#kept.add(sourceId);
+        request.onWorkspaceKept?.();
+      },
+    });
     this.#running.add(run);
     let checks = this.#checks.get(sourceId);
     if (checks === undefined) {
@@ -74,12 +109,7 @@ export class Listings {
     }
     checks.add(run);
     try {
-      return (await run).verification;
-    } catch (error) {
-      request.signal?.throwIfAborted();
-      const reason = describeError(error);
-      this.#options.log(`a code listing could not be verified: ${reason}`);
-      return { state: "unverified", reason: "noToolchain", diagnostic: reason };
+      return await run;
     } finally {
       this.#running.delete(run);
       checks.delete(run);

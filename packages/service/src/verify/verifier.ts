@@ -10,10 +10,11 @@
 
 import { execFile } from "node:child_process";
 import { constants, realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { isNotFound } from "../library/files.js";
 import type { Log } from "../transport.js";
 import {
   planSteps,
@@ -53,6 +54,11 @@ export interface VerifyRequest {
   /** Whether the listing is a complete program that can run as it stands. */
   readonly runnable: boolean;
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Called when the verification ends with its workspace, which holds the code, still on disk
+   * because it could not be removed. The verifier keeps trying to remove it.
+   */
+  readonly onWorkspaceKept?: (() => void) | undefined;
 }
 
 /**
@@ -91,12 +97,14 @@ export interface VerifierOptions {
 export const CONCURRENT_VERIFICATIONS = 2;
 
 /**
- * The start of the name of every verification workspace in the temporary directory. The process
- * ID of the service follows it, so that a later service recognizes the workspaces of a service
- * that ended without removing them.
+ * The folder in the temporary directory that holds the verification workspaces. Each workspace is
+ * named by the process ID of the service that created it, a hyphen, and six letters or digits, so
+ * that a later service recognizes the workspaces of a service that ended without removing them.
  */
-const WORKSPACE_PREFIX = "interleaf-verify-";
-const WORKSPACE_NAME = /^interleaf-verify-(\d+)-/u;
+export const WORKSPACE_FOLDER = "interleaf-verify";
+const WORKSPACE_NAME = /^([1-9]\d{0,9})-[A-Za-z0-9]{6}$/u;
+/** The largest process ID that macOS hands out is far below this bound. */
+const PID_LIMIT = 2 ** 31 - 1;
 
 const STEP_NAMES: Readonly<Record<VerificationLevel, string>> = {
   syntax: "The syntax check",
@@ -113,6 +121,8 @@ export class Verifier {
   readonly #toolchains: ToolchainCatalog;
   readonly #slots = new Slots(CONCURRENT_VERIFICATIONS);
   readonly #logged = new Set<ToolchainKind>();
+  /** Workspaces of this service that could not be removed, tried again after each verification. */
+  readonly #keptWorkspaces = new Set<string>();
   #sandbox: Promise<boolean> | undefined;
 
   constructor(options: VerifierOptions) {
@@ -150,6 +160,7 @@ export class Verifier {
       return await this.#verify(language, request);
     } finally {
       release();
+      await this.#retryKeptWorkspaces();
     }
   }
 
@@ -226,7 +237,10 @@ export class Verifier {
         verification: { state: "verified", level: passed, toolchain: toolchain.name },
       };
     } finally {
-      await this.#removeWorkspace(workspace.root);
+      if (!(await this.#removeWorkspace(workspace.root))) {
+        this.#keptWorkspaces.add(workspace.root);
+        request.onWorkspaceKept?.();
+      }
     }
   }
 
@@ -309,7 +323,7 @@ export class Verifier {
         `${this.#sandboxExec} could not run (${error instanceof Error ? error.message : String(error)})`,
       );
     } finally {
-      await this.#removeWorkspace(workspace.root);
+      if (!(await this.#removeWorkspace(workspace.root))) this.#keptWorkspaces.add(workspace.root);
     }
   }
 
@@ -321,58 +335,108 @@ export class Verifier {
   }
 
   /**
-   * Removes the workspaces that a service which is no longer running left in the temporary
-   * directory, such as one ended during a verification. A workspace can hold a listing's code.
+   * Removes the workspaces that a service which is no longer running left in the workspace
+   * folder, such as one ended during a verification. A workspace can hold a listing's code. Only
+   * an entry that is a directory, whose name has exactly the form the verifier gives it, and whose
+   * process is confirmed to be gone is removed.
    */
   async removeAbandonedWorkspaces(): Promise<void> {
-    const parent = await realpath(tmpdir());
-    for (const entry of await readdir(parent, { withFileTypes: true })) {
+    const folder = await workspaceFolder({ create: false });
+    if (folder === undefined) return;
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
       const owner = WORKSPACE_NAME.exec(entry.name)?.[1];
-      if (owner === undefined || !entry.isDirectory() || isRunning(Number(owner))) continue;
-      await this.#removeWorkspace(join(parent, entry.name));
+      if (owner === undefined || !entry.isDirectory()) continue;
+      const pid = Number(owner);
+      if (pid > PID_LIMIT || !hasEnded(pid)) continue;
+      await this.#removeWorkspace(join(folder, entry.name));
     }
   }
 
-  async #removeWorkspace(root: string): Promise<void> {
-    const parent = await realpath(tmpdir());
-    if (dirname(root) !== parent || !basename(root).startsWith(WORKSPACE_PREFIX)) {
+  /** Tries again to remove the workspaces of this service that could not be removed. */
+  async #retryKeptWorkspaces(): Promise<void> {
+    for (const root of this.#keptWorkspaces) {
+      if (await this.#removeWorkspace(root)) this.#keptWorkspaces.delete(root);
+    }
+  }
+
+  /**
+   * Removes a workspace without following the symbolic links in it, and answers whether it is
+   * confirmed to be gone. A failure is logged.
+   */
+  async #removeWorkspace(root: string): Promise<boolean> {
+    const folder = await workspaceFolder({ create: false });
+    if (folder === undefined || dirname(root) !== folder || !WORKSPACE_NAME.test(basename(root))) {
       throw new Error(`Refusing to remove ${root}, which is not a verification workspace.`);
     }
     try {
-      await rm(root, { recursive: true, force: true });
-    } catch {
-      // A step may have left directories without write or search permission, or a tree deeper
-      // than a path can name. The system tools walk the tree without building whole paths and
-      // without following symbolic links, which may point anywhere. No process of the
-      // verification is left to change the tree while they walk it.
+      const entry = await lstat(root);
+      if (!entry.isDirectory()) {
+        throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" });
+      }
       try {
+        await rm(root, { recursive: true, force: true });
+      } catch {
+        // A step may have left directories without write or search permission, or a tree deeper
+        // than a path can name. The system tools walk the tree without building whole paths and
+        // without following symbolic links, which may point anywhere. No process of the
+        // verification is left to change the tree while they walk it.
         await execFileAsync("/bin/chmod", ["-R", "u+rwx", root]).catch(() => undefined);
         await execFileAsync("/bin/rm", ["-rf", root]);
-        await access(root).then(
-          () => {
-            throw Object.assign(new Error("still present"), { code: "EEXIST" });
-          },
-          () => undefined,
-        );
-      } catch (error) {
-        this.#log(
-          `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
-        );
       }
+      await lstat(root);
+      throw Object.assign(new Error("still present"), { code: "EEXIST" });
+    } catch (error) {
+      if (isNotFound(error)) return true;
+      this.#log(
+        `verification workspace ${root} could not be removed (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
+      );
+      return false;
     }
   }
 }
 
 const execFileAsync = promisify(execFile);
 
-/** Whether a process with this ID runs. A process of another user answers that it may not be signaled. */
-function isRunning(pid: number): boolean {
+/**
+ * Whether the process with this ID is confirmed to have ended. Any answer other than that no such
+ * process exists, such as a process of another user that may not be signaled, counts as running.
+ */
+function hasEnded(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    return false;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
+}
+
+/**
+ * The folder of the verification workspaces, created when `create` is set. It must be a directory
+ * of this user, not a link, so that nothing else's files are taken for workspaces. Answers
+ * undefined when it does not exist and is not to be created.
+ *
+ * @throws Error when the entry at its path is not such a directory
+ */
+async function workspaceFolder(options: { readonly create: boolean }): Promise<string | undefined> {
+  const folder = join(await realpath(tmpdir()), WORKSPACE_FOLDER);
+  if (options.create) {
+    await mkdir(folder, { mode: 0o700 }).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+  }
+  let entry;
+  try {
+    entry = await lstat(folder);
+  } catch (error) {
+    if (!options.create && isNotFound(error)) return undefined;
+    throw error;
+  }
+  if (!entry.isDirectory() || entry.uid !== process.getuid?.()) {
+    throw new Error(
+      `${folder} is not a folder of this user, so it holds no verification workspace.`,
+    );
+  }
+  return folder;
 }
 
 interface Workspace {
@@ -386,9 +450,9 @@ interface Workspace {
 }
 
 async function createWorkspace(): Promise<Workspace> {
-  const root = await realpath(
-    await mkdtemp(join(await realpath(tmpdir()), `${WORKSPACE_PREFIX}${String(process.pid)}-`)),
-  );
+  const folder = await workspaceFolder({ create: true });
+  if (folder === undefined) throw new Error("The verification workspace folder was not created.");
+  const root = await mkdtemp(join(folder, `${String(process.pid)}-`));
   const temporaryDirectory = join(root, "work");
   await mkdir(temporaryDirectory);
   return { root, temporaryDirectory, profile: join(root, "profile.sb"), marker: newSweepMarker() };

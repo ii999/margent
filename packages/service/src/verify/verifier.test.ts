@@ -78,7 +78,7 @@ function diagnosticOf(verification: SettledVerification): string {
 function expectScrubbed(verification: SettledVerification): void {
   const diagnostic = diagnosticOf(verification);
   expect(diagnostic.length).toBeLessThanOrEqual(4_000);
-  expect(diagnostic).not.toContain("interleaf-verify-");
+  expect(diagnostic).not.toContain("interleaf-verify");
   expect(diagnostic).not.toContain(realpathSync(tmpdir()));
   expect(diagnostic).not.toContain(home);
 }

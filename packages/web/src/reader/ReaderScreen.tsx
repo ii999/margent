@@ -779,6 +779,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     navigate({ screen: "library" });
   }, [removed, setNotice, t]);
 
+  // The initial reads are made again after a reconnection when they failed, which may have been
+  // for a removal that the window missed while it was disconnected.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   // Load the document and open it at the stored position.
   useEffect(() => {
     const request = { cancelled: false };
@@ -788,6 +796,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         if (cancelled() || response === null) {
           return;
         }
+        titleRef.current = response.source.title;
         try {
           const chapters = await Promise.all(
             response.chapters.map((chapter) =>
@@ -810,8 +819,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           setDocument(response);
           setState("ready");
           window.document.title = response.source.title;
-        } catch {
-          if (!cancelled()) setState("failed");
+        } catch (error) {
+          if (cancelled()) return;
+          if (isSourceRemoved(error)) setRemoved(true);
+          else setState("failed");
         }
       },
       (error: unknown) => {
@@ -824,13 +835,18 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     return () => {
       request.cancelled = true;
     };
-  }, [sourceId, session]);
+  }, [sourceId, session, loadAttempt]);
 
   const { connection } = app;
   useEffect(() => {
     return connection.onMessage((message) => {
       if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
         setRemoved(true);
+      } else if (
+        message.type === "hello" &&
+        (stateRef.current === "failed" || stateRef.current === "notFound")
+      ) {
+        setLoadAttempt((attempt) => attempt + 1);
       } else if (
         message.type === "libraryChanged" ||
         (message.type === "hello" && titleRef.current !== undefined)

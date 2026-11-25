@@ -18,10 +18,8 @@
 // that changes belongs to one writer, so no two writers ever change the same file. The one
 // exception is the folder of a removed source, which every writer removes whole.
 
-import { constants } from "node:fs";
 import {
   appendFile,
-  lstat,
   mkdir,
   open,
   readdir,
@@ -46,6 +44,7 @@ import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import {
+  entryExists,
   isNotFound,
   parseFailure,
   readTextIfExists,
@@ -269,8 +268,13 @@ export class FileStorage implements LibraryStorage {
     readonly live: readonly StampedHistoryRecord[];
   };
   /** Every writer's removal log, cached by each file's identity, size, and times. */
+  /** The removal logs of the other writers, by file, as last read. */
   #removalFiles = new Map<string, RemovalFile>();
-  #removalRecords: readonly SourceRemoval[] = [];
+  /**
+   * This writer's removal records as they were last made durable, or undefined until the log on
+   * disk has been read and made durable. A record joins only after its publication succeeded.
+   */
+  #ownRemovals: readonly SourceRemoval[] | undefined;
   /** The sources that a removal record read or written so far names. It never shrinks. */
   readonly #removed = new Set<string>();
   #removalObserver: ((read: RemovalsRead) => Promise<void>) | undefined;
@@ -345,22 +349,28 @@ export class FileStorage implements LibraryStorage {
 
   async appendRemoval(record: SourceRemoval): Promise<void> {
     const folder = join(this.#root, "removals");
-    const file = join(folder, `${this.#writer}.jsonl`);
-    // Reads of the removal logs take the same turn, so none sees the record before it is durable.
+    const file = this.#ownRemovalLog;
+    // Reads of the removal logs take the same turn, and they see only the records that are
+    // durable, so none sees this record before its publication succeeded.
     await this.#serialized(folder, async () => {
-      if ((await mkdir(folder, { recursive: true })) !== undefined) await syncFolder(this.#root);
-      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
-      const handle = await open(
-        file,
-        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-      );
+      const previous = await this.#loadOwnRemovals();
+      const next = [...previous, record];
+      await mkdir(folder, { recursive: true });
+      // The file and its content are synced before the rename, so a failure up to here leaves
+      // the previous log in place.
+      await writeFileAtomic(file, removalLines(next), this.#logCopyPrefix);
       try {
-        await handle.appendFile(`${prefix}${JSON.stringify(record)}\n`);
-        await handle.sync();
-      } finally {
-        await handle.close();
+        await syncFolder(folder);
+        await syncFolder(this.#root);
+      } catch (error) {
+        // The new log is visible but not known to be durable. No read of this service acts on
+        // it, and the previous content goes back where the disk allows it.
+        await writeFileAtomic(file, removalLines(previous), this.#logCopyPrefix)
+          .then(() => syncFolder(folder))
+          .catch(() => undefined);
+        throw error;
       }
-      await syncFolder(folder);
+      this.#ownRemovals = next;
       this.#markRemoved(record.sourceId);
     });
   }
@@ -376,20 +386,22 @@ export class FileStorage implements LibraryStorage {
 
   /**
    * Reads every writer's removal log again where it changed, notes the removed sources, finds the
-   * removed sources whose folder is on disk, and passes the read to the observer.
+   * removed sources whose folder is on disk, and passes the read to the observer. A source whose
+   * folder cannot be looked up counts as on disk, so that the observer's erasure tries it.
    */
   async #loadRemovals(): Promise<readonly SourceRemoval[]> {
     const records = await this.#readRemovalLogs();
     const lingering: string[] = [];
+    const unprobed: { sourceId: string; error: unknown }[] = [];
     for (const sourceId of this.#removed) {
       try {
-        await lstat(this.#sourceFolder(sourceId));
-        lingering.push(sourceId);
+        if (await entryExists(this.#sourceFolder(sourceId))) lingering.push(sourceId);
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        lingering.push(sourceId);
+        unprobed.push({ sourceId, error });
       }
     }
-    await this.#removalObserver?.({ records, lingering });
+    await this.#removalObserver?.({ records, lingering, unprobed });
     return records;
   }
 
@@ -397,11 +409,10 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#root, "removals");
     return this.#serialized(folder, async () => {
       const files = new Map<string, RemovalFile>();
-      let changed = false;
       for (const name of await listFolder(folder)) {
         if (!name.endsWith(".jsonl")) continue;
         const writer = name.slice(0, -6);
-        if (!ID_PATTERN.test(writer)) continue;
+        if (!ID_PATTERN.test(writer) || writer === this.#writer) continue;
         const file = join(folder, name);
         try {
           const { size, mtimeMs, ctimeMs, ino } = await stat(file);
@@ -411,23 +422,44 @@ export class FileStorage implements LibraryStorage {
             files.set(file, cached);
             continue;
           }
-          const records = (await readFile(file, "utf8")).split("\n").flatMap((line) => {
-            const value = parseJsonLine(line);
-            return RemovalLine.Check(value) && value.writer === writer ? [value] : [];
+          files.set(file, {
+            signature,
+            records: parseRemovals(await readFile(file, "utf8"), writer),
           });
-          files.set(file, { signature, records });
-          changed = true;
         } catch (error) {
           if (!isNotFound(error)) throw error;
         }
       }
-      if (changed || files.size !== this.#removalFiles.size) {
-        this.#removalFiles = files;
-        this.#removalRecords = [...files.values()].flatMap(({ records }) => records);
-        for (const { sourceId } of this.#removalRecords) this.#markRemoved(sourceId);
-      }
-      return this.#removalRecords;
+      this.#removalFiles = files;
+      // A failure to make this writer's own log durable leaves its records out of this read; the
+      // next read tries again.
+      const own = await this.#loadOwnRemovals().catch(() => []);
+      const records = [...own, ...[...files.values()].flatMap((entry) => entry.records)];
+      for (const { sourceId } of records) this.#markRemoved(sourceId);
+      return records;
     });
+  }
+
+  get #ownRemovalLog(): string {
+    return join(this.#root, "removals", `${this.#writer}.jsonl`);
+  }
+
+  /**
+   * This writer's removal records. The log found on disk when the service starts may be one that
+   * an earlier run published without making it durable, so it is synced with its folders before
+   * any of its records counts. The caller holds the removal logs' turn.
+   */
+  async #loadOwnRemovals(): Promise<readonly SourceRemoval[]> {
+    if (this.#ownRemovals !== undefined) return this.#ownRemovals;
+    await this.#removeAbandonedLogCopies(join(this.#root, "removals"));
+    const text = await readTextIfExists(this.#ownRemovalLog);
+    const records = text === undefined ? [] : parseRemovals(text, this.#writer);
+    if (records.length > 0) {
+      await syncFolder(join(this.#root, "removals"));
+      await syncFolder(this.#root);
+    }
+    this.#ownRemovals = records;
+    return records;
   }
 
   #markRemoved(sourceId: string): void {
@@ -1084,6 +1116,18 @@ export class FileStorage implements LibraryStorage {
 }
 
 /** Whether the file exists, is not empty, and does not end with a newline. */
+/** The lines of a removal log of `writer` that parse as its removal records. */
+function parseRemovals(text: string, writer: string): SourceRemoval[] {
+  return text.split("\n").flatMap((line) => {
+    const value = parseJsonLine(line);
+    return RemovalLine.Check(value) && value.writer === writer ? [value] : [];
+  });
+}
+
+function removalLines(records: readonly SourceRemoval[]): string {
+  return records.map((record) => `${JSON.stringify(record)}\n`).join("");
+}
+
 async function endsWithoutNewline(file: string): Promise<boolean> {
   let handle;
   try {

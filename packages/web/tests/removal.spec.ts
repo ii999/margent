@@ -101,3 +101,45 @@ test("opening a removed source returns to the library with a notice", async ({ p
   ).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#/");
 });
+
+test("a reader window whose chapters answer that the source was removed returns to the library", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  peer.removeSourceAtChapterRead();
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});
+
+test("a reader window whose first load failed learns of a removal it missed when it connects again", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  peer.failChapters(true);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.getByText("The document could not be loaded.")).toBeVisible();
+
+  peer.failChapters(false);
+  peer.removeSourceUnannounced();
+  await peer.disconnect();
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});
+
+test("a reader window whose first load failed loads the document when it connects again", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  peer.failChapters(true);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.getByText("The document could not be loaded.")).toBeVisible();
+
+  peer.failChapters(false);
+  await peer.disconnect();
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(`#/read/${sourceId}`);
+});

@@ -77,6 +77,11 @@ export interface RemovalsRead {
   readonly records: readonly SourceRemoval[];
   /** The removed sources of which a folder is on disk, wholly or in part. */
   readonly lingering: readonly string[];
+  /**
+   * The removed sources whose folder could not be looked up, with the error. Each counts as
+   * lingering as well, so that its erasure is tried.
+   */
+  readonly unprobed: readonly { readonly sourceId: string; readonly error: unknown }[];
 }
 
 /** Permanently removes a conversation and its patch, even if either log arrives later. */
@@ -218,8 +223,9 @@ export interface LibraryStorage {
   /** The removal records of every writer's removal log. */
   readRemovals(): Promise<readonly SourceRemoval[]>;
   /**
-   * Appends a removal record to this writer's removal log and makes it durable on disk. No read of
-   * the removal logs in this process sees the record before it is durable.
+   * Adds a removal record to this writer's removal log and makes it durable on disk. No read of
+   * the removal logs in this process sees the record before it is durable, and a failure leaves
+   * the record out of every read.
    */
   appendRemoval(record: SourceRemoval): Promise<void>;
   /** Removes a source's whole folder, every writer's files in it, without following links. */

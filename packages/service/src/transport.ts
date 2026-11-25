@@ -57,19 +57,20 @@ export interface TransportOptions {
   readonly port?: number;
   /** Creates the route handlers once the transport can broadcast events. */
   readonly handlers: (broadcast: Broadcast, sendToWindow: SendToWindow) => Handlers;
-  /** Reads an asset of a source version, or returns undefined when there is none. */
-  readonly asset: (
-    sourceId: string,
-    versionId: string,
-    name: string,
-  ) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>;
-  /** Reads an image fetched for agent output, or returns undefined when there is none. */
-  readonly fetched: (
-    sourceId: string,
-    writer: string,
-    name: string,
-  ) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>;
+  /**
+   * Reads an asset of a source version. Answers `"sourceRemoved"` when the source was removed from
+   * the library, or undefined when there is no such asset.
+   */
+  readonly asset: (sourceId: string, versionId: string, name: string) => Promise<ServedFile>;
+  /**
+   * Reads an image fetched for agent output. Answers `"sourceRemoved"` when the source was removed
+   * from the library, or undefined when there is no such image.
+   */
+  readonly fetched: (sourceId: string, writer: string, name: string) => Promise<ServedFile>;
 }
+
+/** A file that the transport serves as it is, the removal of its source, or nothing. */
+export type ServedFile = { bytes: Uint8Array; mediaType: string } | "sourceRemoved" | undefined;
 
 export interface Transport {
   readonly port: number;
@@ -278,11 +279,15 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       sendJson(response, 405, { error: "badRequest" } satisfies ErrorResponse);
       return;
     }
-    let asset: { bytes: Uint8Array; mediaType: string } | undefined;
+    let asset: ServedFile;
     if (AssetParams.Check(params)) {
       asset = await options.asset(params.sourceId, params.versionId, params.name);
     } else if (FetchedParams.Check(params)) {
       asset = await options.fetched(params.sourceId, params.writer, params.name);
+    }
+    if (asset === "sourceRemoved") {
+      sendJson(response, 410, { error: "sourceRemoved" } satisfies ErrorResponse);
+      return;
     }
     if (asset === undefined) {
       sendJson(response, 404, { error: "notFound" } satisfies ErrorResponse);
