@@ -32,6 +32,11 @@ export class ServiceError extends Error {
   }
 }
 
+/** Whether a request failed because its source was removed from the library. */
+export function isSourceRemoved(error: unknown): boolean {
+  return error instanceof ServiceError && error.status === 410;
+}
+
 export async function call<Name extends RouteName>(
   name: Name,
   params: RouteParams<Name>,

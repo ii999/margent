@@ -1353,16 +1353,19 @@ export class Rules {
     const code = listingCode(patch);
     const signal = listings.signal(call.sourceId);
     try {
-      const verification = await listings.check({ ...request, code, signal });
+      const verification = await listings.check({ ...request, code, signal }, call.sourceId);
       if (verification.state === "failed") {
-        const repaired = await this.#repair(call, patch, verification.diagnostic);
+        const repaired = await this.#repair(call, patch, verification.diagnostic, signal);
         if (repaired !== undefined) {
-          const again = await listings.check({
-            language: request.language,
-            runnable: repaired.runnable,
-            code: repaired.code,
-            signal,
-          });
+          const again = await listings.check(
+            {
+              language: request.language,
+              runnable: repaired.runnable,
+              code: repaired.code,
+              signal,
+            },
+            call.sourceId,
+          );
           await listings.record(call.sourceId, call.versionId, patch.id, repaired.code, again);
           return;
         }
@@ -1374,14 +1377,19 @@ export class Rules {
     }
   }
 
-  /** Asks the model to repair a listing; answers the committed repair, if one landed. */
+  /**
+   * Asks the model to repair a listing; answers the committed repair, if one landed. `signal`
+   * aborts when the source is removed, which stops the repair before the model call.
+   */
   async #repair(
     call: Call,
     patch: RewritePatch,
     diagnostic: string,
+    signal: AbortSignal,
   ): Promise<{ code: string; runnable: boolean } | undefined> {
     const { runtime, documents } = this.#options;
     const blockId = patch.anchor.blockId;
+    signal.throwIfAborted();
     const snapshot = await this.#snapshot(call.sourceId);
     const rule = snapshot?.rules.find((candidate) => candidate.id === call.rule.id);
     const current = snapshot?.layer.patches.find((candidate) => candidate.id === patch.id);
@@ -1399,14 +1407,17 @@ export class Rules {
       code: listingCode(patch),
       diagnostic,
     });
+    signal.throwIfAborted();
     const limit = outputLimit(snapshot.model, [item]);
+    const prompt = prepared.prompt();
+    signal.throwIfAborted();
     const completion = await runtime.complete({
       model: snapshot.model,
       systemPrompt: prepared.systemPrompt,
-      prompt: prepared.prompt(),
+      prompt,
       maxTokens: limit,
       cacheKey: prepared.cacheKey,
-      signal: this.#options.listings.signal(call.sourceId),
+      signal,
       onText: () => undefined,
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);

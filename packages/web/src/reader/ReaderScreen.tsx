@@ -46,7 +46,7 @@ import {
   useConversationList,
   type ChatReader,
 } from "./Conversations.js";
-import { call, ServiceError } from "../api.js";
+import { call, isSourceRemoved, ServiceError } from "../api.js";
 import {
   DEFAULT_TEXT_SIZE,
   MAX_TEXT_SIZE,
@@ -764,6 +764,21 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
   }, [terms, sourceId, memoryVersion]);
 
+  // The source was removed, by this window, another one, or another computer: the window returns
+  // to the library with a notice naming the document.
+  const [removed, setRemoved] = useState(false);
+  const titleRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    titleRef.current = document_?.source.title;
+  }, [document_]);
+  const { setNotice } = app;
+  useEffect(() => {
+    if (!removed) return;
+    const title = titleRef.current;
+    setNotice(title === undefined ? t("library.removedUntitled") : t("library.removed", { title }));
+    navigate({ screen: "library" });
+  }, [removed, setNotice, t]);
+
   // Load the document and open it at the stored position.
   useEffect(() => {
     const request = { cancelled: false };
@@ -800,13 +815,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         }
       },
       (error: unknown) => {
-        if (!cancelled()) {
-          setState(
-            error instanceof Error && "status" in error && error.status === 404
-              ? "notFound"
-              : "failed",
-          );
-        }
+        if (cancelled()) return;
+        if (isSourceRemoved(error)) setRemoved(true);
+        else
+          setState(error instanceof ServiceError && error.status === 404 ? "notFound" : "failed");
       },
     );
     return () => {
@@ -814,28 +826,11 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     };
   }, [sourceId, session]);
 
-  // The title of the open document, for the notice that it was removed.
-  const titleRef = useRef<string | undefined>(undefined);
+  const { connection } = app;
   useEffect(() => {
-    titleRef.current = document_?.source.title;
-  }, [document_]);
-
-  const { connection, setNotice } = app;
-  useEffect(() => {
-    let left = false;
-    // The source was removed, by this window, another one, or another computer.
-    const leave = (): void => {
-      if (left) return;
-      left = true;
-      const title = titleRef.current;
-      setNotice(
-        title === undefined ? t("library.removedUntitled") : t("library.removed", { title }),
-      );
-      navigate({ screen: "library" });
-    };
     return connection.onMessage((message) => {
       if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
-        leave();
+        setRemoved(true);
       } else if (
         message.type === "libraryChanged" ||
         (message.type === "hello" && titleRef.current !== undefined)
@@ -845,19 +840,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             if (response !== null) setDocument(response);
           },
           (error: unknown) => {
-            // A window that was disconnected during the removal finds the source gone when it
-            // connects again.
-            if (
-              error instanceof ServiceError &&
-              error.status === 404 &&
-              titleRef.current !== undefined
-            )
-              leave();
+            // A window that was disconnected during the removal learns of it when it connects
+            // again. Any other failure leaves the open document as it is.
+            if (isSourceRemoved(error)) setRemoved(true);
           },
         );
       }
     });
-  }, [connection, setNotice, sourceId, t]);
+  }, [connection, sourceId]);
 
   const opened = useRef(false);
   useEffect(() => {

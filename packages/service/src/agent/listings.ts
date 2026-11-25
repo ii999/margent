@@ -32,17 +32,25 @@ export class Listings {
   readonly #running = new Set<Promise<unknown>>();
   /** Stops the verifications of a source when it is removed, by source. */
   readonly #sources = new Map<string, AbortController>();
+  /** The verifications of each source that are running, with their workspaces. */
+  readonly #checks = new Map<string, Set<Promise<unknown>>>();
 
   constructor(options: ListingsOptions) {
     this.#options = options;
+    // The removal of a source completes once its verifications have ended and removed the
+    // workspaces that hold its code.
     options.documents.library.onSourceRemoved((sourceId) => {
       this.#sources.get(sourceId)?.abort();
       this.#sources.delete(sourceId);
+      const checks = this.#checks.get(sourceId);
+      return checks === undefined ? undefined : Promise.allSettled([...checks]);
     });
   }
 
-  /** A signal that aborts when the source is removed. */
+  /** A signal that aborts when the source is removed, and is aborted for a removed source. */
   signal(sourceId: string): AbortSignal {
+    if (this.#options.documents.library.isSourceRemoved(sourceId))
+      return AbortSignal.abort(new Error(`Source ${sourceId} was removed from the library.`));
     let controller = this.#sources.get(sourceId);
     if (controller === undefined) {
       controller = new AbortController();
@@ -55,9 +63,16 @@ export class Listings {
    * Verifies a listing. A verifier that fails for a reason of its own leaves the listing
    * unverified with that reason as the diagnostic, and the service log says why.
    */
-  async check(request: VerifyRequest): Promise<SettledVerification> {
+  async check(request: VerifyRequest, sourceId: string): Promise<SettledVerification> {
+    request.signal?.throwIfAborted();
     const run = this.#options.verifier.verify(request);
     this.#running.add(run);
+    let checks = this.#checks.get(sourceId);
+    if (checks === undefined) {
+      checks = new Set();
+      this.#checks.set(sourceId, checks);
+    }
+    checks.add(run);
     try {
       return (await run).verification;
     } catch (error) {
@@ -67,6 +82,8 @@ export class Listings {
       return { state: "unverified", reason: "noToolchain", diagnostic: reason };
     } finally {
       this.#running.delete(run);
+      checks.delete(run);
+      if (checks.size === 0 && this.#checks.get(sourceId) === checks) this.#checks.delete(sourceId);
     }
   }
 
@@ -106,7 +123,7 @@ export class Listings {
     const code = listingCode(patch);
     const signal = this.signal(sourceId);
     const work = (async () => {
-      const verification = await this.check({ ...request, code, signal });
+      const verification = await this.check({ ...request, code, signal }, sourceId);
       await this.record(sourceId, versionId, patch.id, code, verification);
     })();
     this.#running.add(work);

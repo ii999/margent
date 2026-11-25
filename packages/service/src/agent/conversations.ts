@@ -143,13 +143,23 @@ export class Conversations {
     });
   }
 
-  /** Cancels the running and waiting answers of a removed source and ends its sessions. */
+  /**
+   * Cancels the running and waiting answers of a removed source and ends its sessions. A session
+   * of another source whose system prompt holds the removed source's history ends as well, with
+   * its answer in progress, so that the history reaches no further model call.
+   */
   #forgetSource(sourceId: string): void {
     for (const active of this.#active.values()) {
       if (active.sourceId === sourceId) this.#forget(sourceId, active.id);
     }
     for (const [id, live] of this.#sessions) {
-      if (live.state.active.sourceId === sourceId) this.#dispose(id);
+      const { active, memory } = live.state;
+      if (active.sourceId === sourceId) {
+        this.#dispose(id);
+      } else if (memory.history.some((event) => event.sourceId === sourceId)) {
+        if (!active.turn.finished) active.turn.controller.abort();
+        this.#dispose(id);
+      }
     }
   }
 

@@ -10,7 +10,7 @@
 
 import { execFile } from "node:child_process";
 import { constants, realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -90,7 +90,13 @@ export interface VerifierOptions {
 /** At most this many verifications run at once. */
 export const CONCURRENT_VERIFICATIONS = 2;
 
+/**
+ * The start of the name of every verification workspace in the temporary directory. The process
+ * ID of the service follows it, so that a later service recognizes the workspaces of a service
+ * that ended without removing them.
+ */
 const WORKSPACE_PREFIX = "interleaf-verify-";
+const WORKSPACE_NAME = /^interleaf-verify-(\d+)-/u;
 
 const STEP_NAMES: Readonly<Record<VerificationLevel, string>> = {
   syntax: "The syntax check",
@@ -314,6 +320,19 @@ export class Verifier {
     return { helper: this.#sandboxSweep, marker };
   }
 
+  /**
+   * Removes the workspaces that a service which is no longer running left in the temporary
+   * directory, such as one ended during a verification. A workspace can hold a listing's code.
+   */
+  async removeAbandonedWorkspaces(): Promise<void> {
+    const parent = await realpath(tmpdir());
+    for (const entry of await readdir(parent, { withFileTypes: true })) {
+      const owner = WORKSPACE_NAME.exec(entry.name)?.[1];
+      if (owner === undefined || !entry.isDirectory() || isRunning(Number(owner))) continue;
+      await this.#removeWorkspace(join(parent, entry.name));
+    }
+  }
+
   async #removeWorkspace(root: string): Promise<void> {
     const parent = await realpath(tmpdir());
     if (dirname(root) !== parent || !basename(root).startsWith(WORKSPACE_PREFIX)) {
@@ -346,6 +365,16 @@ export class Verifier {
 
 const execFileAsync = promisify(execFile);
 
+/** Whether a process with this ID runs. A process of another user answers that it may not be signaled. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 interface Workspace {
   /** The directory that holds the profile and the temporary directory. */
   readonly root: string;
@@ -357,7 +386,9 @@ interface Workspace {
 }
 
 async function createWorkspace(): Promise<Workspace> {
-  const root = await realpath(await mkdtemp(join(await realpath(tmpdir()), WORKSPACE_PREFIX)));
+  const root = await realpath(
+    await mkdtemp(join(await realpath(tmpdir()), `${WORKSPACE_PREFIX}${String(process.pid)}-`)),
+  );
   const temporaryDirectory = join(root, "work");
   await mkdir(temporaryDirectory);
   return { root, temporaryDirectory, profile: join(root, "profile.sb"), marker: newSweepMarker() };

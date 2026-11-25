@@ -18,8 +18,10 @@
 // that changes belongs to one writer, so no two writers ever change the same file. The one
 // exception is the folder of a removed source, which every writer removes whole.
 
+import { constants } from "node:fs";
 import {
   appendFile,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -55,6 +57,7 @@ import type {
   FetchedFiles,
   LibraryStorage,
   NewVersion,
+  RemovalsRead,
   SourceRecord,
   SourceRemoval,
   StampedConversationRecord,
@@ -270,6 +273,7 @@ export class FileStorage implements LibraryStorage {
   #removalRecords: readonly SourceRemoval[] = [];
   /** The sources that a removal record read or written so far names. It never shrinks. */
   readonly #removed = new Set<string>();
+  #removalObserver: ((read: RemovalsRead) => Promise<void>) | undefined;
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -331,31 +335,34 @@ export class FileStorage implements LibraryStorage {
     return { id: sourceId, versions };
   }
 
-  readRemovals(): Promise<readonly SourceRemoval[]> {
-    return this.#loadRemovals();
+  setRemovalObserver(observer: (read: RemovalsRead) => Promise<void>): void {
+    this.#removalObserver = observer;
   }
 
-  async lingeringRemovals(): Promise<string[]> {
-    return (await listFolder(join(this.#root, "sources"))).filter((id) => this.#removed.has(id));
+  readRemovals(): Promise<readonly SourceRemoval[]> {
+    return this.#loadRemovals();
   }
 
   async appendRemoval(record: SourceRemoval): Promise<void> {
     const folder = join(this.#root, "removals");
     const file = join(folder, `${this.#writer}.jsonl`);
-    await this.#serialized(file, async () => {
-      await mkdir(folder, { recursive: true });
+    // Reads of the removal logs take the same turn, so none sees the record before it is durable.
+    await this.#serialized(folder, async () => {
+      if ((await mkdir(folder, { recursive: true })) !== undefined) await syncFolder(this.#root);
       const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
-      const handle = await open(file, "a");
+      const handle = await open(
+        file,
+        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
+      );
       try {
         await handle.appendFile(`${prefix}${JSON.stringify(record)}\n`);
         await handle.sync();
       } finally {
         await handle.close();
       }
-      // The record must survive a crash before any of the source's files are erased.
       await syncFolder(folder);
+      this.#markRemoved(record.sourceId);
     });
-    this.#markRemoved(record.sourceId);
   }
 
   async eraseSource(sourceId: string): Promise<void> {
@@ -367,8 +374,26 @@ export class FileStorage implements LibraryStorage {
     }
   }
 
-  /** Reads every writer's removal log again where it changed, and notes the removed sources. */
-  #loadRemovals(): Promise<readonly SourceRemoval[]> {
+  /**
+   * Reads every writer's removal log again where it changed, notes the removed sources, finds the
+   * removed sources whose folder is on disk, and passes the read to the observer.
+   */
+  async #loadRemovals(): Promise<readonly SourceRemoval[]> {
+    const records = await this.#readRemovalLogs();
+    const lingering: string[] = [];
+    for (const sourceId of this.#removed) {
+      try {
+        await lstat(this.#sourceFolder(sourceId));
+        lingering.push(sourceId);
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    }
+    await this.#removalObserver?.({ records, lingering });
+    return records;
+  }
+
+  #readRemovalLogs(): Promise<readonly SourceRemoval[]> {
     const folder = join(this.#root, "removals");
     return this.#serialized(folder, async () => {
       const files = new Map<string, RemovalFile>();

@@ -52,3 +52,52 @@ test("a reader window returns to the library when another computer removes its s
   await expect(page.getByText("Your library is empty")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#/");
 });
+
+test("a reader window keeps its document when a read of the source fails without a removal", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  const missing = page.waitForResponse(
+    (response) => response.url().endsWith(`/api/sources/${sourceId}`) && response.status() === 404,
+  );
+  peer.loseSourceOnce();
+  await missing;
+  // A later change shows the window still reads the source.
+  const reread = page.waitForResponse(
+    (response) => response.url().endsWith(`/api/sources/${sourceId}`) && response.status() === 200,
+  );
+  peer.setScan({ state: "notNeeded" });
+  await reread;
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(`#/read/${sourceId}`);
+  await expect(page.getByText("was removed from the library")).toHaveCount(0);
+});
+
+test("a reader window learns of a removal it missed while disconnected when it connects again", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  peer.removeSourceUnannounced();
+  await peer.disconnect();
+  await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
+  await expect(page.getByText("Your library is empty")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});
+
+test("opening a removed source returns to the library with a notice", async ({ page, context }) => {
+  const peer = await library(context);
+  peer.removeSourceUnannounced();
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(
+    page.getByText("The document you were reading was removed from the library."),
+  ).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+});

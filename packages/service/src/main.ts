@@ -1,8 +1,9 @@
 // Entry point of the service program that the native shell starts.
 //
 // The startup sequence: read the launch configuration from standard input, open the installation's
-// data folder, take the library lock, open the library, create the agent runtime, listen on the
-// loopback address at a port the operating system assigns, report that port and the offered model
+// data folder, take the library lock, open the library and complete unfinished source removals,
+// create the agent runtime, remove abandoned verification workspaces, listen on the loopback
+// address at a port the operating system assigns, report that port and the offered model
 // providers on standard output, and serve until standard input closes or a termination signal
 // arrives. Model credentials arrive on standard input whenever the shell sends them. When another service of this installation holds
 // the library, the service reports that on standard output instead and exits.
@@ -76,6 +77,8 @@ async function run(): Promise<void> {
   const storage = new FileStorage(libraryFolder, installation.writerId);
   await storage.initialize();
   const library = new Library({ storage, installation, clock: new HybridClock(), log });
+  // A removal that a previous run left unfinished completes before any request is served.
+  await library.reconcileRemovals();
   const runtime = await PiRuntime.create({ credentials });
   const agent = new AgentSettings({
     runtime,
@@ -88,6 +91,9 @@ async function run(): Promise<void> {
     protectedFolders: [libraryFolder, config.dataFolder],
     sandboxSweep: locateSandboxSweep(import.meta.url),
     ...(compiler === undefined ? {} : { typeScriptCompiler: compiler }),
+  });
+  await verifier.removeAbandonedWorkspaces().catch((error: unknown) => {
+    log(`abandoned verification workspaces were not removed: ${describeError(error)}`);
   });
   let operations: Operations | undefined;
   let conversations: Conversations | undefined;

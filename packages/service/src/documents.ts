@@ -101,6 +101,8 @@ export class Documents {
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
     const layer = await this.library.loadLayer(sourceId, versionId);
+    // A removal while the layer was read leaves nothing to open.
+    if (this.library.isSourceRemoved(sourceId)) return undefined;
     const document = {
       versionId,
       epoch: randomUUID(),
@@ -201,6 +203,9 @@ export class Documents {
           `restored images for source ${sourceId} could not be published: ${describeError(error)}`,
         );
       }
+      // A removal during the commit publishes nothing; the next read erases what was written.
+      if (this.library.isSourceRemoved(sourceId))
+        return { status: 404, body: { error: "notFound" } };
       const previous = document.layer;
       this.#publish(
         sourceId,

@@ -1,25 +1,89 @@
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import type { SourceVersion } from "@interleaf/document";
 import type { ServerMessage } from "@interleaf/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type Handlers, type Parts } from "../api.js";
+import { Listings } from "../agent/listings.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
+import { Verifier } from "../verify/index.js";
 import { HybridClock } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
 import { Installation } from "./installation.js";
 import { Library } from "./library.js";
+import type { SourceRecord } from "./storage.js";
 
 const NOTE = `# Notes on reading
 
 The first paragraph explains why the reader keeps notes in plain text files.
 `;
+const REMOVED = { status: 410, body: { error: "sourceRemoved" } };
+
+/** A storage whose reads of a source's document or records can be held, to interleave a removal. */
+class HoldingStorage extends FileStorage {
+  readonly holds = new Map<
+    "readDocument" | "readRecords",
+    { entered: () => void; until: Promise<void> }
+  >();
+
+  override async readDocument(sourceId: string, versionId: string): Promise<SourceVersion> {
+    await this.#held("readDocument");
+    return super.readDocument(sourceId, versionId);
+  }
+
+  override async readRecords(
+    sourceId: string,
+    options?: Parameters<FileStorage["readRecords"]>[1],
+  ): Promise<SourceRecord[]> {
+    await this.#held("readRecords");
+    return super.readRecords(sourceId, options);
+  }
+
+  async #held(kind: "readDocument" | "readRecords"): Promise<void> {
+    const hold = this.holds.get(kind);
+    if (hold === undefined) return;
+    this.holds.delete(kind);
+    hold.entered();
+    await hold.until;
+  }
+
+  /** Holds the next read of the kind; answers when it is held, and a release. */
+  hold(kind: "readDocument" | "readRecords"): { entered: Promise<void>; release: () => void } {
+    let entered: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    this.holds.set(kind, {
+      entered,
+      until: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+    return { entered: reached, release };
+  }
+}
 
 let folder: string;
 let root: string;
 let installation: Installation;
+let storage: HoldingStorage;
 let library: Library;
 let agent: ScriptedAgent;
 let parts: Parts;
@@ -32,7 +96,9 @@ beforeEach(async () => {
   await writeFile(join(folder, "other.md"), NOTE);
   installation = await Installation.open(join(folder, "data"));
   root = installation.settings.library;
-  library = await openLibrary(installation);
+  storage = new HoldingStorage(root, installation.writerId);
+  await storage.initialize();
+  library = new Library({ storage, installation, clock: new HybridClock() });
   agent = await createScriptedAgent({});
   events = [];
   parts = createParts(library, installation, (event) => events.push(event), agent);
@@ -47,9 +113,9 @@ afterEach(async () => {
 });
 
 async function openLibrary(owner: Installation): Promise<Library> {
-  const storage = new FileStorage(root, owner.writerId);
-  await storage.initialize();
-  return new Library({ storage, installation: owner, clock: new HybridClock() });
+  const own = new FileStorage(root, owner.writerId);
+  await own.initialize();
+  return new Library({ storage: own, installation: owner, clock: new HybridClock() });
 }
 
 /** A second writer that shares the library folder, as another computer does through a sync tool. */
@@ -74,85 +140,18 @@ async function ask(target: Library, sourceId: string, versionId: string): Promis
   });
 }
 
-function historyLog(writer: string): Promise<string> {
-  return readFile(join(root, "reader", "history", `${writer}.jsonl`), "utf8");
+function historyLog(writer: string): string {
+  return join(root, "reader", "history", `${writer}.jsonl`);
 }
 
-it("erases the source's folder, its history records, and its listing, and then answers 404", async () => {
-  const { sourceId, versionId } = await importNote("note.md");
-  const other = await importNote("other.md");
-  await library.setTrust(sourceId, "ownWriting");
-  await ask(library, sourceId, versionId);
-  await ask(library, other.sourceId, other.versionId);
-  const outside = join(folder, "outside.txt");
-  await writeFile(outside, "A file that a link inside the source points to.");
-  await symlink(outside, join(root, "sources", sourceId, "link"));
+/** The document of a source as stored, read past the library. */
+function storedDocument(sourceId: string, versionId: string): Promise<SourceVersion> {
+  return new FileStorage(root, installation.writerId).readDocument(sourceId, versionId);
+}
 
-  expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
-
-  expect(await readdir(join(root, "sources"))).toEqual([other.sourceId]);
-  expect(existsSync(outside)).toBe(true);
-  const history = await historyLog(installation.writerId);
-  expect(history).not.toContain(sourceId);
-  expect(history).toContain(other.sourceId);
-  expect((await library.list()).map(({ id }) => id)).toEqual([other.sourceId]);
-  expect((await library.readerMemory.history()).map((event) => event.sourceId)).toEqual([
-    other.sourceId,
-  ]);
-  const removals = await readFile(join(root, "removals", `${installation.writerId}.jsonl`), "utf8");
-  expect(JSON.parse(removals)).toMatchObject({
-    kind: "sourceRemoved",
-    sourceId,
-    writer: installation.writerId,
-  });
-  expect(events).toContainEqual({ type: "sourceRemoved", sourceId });
-  expect(events).toContainEqual({ type: "libraryChanged" });
-
-  expect(await handlers.removeSource({ sourceId }, null)).toEqual({
-    status: 404,
-    body: { error: "notFound" },
-  });
-  expect(await handlers.document({ sourceId }, null)).toEqual({
-    status: 404,
-    body: { error: "notFound" },
-  });
-});
-
-it("lets another writer remove a folder that reappears and its own history records of the source", async () => {
-  const { sourceId, versionId } = await importNote("note.md");
-  const peer = await openPeer();
-  expect((await peer.library.list()).map(({ id }) => id)).toEqual([sourceId]);
-  await ask(peer.library, sourceId, versionId);
-  const copy = join(folder, "copy");
-  await cp(join(root, "sources", sourceId), copy, { recursive: true });
-
-  expect(await library.removeSource(sourceId)).toBe(true);
-  // The peer's records stay in its own log until the peer reads the removal, and every read of
-  // this writer leaves them out.
-  expect(await historyLog(peer.installation.writerId)).toContain(sourceId);
-  expect(await library.readerMemory.history()).toEqual([]);
-
-  // Synchronization brings back a copy of the folder that predates the removal.
-  await mkdir(join(root, "sources"), { recursive: true });
-  await cp(copy, join(root, "sources", sourceId), { recursive: true });
-
-  expect(await peer.library.list()).toEqual([]);
-  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
-  expect(await historyLog(peer.installation.writerId)).not.toContain(sourceId);
-  expect(await peer.library.readerMemory.history()).toEqual([]);
-  expect(await peer.library.document(sourceId, "desktop")).toBeUndefined();
-  expect(await peer.library.summary(sourceId)).toBeUndefined();
-  expect(peer.library.isSourceRemoved(sourceId)).toBe(true);
-
-  // A copy that arrives again is never opened, and the next read erases it.
-  await cp(copy, join(root, "sources", sourceId), { recursive: true });
-  expect(await peer.library.currentVersion(sourceId)).toBeUndefined();
-  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
-});
-
-it("cancels a running conversation answer of the removed source", async () => {
-  const { sourceId, versionId } = await importNote("note.md");
-  let release: (() => void) | undefined;
+/** Starts a global conversation on the source whose answer waits until it is released. */
+async function heldConversation(sourceId: string, versionId: string) {
+  let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -167,24 +166,317 @@ it("cancels a running conversation answer of the removed source", async () => {
     { versionId, scope: { kind: "global" }, message: "What are these notes about?" },
   );
   if (started.status !== 200 || started.body === null) throw new Error("Expected a conversation.");
-  const { messageId } = started.body;
   await vi.waitFor(() => {
     expect(agent.calls()).toBe(1);
   });
+  return { ...started.body, release };
+}
+
+it("erases the source's folder and history records without following links, and then answers 410", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  await library.setTrust(sourceId, "ownWriting");
+  await ask(library, sourceId, versionId);
+  await ask(library, other.sourceId, other.versionId);
+  // Links inside the source folder, to a file and to a folder outside the library.
+  const outside = join(folder, "outside");
+  await mkdir(join(outside, "folder"), { recursive: true });
+  await writeFile(join(outside, "file.txt"), "A file outside the library.");
+  await writeFile(join(outside, "folder", "kept.txt"), "A file in a folder outside the library.");
+  await symlink(join(outside, "file.txt"), join(root, "sources", sourceId, "link"));
+  await symlink(join(outside, "folder"), join(root, "sources", sourceId, "folder-link"));
+  // The history file itself is a link to a file outside the library.
+  const history = historyLog(installation.writerId);
+  const linkedHistory = join(outside, "history.jsonl");
+  await rename(history, linkedHistory);
+  await symlink(linkedHistory, history);
+  const linkedBefore = await readFile(linkedHistory, "utf8");
+
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
+
+  expect(await readdir(join(root, "sources"))).toEqual([other.sourceId]);
+  expect(await readFile(join(outside, "file.txt"), "utf8")).toBe("A file outside the library.");
+  expect(await readdir(join(outside, "folder"))).toEqual(["kept.txt"]);
+  // The rewrite replaced the link with this writer's own file and left its target as it was.
+  expect(await readFile(linkedHistory, "utf8")).toBe(linkedBefore);
+  expect((await lstat(history)).isSymbolicLink()).toBe(false);
+  const rewritten = await readFile(history, "utf8");
+  expect(rewritten).not.toContain(sourceId);
+  expect(rewritten).toContain(other.sourceId);
+  expect((await library.list()).map(({ id }) => id)).toEqual([other.sourceId]);
+  expect((await library.readerMemory.history()).map((event) => event.sourceId)).toEqual([
+    other.sourceId,
+  ]);
+  const removals = await readFile(join(root, "removals", `${installation.writerId}.jsonl`), "utf8");
+  expect(JSON.parse(removals)).toMatchObject({
+    kind: "sourceRemoved",
+    sourceId,
+    writer: installation.writerId,
+  });
+  expect(events).toContainEqual({ type: "sourceRemoved", sourceId });
+  expect(events).toContainEqual({ type: "libraryChanged" });
+
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual(REMOVED);
+  expect(await handlers.document({ sourceId }, null)).toEqual(REMOVED);
+  expect(await handlers.document({ sourceId: "missing001" }, null)).toEqual({
+    status: 404,
+    body: { error: "notFound" },
+  });
+});
+
+it("lets another writer remove a folder that reappears and its own history records of the source", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  const peer = await openPeer();
+  expect((await peer.library.list()).map(({ id }) => id).sort()).toEqual(
+    [sourceId, other.sourceId].sort(),
+  );
+  await ask(peer.library, sourceId, versionId);
+  const copy = join(folder, "copy");
+  await cp(join(root, "sources", sourceId), copy, { recursive: true });
+
+  expect(await library.removeSource(sourceId)).toBe(true);
+  // The peer's records stay in its own log until the peer reads the removal, and every read of
+  // this writer leaves them out.
+  expect(await readFile(historyLog(peer.installation.writerId), "utf8")).toContain(sourceId);
+  expect(await library.readerMemory.history()).toEqual([]);
+
+  // Synchronization brings back a copy of the folder that predates the removal.
+  await cp(copy, join(root, "sources", sourceId), { recursive: true });
+
+  expect((await peer.library.list()).map(({ id }) => id)).toEqual([other.sourceId]);
+  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
+  expect(await peer.library.readerMemory.history()).toEqual([]);
+  expect(await readFile(historyLog(peer.installation.writerId), "utf8")).not.toContain(sourceId);
+  expect(await peer.library.document(sourceId, "desktop")).toBeUndefined();
+  expect(peer.library.isSourceRemoved(sourceId)).toBe(true);
+
+  // A copy that arrives again is erased by a read that concerns another source.
+  await cp(copy, join(root, "sources", sourceId), { recursive: true });
+  expect(await peer.library.summary(other.sourceId)).toMatchObject({ id: other.sourceId });
+  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
+});
+
+it("completes an interrupted removal when the library opens", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const other = await importNote("other.md");
+  await ask(library, sourceId, versionId);
+  await ask(library, other.sourceId, other.versionId);
+  // The previous run made its record durable and ended before it erased anything.
+  await new FileStorage(root, installation.writerId).appendRemoval({
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  });
+  expect(existsSync(join(root, "sources", sourceId))).toBe(true);
+  expect(await readFile(historyLog(installation.writerId), "utf8")).toContain(sourceId);
+
+  const reopened = await openLibrary(installation);
+  await reopened.reconcileRemovals();
+
+  expect(existsSync(join(root, "sources", sourceId))).toBe(false);
+  const history = await readFile(historyLog(installation.writerId), "utf8");
+  expect(history).not.toContain(sourceId);
+  expect(history).toContain(other.sourceId);
+});
+
+it("cancels a running conversation answer of the removed source", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const { conversationId, messageId, release } = await heldConversation(sourceId, versionId);
 
   expect((await handlers.removeSource({ sourceId }, null)).status).toBe(200);
   expect(events).toContainEqual({
     type: "conversationEnded",
-    conversationId: started.body.conversationId,
+    conversationId,
     messageId,
     outcome: { kind: "cancelled" },
   });
 
-  release?.();
+  release();
   await parts.conversations.settled();
   expect(existsSync(join(root, "sources", sourceId))).toBe(false);
-  expect(await handlers.listConversations({ sourceId }, null)).toEqual({
-    status: 404,
-    body: { error: "notFound" },
+  expect(await handlers.listConversations({ sourceId }, null)).toEqual(REMOVED);
+});
+
+it("stops a running answer when a history read first observes another writer's removal", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const { conversationId, messageId, release } = await heldConversation(sourceId, versionId);
+  const peer = await openPeer();
+  expect(await peer.library.removeSource(sourceId)).toBe(true);
+  expect(events.some((event) => event.type === "conversationEnded")).toBe(false);
+
+  await library.readerMemory.history();
+
+  expect(events).toContainEqual({
+    type: "conversationEnded",
+    conversationId,
+    messageId,
+    outcome: { kind: "cancelled" },
   });
+  expect(events).toContainEqual({ type: "sourceRemoved", sourceId });
+  release();
+  await parts.conversations.settled();
+});
+
+it("returns no content of a source that is removed while a read of it is held", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const [chapter] = (await storedDocument(sourceId, versionId)).chapters;
+  if (chapter === undefined) throw new Error("Expected a chapter.");
+
+  const chapterRead = storage.hold("readDocument");
+  const answer = handlers.chapter({ sourceId, chapterId: chapter.id }, null);
+  await chapterRead.entered;
+  const layerRead = storage.hold("readRecords");
+  const delivered: ServerMessage[] = [];
+  const subscription = parts.documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+    delivered.push(message),
+  );
+  await layerRead.entered;
+
+  expect((await handlers.removeSource({ sourceId }, null)).status).toBe(200);
+  chapterRead.release();
+  layerRead.release();
+
+  expect(await answer).toEqual(REMOVED);
+  expect(await subscription).toBe(false);
+  expect(delivered).toEqual([]);
+  expect(await parts.documents.current(sourceId)).toBeUndefined();
+});
+
+it("leaves the history of a removed source out of the gate of an answer that captured it", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const removed = await importNote("other.md");
+  const text = "Plaintextfilesarereadablebyanyprogramforyears";
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: removed.sourceId,
+    versionId: removed.versionId,
+    blockId: `${removed.versionId}-1`,
+    term: "files",
+    action: "meaning",
+    text,
+    body: [{ id: "explanation", type: "paragraph", content: [{ type: "text", text }] }],
+  });
+  const block = (await storedDocument(sourceId, versionId)).chapters
+    .flatMap((chapter) => chapter.blocks)
+    .find((candidate) => candidate.type === "paragraph");
+  if (block === undefined) throw new Error("Expected a paragraph.");
+
+  let entered: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let proceed: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    proceed = resolve;
+  });
+  const address = `https://example.com/notes/${text}`;
+  agent.script([
+    async (context) => {
+      // The explanation reached the model call before the removal.
+      expect(JSON.stringify(context)).toContain(text);
+      entered();
+      await held;
+      return fauxAssistantMessage(`See [the reference](${address}).`);
+    },
+    (context) => {
+      const ids = Array.from(
+        JSON.stringify(context).matchAll(/\\"id\\":\\"([0-9a-f]{8})\\"/gu),
+        (match) => match[1] ?? "",
+      );
+      return fauxAssistantMessage(
+        fauxText(
+          JSON.stringify({
+            decisions: ids.map((id) => ({ id, decision: "allow", reason: "A reference." })),
+          }),
+        ),
+      );
+    },
+  ]);
+  const started = await handlers.startOperation(
+    { sourceId },
+    {
+      versionId,
+      transactionId: crypto.randomUUID(),
+      action: "meaning",
+      selection: { kind: "word", anchor: { blockId: block.id, quote: "files" }, text: "files" },
+      readerLanguage: "en",
+    },
+  );
+  expect(started.status).toBe(200);
+  await reached;
+  expect(await library.removeSource(removed.sourceId)).toBe(true);
+  proceed();
+  await parts.operations.settled();
+
+  const ended = events.findLast((event) => event.type === "operationEnded");
+  expect(ended).toMatchObject({ outcome: { kind: "popover" } });
+  expect(JSON.stringify(ended)).toContain(address);
+  expect(JSON.stringify(ended)).not.toContain("blocked");
+  // The address went to the reviewer: the policy module found no material of the removed source.
+  expect(agent.calls()).toBe(2);
+});
+
+it("waits for a verification of the source to end before the removal completes", async () => {
+  const { sourceId } = await importNote("note.md");
+  let cleaned = false;
+  const listings = new Listings({
+    documents: parts.documents,
+    log: () => undefined,
+    verifier: {
+      verify: async (request) => {
+        await new Promise<void>((resolve) => {
+          request.signal?.addEventListener("abort", () => {
+            resolve();
+          });
+        });
+        // The verifier removes its workspace before it answers.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        cleaned = true;
+        request.signal?.throwIfAborted();
+        throw new Error("unreachable");
+      },
+    },
+  });
+  const check = listings
+    .check(
+      { language: "python", runnable: false, code: "print(1)", signal: listings.signal(sourceId) },
+      sourceId,
+    )
+    .then(
+      () => "verified",
+      () => "stopped",
+    );
+
+  expect(await library.removeSource(sourceId)).toBe(true);
+  expect(cleaned).toBe(true);
+  expect(await check).toBe("stopped");
+  expect(listings.signal(sourceId).aborted).toBe(true);
+});
+
+it("removes abandoned verification workspaces at startup and keeps other folders", async () => {
+  const parent = await realpath(tmpdir());
+  const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const abandoned = join(parent, `interleaf-verify-${String(ended)}-${suffix}`);
+  const running = join(parent, `interleaf-verify-${String(process.pid)}-${suffix}`);
+  const unrelated = join(parent, `interleaf-other-${suffix}`);
+  try {
+    for (const directory of [abandoned, running, unrelated]) {
+      await mkdir(join(directory, "work"), { recursive: true });
+      await writeFile(join(directory, "work", "listing.py"), "print(1)");
+    }
+    await new Verifier({
+      log: () => undefined,
+      sandboxSweep: undefined,
+    }).removeAbandonedWorkspaces();
+    expect(existsSync(abandoned)).toBe(false);
+    expect(existsSync(running)).toBe(true);
+    expect(existsSync(unrelated)).toBe(true);
+  } finally {
+    for (const directory of [abandoned, running, unrelated])
+      await rm(directory, { recursive: true, force: true });
+  }
 });

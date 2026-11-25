@@ -171,9 +171,11 @@ export interface MemoryLocation {
 /** The reader memory supplied to a model call and the trust of its sources. */
 export async function readerMemoryPrompt(
   library: Library,
-  snapshot: ReaderMemorySnapshot,
+  captured: ReaderMemorySnapshot,
   location: MemoryLocation,
 ): Promise<{ profile: string; history: string; untrusted: boolean }> {
+  // A snapshot taken before a source was removed may still hold the source's history.
+  const snapshot = library.liveMemory(captured);
   const history = await readerHistoryPrompt(library.readerMemory, snapshot.history, location);
   const sources = new Set([
     ...snapshot.profile.flatMap((entry) =>

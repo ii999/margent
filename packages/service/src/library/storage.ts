@@ -72,6 +72,13 @@ export type SourceRemoval = Stamped & {
   readonly sourceId: string;
 };
 
+/** One read of the removal logs, which `LibraryStorage.setRemovalObserver` receives. */
+export interface RemovalsRead {
+  readonly records: readonly SourceRemoval[];
+  /** The removed sources of which a folder is on disk, wholly or in part. */
+  readonly lingering: readonly string[];
+}
+
 /** Permanently removes a conversation and its patch, even if either log arrives later. */
 export type ConversationDeletion = Stamped & {
   readonly kind: "conversationDeleted";
@@ -202,11 +209,18 @@ export interface LibraryStorage {
   listSources(): Promise<StoredSource[]>;
   /** A source, or undefined when it is missing or a removal record read so far names it. */
   readSource(sourceId: string): Promise<StoredSource | undefined>;
+  /**
+   * Sets the one receiver of every read of the removal logs, including the reads that listing
+   * sources and reading or writing the history make. A read waits for the observer before it
+   * continues.
+   */
+  setRemovalObserver(observer: (read: RemovalsRead) => Promise<void>): void;
   /** The removal records of every writer's removal log. */
   readRemovals(): Promise<readonly SourceRemoval[]>;
-  /** The removed sources of which a folder is still on disk, wholly or in part. */
-  lingeringRemovals(): Promise<string[]>;
-  /** Appends a removal record to this writer's removal log and makes it durable on disk. */
+  /**
+   * Appends a removal record to this writer's removal log and makes it durable on disk. No read of
+   * the removal logs in this process sees the record before it is durable.
+   */
   appendRemoval(record: SourceRemoval): Promise<void>;
   /** Removes a source's whole folder, every writer's files in it, without following links. */
   eraseSource(sourceId: string): Promise<void>;

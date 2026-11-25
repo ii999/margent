@@ -3,15 +3,16 @@
 // The transport has validated the parameters and the body of a request against the route's schemas
 // before a handler runs, so handlers rely on their types.
 
-import type {
-  ReadingWindow,
-  SubscribeLayer,
-  ErrorResponse,
-  RouteBody,
-  RouteName,
-  RouteParams,
-  RouteResponse,
-  ServerMessage,
+import {
+  routes,
+  type ReadingWindow,
+  type SubscribeLayer,
+  type ErrorResponse,
+  type RouteBody,
+  type RouteName,
+  type RouteParams,
+  type RouteResponse,
+  type ServerMessage,
 } from "@interleaf/protocol";
 import type { AgentSettings } from "./agent/agent.js";
 import type { Conversations } from "./agent/conversations.js";
@@ -34,7 +35,7 @@ export type HandlerResult<Name extends RouteName> =
       readonly body: RouteResponse<Name>;
     }
   | { readonly status: 202 | 204 }
-  | { readonly status: 404 | 409 | 422 | 502; readonly body: ErrorResponse };
+  | { readonly status: 404 | 409 | 410 | 422 | 502; readonly body: ErrorResponse };
 
 /** One events connection of a window, which receives the messages meant for that window alone. */
 export interface EventsConnection {
@@ -99,7 +100,7 @@ export function createHandlers(parts: Parts): Handlers {
     broadcast({ type: "sourceRemoved", sourceId });
     broadcast({ type: "libraryChanged" });
   });
-  return {
+  return answeringRemovedSources(library, {
     subscribeLayer: async (request, deliver, connection) => {
       const found = await documents.subscribe(request, deliver, () => {
         conversations.replay(request.sourceId, deliver);
@@ -314,5 +315,49 @@ export function createHandlers(parts: Parts): Handlers {
       broadcast({ type: "libraryChanged" });
       return { status: 200, body: settings };
     },
-  };
+  });
+}
+
+const SOURCE_REMOVED = { status: 410, body: { error: "sourceRemoved" } } as const;
+
+/**
+ * Answers every route that names a removed source with status 410, also when the source was
+ * removed while the request ran, so that a client tells a removed source from one that is not
+ * available now and receives no content of a removed source.
+ */
+function answeringRemovedSources(library: Library, handlers: Handlers): Handlers {
+  const answering: Record<string, unknown> = { ...handlers };
+  for (const name of Object.keys(routes) as RouteName[]) {
+    const handler = handlers[name] as (
+      params: unknown,
+      body: unknown,
+      clientId?: string,
+    ) => Promise<HandlerResult<RouteName>>;
+    answering[name] = async (
+      params: unknown,
+      body: unknown,
+      clientId?: string,
+    ): Promise<HandlerResult<RouteName>> => {
+      const sourceId =
+        typeof params === "object" &&
+        params !== null &&
+        "sourceId" in params &&
+        typeof params.sourceId === "string"
+          ? params.sourceId
+          : undefined;
+      if (sourceId === undefined) return handler(params, body, clientId);
+      if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
+      let result: HandlerResult<RouteName>;
+      try {
+        result = await handler(params, body, clientId);
+      } catch (error) {
+        // A request whose reads failed because the source's files were erased meanwhile.
+        if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
+        throw error;
+      }
+      // The removal that a request makes is answered as the route defines.
+      return name !== "removeSource" && library.isSourceRemoved(sourceId) ? SOURCE_REMOVED : result;
+    };
+  }
+  return answering as Handlers;
 }

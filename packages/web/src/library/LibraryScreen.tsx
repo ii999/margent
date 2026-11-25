@@ -11,7 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { call, ServiceError } from "../api.js";
+import { call, isSourceRemoved, ServiceError } from "../api.js";
 import { navigate, type AppContext } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
@@ -277,8 +277,9 @@ function RemoveSourceDialog({
       await call("removeSource", { sourceId: source.id }, null);
       onRemoved();
     } catch (error) {
-      // Another window or computer removed the source first.
-      if (error instanceof ServiceError && error.status === 404) onRemoved();
+      // Another window or computer removed the source first, or it is no longer in the library.
+      if (isSourceRemoved(error) || (error instanceof ServiceError && error.status === 404))
+        onRemoved();
       else setFailed(true);
     } finally {
       setBusy(false);

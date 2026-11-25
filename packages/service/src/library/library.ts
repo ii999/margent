@@ -46,7 +46,7 @@ import {
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
-import { ReaderMemory } from "./reader-memory.js";
+import { ReaderMemory, type ReaderMemorySnapshot } from "./reader-memory.js";
 import {
   isRuleRecord,
   ruleSetOf,
@@ -58,6 +58,7 @@ import type {
   ConversationDeletion,
   LibraryStorage,
   PatchRecord,
+  RemovalsRead,
   ScanRecord,
   SourceRecord,
   StampedConversationRecord,
@@ -114,9 +115,17 @@ export class Library {
   readonly #fetch: typeof globalThis.fetch | undefined;
   readonly #now: () => number;
   readonly #log: (message: string) => void;
-  /** The sources that a removal record of any writer names, as this writer has read them. */
-  readonly #removedSources = new Set<string>();
-  readonly #removalListeners: ((sourceId: string) => void)[] = [];
+  /**
+   * The sources that a removal record of any writer names, as this writer has read them, each with
+   * the stopping of its work, which completes when every part of the service has stopped it.
+   */
+  readonly #removedSources = new Map<string, Promise<void>>();
+  readonly #removalListeners: ((sourceId: string) => unknown)[] = [];
+  /** Memory snapshots without the history of removed sources, by the snapshot they filter. */
+  readonly #liveMemory = new WeakMap<
+    ReaderMemorySnapshot,
+    { readonly removed: number; readonly live: ReaderMemorySnapshot }
+  >();
   /** The running erasure of each removed source's folder. */
   readonly #erasing = new Map<string, Promise<void>>();
   /** Recently opened block trees by `source/version`, the most recent last. */
@@ -150,14 +159,40 @@ export class Library {
       options.installation,
       options.log,
     );
+    options.storage.setRemovalObserver((read) => this.#removalsRead(read));
   }
 
   /**
    * Registers a listener that is called once when this writer removes a source or first reads
-   * another writer's removal of it, before the source's files are erased.
+   * another writer's removal of it. It stops the source's work at once; a promise it returns is
+   * waited for before the source's files are erased, for work that has to clean up after itself.
    */
-  onSourceRemoved(listener: (sourceId: string) => void): void {
+  onSourceRemoved(listener: (sourceId: string) => unknown): void {
     this.#removalListeners.push(listener);
+  }
+
+  /**
+   * Completes the removals that a previous run of the service, or another writer, left with
+   * files on disk: erases the folders of removed sources and this writer's history records of
+   * them. The service runs it before it serves requests.
+   */
+  async reconcileRemovals(): Promise<void> {
+    await this.#observeRemovals();
+    await this.#eraseRemovedHistory();
+  }
+
+  /**
+   * A memory snapshot without the history of removed sources. A snapshot taken before a removal
+   * may still hold that history, so every use of a snapshot filters it first.
+   */
+  liveMemory(snapshot: ReaderMemorySnapshot): ReaderMemorySnapshot {
+    const removed = this.#removedSources.size;
+    const cached = this.#liveMemory.get(snapshot);
+    if (cached?.removed === removed) return cached.live;
+    const history = snapshot.history.filter((event) => !this.#removedSources.has(event.sourceId));
+    const live = history.length === snapshot.history.length ? snapshot : { ...snapshot, history };
+    this.#liveMemory.set(snapshot, { removed, live });
+    return live;
   }
 
   /** Whether a removal record that this writer has written or read names the source. */
@@ -173,44 +208,67 @@ export class Library {
   async removeSource(sourceId: string): Promise<boolean> {
     if ((await this.#readSource(sourceId)) === undefined) return false;
     await this.#storage.appendRemoval({ kind: "sourceRemoved", sourceId, ...this.#stamp() });
-    if (!this.#removedSources.has(sourceId)) this.#sourceRemoved(sourceId);
+    await this.#sourceRemoved(sourceId);
     await this.#eraseRemoved(sourceId);
     await this.#eraseRemovedHistory();
     return true;
   }
 
-  /**
-   * Reads every writer's removal records. A source removed for the first time stops its work and
-   * leaves this writer's history log. Then, and on every read of the list of sources, the folder
-   * of every removed source that is on disk, wholly or in part, is erased again.
-   */
-  async #observeRemovals(options?: { readonly sweep?: boolean }): Promise<void> {
-    let observed = false;
-    for (const record of await this.#storage.readRemovals()) {
-      this.#clock.observe(record);
-      if (this.#removedSources.has(record.sourceId)) continue;
-      this.#sourceRemoved(record.sourceId);
-      observed = true;
-    }
-    if (observed || options?.sweep === true) {
-      const lingering = await this.#storage.lingeringRemovals();
-      await Promise.all(lingering.map((sourceId) => this.#eraseRemoved(sourceId)));
-    }
-    if (observed) await this.#eraseRemovedHistory();
+  /** Reads every writer's removal records, which the storage passes to `#removalsRead`. */
+  async #observeRemovals(): Promise<void> {
+    await this.#storage.readRemovals();
   }
 
-  #sourceRemoved(sourceId: string): void {
-    this.#removedSources.add(sourceId);
+  /**
+   * Receives every read of the removal logs. A source removed for the first time stops its work,
+   * and this writer's history log loses its records. The folder of every removed source that is
+   * on disk, wholly or in part, is erased again.
+   */
+  async #removalsRead({ records, lingering }: RemovalsRead): Promise<void> {
+    const stopping: Promise<void>[] = [];
+    for (const record of records) {
+      this.#clock.observe(record);
+      if (!this.#removedSources.has(record.sourceId))
+        stopping.push(this.#sourceRemoved(record.sourceId));
+    }
+    await Promise.all(stopping);
+    await Promise.all(lingering.map((sourceId) => this.#eraseRemoved(sourceId)));
+    // The read may be one of the history's own, which waits for this observer, so the history
+    // read that rewrites the log runs after it.
+    if (stopping.length > 0) void this.#eraseRemovedHistory();
+  }
+
+  /** Stops the work for a removed source once, and answers when every part has stopped it. */
+  #sourceRemoved(sourceId: string): Promise<void> {
+    const known = this.#removedSources.get(sourceId);
+    if (known !== undefined) return known;
+    const stopped: unknown[] = [];
+    let done: () => void = () => undefined;
+    const stopping = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    // The source counts as removed before the listeners run, so that none of them starts work.
+    this.#removedSources.set(sourceId, stopping);
     this.#forgetSource(sourceId);
     for (const listener of this.#removalListeners) {
       try {
-        listener(sourceId);
+        stopped.push(listener(sourceId));
       } catch (error) {
         this.#log(
           `a part of the service did not stop the work for removed source ${sourceId}: ${describeError(error)}`,
         );
       }
     }
+    void Promise.allSettled(stopped).then((outcomes) => {
+      for (const outcome of outcomes) {
+        if (outcome.status === "rejected")
+          this.#log(
+            `a part of the service did not stop the work for removed source ${sourceId}: ${describeError(outcome.reason)}`,
+          );
+      }
+      done();
+    });
+    return stopping;
   }
 
   /** Drops what this writer keeps in memory about a removed source. */
@@ -263,15 +321,34 @@ export class Library {
   }
 
   async #readSource(sourceId: string): Promise<StoredSource | undefined> {
-    return (await this.#isRemoved(sourceId)) ? undefined : this.#storage.readSource(sourceId);
+    if (await this.#isRemoved(sourceId)) return undefined;
+    return this.#live(sourceId, await this.#storage.readSource(sourceId), undefined);
   }
 
-  /** Whether the source is removed. A request for a removed source erases its folder again. */
   async #isRemoved(sourceId: string): Promise<boolean> {
     await this.#observeRemovals();
-    if (!this.#removedSources.has(sourceId)) return false;
-    await this.#eraseRemoved(sourceId);
-    return true;
+    return this.#removedSources.has(sourceId);
+  }
+
+  /**
+   * `value`, read from the source, unless the source was removed while it was read: then
+   * `removed`. Every read that returns content of a source passes its result through here.
+   */
+  #live<T, R>(sourceId: string, value: T, removed: R): T | R {
+    return this.#removedSources.has(sourceId) ? removed : value;
+  }
+
+  /**
+   * Runs a read of a source's files and passes its result through `#live`. A read that fails
+   * because the source was removed and its files erased while it ran also answers `removed`.
+   */
+  async #liveRead<T, R>(sourceId: string, read: () => Promise<T>, removed: R): Promise<T | R> {
+    try {
+      return this.#live(sourceId, await read(), removed);
+    } catch (error) {
+      if (this.#removedSources.has(sourceId)) return removed;
+      throw error;
+    }
   }
 
   /** Refuses a write into a removed source, which would create its folder again. */
@@ -305,12 +382,18 @@ export class Library {
     options?: { readonly maintain?: boolean },
   ): Promise<StoredConversation | undefined> {
     if (await this.#isRemoved(sourceId)) return undefined;
-    const log = await this.#conversationLog(sourceId, id);
-    const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
-    const maintain = options?.maintain !== false;
-    const conversation = await this.#readConversation(sourceId, log, layer, maintain);
-    if (maintain) await this.#maintainConversationDeletions(sourceId);
-    return this.isConversationDeleted(sourceId, id) ? undefined : conversation;
+    return this.#liveRead(
+      sourceId,
+      async () => {
+        const log = await this.#conversationLog(sourceId, id);
+        const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
+        const maintain = options?.maintain !== false;
+        const conversation = await this.#readConversation(sourceId, log, layer, maintain);
+        if (maintain) await this.#maintainConversationDeletions(sourceId);
+        return this.isConversationDeleted(sourceId, id) ? undefined : conversation;
+      },
+      undefined,
+    );
   }
 
   async conversations(
@@ -318,6 +401,13 @@ export class Library {
     options?: { readonly maintain?: boolean },
   ): Promise<StoredConversation[]> {
     if (await this.#isRemoved(sourceId)) return [];
+    return this.#liveRead(sourceId, () => this.#readConversations(sourceId, options), []);
+  }
+
+  async #readConversations(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<StoredConversation[]> {
     const ids = await this.#storage.conversationIds(sourceId);
     const logs = await Promise.all(ids.map((id) => this.#conversationLog(sourceId, id)));
     const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
@@ -584,7 +674,14 @@ export class Library {
   /** The block tree of a source version. */
   async source(sourceId: string, versionId: string): Promise<SourceVersion> {
     this.#assertPresent(sourceId);
-    return this.#version(sourceId, versionId);
+    const version = await this.#liveRead(
+      sourceId,
+      () => this.#version(sourceId, versionId),
+      undefined,
+    );
+    if (version === undefined)
+      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    return version;
   }
 
   /** The title of an exact version, or undefined when it is missing. */
@@ -607,7 +704,8 @@ export class Library {
   /** The summary of a source, or undefined for an unknown source. */
   async summary(sourceId: string): Promise<SourceSummary | undefined> {
     const source = await this.#readSource(sourceId);
-    return source === undefined ? undefined : this.#summarize(source);
+    if (source === undefined) return undefined;
+    return this.#live(sourceId, await this.#summarize(source), undefined);
   }
 
   /** The state of a source's standing rewrite rules, read from every writer's log. */
@@ -638,6 +736,7 @@ export class Library {
       if (state !== undefined && (known === undefined || compareTimestamps(record, known) > 0))
         latest.set(state, record);
     }
+    if (this.#removedSources.has(sourceId)) return;
     let previous: Timestamp | undefined;
     await this.#storage.appendRecords(
       sourceId,
@@ -662,10 +761,12 @@ export class Library {
   }
 
   async list(): Promise<SourceSummary[]> {
-    await this.#observeRemovals({ sweep: true });
+    await this.#observeRemovals();
     const sources = await this.#storage.listSources();
     const summaries = await Promise.all(sources.map((source) => this.#summarize(source)));
-    return summaries.sort((a, b) => b.importedAt - a.importedAt);
+    return summaries
+      .filter(({ id }) => !this.#removedSources.has(id))
+      .sort((a, b) => b.importedAt - a.importedAt);
   }
 
   async import(input: ImportInput): Promise<ImportResponse> {
@@ -712,6 +813,7 @@ export class Library {
       return undefined;
     }
     const records = await this.#observeRecords(sourceId);
+    if (this.#removedSources.has(sourceId)) return undefined;
     const record: SourceRecord = {
       ...this.#stamp(latestOf(records.filter((record) => record.kind === "trust"))),
       kind: "trust",
@@ -731,6 +833,7 @@ export class Library {
       return undefined;
     }
     const records = await this.#observeRecords(sourceId);
+    if (this.#removedSources.has(sourceId)) return undefined;
     await this.#storage.appendRecord(sourceId, {
       ...this.#stamp(latestOf(records.filter((record) => record.kind === "fiction"))),
       kind: "fiction",
@@ -744,6 +847,11 @@ export class Library {
     if (source === undefined) {
       return undefined;
     }
+    return this.#liveRead(sourceId, () => this.#readDocument(source, device), undefined);
+  }
+
+  async #readDocument(source: StoredSource, device: string): Promise<DocumentResponse> {
+    const sourceId = source.id;
     const latest = latestVersion(source);
     const document = await this.#version(sourceId, latest.id);
     const stored = (await this.#storage.readPositions(sourceId)).get(device);
@@ -795,6 +903,7 @@ export class Library {
     const scans = records.filter(
       (record) => record.kind === "scan" && record.versionId === versionId,
     );
+    if (this.#removedSources.has(sourceId)) return;
     await this.#storage.appendRecord(sourceId, {
       ...this.#stamp(latestOf(scans)),
       kind: "scan",
@@ -807,11 +916,10 @@ export class Library {
 
   /** The IDs of the sources in the library, with the ID of each one's latest version. */
   async versions(): Promise<{ sourceId: string; versionId: string }[]> {
-    await this.#observeRemovals({ sweep: true });
-    return (await this.#storage.listSources()).map((source) => ({
-      sourceId: source.id,
-      versionId: latestVersion(source).id,
-    }));
+    await this.#observeRemovals();
+    return (await this.#storage.listSources())
+      .filter(({ id }) => !this.#removedSources.has(id))
+      .map((source) => ({ sourceId: source.id, versionId: latestVersion(source).id }));
   }
 
   /** Stores an image fetched for agent output in a source; `name` is derived from its content. */
@@ -841,18 +949,30 @@ export class Library {
     if (mediaType === undefined || (await this.#isRemoved(sourceId))) {
       return undefined;
     }
+    const bytes = await this.#liveRead(
+      sourceId,
+      () => this.#readFetched(sourceId, writer, name),
+      undefined,
+    );
+    return bytes === undefined ? undefined : { bytes, mediaType };
+  }
+
+  async #readFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined> {
     const bytes = await this.#storage.readFetched(sourceId, writer, name);
-    if (bytes !== undefined) return { bytes, mediaType };
+    if (bytes !== undefined) return bytes;
     const staged = await this.#storage.readStagedFetched(sourceId, writer, name);
     if (staged !== undefined) {
       // Serving reads the records without the log maintenance that writes, so that a failing
       // write elsewhere in the source cannot hide a committed image.
       const committed = await this.#committedFetched(sourceId, { maintain: false });
-      return committed.has(`${writer}/${name}`) ? { bytes: staged, mediaType } : undefined;
+      return committed.has(`${writer}/${name}`) ? staged : undefined;
     }
     // The atomic rename may have moved the file between the two reads.
-    const published = await this.#storage.readFetched(sourceId, writer, name);
-    return published === undefined ? undefined : { bytes: published, mediaType };
+    return this.#storage.readFetched(sourceId, writer, name);
   }
 
   /** Stages missing files of this writer from memory for patches being added or replaced. */
@@ -1069,9 +1189,12 @@ export class Library {
       return undefined;
     }
     const versionId = latestVersion(source).id;
-    const chapter = (await this.#version(sourceId, versionId)).chapters.find(
-      (candidate) => candidate.id === chapterId,
+    const document = await this.#liveRead(
+      sourceId,
+      () => this.#version(sourceId, versionId),
+      undefined,
     );
+    const chapter = document?.chapters.find((candidate) => candidate.id === chapterId);
     return chapter === undefined ? undefined : { versionId, chapter };
   }
 
@@ -1081,8 +1204,12 @@ export class Library {
     if (source === undefined) {
       return undefined;
     }
-    const document = await this.#version(sourceId, latestVersion(source).id);
-    return document.chapters.find((chapter) => containsBlock(chapter.blocks, blockId))?.id;
+    const document = await this.#liveRead(
+      sourceId,
+      () => this.#version(sourceId, latestVersion(source).id),
+      undefined,
+    );
+    return document?.chapters.find((chapter) => containsBlock(chapter.blocks, blockId))?.id;
   }
 
   /** Stores the position at the top of a device's view as an anchor in the source version. */
@@ -1096,7 +1223,12 @@ export class Library {
     if (source?.versions.some((version) => version.id === versionId) !== true) {
       return "notFound";
     }
-    const document = await this.#version(sourceId, versionId);
+    const document = await this.#liveRead(
+      sourceId,
+      () => this.#version(sourceId, versionId),
+      undefined,
+    );
+    if (document === undefined) return "notFound";
     const chapter = document.chapters.find((candidate) => candidate.id === position.chapterId);
     if (chapter === undefined || !containsBlock(chapter.blocks, position.blockId)) {
       return "unresolved";
@@ -1109,6 +1241,7 @@ export class Library {
       return "unresolved";
     }
     const { anchor, edge } = anchored.value;
+    if (this.#removedSources.has(sourceId)) return "notFound";
     await this.#storage.writePosition(sourceId, device, {
       versionId,
       chapterId: position.chapterId,
@@ -1131,7 +1264,11 @@ export class Library {
     if (mediaType === undefined || (await this.#isRemoved(sourceId))) {
       return undefined;
     }
-    const bytes = await this.#storage.readAsset(sourceId, versionId, name);
+    const bytes = await this.#liveRead(
+      sourceId,
+      () => this.#storage.readAsset(sourceId, versionId, name),
+      undefined,
+    );
     return bytes === undefined ? undefined : { bytes, mediaType };
   }
 
@@ -1212,17 +1349,23 @@ export class Library {
     options?: { readonly maintain?: boolean },
   ): Promise<SourceRecord[]> {
     if (await this.#isRemoved(sourceId)) return [];
-    const records = await this.#storage.readRecords(sourceId, {
-      ...options,
-      observe: (record) => {
-        this.#clock.observe(record);
-        if (record.kind === "patches") this.#notePatchStamps(sourceId, record);
-        if (record.kind === "conversationDeleted")
-          this.#observeDeletion(sourceId, record.conversationId, { record });
-      },
-    });
+    const records = await this.#liveRead(
+      sourceId,
+      () =>
+        this.#storage.readRecords(sourceId, {
+          ...options,
+          observe: (record) => {
+            this.#clock.observe(record);
+            if (this.#removedSources.has(sourceId)) return;
+            if (record.kind === "patches") this.#notePatchStamps(sourceId, record);
+            if (record.kind === "conversationDeleted")
+              this.#observeDeletion(sourceId, record.conversationId, { record });
+          },
+        }),
+      [],
+    );
     if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
-    return records;
+    return this.#live(sourceId, records, []);
   }
 
   #notePatchStamps(sourceId: string, record: PatchRecord): void {

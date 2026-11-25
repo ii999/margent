@@ -402,6 +402,8 @@ export async function library(
   const scanRequests: string[] = [];
   const removeRequests: string[] = [];
   let removed = false;
+  /** Whether the next read of the source answers that it is not available. */
+  let missingOnce = false;
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
@@ -507,10 +509,13 @@ export async function library(
     const rulesPath = `/api/sources/${sourceId}/rules`;
     const ruleId = path.startsWith(`${rulesPath}/`) ? (path.split("/")[5] ?? "") : "";
     const rule = rules.find((entry) => entry.id === ruleId);
-    if (path === `/api/sources/${sourceId}` && (method === "DELETE" || removed)) {
+    if (path === `/api/sources/${sourceId}` && method === "GET" && missingOnce) {
+      missingOnce = false;
+      await route.fulfill({ status: 404, json: { error: "notFound" } });
+    } else if (path === `/api/sources/${sourceId}` && (method === "DELETE" || removed)) {
       if (method === "DELETE") removeRequests.push(sourceId);
       if (removed) {
-        await route.fulfill({ status: 404, json: { error: "notFound" } });
+        await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
         return;
       }
       removeSource();
@@ -1069,6 +1074,18 @@ export async function library(
     removeRequests,
     /** Removes the source as another computer that shares the library does. */
     removeSource,
+    /** Removes the source without telling the windows, as while they are disconnected. */
+    removeSourceUnannounced() {
+      removed = true;
+    },
+    /**
+     * Answers the next read of the source that it is not available, as a service that cannot read
+     * it for a moment does, and tells the windows that the library changed.
+     */
+    loseSourceOnce() {
+      missingOnce = true;
+      broadcast({ type: "libraryChanged" });
+    },
     budgetRequests,
     gateRequests,
     scanRequests,
