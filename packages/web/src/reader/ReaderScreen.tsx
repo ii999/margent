@@ -221,6 +221,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
   const viewForm = app.preferences.view ?? "scroll";
   const [page, setPage] = useState<PageReport | undefined>();
+  const pageRef = useRef<PageReport | undefined>(undefined);
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document.
   const viewLayer = useMemo(
@@ -737,6 +738,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         callbacks.current.reportView(view);
       },
       onPage: (report) => {
+        pageRef.current = report;
         setPage(report);
       },
       onSelection: (selected, marker) => {
@@ -779,7 +781,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   useEffect(() => {
     surfaceRef.current?.setView(viewForm);
-    if (viewForm === "scroll") setPage(undefined);
+    if (viewForm === "scroll") {
+      pageRef.current = undefined;
+      setPage(undefined);
+    }
   }, [viewForm]);
 
   useEffect(() => {
@@ -791,6 +796,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     (direction: 1 | -1) => {
       const surface = surfaceRef.current;
       if (surface === undefined) return;
+      const number = pageRef.current?.number;
       const result = surface.turn(direction);
       if (result === "moved") return;
       const chapters = currentView.current?.composed.chapters ?? [];
@@ -799,6 +805,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       if (index === -1 || target === undefined) return;
       openChapter(target.id);
       if (result === "chapterStart") surface.goToEnd();
+      // The count goes on from the page turned from, rather than from a new estimate.
+      if (number !== undefined) surface.setPageNumber(number + direction);
     },
     [openChapter],
   );

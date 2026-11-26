@@ -130,6 +130,8 @@ export class DocumentSurface {
   /** Pages already turned through, by the key of their start: where the next page begins. */
   #nextPages = new Map<string, PageStart | undefined>();
   #previousPages = new Map<string, PageStart>();
+  /** The start of the last page of a chapter that the reader turned forward from, by chapter. */
+  #lastPages = new Map<string, PageStart>();
   #pageNumber = 1;
   #chapters: readonly Chapter[] = [];
   #pageEstimates = new WeakMap<Chapter, number>();
@@ -199,13 +201,16 @@ export class DocumentSurface {
   /** Switches between the scrolling and the paginated form and keeps the passage at the top. */
   setView(form: ViewForm): void {
     if (form === this.#form) return;
-    const position = this.topPosition();
+    // The displayed passage, not its source position: several places inside inserted content map
+    // to the same source position, the block the insertion is anchored to.
+    const position = this.#topDisplay();
     this.#form = form;
     this.#options.container.dataset["view"] = form;
     const article = this.#article;
     if (article === undefined) return;
     this.#nextPages.clear();
     this.#previousPages.clear();
+    this.#lastPages.clear();
     if (form === "pages") {
       // The page's height is measured from the top of the chapter, which scrolling moves.
       this.#setScroll(0);
@@ -214,8 +219,7 @@ export class DocumentSurface {
         this.#pageHeight(),
         (id) => this.#leafText.get(id)?.length ?? 0,
       );
-      const display = position && this.#displayPosition(position);
-      if (display !== undefined) this.#goTo(this.#pages, display);
+      if (position !== undefined) this.#goTo(this.#pages, position);
       else
         this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
       return;
@@ -224,10 +228,17 @@ export class DocumentSurface {
     this.#pages = undefined;
     this.#page = undefined;
     this.#estimate();
-    if (position === undefined || !this.scrollTo(position)) {
+    if (position === undefined || !this.#scrollToDisplay(position)) {
       this.#setScroll(0);
       this.#captureAnchor();
     }
+  }
+
+  /** Continues the page count from a page of another chapter that the reader turned from. */
+  setPageNumber(number: number): void {
+    if (this.#page === undefined) return;
+    this.#pageNumber = Math.max(1, number);
+    this.#reportPage();
   }
 
   /** The chapters of the document, from which page numbers are estimated. */
@@ -244,7 +255,11 @@ export class DocumentSurface {
       return direction === 1 ? "chapterEnd" : "chapterStart";
     }
     if (direction === 1) {
-      if (page.next === undefined) return "chapterEnd";
+      if (page.next === undefined) {
+        // The reader may turn back into this chapter; its last page is then this one.
+        if (this.#chapter !== undefined) this.#lastPages.set(this.#chapter.id, page.start);
+        return "chapterEnd";
+      }
       const state = this.#stateFrom(pages, page.next);
       this.#previousPages.set(startKey(state.start), page.start);
       this.#layoutPage(pages, state, "forward");
@@ -267,8 +282,13 @@ export class DocumentSurface {
   goToEnd(): void {
     const pages = this.#pages;
     if (pages === undefined) return;
-    const state = pages.backward(undefined);
-    this.#nextPages.set(startKey(state.start), undefined);
+    // The last page the reader left the chapter from, while it still ends the chapter.
+    const left = this.#chapter === undefined ? undefined : this.#lastPages.get(this.#chapter.id);
+    let state = left === undefined ? undefined : pages.forward(left);
+    if (state?.next !== undefined || state === undefined) {
+      state = pages.backward(undefined);
+      this.#nextPages.set(startKey(state.start), undefined);
+    }
     this.#layoutPage(pages, state, "jump");
     const top = this.topPosition();
     if (top !== undefined) this.#report(top);
@@ -390,6 +410,7 @@ export class DocumentSurface {
     pages.setHeight(this.#pageHeight());
     this.#nextPages.clear();
     this.#previousPages.clear();
+    this.#lastPages.clear();
     this.#layoutPage(pages, pages.forward(this.#page?.start ?? this.#firstStart(pages)), "jump");
   }
 
@@ -422,9 +443,15 @@ export class DocumentSurface {
   }
 
   #pageTopPosition(pages: PageView): ViewPosition | undefined {
+    const display = this.#pageTopDisplay(pages);
+    return display && this.#sourcePosition(display.blockId, display.offset);
+  }
+
+  /** The displayed leaf and offset at which the page begins. */
+  #pageTopDisplay(pages: PageView): ViewPosition | undefined {
     const start = this.#page?.start;
     if (start?.leaf !== undefined && start.offset !== undefined) {
-      return this.#sourcePosition(start.leaf, start.offset);
+      return { blockId: start.leaf, offset: start.offset };
     }
     const index = start === undefined ? 0 : Math.max(0, pages.indexOf(start.item));
     for (const item of pages.items.slice(index)) {
@@ -434,7 +461,7 @@ export class DocumentSurface {
       ]) {
         const id = leaf.dataset["block"];
         if (id !== undefined && (this.#leafText.get(id) ?? "").trim() !== "") {
-          return this.#sourcePosition(id, 0);
+          return { blockId: id, offset: 0 };
         }
       }
     }
@@ -1008,6 +1035,11 @@ export class DocumentSurface {
       const mapped = toDisplayPosition(this.#patchView.composed, position);
       if (mapped.ok) position = mapped.value;
     }
+    return this.#scrollToDisplay(position, options);
+  }
+
+  /** Places a displayed leaf and offset at the top of the view. */
+  #scrollToDisplay(position: ViewPosition, options: { flash?: boolean } = {}): boolean {
     const element = this.#element(position.blockId);
     if (element === undefined) {
       return false;
@@ -1050,11 +1082,17 @@ export class DocumentSurface {
 
   /** The source position of the passage at the top of the view. */
   topPosition(): ViewPosition | undefined {
+    const display = this.#topDisplay();
+    return display && this.#sourcePosition(display.blockId, display.offset);
+  }
+
+  /** The displayed leaf and offset of the passage at the top of the view. */
+  #topDisplay(): ViewPosition | undefined {
     const article = this.#article;
     if (article === undefined) {
       return undefined;
     }
-    if (this.#pages !== undefined) return this.#pageTopPosition(this.#pages);
+    if (this.#pages !== undefined) return this.#pageTopDisplay(this.#pages);
     const containerTop = this.#options.container.getBoundingClientRect().top + TOP_INSET;
     const leaves = [...article.querySelectorAll<HTMLElement>("[data-leaf]")];
     const first = firstBelow(leaves, containerTop);
@@ -1068,9 +1106,9 @@ export class DocumentSurface {
       }
       const rect = leaf.getBoundingClientRect();
       if (index !== first || rect.top >= containerTop - 1) {
-        return this.#sourcePosition(id, 0);
+        return { blockId: id, offset: 0 };
       }
-      return this.#sourcePosition(id, this.#offsetAtTop(leaf, containerTop));
+      return { blockId: id, offset: this.#offsetAtTop(leaf, containerTop) };
     }
     return undefined;
   }

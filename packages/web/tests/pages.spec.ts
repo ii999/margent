@@ -531,3 +531,110 @@ test("a drag below the page's last line selects no line the page hides", async (
   expect(focus?.collapsed).toBe(false);
   expect(focus?.bottom ?? Infinity).toBeLessThanOrEqual(band.bottom + 0.5);
 });
+
+/** The page number the foot shows. */
+async function pageNumber(page: Page): Promise<number> {
+  const text = (await page.locator(".page-foot p").textContent()) ?? "";
+  return Number(/Page (\d+)/.exec(text)?.[1]);
+}
+
+test("turning across a chapter end counts on and returns to the page the reader left", async ({
+  page,
+  context,
+}) => {
+  await library(context, [], {
+    chapter: bookChapter(),
+    otherChapters: [
+      {
+        id: "second",
+        title: "A second chapter",
+        blocks: [{ type: "paragraph", id: "s0", content: [{ type: "text", text: passage }] }],
+      },
+    ],
+  });
+  // The pages start from a reading position in the middle of the chapter.
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p12"]')).toBeVisible();
+  await page.locator('[data-block="p12"]').evaluate((element) => {
+    const container = element.closest(".reader-scroll");
+    if (container === null) throw new Error("No scroll container");
+    container.scrollTop +=
+      element.getBoundingClientRect().top - container.getBoundingClientRect().top + 40;
+  });
+  await page.waitForTimeout(100);
+  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+  await expect(page.locator(".page-foot")).toBeVisible();
+  while (!(await lastPage(page))) await turn(page);
+  const last = await readPage(page);
+  const number = await pageNumber(page);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator('[data-block="s0"]')).toBeVisible();
+  expect(await pageNumber(page)).toBe(number + 1);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator('[data-block="s0"]')).not.toBeAttached();
+  expect(await pageNumber(page)).toBe(number);
+  expect((await readPage(page)).visible).toEqual(last.visible);
+});
+
+test("switching views inside inserted content keeps that passage at the top", async ({
+  page,
+  context,
+}) => {
+  await library(context, [inserted("answer", "p3")], { chapter: bookChapter() });
+  await openPages(page, 18);
+  /** The leaf and text offset of the first character of the topmost line in view. */
+  const atTop = () =>
+    page.evaluate(() => {
+      const paged = document.querySelector(".reader-scroll[data-view='pages']") !== null;
+      const area = (
+        paged ? document.querySelector(".doc") : document.querySelector(".reader-scroll")
+      )?.getBoundingClientRect();
+      if (area === undefined) return undefined;
+      let best: DOMRect | undefined;
+      const range = document.createRange();
+      for (const leaf of document.querySelectorAll<HTMLElement>(".doc [data-leaf]")) {
+        const walker = document.createTreeWalker(leaf, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            if (rect.height === 0 || rect.top < area.top - 1 || rect.top > area.bottom) continue;
+            if (
+              best === undefined ||
+              rect.top < best.top - 1 ||
+              (Math.abs(rect.top - best.top) <= 1 && rect.left < best.left)
+            )
+              best = rect;
+          }
+        }
+      }
+      if (best === undefined) return undefined;
+      const caret = document.caretPositionFromPoint(best.left + 2, (best.top + best.bottom) / 2);
+      const node = caret?.offsetNode;
+      const leaf = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
+        "[data-leaf]",
+      );
+      if (caret === null || node === undefined || leaf === null || leaf === undefined)
+        return undefined;
+      const before = document.createRange();
+      before.setStart(leaf, 0);
+      before.setEnd(node, caret.offset);
+      return { leaf: leaf.dataset["block"], offset: before.toString().length };
+    });
+  // Turn until a page begins inside the inserted answer, below its first line.
+  let start: { leaf: string | undefined; offset: number } | undefined;
+  for (let index = 0; index < 20; index += 1) {
+    start = await atTop();
+    if (start?.leaf === "answer-text" && start.offset > 0) break;
+    await turn(page);
+  }
+  expect(start?.leaf).toBe("answer-text");
+  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  // The scroll view settles once the blocks around the passage are laid out.
+  await expect
+    .poll(async () => {
+      const top = await atTop();
+      return top?.leaf === "answer-text" ? Math.abs(top.offset - (start?.offset ?? 0)) : Infinity;
+    })
+    .toBeLessThan(40);
+});
