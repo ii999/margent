@@ -639,8 +639,13 @@ test("switching views inside inserted content keeps that passage at the top", as
     .toBeLessThan(40);
 });
 
-for (const where of ["below its first line", "at its first line"] as const) {
-  test(`a page that begins in a streamed answer, ${where}, keeps its start as the answer grows and ends`, async ({
+for (const [where, order] of [
+  ["below its first line", "together"],
+  ["at its first line", "together"],
+  ["below its first line", "answer first"],
+  ["at its first line", "answer first"],
+] as const) {
+  test(`a page that begins in a streamed answer, ${where}, keeps its start as the answer grows and ends, ${order}`, async ({
     page,
     context,
   }) => {
@@ -717,10 +722,16 @@ for (const where of ["below its first line", "at its first line"] as const) {
         },
       ],
     };
-    operation.end(
-      { kind: "committed", epoch: "test", sequence: 1 },
-      { operations: [{ type: "add", patch: answer }] },
-    );
+    const transaction = { operations: [{ type: "add" as const, patch: answer }] };
+    if (order === "together") {
+      operation.end({ kind: "committed", epoch: "test", sequence: 1 }, transaction);
+    } else {
+      // The committed answer is shown beside the provisional one before the stream ends.
+      peer.apply(transaction);
+      await expect(page.locator('[data-block="answer.0"]')).toBeAttached();
+      await expect(page.locator(".inserted-block.streaming")).toHaveCount(1);
+      operation.end({ kind: "committed", epoch: "test", sequence: 1 });
+    }
     await expect(page.locator(".inserted-block.streaming")).toHaveCount(0);
     await expect(page.locator('[data-block="answer.0"]')).toBeAttached();
     expect(await firstInAnswer()).toBe(line);

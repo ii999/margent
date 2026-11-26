@@ -432,13 +432,15 @@ export class DocumentSurface {
       return at(leaf);
     }
     // The text up to the start, and at least this much of the leaf, identifies the block that
-    // took the leaf's place.
+    // took the leaf's place. A block new to this rendering is preferred; the committed answer
+    // may also have been shown beside its provisional block before that block was removed.
     const identifying = text.slice(0, Math.max(offset, 40));
     if (identifying.trim() === "") return undefined;
-    for (const [id, newText] of this.#leafText) {
-      if (id !== leaf && !oldText.has(id) && newText.startsWith(identifying)) return at(id);
-    }
-    return undefined;
+    const matching = [...this.#leafText].filter(
+      ([id, newText]) => id !== leaf && newText.startsWith(identifying),
+    );
+    const found = matching.find(([id]) => !oldText.has(id)) ?? matching[0];
+    return found === undefined ? undefined : at(found[0]);
   }
 
   #startFor(pages: PageView, position: ViewPosition): PageStart {
