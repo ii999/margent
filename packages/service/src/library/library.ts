@@ -177,6 +177,10 @@ export class Library {
   readonly #conversationStamps = new Map<string, Timestamp>();
   /** The running moves of layers to new versions, by `source/version`. */
   readonly #settling = new Map<string, Promise<PlannedMove | undefined>>();
+  readonly #moveListeners: ((
+    sourceId: string,
+    move: { readonly versionId: string; readonly from: string; readonly plan: PlannedMove },
+  ) => void)[] = [];
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -978,6 +982,7 @@ export class Library {
   async versionLayer(sourceId: string, versionId: string): Promise<PatchLayer | undefined> {
     const source = await this.#readSource(sourceId);
     if (source?.versions.some((version) => version.id === versionId) !== true) return undefined;
+    await this.settleVersion(sourceId, versionId);
     return this.#liveRead(sourceId, () => this.loadLayer(sourceId, versionId), undefined);
   }
 
@@ -1062,6 +1067,7 @@ export class Library {
       throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
     if (latestVersion(source).id !== update.version.metadata.previous)
       throw new DiagnosticError(`Source ${sourceId} gained another version during the update.`);
+    await this.settleVersion(sourceId, update.version.metadata.previous);
     await this.#storage.writeVersion(sourceId, update.versionId, update.version);
     return this.settleVersion(sourceId, update.versionId);
   }
@@ -1091,6 +1097,8 @@ export class Library {
     const from = source?.versions.find((version) => version.id === versionId)?.metadata.previous;
     if (source === undefined || from === undefined) return undefined;
     if (!source.versions.some((version) => version.id === from)) return undefined;
+    // The earlier version is complete before its layer moves on.
+    await this.settleVersion(sourceId, from);
     const records = await this.#observeRecords(sourceId);
     if (records.some((record) => record.kind === "versionMoved" && record.versionId === versionId))
       return undefined;
@@ -1104,15 +1112,20 @@ export class Library {
       layer: layerOf(records, from, this.#deletedConversations.get(sourceId)),
       ruleSet: ruleSetOf(records),
     });
+    // A move that was interrupted after part of its records were written fills in only what is
+    // missing, so it never supersedes a state that those records already give.
+    const present = presentState(records, versionId);
+    const ruleRecords = plan.records.filter((record) => !present.has(record));
+    const patches = plan.layer.patches.filter((patch) => !present.patches.has(patch.id));
     this.#assertPresent(sourceId);
-    if (plan.records.length > 0) await this.recordRules(sourceId, plan.records);
+    if (ruleRecords.length > 0) await this.recordRules(sourceId, ruleRecords);
     const moved: SourceRecord[] = [];
-    if (plan.layer.patches.length > 0) {
+    if (patches.length > 0) {
       const record: PatchRecord = {
         kind: "patches",
         versionId,
         ...this.#stamp(),
-        states: plan.layer.patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
+        states: patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
       };
       this.#notePatchStamps(sourceId, record);
       moved.push(record);
@@ -1120,7 +1133,27 @@ export class Library {
     // The marker follows the records it vouches for in the same log.
     moved.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
     await this.#storage.appendRecords(sourceId, moved);
+    for (const listener of this.#moveListeners) {
+      try {
+        listener(sourceId, { versionId, from, plan });
+      } catch (error) {
+        this.#log(`a part of the service did not follow a new version: ${describeError(error)}`);
+      }
+    }
     return plan;
+  }
+
+  /**
+   * Registers a listener that is called after this writer moved the layer and rules of a source
+   * to a new version, whether it made the version or found it without its move.
+   */
+  onVersionMoved(
+    listener: (
+      sourceId: string,
+      move: { readonly versionId: string; readonly from: string; readonly plan: PlannedMove },
+    ) => void,
+  ): void {
+    this.#moveListeners.push(listener);
   }
 
   /** The passages of a source version that its latest complete scan flagged. */
@@ -1756,6 +1789,59 @@ function renameVersion(document: SourceVersion, from: string, to: string): Sourc
     return value;
   };
   return rename(document) as SourceVersion;
+}
+
+/** The state of a version that records already give: its rules, results, entries, and patches. */
+function presentState(records: readonly SourceRecord[], versionId: string) {
+  const rules = new Set<string>();
+  const results = new Set<string>();
+  const entries = new Set<string>();
+  const patches = new Set<string>();
+  for (const record of records) {
+    switch (record.kind) {
+      case "rule":
+        if (record.rule.versionId === versionId) rules.add(record.rule.id);
+        break;
+      case "ruleDeleted":
+        rules.add(record.ruleId);
+        break;
+      case "ruleResult":
+        if (record.versionId === versionId) results.add(`${record.ruleId}\u0000${record.blockId}`);
+        break;
+      case "ruleExcluded":
+        if (record.versionId === versionId)
+          results.add(`excluded\u0000${record.ruleId}\u0000${record.blockId}`);
+        break;
+      case "glossaryEntry":
+      case "ruleDecision":
+        if (record.versionId === versionId) entries.add(record.id);
+        break;
+      case "patches":
+        if (record.versionId === versionId)
+          for (const state of record.states) patches.add(state.patchId);
+        break;
+      default:
+        break;
+    }
+  }
+  return {
+    patches,
+    has(record: UnstampedRuleRecord): boolean {
+      switch (record.kind) {
+        case "rule":
+          return rules.has(record.rule.id);
+        case "ruleResult":
+          return rules.has(record.ruleId) && results.has(`${record.ruleId}\u0000${record.blockId}`);
+        case "ruleExcluded":
+          return results.has(`excluded\u0000${record.ruleId}\u0000${record.blockId}`);
+        case "glossaryEntry":
+        case "ruleDecision":
+          return entries.has(record.id);
+        default:
+          return false;
+      }
+    },
+  };
 }
 
 /** The fields of a block tree that hold a chapter, block, or footnote ID, or the version's ID. */

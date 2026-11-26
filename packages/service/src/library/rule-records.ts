@@ -326,13 +326,22 @@ export function supersededRuleRecord(
         break;
     }
   }
-  // The oldest decision kept of each rule and version beyond the limit. A record older than it
-  // leaves; a record that these records do not hold, such as one of a copy arriving during a
-  // rewrite, stays unless it is older.
+  // The oldest decision kept of each rule and version beyond the limit, counted by decision ID,
+  // since writers that move one layer to a new version copy a decision under the same ID; a
+  // decision takes the place of its earliest record, as in the fold. A record older than the
+  // cutoff leaves; a record that these records do not hold, such as one of a copy arriving during
+  // a rewrite, stays unless it is older.
+  const earliestDecision = new Map<string, RuleDecisionRecord>();
   const decisionCutoffs = new Map<string, Stamped>();
   for (const [key, list] of decisions) {
-    if (list.length <= DECISION_LIMIT) continue;
-    const cutoff = list.sort((a, b) => compareStamped(b, a))[DECISION_LIMIT - 1];
+    const earliest = new Map<string, RuleDecisionRecord>();
+    for (const record of list) {
+      const known = earliest.get(record.id);
+      if (known === undefined || compareStamped(record, known) < 0) earliest.set(record.id, record);
+    }
+    for (const [id, record] of earliest) earliestDecision.set(id, record);
+    if (earliest.size <= DECISION_LIMIT) continue;
+    const cutoff = [...earliest.values()].sort((a, b) => compareStamped(b, a))[DECISION_LIMIT - 1];
     if (cutoff !== undefined) decisionCutoffs.set(key, cutoff);
   }
   return (record) => {
@@ -346,7 +355,8 @@ export function supersededRuleRecord(
         return isOlder(record, latestResult.get(resultKey(record)));
       case "ruleDecision": {
         const cutoff = decisionCutoffs.get(`${record.versionId}\u0000${record.ruleId}`);
-        return cutoff !== undefined && compareStamped(record, cutoff) < 0;
+        const first = earliestDecision.get(record.id);
+        return cutoff !== undefined && compareStamped(first ?? record, cutoff) < 0;
       }
       default:
         return false;

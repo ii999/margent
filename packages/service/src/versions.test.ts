@@ -301,3 +301,47 @@ it("moves the layer of a version whose records were not written when the layer i
   // Moving it again writes nothing further.
   expect(await library.settleVersion(sourceId, latest ?? "")).toBeUndefined();
 });
+
+it("keeps an edit of a copied rule when an interrupted move is completed", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await library.recordRules(sourceId, [
+    {
+      kind: "rule",
+      rule: {
+        id: "11111111-1111-4111-8111-111111111111",
+        versionId,
+        parameters: { kind: "alongside", mode: "paraphrase" },
+        wording: "first wording",
+        scope: { kind: "document" },
+        state: "paused",
+        revision: "a".repeat(64),
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  ]);
+  await writeFile(file, GUIDE.replace("as well", "too"));
+  // The rule copies are written, and the marker that completes the move is not.
+  const original = storage.appendRecords.bind(storage);
+  const append = vi
+    .spyOn(storage, "appendRecords")
+    .mockImplementation((id, records) =>
+      records.some((record) => record.kind === "versionMoved")
+        ? Promise.reject(new Error("interrupted"))
+        : original(id, records),
+    );
+  await expect(handlers.updateSource({ sourceId }, null)).rejects.toThrow("interrupted");
+  append.mockRestore();
+  const latest = await library.currentVersion(sourceId);
+  const copy = (await library.ruleSet(sourceId)).rules.find((rule) => rule.versionId === latest);
+  if (copy === undefined) throw new Error("The rule was not copied.");
+
+  expect(
+    await handlers.updateRule({ sourceId, ruleId: copy.id }, { wording: "second wording" }),
+  ).toMatchObject({ status: 200 });
+  await open();
+  await parts.documents.current(sourceId);
+  expect((await library.ruleSet(sourceId)).rules.find((rule) => rule.id === copy.id)?.wording).toBe(
+    "second wording",
+  );
+});

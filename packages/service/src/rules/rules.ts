@@ -284,6 +284,8 @@ export class Rules {
   }
 
   async #create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+    // Reading the current document moves a new version's rules to it first.
+    await this.#options.documents.current(sourceId);
     const { library, settings } = this.#options;
     const versionId = await library.currentVersion(sourceId);
     if (versionId === undefined) return NOT_FOUND;
@@ -328,6 +330,7 @@ export class Rules {
     body: UpdateRuleRequest,
   ): Promise<HandlerResult<"updateRule">> {
     const { library } = this.#options;
+    await this.#options.documents.current(sourceId);
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
     const earlier = await this.#earlierVersion(sourceId, rule);
@@ -361,6 +364,7 @@ export class Rules {
   }
 
   async #delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+    await this.#options.documents.current(sourceId);
     const { library } = this.#options;
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;

@@ -56,6 +56,29 @@ export class Versions {
     options.library.onSourceRemoved((sourceId) => {
       this.#unobserve(sourceId);
     });
+    // Every move this writer makes, on an update or when it finds a version without its move,
+    // is announced and followed by the version's scan.
+    options.library.onVersionMoved((sourceId, { versionId, from, plan }) => {
+      options.broadcast({
+        type: "sourceUpdated",
+        sourceId,
+        versionId,
+        previousVersionId: from,
+        reanchored: plan.reanchored,
+        detached: plan.detached,
+        rulesLeft: plan.rulesLeft,
+      });
+      options.broadcast({ type: "libraryChanged" });
+      const after = Promise.resolve()
+        .then(() => options.afterUpdate?.(sourceId))
+        .catch((error: unknown) => {
+          options.log(
+            `the work after a new version of source ${sourceId} failed: ${describeError(error)}`,
+          );
+        });
+      this.#pending.add(after);
+      void after.finally(() => this.#pending.delete(after));
+    });
   }
 
   /**
@@ -118,7 +141,7 @@ export class Versions {
   }
 
   async #update(sourceId: string): Promise<UpdateSourceResponse | undefined> {
-    const { library, documents, broadcast } = this.#options;
+    const { library, documents } = this.#options;
     for (let attempt = 1; ; attempt += 1) {
       const check = await library.checkOrigin(sourceId);
       if (check === undefined) return undefined;
@@ -139,24 +162,6 @@ export class Versions {
         if (attempt >= CHECK_ATTEMPTS)
           throw new Error(`Source ${sourceId} kept gaining versions while it was checked.`);
         continue;
-      }
-      // The windows hear of the published version before anything else can fail.
-      broadcast({
-        type: "sourceUpdated",
-        sourceId,
-        versionId: update.versionId,
-        previousVersionId: update.version.metadata.previous,
-        reanchored: moved.reanchored,
-        detached: moved.detached,
-        rulesLeft: moved.rulesLeft,
-      });
-      broadcast({ type: "libraryChanged" });
-      try {
-        await this.#options.afterUpdate?.(sourceId);
-      } catch (error) {
-        this.#options.log(
-          `the work after a new version of source ${sourceId} failed: ${describeError(error)}`,
-        );
       }
       const source = await library.summary(sourceId);
       if (source === undefined) return undefined;

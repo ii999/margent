@@ -133,14 +133,10 @@ export class Documents {
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
     // A version whose move no writer recorded, as after an interruption or when the version
-    // arrived through synchronization before its records, is moved before its layer is read.
-    try {
-      await this.library.settleVersion(sourceId, versionId);
-    } catch (error) {
-      this.log(
-        `the layer of source ${sourceId} was not moved to its new version; the next read tries again: ${describeError(error)}`,
-      );
-    }
+    // arrived through synchronization before its records, is moved before its layer is read. A
+    // move that fails leaves the document unread, so that nothing reads or changes a version
+    // whose layer is incomplete, and the next read tries again.
+    await this.library.settleVersion(sourceId, versionId);
     const read = await this.library.loadLayer(sourceId, versionId);
     // A removal while the layer was read leaves nothing to open.
     if (this.library.isSourceRemoved(sourceId)) return undefined;
