@@ -1,7 +1,7 @@
 import Foundation
 
-/// Preferences of this device: the interface language, the theme, and the text size of
-/// documents. They belong to the device and not to the library, so the shell keeps them in
+/// Preferences of this device: the interface language, the theme, the text size of documents,
+/// and the view in which documents are read. They belong to the device and not to the library, so the shell keeps them in
 /// its user defaults. The web core reads and changes them through `WebCoreView`.
 nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
@@ -9,12 +9,14 @@ nonisolated enum DevicePreferences {
     static let textSizes: ClosedRange<Int> = 10...48
     static let insertedBlockStyles: Set<String> = ["rule", "sheet", "indented"]
     static let marginNoteStyles: Set<String> = ["rule", "card", "plain"]
+    static let views: Set<String> = ["scroll", "pages"]
 
     private static let languageKey = "language"
     private static let themeKey = "theme"
     private static let textSizeKey = "textSize"
     private static let insertedBlockStyleKey = "insertedBlockStyle"
     private static let marginNoteStyleKey = "marginNoteStyle"
+    private static let viewKey = "view"
 
     static var language: String? {
         UserDefaults.standard.string(forKey: languageKey).flatMap { languages.contains($0) ? $0 : nil }
@@ -40,6 +42,9 @@ nonisolated enum DevicePreferences {
         if let style = defaults.string(forKey: marginNoteStyleKey), marginNoteStyles.contains(style) {
             values[marginNoteStyleKey] = style
         }
+        if let view = defaults.string(forKey: viewKey), views.contains(view) {
+            values[viewKey] = view
+        }
         return values
     }
 
@@ -63,6 +68,9 @@ nonisolated enum DevicePreferences {
         }
         if let style = changes[marginNoteStyleKey] as? String, marginNoteStyles.contains(style) {
             defaults.set(style, forKey: marginNoteStyleKey)
+        }
+        if let view = changes[viewKey] as? String, views.contains(view) {
+            defaults.set(view, forKey: viewKey)
         }
         return language != previousLanguage
     }
