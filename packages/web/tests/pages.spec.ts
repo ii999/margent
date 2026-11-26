@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Block, Chapter } from "@interleaf/document";
+import type { Block, Chapter, Patch } from "@interleaf/document";
 import { inserted, library, passage, rewritten, sourceId } from "./library.js";
 
 const words = (count: number, seed: number): string =>
@@ -637,4 +637,78 @@ test("switching views inside inserted content keeps that passage at the top", as
       return top?.leaf === "answer-text" ? Math.abs(top.offset - (start?.offset ?? 0)) : Infinity;
     })
     .toBeLessThan(40);
+});
+
+test("a page that begins inside a streamed answer keeps its start as the answer grows and ends", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { chapter: bookChapter() });
+  await openPages(page, 18);
+  const prefix = "0. ".length;
+  await select(page, "p0", prefix, prefix + "The reader follows a passage".length);
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+  const operation = peer.operation("op1", request);
+  operation.start("insertBlocks", 400);
+  const sentence =
+    "Each remark is kept beside the words it describes, so a reader can compare them. ";
+  let text = "";
+  for (let index = 0; index < 24; index += 1) {
+    operation.output(sentence);
+    text += sentence;
+  }
+  await expect(page.locator(".inserted-block.streaming")).toContainText(sentence.trim());
+  /** The page's first line, when it lies in the inserted answer. */
+  const firstInAnswer = async () => {
+    const lines = await readPage(page);
+    const first = lines.visible[0];
+    if (first === undefined || first.leaf === "title") return undefined;
+    const inAnswer = await page
+      .locator(`[data-block="${first.leaf}"]`)
+      .evaluate((element) => element.closest(".inserted-block") !== null);
+    return inAnswer ? first.line : undefined;
+  };
+  let line: number | undefined;
+  for (let index = 0; index < 10 && (line === undefined || line === 0); index += 1) {
+    await turn(page);
+    line = await firstInAnswer();
+  }
+  expect(line).toBeGreaterThan(0);
+  const number = await pageNumber(page);
+  for (let index = 0; index < 6; index += 1) {
+    operation.output(sentence);
+    text += sentence;
+  }
+  await expect.poll(firstInAnswer).toBe(line);
+  const answer: Patch = {
+    id: "answer",
+    anchor: request.selection.anchor,
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    pinned: false,
+    enabled: true,
+    createdAt: 2,
+    kind: "annotation",
+    operation: "insertBlocks",
+    blocks: [
+      {
+        type: "callout",
+        id: "answer.answer",
+        blocks: [
+          { type: "paragraph", id: "answer.0", content: [{ type: "text", text: text.trim() }] },
+        ],
+      },
+    ],
+  };
+  operation.end(
+    { kind: "committed", epoch: "test", sequence: 1 },
+    { operations: [{ type: "add", patch: answer }] },
+  );
+  await expect(page.locator(".inserted-block.streaming")).toHaveCount(0);
+  await expect(page.locator('[data-block="answer.0"]')).toBeAttached();
+  expect(await firstInAnswer()).toBe(line);
+  expect(await pageNumber(page)).toBe(number);
 });
