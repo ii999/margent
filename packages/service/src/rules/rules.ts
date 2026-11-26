@@ -152,6 +152,8 @@ interface Snapshot {
   readonly patches: ReadonlyMap<string, readonly Patch[]>;
   readonly model: ModelInfo | undefined;
   readonly states: Map<string, ItemState>;
+  /** The calls that had ended when the snapshot began to be read. */
+  readonly ended: number;
 }
 
 interface BatchItem {
@@ -209,6 +211,8 @@ export class Rules {
   /** Items in calls, by `source / rule / block`. */
   readonly #running = new Set<string>();
   readonly #runningPerRule = new Map<string, number>();
+  /** Counts the calls that ended, so that a pass does not start work from an older snapshot. */
+  #ended = 0;
   readonly #backoff = new Map<string, { attempts: number; until: number }>();
   /** Failed items that the retry route applies again. */
   readonly #retry = new Set<string>();
@@ -661,10 +665,14 @@ export class Rules {
   }
 
   /**
-   * Whether an item can start: it has work, is not running or waiting for a retry, and no active
-   * rule created before its rule still has work on the block, because it applies to their result.
+   * Whether an item can start: the snapshot is not older than the end of a call, the item has
+   * work, is not running or waiting for a retry, and no active rule created before its rule still
+   * has work on the block, because it applies to their result.
    */
   #ready(snapshot: Snapshot, rule: Rule, blockId: string): boolean {
+    // A call that ended while the snapshot was read recorded results that the snapshot lacks; the
+    // wake at its end runs another pass.
+    if (snapshot.ended !== this.#ended) return false;
     const key = runningKey(snapshot.sourceId, rule.id, blockId);
     if (this.#running.has(key)) return false;
     const backoff = this.#backoff.get(key);
@@ -730,6 +738,7 @@ export class Rules {
 
   async #snapshot(sourceId: string): Promise<Snapshot | undefined> {
     const { documents, library, settings } = this.#options;
+    const ended = this.#ended;
     const current = await documents.current(sourceId);
     const summary = await library.summary(sourceId);
     if (current === undefined || summary === undefined) return undefined;
@@ -768,6 +777,7 @@ export class Rules {
       patches,
       model: settings.model(),
       states: new Map(),
+      ended,
     };
   }
 
@@ -817,6 +827,7 @@ export class Rules {
         const left = (this.#runningPerRule.get(rule.id) ?? 1) - 1;
         if (left > 0) this.#runningPerRule.set(rule.id, left);
         else this.#runningPerRule.delete(rule.id);
+        this.#ended += 1;
         this.wake();
       });
     this.#track(run);
