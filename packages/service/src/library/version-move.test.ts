@@ -152,8 +152,6 @@ function ruleRecords(): SourceRecord[] {
 }
 
 describe("planMove", () => {
-  let ids = 0;
-  const newId = () => `00000000-0000-4000-8000-${(++ids).toString().padStart(12, "0")}`;
   const layer = {
     patches: [
       result("kept", keepBlock, KEEP),
@@ -162,7 +160,7 @@ describe("planMove", () => {
       note("lost-note", changeBlock, "about to change"),
     ],
   };
-  const plan = planMove({ previous, next, layer, ruleSet: ruleSetOf(ruleRecords()), newId });
+  const plan = planMove({ previous, next, layer, ruleSet: ruleSetOf(ruleRecords()) });
   const copies = plan.records.filter((record) => record.kind === "rule").map((r) => r.rule);
 
   it("copies rules under new IDs with mapped scopes and leaves behind a block that changed", () => {
@@ -215,5 +213,64 @@ describe("planMove", () => {
     expect(
       plan.records.flatMap((record) => (record.kind === "ruleDecision" ? [record.text] : [])),
     ).toEqual(["Keep the term paragraph.", "Write short sentences."]);
+  });
+
+  it("derives the same copies on every writer", () => {
+    const again = planMove({ previous, next, layer, ruleSet: ruleSetOf(ruleRecords()) });
+    expect(again.records).toEqual(plan.records);
+  });
+});
+
+describe("planMove with results that cannot move", () => {
+  it("drops a result whose quotation survives a change of its block, and one with a losing entry", () => {
+    const surviving = version("bbbbbbbbbb", [[`${KEEP} A sentence was added.`, CHANGE], [OTHER]]);
+    const records = ruleRecords();
+    records.push(
+      stamped({
+        kind: "glossaryEntry",
+        id: "loser",
+        versionId: previous.id,
+        purpose: "gloss",
+        term: "paragraph",
+        rendering: "another rendering",
+        ruleId: documentRule,
+        blockId: changeBlock,
+      }),
+      stamped({
+        kind: "ruleResult",
+        ruleId: documentRule,
+        versionId: previous.id,
+        blockId: changeBlock,
+        key: "c".repeat(64),
+        outcome: "modified",
+        patchIds: ["losing"],
+        glossary: ["loser"],
+      }),
+    );
+    const moved = planMove({
+      previous,
+      next: surviving,
+      layer: {
+        patches: [result("kept", keepBlock, KEEP), result("losing", changeBlock, CHANGE)],
+      },
+      ruleSet: ruleSetOf(records),
+    });
+    expect(moved.layer.patches.map((patch) => patch.id)).toEqual([]);
+    expect(moved.records.filter((record) => record.kind === "ruleResult")).toEqual([]);
+  });
+
+  it("keeps the order of rules created in the same millisecond", () => {
+    const moved = planMove({
+      previous,
+      next,
+      layer: { patches: [] },
+      ruleSet: ruleSetOf(ruleRecords()),
+    });
+    const copies = moved.records.flatMap((record) => (record.kind === "rule" ? [record.rule] : []));
+    expect(copies.map((rule) => rule.createdAt)).toEqual([1, 2]);
+    const folded = ruleSetOf(moved.records.map((record) => stamped(record))).rules.map(
+      (rule) => rule.id,
+    );
+    expect(folded).toEqual(copies.map((rule) => rule.id));
   });
 });

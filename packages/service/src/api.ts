@@ -112,6 +112,7 @@ export function createHandlers(parts: Parts): Handlers {
       broadcast,
       log: parts.log ?? (() => undefined),
       afterUpdate: (sourceId) => afterVersion(sourceId, scanner, rules),
+      exclusive: (sourceId, work) => rules.exclusive(sourceId, work),
     });
   const memory = library.readerMemory;
   memory.onChanged = (part) => {

@@ -75,7 +75,7 @@ import type {
   NewVersion,
   VersionMetadata,
 } from "./storage.js";
-import type { PlannedMove } from "./version-move.js";
+import { planMove, type PlannedMove } from "./version-move.js";
 
 /** A new version of a source whose origin changed, before it is written. */
 export interface OriginUpdate {
@@ -175,6 +175,8 @@ export class Library {
   readonly #patchStamps = new Map<string, Map<string, Timestamp>>();
   /** The latest record read or written of each conversation, by `source/conversation`. */
   readonly #conversationStamps = new Map<string, Timestamp>();
+  /** The running moves of layers to new versions, by `source/version`. */
+  readonly #settling = new Map<string, Promise<PlannedMove | undefined>>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -1009,13 +1011,15 @@ export class Library {
         const { metadata, version, assets, originals } = imported.value;
         const stored = await this.#storage.readOriginals(sourceId, latest.id);
         if (sameFiles(stored, originals)) return { outcome: "unchanged" };
+        const storedAssets = await this.#storage.listAssets(sourceId, latest.id);
         const previous = await this.#version(sourceId, latest.id);
         if (
           isDeepStrictEqual(renameVersion(previous, latest.id, versionId), version) &&
           metadata.title === latest.metadata.title &&
           isDeepStrictEqual(metadata.authors, latest.metadata.authors) &&
           metadata.language === latest.metadata.language &&
-          metadata.kind === latest.metadata.kind
+          metadata.kind === latest.metadata.kind &&
+          isDeepStrictEqual([...storedAssets].sort(), assets.map((asset) => asset.name).sort())
         )
           return { outcome: "unchanged" };
         return {
@@ -1047,34 +1051,76 @@ export class Library {
   }
 
   /**
-   * Makes a new version of a source from a changed origin. The records of the new version are
-   * appended first: records of a version that is not on disk are ignored, so an interruption
-   * before the version is renamed into place leaves the latest version current and unchanged.
+   * Makes a new version of a source from a changed origin and moves the layer and rules of the
+   * version it was made from to it. Answers the move, or undefined when another writer's move
+   * of the version was already read.
    */
-  async publishVersion(
-    sourceId: string,
-    update: OriginUpdate,
-    move: Pick<PlannedMove, "layer" | "records">,
-  ): Promise<void> {
+  async publishVersion(sourceId: string, update: OriginUpdate): Promise<PlannedMove | undefined> {
     this.#assertPresent(sourceId);
     const source = await this.#readSource(sourceId);
     if (source === undefined)
       throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
     if (latestVersion(source).id !== update.version.metadata.previous)
       throw new DiagnosticError(`Source ${sourceId} gained another version during the update.`);
-    if (move.records.length > 0) await this.recordRules(sourceId, move.records);
-    if (move.layer.patches.length > 0) {
+    await this.#storage.writeVersion(sourceId, update.versionId, update.version);
+    return this.settleVersion(sourceId, update.versionId);
+  }
+
+  /**
+   * Moves the layer and rules of the version that `versionId` was made from to it, unless a
+   * writer's `versionMoved` record says that this happened. The version is on disk before its
+   * records are written, so records never name a version that is not there, and the move is
+   * derived from the records of the earlier version alone: a writer that finds the version before
+   * the records of the writer that made it, through synchronization or after an interruption,
+   * writes the same records. Answers the move it wrote, or undefined.
+   */
+  settleVersion(sourceId: string, versionId: string): Promise<PlannedMove | undefined> {
+    const key = `${sourceId}/${versionId}`;
+    let settling = this.#settling.get(key);
+    if (settling === undefined) {
+      settling = this.#settleVersion(sourceId, versionId).finally(() => {
+        this.#settling.delete(key);
+      });
+      this.#settling.set(key, settling);
+    }
+    return settling;
+  }
+
+  async #settleVersion(sourceId: string, versionId: string): Promise<PlannedMove | undefined> {
+    const source = await this.#readSource(sourceId);
+    const from = source?.versions.find((version) => version.id === versionId)?.metadata.previous;
+    if (source === undefined || from === undefined) return undefined;
+    if (!source.versions.some((version) => version.id === from)) return undefined;
+    const records = await this.#observeRecords(sourceId);
+    if (records.some((record) => record.kind === "versionMoved" && record.versionId === versionId))
+      return undefined;
+    const [previous, next] = await Promise.all([
+      this.#version(sourceId, from),
+      this.#version(sourceId, versionId),
+    ]);
+    const plan = planMove({
+      previous,
+      next,
+      layer: layerOf(records, from, this.#deletedConversations.get(sourceId)),
+      ruleSet: ruleSetOf(records),
+    });
+    this.#assertPresent(sourceId);
+    if (plan.records.length > 0) await this.recordRules(sourceId, plan.records);
+    const moved: SourceRecord[] = [];
+    if (plan.layer.patches.length > 0) {
       const record: PatchRecord = {
         kind: "patches",
-        versionId: update.versionId,
+        versionId,
         ...this.#stamp(),
-        states: move.layer.patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
+        states: plan.layer.patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
       };
-      await this.#storage.appendRecord(sourceId, record);
       this.#notePatchStamps(sourceId, record);
+      moved.push(record);
     }
-    this.#assertPresent(sourceId);
-    await this.#storage.writeVersion(sourceId, update.versionId, update.version);
+    // The marker follows the records it vouches for in the same log.
+    moved.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
+    await this.#storage.appendRecords(sourceId, moved);
+    return plan;
   }
 
   /** The passages of a source version that its latest complete scan flagged. */
@@ -1696,20 +1742,24 @@ function sameFiles(a: readonly StoredFile[], b: readonly StoredFile[]): boolean 
  */
 function renameVersion(document: SourceVersion, from: string, to: string): SourceVersion {
   const prefix = `${from}.`;
+  const renameId = (value: string): string =>
+    value === from ? to : value.startsWith(prefix) ? `${to}.${value.slice(prefix.length)}` : value;
   const rename = (value: unknown): unknown => {
-    if (typeof value === "string")
-      return value === from
-        ? to
-        : value.startsWith(prefix)
-          ? `${to}.${value.slice(prefix.length)}`
-          : value;
     if (Array.isArray(value)) return value.map(rename);
     if (typeof value === "object" && value !== null)
-      return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, rename(child)]));
+      return Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [
+          key,
+          typeof child === "string" && ID_FIELDS.has(key) ? renameId(child) : rename(child),
+        ]),
+      );
     return value;
   };
   return rename(document) as SourceVersion;
 }
+
+/** The fields of a block tree that hold a chapter, block, or footnote ID, or the version's ID. */
+const ID_FIELDS: ReadonlySet<string> = new Set(["id", "blockId", "chapterId", "footnoteId"]);
 
 function latestVersion(source: StoredSource): StoredVersion {
   const latest = source.versions.at(-1);

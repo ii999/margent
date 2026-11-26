@@ -11,7 +11,6 @@ import type { ServerMessage, UpdateSourceResponse } from "@interleaf/protocol";
 import { describeError } from "./diagnostics.js";
 import type { Documents } from "./documents.js";
 import type { Library } from "./library/library.js";
-import { planMove } from "./library/version-move.js";
 
 /** How long an origin has to be quiet after a change before it is read again. */
 export const QUIET_PERIOD = 1_500;
@@ -27,6 +26,8 @@ export interface VersionsOptions {
   readonly log: (message: string) => void;
   /** Runs after a new version is published, such as the import scan and the rule scheduler. */
   readonly afterUpdate?: (sourceId: string) => Promise<void> | void;
+  /** Runs work that no change to the source's rules interleaves with. */
+  readonly exclusive?: <T>(sourceId: string, work: () => Promise<T>) => Promise<T>;
   readonly watch?: typeof watch;
   readonly quietPeriod?: number;
   readonly watchRetry?: number;
@@ -123,26 +124,23 @@ export class Versions {
       if (check === undefined) return undefined;
       if (check.outcome !== "changed") return check;
       const { update } = check;
-      const moved = await documents.replaceVersion(sourceId, async (current) => {
-        // Another writer's version can appear between the check and the queue.
-        if (current.versionId !== update.version.metadata.previous) return undefined;
-        const plan = planMove({
-          previous: update.previous,
-          next: update.next,
-          layer: current.layer,
-          ruleSet: await library.ruleSet(sourceId),
-        });
-        await library.publishVersion(sourceId, update, plan);
-        return plan;
-      });
+      // Rule changes wait for the update, so that none lands on the earlier version after the
+      // rules were copied from it.
+      const moved = await this.#exclusive(sourceId, () =>
+        documents.replaceVersion(sourceId, async (current) => {
+          // Another writer's version can appear between the check and the queue.
+          if (current.versionId !== update.version.metadata.previous) return undefined;
+          const plan = await library.publishVersion(sourceId, update);
+          return plan ?? { reanchored: 0, detached: 0, rulesLeft: 0 };
+        }),
+      );
       if (moved === null) return undefined;
       if (moved === undefined) {
         if (attempt >= CHECK_ATTEMPTS)
           throw new Error(`Source ${sourceId} kept gaining versions while it was checked.`);
         continue;
       }
-      const source = await library.summary(sourceId);
-      if (source === undefined) return undefined;
+      // The windows hear of the published version before anything else can fail.
       broadcast({
         type: "sourceUpdated",
         sourceId,
@@ -160,6 +158,8 @@ export class Versions {
           `the work after a new version of source ${sourceId} failed: ${describeError(error)}`,
         );
       }
+      const source = await library.summary(sourceId);
+      if (source === undefined) return undefined;
       return {
         outcome: "updated",
         source,
@@ -168,6 +168,10 @@ export class Versions {
         rulesLeft: moved.rulesLeft,
       };
     }
+  }
+
+  #exclusive<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+    return this.#options.exclusive === undefined ? work() : this.#options.exclusive(sourceId, work);
   }
 
   #observe(sourceId: string, path: string, folder: boolean): void {

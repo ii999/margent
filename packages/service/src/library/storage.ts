@@ -63,7 +63,24 @@ export interface StoredSource {
  * standing rewrite rules are described in rule-records.ts.
  */
 export type SourceRecord =
-  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion | AnyRuleRecord;
+  | PatchRecord
+  | TrustRecord
+  | FictionRecord
+  | ScanRecord
+  | ConversationDeletion
+  | VersionMoveRecord
+  | AnyRuleRecord;
+
+/**
+ * Marks that the layer and rules of version `versionId` were moved to it from version `from`,
+ * which the records before it in the same log hold. A version made from another that no writer's
+ * marker names has yet to be moved.
+ */
+export type VersionMoveRecord = Stamped & {
+  readonly kind: "versionMoved";
+  readonly versionId: string;
+  readonly from: string;
+};
 
 /**
  * Permanently removes a source from the library, whichever writer's log holds the record. It holds
@@ -249,6 +266,8 @@ export interface LibraryStorage {
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;
+  /** The names of a version's assets. */
+  listAssets(sourceId: string, versionId: string): Promise<string[]>;
   /** The original files of a version, as the import read them. */
   readOriginals(sourceId: string, versionId: string): Promise<StoredFile[]>;
   /** The bytes of an asset, or undefined when the version has no asset of that name. */

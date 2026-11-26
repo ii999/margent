@@ -223,12 +223,13 @@ export class Rules {
   #turn = 0;
   #timer: NodeJS.Timeout | undefined;
   #stopped = false;
+  /** The running change of each source's rules, which the next one waits for. */
+  readonly #mutations = new Map<string, Promise<unknown>>();
 
   constructor(options: RulesOptions) {
     this.#options = options;
-    options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) => {
+    options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) =>
       this.#clientCommitted(sourceId, versionId, previous, transaction);
-    };
     options.documents.settleLoaded = (sourceId, versionId, layer) =>
       this.#withoutDeletedRules(sourceId, versionId, layer);
     options.library.onSourceRemoved((sourceId) => {
@@ -278,7 +279,11 @@ export class Rules {
     return { status: 200, body: { versionId, rules: [...rules], failures } };
   }
 
-  async create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+  create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+    return this.exclusive(sourceId, () => this.#create(sourceId, body));
+  }
+
+  async #create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
     const { library, settings } = this.#options;
     const versionId = await library.currentVersion(sourceId);
     if (versionId === undefined) return NOT_FOUND;
@@ -309,7 +314,15 @@ export class Rules {
     return { status: 201, body: { rule } };
   }
 
-  async update(
+  update(
+    sourceId: string,
+    ruleId: string,
+    body: UpdateRuleRequest,
+  ): Promise<HandlerResult<"updateRule">> {
+    return this.exclusive(sourceId, () => this.#update(sourceId, ruleId, body));
+  }
+
+  async #update(
     sourceId: string,
     ruleId: string,
     body: UpdateRuleRequest,
@@ -343,7 +356,11 @@ export class Rules {
     return { status: 200, body: { rule: next } };
   }
 
-  async delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+  delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+    return this.exclusive(sourceId, () => this.#delete(sourceId, ruleId));
+  }
+
+  async #delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
     const { library } = this.#options;
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
@@ -1555,7 +1572,7 @@ export class Rules {
     versionId: string,
     previous: PatchLayer,
     transaction: Transaction,
-  ): void {
+  ): Promise<void> {
     const excluded = new Map<string, UnstampedRuleRecord>();
     for (const operation of transaction.operations) {
       if (operation.type !== "remove") continue;
@@ -1569,17 +1586,31 @@ export class Rules {
         blockId: patch.anchor.blockId,
       });
     }
-    if (excluded.size === 0) return;
-    this.#track(
-      this.#options.library
-        .recordRules(sourceId, [...excluded.values()])
-        .then(() => {
-          this.wake();
-        })
-        .catch((error: unknown) => {
-          this.#options.log(`an exclusion of a rule was not recorded: ${describeError(error)}`);
-        }),
-    );
+    if (excluded.size === 0) return Promise.resolve();
+    const recorded = this.#options.library
+      .recordRules(sourceId, [...excluded.values()])
+      .then(() => {
+        this.wake();
+      })
+      .catch((error: unknown) => {
+        this.#options.log(`an exclusion of a rule was not recorded: ${describeError(error)}`);
+      });
+    this.#track(recorded);
+    return recorded;
+  }
+
+  /**
+   * Runs work that no creation, change, or deletion of the source's rules interleaves with, such
+   * as the making of a new version, which copies the rules.
+   */
+  exclusive<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.#mutations.get(sourceId) ?? Promise.resolve()).then(work);
+    const barrier = next.catch(() => undefined);
+    this.#mutations.set(sourceId, barrier);
+    void barrier.then(() => {
+      if (this.#mutations.get(sourceId) === barrier) this.#mutations.delete(sourceId);
+    });
+    return next;
   }
 
   // Helpers.

@@ -239,14 +239,16 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
       }
       case "glossaryEntry": {
         const key = glossaryKey(record.versionId, record.purpose, record.term);
-        if (winners.has(key)) losingEntries.add(record.id);
-        else winners.set(key, record);
+        // Writers that move one layer to a new version write the same entry under the same ID.
+        const winner = winners.get(key);
+        if (winner === undefined) winners.set(key, record);
+        else if (winner.id !== record.id) losingEntries.add(record.id);
         break;
       }
       case "ruleDecision": {
         const key = `${record.versionId}\u0000${ruleId}`;
         const list = decisions.get(key) ?? [];
-        list.unshift(record);
+        if (!list.some((known) => known.id === record.id)) list.unshift(record);
         decisions.set(key, list);
         break;
       }

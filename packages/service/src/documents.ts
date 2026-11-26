@@ -47,7 +47,7 @@ export class Documents {
     versionId: string,
     previous: PatchLayer,
     transaction: Transaction,
-  ) => void = () => undefined;
+  ) => Promise<void> | void = () => undefined;
   /**
    * Called with a layer just read from the library, before any client receives it, for a change
    * that records outside the layer's own logs call for, such as removing the patches of a rule
@@ -132,6 +132,15 @@ export class Documents {
     if (versionId === undefined) return undefined;
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
+    // A version whose move no writer recorded, as after an interruption or when the version
+    // arrived through synchronization before its records, is moved before its layer is read.
+    try {
+      await this.library.settleVersion(sourceId, versionId);
+    } catch (error) {
+      this.log(
+        `the layer of source ${sourceId} was not moved to its new version; the next read tries again: ${describeError(error)}`,
+      );
+    }
     const read = await this.library.loadLayer(sourceId, versionId);
     // A removal while the layer was read leaves nothing to open.
     if (this.library.isSourceRemoved(sourceId)) return undefined;
@@ -285,7 +294,13 @@ export class Documents {
         request.transaction,
       );
       if (apply === applyClientTransaction) {
-        this.onClientCommitted(sourceId, document.versionId, previous, request.transaction);
+        // In the source's queue, so that what follows from the change, such as an exclusion of a
+        // rule's block, is recorded before a new version copies the rules.
+        try {
+          await this.onClientCommitted(sourceId, document.versionId, previous, request.transaction);
+        } catch (error) {
+          this.log(`a follow-up of a change to source ${sourceId} failed: ${describeError(error)}`);
+        }
       }
       return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
     });

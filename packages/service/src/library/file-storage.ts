@@ -222,6 +222,12 @@ const RecordLine = Compile(
     }),
     Type.Object({
       ...Stamp,
+      kind: Type.Literal("versionMoved"),
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
+      from: Type.String({ pattern: ID_PATTERN.source }),
+    }),
+    Type.Object({
+      ...Stamp,
       kind: Type.Literal("patches"),
       versionId: Type.String({ pattern: ID_PATTERN.source }),
       states: Type.Array(
@@ -596,6 +602,10 @@ export class FileStorage implements LibraryStorage {
     };
     await visit("");
     return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  async listAssets(sourceId: string, versionId: string): Promise<string[]> {
+    return listFolder(join(this.#versionFolder(sourceId, versionId), "assets"));
   }
 
   async readAsset(

@@ -6,7 +6,7 @@
 // copied there, and the scheduler computes it again only when the block's input changed. The other
 // results leave the new layer, and the patches anchored to them move to the text below.
 
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   applyTransaction,
   childBlocks,
@@ -41,7 +41,20 @@ export interface MoveInput {
   /** The layer of `previous`. */
   readonly layer: PatchLayer;
   readonly ruleSet: RuleSet;
-  readonly newId?: () => string;
+  /**
+   * The ID of the copy of a rule, glossary entry, or decision in `next`. It is derived from the
+   * original's ID, so every writer that moves the same layer writes the same records.
+   */
+  readonly copyId?: (kind: "rule" | "entry" | "decision", id: string) => string;
+}
+
+/** A version-4 UUID derived from `next`'s ID, the kind of the copy, and the original's ID. */
+export function derivedCopyId(versionId: string) {
+  return (kind: string, id: string): string => {
+    const hex = createHash("sha256").update(`${versionId}\u0000${kind}\u0000${id}`).digest("hex");
+    const variant = ((parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  };
 }
 
 function ruleOf(patch: Patch): string | undefined {
@@ -113,14 +126,16 @@ export function planMove({
   next,
   layer,
   ruleSet,
-  newId = randomUUID,
+  copyId = derivedCopyId(next.id),
 }: MoveInput): PlannedMove {
   const blocks = mapLeafBlocks(previous, next);
   const chapters = mapChapters(previous, next, blocks);
 
-  // Rules, under new IDs.
+  // Rules, under new IDs. Rules are ordered by creation time and then by ID, so copies created in
+  // the same millisecond are a millisecond apart, in the order of the originals.
   const rules = new Map<string, Rule>();
   let rulesLeft = 0;
+  let created = -Infinity;
   for (const rule of ruleSet.rules) {
     if (rule.versionId !== previous.id) continue;
     const scope = mapScope(rule.scope, blocks, chapters);
@@ -128,7 +143,14 @@ export function planMove({
       rulesLeft += 1;
       continue;
     }
-    rules.set(rule.id, { ...rule, id: newId(), versionId: next.id, scope });
+    created = Math.max(rule.createdAt, created + 1);
+    rules.set(rule.id, {
+      ...rule,
+      id: copyId("rule", rule.id),
+      versionId: next.id,
+      scope,
+      createdAt: created,
+    });
   }
   const results = [...rules.keys()].flatMap((ruleId) => ruleSet.results(previous.id, ruleId));
 
@@ -158,16 +180,24 @@ export function planMove({
     let grew = false;
     for (const result of results) {
       if (result.outcome !== "modified") continue;
-      const patches = result.patchIds
-        .map((id) => moved.layer.patches.find((patch) => patch.id === id))
-        .filter((patch): patch is Patch => patch !== undefined);
-      const targets = new Set(
-        patches.map((patch) =>
-          moved.results.get(patch.id)?.outcome === "reanchored" ? patch.anchor.blockId : "",
-        ),
+      const found = result.patchIds.map((id) =>
+        moved.layer.patches.find((patch) => patch.id === id),
       );
-      const [target] = targets;
-      if (patches.length > 0 && targets.size === 1 && target !== undefined && target !== "") {
+      const patches = found.filter((patch): patch is Patch => patch !== undefined);
+      const target = blocks.get(result.blockId);
+      // A result moves whole, onto the block whose text is the text it was computed from, and
+      // only while it cites no glossary entry that lost to another writer's.
+      if (
+        target !== undefined &&
+        patches.length > 0 &&
+        patches.length === found.length &&
+        !result.glossary.some((id) => ruleSet.losingEntries.has(id)) &&
+        patches.every(
+          (patch) =>
+            moved.results.get(patch.id)?.outcome === "reanchored" &&
+            patch.anchor.blockId === target,
+        )
+      ) {
         landing.set(`${result.ruleId}\u0000${result.blockId}`, target);
         continue;
       }
@@ -199,7 +229,7 @@ export function planMove({
   for (const entry of ruleSet.glossaryEntries(previous.id)) {
     const copy = rules.get(entry.ruleId);
     if (copy === undefined) continue;
-    const id = newId();
+    const id = copyId("entry", entry.id);
     entryIds.set(entry.id, id);
     glossary.push({
       kind: "glossaryEntry",
@@ -221,7 +251,8 @@ export function planMove({
       result.outcome === "modified"
         ? landing.get(`${result.ruleId}\u0000${result.blockId}`)
         : blocks.get(result.blockId);
-    if (blockId === undefined) continue;
+    if (blockId === undefined || result.glossary.some((id) => ruleSet.losingEntries.has(id)))
+      continue;
     records.push({
       kind: "ruleResult",
       ruleId: copy.id,
@@ -254,7 +285,7 @@ export function planMove({
       .reverse()) {
       records.push({
         kind: "ruleDecision",
-        id: newId(),
+        id: copyId("decision", decision.id),
         versionId: next.id,
         ruleId: copy.id,
         text: decision.text,

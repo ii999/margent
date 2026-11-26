@@ -167,6 +167,7 @@ async function run(): Promise<void> {
         broadcast,
         log,
         afterUpdate: (sourceId) => afterVersion(sourceId, scannerPart, ruleParts),
+        exclusive: (sourceId, work) => ruleParts.exclusive(sourceId, work),
       });
       return createHandlers({
         versions,

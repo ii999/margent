@@ -249,6 +249,8 @@ it("keeps the earlier version current when the new version cannot be written", a
   await expect(handlers.updateSource({ sourceId }, null)).rejects.toThrow("disk full");
   expect(await library.currentVersion(sourceId)).toBe(versionId);
   expect((await parts.documents.current(sourceId))?.layer.patches).toHaveLength(2);
+  // No record names the version that was not written.
+  expect(await library.readerPatches(sourceId)).toHaveLength(2);
 
   // The records written before the failure belong to no version; a later update writes its own.
   write.mockRestore();
@@ -279,4 +281,23 @@ it("opens a new version at the passage of the position stored in the earlier one
     blockId: await blockWith(sourceId, newVersion, "The third paragraph stays as well."),
     offset: 4,
   });
+});
+
+it("moves the layer of a version whose records were not written when the layer is read", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await annotate(sourceId, versionId);
+  await writeFile(file, GUIDE.replace("is about to change", "has changed its wording"));
+  const append = vi.spyOn(storage, "appendRecords").mockRejectedValueOnce(new Error("interrupted"));
+  await expect(handlers.updateSource({ sourceId }, null)).rejects.toThrow("interrupted");
+  append.mockRestore();
+  const latest = await library.currentVersion(sourceId);
+  expect(latest).not.toBe(versionId);
+
+  // A service that starts again, or another computer that receives the version first, moves it.
+  await open();
+  const current = await parts.documents.current(sourceId);
+  expect(current?.versionId).toBe(latest);
+  expect(current?.layer.patches.map((patch) => patch.id).sort()).toEqual(["kept", "lost"]);
+  // Moving it again writes nothing further.
+  expect(await library.settleVersion(sourceId, latest ?? "")).toBeUndefined();
 });
