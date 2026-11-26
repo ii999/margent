@@ -191,6 +191,9 @@ async function run(): Promise<void> {
       (await library.fetched(sourceId, writer, name)) ??
       (library.isSourceRemoved(sourceId) ? "sourceRemoved" : undefined),
   });
+  // The origins are checked once the shell has handed over the credentials, so that the scan of a
+  // version found at the start knows whether a model is available.
+  let checking = false;
   channel.listen(
     (message) => {
       credentials.replace({
@@ -203,6 +206,12 @@ async function run(): Promise<void> {
         `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
       );
       for (const refused of message.refused) log(`left out an endpoint: ${refused.reason}`);
+      if (!checking) {
+        checking = true;
+        versions?.start().catch((error: unknown) => {
+          log(`the origins of the library's sources were not checked: ${describeError(error)}`);
+        });
+      }
     },
     (error) => {
       log(`ignored a message from the shell: ${error.message}`);
@@ -214,9 +223,6 @@ async function run(): Promise<void> {
     providers: agent.providers(),
   });
   log(`listening on 127.0.0.1:${String(transport.port)}`);
-  versions?.start().catch((error: unknown) => {
-    log(`the origins of the library's sources were not checked: ${describeError(error)}`);
-  });
 
   let stopping = false;
   const stop = (cause: string): void => {

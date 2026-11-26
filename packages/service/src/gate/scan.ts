@@ -61,12 +61,15 @@ export class Scanner {
   /**
    * Runs the scan of a source version that was just imported or made when the source is untrusted
    * and the budget mode lets the scan run, and records why it did not run otherwise. Without
-   * `versionId` it is the latest version.
+   * `versionId` it is the latest version. A version that has a scan outcome or a running scan
+   * keeps it.
    */
   async afterImport(sourceId: string, versionId?: string): Promise<void> {
-    const summary = await this.#options.library.summary(sourceId);
+    const { library } = this.#options;
+    const summary = await library.summary(sourceId);
     if (summary?.trust !== "untrusted") return;
     const version = versionId ?? summary.versionId;
+    if (await library.scanRecorded(sourceId, version)) return;
     if (!this.#options.installation.scansImports) {
       await this.#options.library.recordScan(sourceId, version, {
         outcome: "skipped",

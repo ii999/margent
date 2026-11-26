@@ -1159,6 +1159,35 @@ export class Library {
     this.#moveListeners.push(listener);
   }
 
+  /** Whether a source version has a scan outcome or a running scan. */
+  async scanRecorded(sourceId: string, versionId: string): Promise<boolean> {
+    if (this.#scanning.has(`${sourceId}/${versionId}`)) return true;
+    return latestScan(await this.#observeRecords(sourceId), versionId) !== undefined;
+  }
+
+  /**
+   * The latest version of a source when it still awaits its import scan: the source is untrusted,
+   * the version was made from another one, a writer recorded its move, and it has no scan outcome
+   * and no running scan. The work after its move then failed or did not run.
+   */
+  async awaitingScan(sourceId: string): Promise<string | undefined> {
+    const summary = await this.summary(sourceId);
+    if (
+      summary?.trust !== "untrusted" ||
+      summary.versionCount < 2 ||
+      summary.scan.state !== "notScanned" ||
+      summary.scan.reason !== "notRun"
+    )
+      return undefined;
+    const records = await this.#observeRecords(sourceId);
+    const moved = records.some(
+      (record) => record.kind === "versionMoved" && record.versionId === summary.versionId,
+    );
+    return moved && latestScan(records, summary.versionId) === undefined
+      ? summary.versionId
+      : undefined;
+  }
+
   /** The passages of a source version that its latest complete scan flagged. */
   async flagged(sourceId: string, versionId: string): Promise<FlaggedPassage[]> {
     const scan = latestScan(await this.#observeRecords(sourceId), versionId);

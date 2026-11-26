@@ -134,7 +134,7 @@ export function UpdateNotice({
   onDismiss,
 }: {
   update: VersionUpdate;
-  /** The patches detached in the window now, once its layer is composed. */
+  /** The patches detached in the window now, once its layer has arrived and is composed. */
   detachedNow: number | undefined;
   onShowDetached: () => void;
   onDismiss: () => void;

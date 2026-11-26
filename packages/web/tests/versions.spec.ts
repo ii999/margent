@@ -121,9 +121,10 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
 
   await page.getByRole("button", { name: "Detached patches (2)" }).click();
   const list = page.getByRole("dialog", { name: "Detached patches (2)" });
+  // The other entry's former passage holds these words too, unmarked.
   await list
     .locator("section")
-    .filter({ hasText: "vanishing words" })
+    .filter({ has: page.locator("mark", { hasText: /^vanishing words$/u }) })
     .getByRole("button", { name: "Re-anchor" })
     .click();
   await expect(page.getByText("Select the passage for this patch.")).toBeVisible();

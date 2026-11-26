@@ -279,10 +279,13 @@ it("runs the work after a move for the version it moved to, and again until a sc
     [sourceId, versionId],
   ]);
 
-  await library.recordScan(sourceId, versionId, { outcome: "failed", flagged: [] });
+  await library.recordScan(sourceId, versionId, { outcome: "complete", flagged: [] });
   await handlers.updateSource({ sourceId }, null);
   await versions.settled();
   expect(calls).toHaveLength(2);
+  // The work after a move keeps the outcome that the version has.
+  await parts.scanner.afterImport(sourceId, versionId);
+  expect((await library.summary(sourceId))?.scan).toEqual({ state: "complete", flagged: 0 });
 });
 
 it("keeps the earlier version current when the new version cannot be written", async () => {

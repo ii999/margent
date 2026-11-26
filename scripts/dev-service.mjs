@@ -17,6 +17,10 @@ const child = spawn(process.execPath, [`${root}packages/service/dist/service.mjs
 child.stdin.write(
     `${JSON.stringify({ secret: "0".repeat(64), webRoot: `${root}packages/web/dist`, dataFolder, port })}\n`,
 );
+// No model credentials, as the shell hands over when the Keychain holds none.
+child.stdin.write(
+    `${JSON.stringify({ type: "credentials", credentials: {}, agreed: [], endpoints: [] })}\n`,
+);
 child.on("exit", (status) => process.exit(status ?? 1));
 for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.stdin.end());

@@ -7,7 +7,7 @@
 
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import type { ServerMessage, SourceSummary, UpdateSourceResponse } from "@interleaf/protocol";
+import type { ServerMessage, UpdateSourceResponse } from "@interleaf/protocol";
 import { describeError } from "./diagnostics.js";
 import type { Documents } from "./documents.js";
 import type { Library } from "./library/library.js";
@@ -98,16 +98,18 @@ export class Versions {
   }
 
   /**
-   * Runs the work after the move again for a source whose latest version was made from another
-   * one and has no scan record, because that work failed or the service stopped before it ran.
+   * Runs the work after the move again for a source whose latest version awaits its import scan,
+   * because that work failed or the service stopped before it ran.
    */
-  #resume(source: SourceSummary): void {
-    if (
-      source.versionCount > 1 &&
-      source.scan.state === "notScanned" &&
-      source.scan.reason === "notRun"
-    )
-      this.#follow(source.id, source.versionId);
+  async #resume(sourceId: string): Promise<void> {
+    try {
+      const versionId = await this.#options.library.awaitingScan(sourceId);
+      if (versionId !== undefined) this.#follow(sourceId, versionId);
+    } catch (error) {
+      this.#options.log(
+        `the scan of a new version of source ${sourceId} was not looked up: ${describeError(error)}`,
+      );
+    }
   }
 
   /**
@@ -115,7 +117,7 @@ export class Versions {
    * a change made while the service was not running is found.
    */
   async start(): Promise<void> {
-    for (const source of await this.#options.library.list()) this.#resume(source);
+    for (const source of await this.#options.library.list()) await this.#resume(source.id);
     const sources = await this.refresh();
     for (const sourceId of sources) {
       if (this.#stopped) return;
@@ -176,8 +178,7 @@ export class Versions {
       const check = await library.checkOrigin(sourceId);
       if (check === undefined) return undefined;
       if (check.outcome !== "changed") {
-        const source = await library.summary(sourceId);
-        if (source !== undefined) this.#resume(source);
+        await this.#resume(sourceId);
         return check;
       }
       const { update } = check;

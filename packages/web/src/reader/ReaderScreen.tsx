@@ -1558,7 +1558,7 @@ export function ReaderScreen({
         {updateNotice !== undefined && (
           <UpdateNotice
             update={updateNotice}
-            detachedNow={composed === undefined ? undefined : detached.size}
+            detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
             onShowDetached={() => {
               setShowDetached((count) => count + 1);
             }}
