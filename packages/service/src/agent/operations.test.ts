@@ -145,6 +145,56 @@ describe("operations on a selection", () => {
     expect(replayed[1]).toMatchObject({ type: "operationOutput", offset: 0 });
     const replayedText = replayed[1]?.type === "operationOutput" ? replayed[1].text : "";
     expect(answer.startsWith(replayedText)).toBe(true);
+    expect(replayed[2]).toEqual({ type: "operationsReplayed", sourceId, popovers: [] });
+  });
+
+  it("ends the replay of a subscription with the popovers the service keeps", async () => {
+    agent.script([fauxAssistantMessage(fauxText("Recorded in balance."))]);
+    const anchor = { blockId: blockIds[0] ?? "", quote: "ledger" };
+    const started = await parts.operations.start(
+      sourceId,
+      request({ action: "meaning", selection: { kind: "word", anchor, text: "ledger" } }),
+    );
+    await parts.operations.settled();
+    const operationId = started.status === 200 ? (started.body?.operationId ?? "") : "";
+    // A window that subscribes after the operation ended, as after a reconnection.
+    const late: ServerMessage[] = [];
+    await parts.documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+      late.push(message),
+    );
+    expect(late.map((message) => message.type)).toEqual(["layerSnapshot", "operationsReplayed"]);
+    expect(late[1]).toMatchObject({
+      type: "operationsReplayed",
+      popovers: [
+        {
+          operationId,
+          body: [{ type: "paragraph", content: [{ type: "text", text: "Recorded in balance." }] }],
+        },
+      ],
+    });
+  });
+
+  it("commits nothing and reports a cut-off when the answer stops at the output limit", async () => {
+    agent.script([
+      fauxAssistantMessage(fauxText("Investors sought higher yields"), { stopReason: "length" }),
+    ]);
+    await parts.operations.start(
+      sourceId,
+      request({
+        action: "paraphrase",
+        selection: {
+          kind: "prose",
+          anchor: {
+            blockId: blockIds[1] ?? "",
+            quote: "Capital moved abroad in search of returns.",
+          },
+          text: "Capital moved abroad in search of returns.",
+        },
+      }),
+    );
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({ outcome: { kind: "failed", reason: "cutOff" } });
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
   });
 
   it("anchors a result on rewritten text to the transform that produced it", async () => {

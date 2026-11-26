@@ -146,7 +146,26 @@ export const Rule = object({
 });
 export type Rule = Static<typeof Rule>;
 
-export const RulesResponse = object({ versionId: Id, rules: Type.Array(Rule) });
+/**
+ * A block on which a rule's latest result failed and that waits for the reader to apply the rule
+ * again, with the reason.
+ */
+export const RuleBlockFailure = object({
+  ruleId: RuleId,
+  blockId: BlockId,
+  message: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+export type RuleBlockFailure = Static<typeof RuleBlockFailure>;
+
+/**
+ * The rules of the source's current version, and the blocks on which they failed. A failure stays
+ * until the reader applies the rule again, also across windows and when the document is reopened.
+ */
+export const RulesResponse = object({
+  versionId: Id,
+  rules: Type.Array(Rule),
+  failures: Type.Array(RuleBlockFailure),
+});
 export type RulesResponse = Static<typeof RulesResponse>;
 
 /**

@@ -201,6 +201,8 @@
   "agent.report.unavailable": "{action} could not be started because Interleaf did not answer. Try again in a moment.",
   "agent.report.provider": "The model provider did not complete {action}: {message} Check your API key and the provider's status, then try again.",
   "agent.report.providerWithoutMessage": "The model provider did not complete {action}. Check your API key and the provider's status, then try again.",
+  "agent.report.cutOff": "{action} was not added because the answer reached the model's output limit before it was complete. Select a shorter passage and try again.",
+  "agent.report.lost": "{action} ended while Interleaf was disconnected, and its answer could not be recovered. Select the text again to retry.",
   "agent.report.rejected": "{action} was not added because the passage changed while the answer was being written. Select the passage again and retry.",
   "agent.report.internal": "{action} failed because of an error in Interleaf. Try again; if it keeps failing, the system log has details.",
   "agent.report.cancelled": "{action} was cancelled, and nothing was added.",

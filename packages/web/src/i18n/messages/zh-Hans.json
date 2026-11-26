@@ -201,6 +201,8 @@
   "agent.report.unavailable": "Interleaf 没有响应，“{action}”未能开始。请稍后重试。",
   "agent.report.provider": "模型提供商未能完成“{action}”：{message} 请检查 API 密钥和提供商的服务状态，然后重试。",
   "agent.report.providerWithoutMessage": "模型提供商未能完成“{action}”。请检查 API 密钥和提供商的服务状态，然后重试。",
+  "agent.report.cutOff": "回答在完成前达到了模型的输出上限，因此“{action}”没有添加。请选择较短的段落后重试。",
+  "agent.report.lost": "“{action}”在 Interleaf 断开连接期间结束，回答无法恢复。请重新选择文本后重试。",
   "agent.report.rejected": "生成回答期间这段文字发生了变化，因此“{action}”没有添加。请重新选择这段文字后重试。",
   "agent.report.internal": "Interleaf 内部出错，“{action}”失败。请重试；如果一直失败，可以在系统日志中查看详细信息。",
   "agent.report.cancelled": "“{action}”已取消，没有添加任何内容。",

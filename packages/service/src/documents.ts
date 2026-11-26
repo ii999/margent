@@ -48,6 +48,17 @@ export class Documents {
     previous: PatchLayer,
     transaction: Transaction,
   ) => void = () => undefined;
+  /**
+   * Called with a layer just read from the library, before any client receives it, for a change
+   * that records outside the layer's own logs call for, such as removing the patches of a rule
+   * that a writer deleted before another writer's results for it arrived. The change is persisted
+   * like any transaction, so the layer read next does not need it again.
+   */
+  settleLoaded: (
+    sourceId: string,
+    versionId: string,
+    layer: PatchLayer,
+  ) => Promise<Transaction | undefined> = () => Promise.resolve(undefined);
   /** Provides the current popover references when the source queue checks which files are unused. */
   keptFetched: (sourceId: string) => ReadonlySet<string> = () => new Set();
 
@@ -100,18 +111,56 @@ export class Documents {
     if (versionId === undefined) return undefined;
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
-    const layer = await this.library.loadLayer(sourceId, versionId);
+    const read = await this.library.loadLayer(sourceId, versionId);
     // A removal while the layer was read leaves nothing to open.
+    if (this.library.isSourceRemoved(sourceId)) return undefined;
+    const layer = await this.#settle(
+      sourceId,
+      versionId,
+      this.#withoutDeletedConversations(sourceId, read)?.layer ?? read,
+    );
     if (this.library.isSourceRemoved(sourceId)) return undefined;
     const document = {
       versionId,
       epoch: randomUUID(),
       sequence: 0,
-      layer: this.#withoutDeletedConversations(sourceId, layer)?.layer ?? layer,
+      layer,
       recent: [],
     };
     this.#open.set(sourceId, document);
     return document;
+  }
+
+  /**
+   * Applies and persists the change `settleLoaded` names for a layer just read. When the change
+   * cannot be applied or saved, the layer opens as read and the failure is logged; the next read
+   * of the layer tries again.
+   */
+  async #settle(sourceId: string, versionId: string, layer: PatchLayer): Promise<PatchLayer> {
+    try {
+      const transaction = await this.settleLoaded(sourceId, versionId, layer);
+      if (transaction === undefined || transaction.operations.length === 0) return layer;
+      const applied = applyTransaction(layer, transaction);
+      if (!applied.ok) {
+        this.log(
+          `the layer of source ${sourceId} opened without settling it: ${applied.error.reason.kind}`,
+        );
+        return layer;
+      }
+      await this.library.persistTransaction(
+        sourceId,
+        versionId,
+        transaction,
+        layer,
+        applied.value.layer,
+      );
+      return applied.value.layer;
+    } catch (error) {
+      this.log(
+        `the layer of source ${sourceId} opened without settling it: ${describeError(error)}`,
+      );
+      return layer;
+    }
   }
 
   submit(

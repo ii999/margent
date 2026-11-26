@@ -24,6 +24,20 @@ export function resolveAnchor(
   return resolved.ok ? ok(resolved.value.range) : resolved;
 }
 
+/**
+ * The text an anchor quotes from: the source text of its block, or the text that the transform
+ * patch `anchor.transformId` of `layer` produces for the block.
+ */
+export function anchorText(
+  source: SourceVersion,
+  layer: PatchLayer,
+  anchor: Pick<Anchor, "blockId" | "transformId">,
+): Result<string, AnchorError> {
+  const structure = analyzeLayer(source, layer);
+  const version = anchorVersion(structure, anchor);
+  return version.ok ? ok(versionText(structure, anchor.blockId, version.value)) : version;
+}
+
 /** A selected range of the source text of a block, or of the text of one of its transforms. */
 export interface Selection {
   readonly blockId: string;
