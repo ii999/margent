@@ -688,6 +688,27 @@ body {
   font-family: "Iowan Old Style", "Songti SC";
   color: var(--ink2);
 }
+.former-passage {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--chrome);
+  font-size: 13px;
+}
+.former-passage figcaption {
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--ink3);
+}
+.former-passage p {
+  margin: 0;
+  font-family: "Iowan Old Style", "Songti SC";
+  color: var(--ink2);
+}
+.former-passage mark {
+  background: var(--reader-tint);
+  color: inherit;
+}
 .patch-popover {
   position: fixed;
   inset: auto;

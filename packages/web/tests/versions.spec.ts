@@ -1,0 +1,159 @@
+// Source versions in the reader: moving to a new version, the update notice, detached patches
+// with their former passages, re-anchoring and deletion, earlier versions, and checks for updates.
+import type { Chapter, Patch } from "@interleaf/document";
+import { expect, test, type Page } from "@playwright/test";
+import { library, sourceId } from "./library.js";
+
+function chapterOf(texts: readonly (readonly [string, string])[]): Chapter {
+  return {
+    id: "chapter",
+    title: "A fixed chapter",
+    blocks: texts.map(([id, text]) => ({
+      type: "paragraph" as const,
+      id,
+      content: [{ type: "text" as const, text }],
+    })),
+  };
+}
+
+const STEADY = "These steady words stay in every version of the page.";
+const VANISHING = "These vanishing words leave the page in its next version.";
+const REPLACEMENT = "A newly written paragraph takes the place of the old one.";
+const first = chapterOf([
+  ["version001.1", STEADY],
+  ["version001.2", VANISHING],
+]);
+const second = chapterOf([
+  ["version002.1", STEADY],
+  ["version002.2", REPLACEMENT],
+]);
+
+function highlight(id: string, blockId: string, quote: string): Patch {
+  return {
+    id,
+    anchor: { blockId, quote },
+    author: "reader",
+    trigger: { kind: "readerAction" },
+    enabled: true,
+    pinned: false,
+    createdAt: 1,
+    kind: "annotation",
+    operation: "highlight",
+  };
+}
+
+const kept = highlight("kept", "version001.1", "steady words");
+const lost = highlight("lost", "version001.2", "vanishing words");
+
+async function select(page: Page, blockId: string, start: number, end: number) {
+  await page.locator(`[data-block="${blockId}"]`).evaluate(
+    (element, [from, to]) => {
+      const text = element.firstChild;
+      if (text === null) throw new Error("No text");
+      const range = document.createRange();
+      range.setStart(text, from ?? 0);
+      range.setEnd(text, to ?? 0);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    },
+    [start, end],
+  );
+}
+
+test("a window moves to a new version with a notice, and a detached patch leads to its earlier passage", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [kept, lost], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.2"]')).toBeVisible();
+
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [{ ...kept, anchor: { ...kept.anchor, blockId: "version002.1" } }, lost] },
+    reanchored: 1,
+    detached: 1,
+  });
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+  await expect(page.locator('[data-block="version001.2"]')).toHaveCount(0);
+  const notice = page.getByRole("status").filter({ hasText: "This document was updated" });
+  await expect(notice).toContainText(
+    "1 patch is detached because the passage it quoted is gone; the others moved to the new version.",
+  );
+
+  await notice.getByRole("button", { name: "Show detached patches" }).click();
+  const list = page.getByRole("dialog", { name: "Detached patches (1)" });
+  const former = list.locator("[data-former-passage]");
+  await expect(former).toContainText(VANISHING);
+  await expect(former.locator("mark")).toHaveText("vanishing words");
+  await former.getByRole("button", { name: "Open that version" }).click();
+
+  // The earlier version opens read-only at the passage, with its own layer.
+  await expect(page.locator('[data-block="version001.2"]')).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "· read-only" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Rules/u })).toHaveCount(0);
+  await select(page, "version001.1", 0, 5);
+  await expect(page.getByRole("toolbar", { name: "Actions for the selection" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the current version" }).click();
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+  expect(peer.submissions).toEqual([]);
+});
+
+test("a detached patch is re-anchored to a selected passage, and a deleted one comes back with Undo", async ({
+  page,
+  context,
+}) => {
+  const other = highlight("other", "version001.2", "leave the page");
+  const peer = await library(context, [kept, lost, other], { chapter: first });
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [lost, other] },
+    reanchored: 0,
+    detached: 2,
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "Detached patches (2)" }).click();
+  const list = page.getByRole("dialog", { name: "Detached patches (2)" });
+  await list
+    .locator("section")
+    .filter({ hasText: "vanishing words" })
+    .getByRole("button", { name: "Re-anchor" })
+    .click();
+  await expect(page.getByText("Select the passage for this patch.")).toBeVisible();
+  await select(page, "version002.2", 2, 12);
+  const bar = page.getByRole("toolbar", { name: "Actions for the selection" });
+  await expect(bar.getByRole("button")).toHaveText(["Anchor here"]);
+  await bar.getByRole("button", { name: "Anchor here" }).click();
+  await expect(page.getByText("Select the passage for this patch.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Detached patches (1)" })).toBeVisible();
+  expect(peer.layer.patches.find((patch) => patch.id === "lost")?.anchor).toMatchObject({
+    blockId: "version002.2",
+    quote: "newly writ",
+  });
+
+  await page.getByRole("button", { name: "Detached patches (1)" }).click();
+  await page
+    .getByRole("dialog", { name: "Detached patches (1)" })
+    .getByRole("button", { name: "Delete" })
+    .click();
+  const deleted = page.getByRole("status").filter({ hasText: "The patch was deleted." });
+  await expect(deleted).toBeVisible();
+  expect(peer.layer.patches.some((patch) => patch.id === "other")).toBe(false);
+  await deleted.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Detached patches (1)" })).toBeVisible();
+  expect(peer.layer.patches.some((patch) => patch.id === "other")).toBe(true);
+});
+
+test("Check for updates reports a source that is up to date", async ({ page, context }) => {
+  const peer = await library(context, [], { chapter: first });
+  peer.answerUpdates({ outcome: "unchanged" });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
+  await page.getByRole("button", { name: "Versions" }).click();
+  await page.getByRole("menuitem", { name: "Check for updates" }).click();
+  await expect(page.getByText("“A fixed chapter” is up to date.")).toBeVisible();
+});

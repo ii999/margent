@@ -67,6 +67,8 @@ export type Report =
   | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
   | { readonly kind: "cutOff"; readonly action: Action }
   | { readonly kind: "rejected"; readonly action: Action }
+  /** The source gained a new version while the answer was written. */
+  | { readonly kind: "sourceUpdated"; readonly action: Action }
   | { readonly kind: "internal"; readonly action: Action }
   | { readonly kind: "cancelled"; readonly action: Action }
   /** The popover's operation ended while the window was disconnected, and its result is gone. */
@@ -324,6 +326,9 @@ export class OperationTracker {
             return;
           case "rejected":
             this.report = { kind: "rejected", action };
+            return;
+          case "sourceUpdated":
+            this.report = { kind: "sourceUpdated", action };
             return;
           case "internal":
             this.report = { kind: "internal", action };

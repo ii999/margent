@@ -5,6 +5,7 @@ import {
   FolderIcon,
   GlobeIcon,
   MoreHorizontalIcon,
+  RefreshCwIcon,
   PenLineIcon,
   PlusIcon,
   SettingsIcon,
@@ -29,6 +30,7 @@ import {
   describeImportError,
   describeScanError,
   describeScanStatus,
+  checkForUpdate,
   describeWarning,
   kindLabel,
   originLabel,
@@ -323,6 +325,7 @@ function SourceCard({
   const t = useT();
   const [scanError, setScanError] = useState<string | undefined>();
   const [scanning, setScanning] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<string | undefined>();
   const own = source.trust === "ownWriting";
   const scanLabel = own ? undefined : describeScanStatus(t, source.scan);
   const canScan = !own && (source.scan.state === "notScanned" || source.scan.state === "failed");
@@ -381,16 +384,37 @@ function SourceCard({
             )}
           </span>
           <span className="mt-1.5 block truncate text-[11px] text-ink3">
-            {t("library.importedFrom", {
-              origin: originLabel(source),
-              date: t.date(source.importedAt),
-            })}
+            {source.updatedAt === undefined
+              ? t("library.importedFrom", {
+                  origin: originLabel(source),
+                  date: t.date(source.importedAt),
+                })
+              : t("library.updated", {
+                  origin: originLabel(source),
+                  date: t.date(source.updatedAt),
+                })}
           </span>
           {scanLabel !== undefined && (
             <span className="mt-1 block text-[11px] text-ink2">{scanLabel}</span>
           )}
         </span>
       </button>
+      {updateNotice !== undefined && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[70px]">
+          <p role="status" className="m-0 min-w-0 flex-1 text-xs text-ink2">
+            {updateNotice}
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setUpdateNotice(undefined);
+            }}
+          >
+            {t("action.dismiss")}
+          </Button>
+        </div>
+      )}
       {(canScan || scanError !== undefined) && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[70px]">
           {canScan && (
@@ -441,6 +465,14 @@ function SourceCard({
               {t("scan.action")}
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem
+            onSelect={() => {
+              void checkForUpdate(t, source).then(setUpdateNotice);
+            }}
+          >
+            <RefreshCwIcon />
+            {t("update.check")}
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           {own ? (
             <DropdownMenuItem

@@ -5,6 +5,7 @@ import {
   isLeafBlock,
   type Anchor,
   type Block,
+  type LeafBlock,
   type Patch,
   type PatchLayer,
   type Transaction,
@@ -12,6 +13,8 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
+import { call } from "../api.js";
+import { navigate } from "../App.js";
 import { useT } from "../i18n/i18n.js";
 import {
   readBlockedChip,
@@ -21,6 +24,9 @@ import {
 } from "../surface/render.js";
 
 export function PatchControls({
+  sourceId,
+  readOnly = false,
+  showDetached = 0,
   layer,
   detached,
   selected,
@@ -34,6 +40,11 @@ export function PatchControls({
   selectionActions,
   firstSelectionAction,
 }: {
+  sourceId: string;
+  /** An earlier version: the patches are shown and none can be changed. */
+  readOnly?: boolean;
+  /** Opens the list of detached patches each time it grows. */
+  showDetached?: number;
   layer: PatchLayer;
   detached: ReadonlySet<string>;
   selected: Anchor | undefined;
@@ -62,6 +73,23 @@ export function PatchControls({
     { anchor: Anchor; expected?: Patch; text: string } | undefined
   >();
   const [saving, setSaving] = useState(false);
+  /** The detached patch the reader is choosing a passage for. */
+  const [reanchoring, setReanchoring] = useState<Patch>();
+  /** The patch the reader deleted from the detached list, which Undo adds again. */
+  const [deleted, setDeleted] = useState<Patch>();
+  useEffect(() => {
+    if (showDetached > 0) setList("detached");
+  }, [showDetached]);
+  const reanchor = async (patch: Patch, anchor: Anchor): Promise<void> => {
+    const current = layer.patches.find((entry) => entry.id === patch.id) ?? patch;
+    const success = await submit({
+      operations: [{ type: "replace", expected: current, patch: { ...current, anchor } }],
+    });
+    if (success) {
+      setReanchoring(undefined);
+      onClearSelection();
+    }
+  };
   const patch = layer.patches.find((entry) => entry.id === inspected);
   const add = async (anchor: Anchor, note?: string): Promise<boolean> => {
     const header = {
@@ -126,48 +154,112 @@ export function PatchControls({
           {t("patch.detached", { count: detached.size })}
         </Button>
       )}
-      {(selected !== undefined || firstSelectionAction) && (
+      {reanchoring !== undefined && (
+        <div
+          role="status"
+          className="fixed top-14 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-2 text-[13px] shadow-md"
+        >
+          <span>{t("patch.reanchorPrompt")}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setReanchoring(undefined);
+            }}
+          >
+            {t("patch.cancelReanchor")}
+          </Button>
+        </div>
+      )}
+      {deleted !== undefined && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-2 text-[13px] shadow-md"
+        >
+          <span>{t("patch.deleted")}</span>
+          <Button
+            size="sm"
+            onClick={() => {
+              const patch = deleted;
+              setDeleted(undefined);
+              void submit({ operations: [{ type: "add", patch }] });
+            }}
+          >
+            {t("patch.undoDelete")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setDeleted(undefined);
+            }}
+          >
+            {t("action.dismiss")}
+          </Button>
+        </div>
+      )}
+      {reanchoring !== undefined && selected !== undefined && (
         <div
           className="selection-actions"
           role="toolbar"
           aria-label={t("patch.selection")}
-          onBlur={(event) => {
-            if (
-              !event.currentTarget.contains(event.relatedTarget) &&
-              !event.relatedTarget?.closest(".explanation-card") &&
-              window.getSelection()?.isCollapsed
-            ) {
-              onClearSelection();
-            }
-          }}
           onPointerDown={(event) => {
             event.preventDefault();
           }}
         >
-          {firstSelectionAction}
-          {selected !== undefined && (
-            <>
-              <Button
-                onClick={() => {
-                  void add(selected).then((success) => {
-                    if (success) onClearSelection();
-                  });
-                }}
-              >
-                {t("patch.highlight")}
-              </Button>
-              <Button
-                onClick={() => {
-                  setEditor({ anchor: selected, text: "" });
-                }}
-              >
-                {t("patch.addNote")}
-              </Button>
-              {selectionActions}
-            </>
-          )}
+          <Button
+            onClick={() => {
+              void reanchor(reanchoring, selected);
+            }}
+          >
+            {t("patch.anchorHere")}
+          </Button>
         </div>
       )}
+      {reanchoring === undefined &&
+        !readOnly &&
+        (selected !== undefined || firstSelectionAction) && (
+          <div
+            className="selection-actions"
+            role="toolbar"
+            aria-label={t("patch.selection")}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget) &&
+                !event.relatedTarget?.closest(".explanation-card") &&
+                window.getSelection()?.isCollapsed
+              ) {
+                onClearSelection();
+              }
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault();
+            }}
+          >
+            {firstSelectionAction}
+            {selected !== undefined && (
+              <>
+                <Button
+                  onClick={() => {
+                    void add(selected).then((success) => {
+                      if (success) onClearSelection();
+                    });
+                  }}
+                >
+                  {t("patch.highlight")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setEditor({ anchor: selected, text: "" });
+                  }}
+                >
+                  {t("patch.addNote")}
+                </Button>
+                {selectionActions}
+              </>
+            )}
+          </div>
+        )}
       <Dialog
         open={list !== undefined}
         onOpenChange={(open) => {
@@ -187,6 +279,15 @@ export function PatchControls({
                   {t(`patch.author.${entry.author}`)} · {t(`patch.${entry.operation}`)}
                 </h3>
                 <blockquote>{entry.anchor.quote}</blockquote>
+                {detached.has(entry.id) && (
+                  <FormerPassage
+                    sourceId={sourceId}
+                    anchor={entry.anchor}
+                    onOpen={() => {
+                      setList(undefined);
+                    }}
+                  />
+                )}
                 <PatchContent
                   patch={entry}
                   context={context}
@@ -198,6 +299,33 @@ export function PatchControls({
                   }}
                 />
                 <div className="flex flex-wrap gap-2">
+                  {!readOnly && detached.has(entry.id) && (
+                    <>
+                      <Button
+                        onClick={() => {
+                          setReanchoring(entry);
+                          setList(undefined);
+                          onClearSelection();
+                        }}
+                      >
+                        {t("patch.reanchor")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          void submit({
+                            operations: [{ type: "remove", patchId: entry.id, expected: entry }],
+                          }).then((success) => {
+                            if (!success) return;
+                            setDeleted(entry);
+                            setList(undefined);
+                          });
+                        }}
+                      >
+                        {t("patch.delete")}
+                      </Button>
+                    </>
+                  )}
                   {entry.operation !== "conversation" && (
                     <Button
                       variant="outline"
@@ -209,18 +337,20 @@ export function PatchControls({
                       {t("patch.editDetails")}
                     </Button>
                   )}
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      void submit({
-                        operations: [
-                          { type: "setEnabled", patchId: entry.id, enabled: !entry.enabled },
-                        ],
-                      });
-                    }}
-                  >
-                    {t(entry.enabled ? "patch.disable" : "patch.enable")}
-                  </Button>
+                  {!readOnly && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        void submit({
+                          operations: [
+                            { type: "setEnabled", patchId: entry.id, enabled: !entry.enabled },
+                          ],
+                        });
+                      }}
+                    >
+                      {t(entry.enabled ? "patch.disable" : "patch.enable")}
+                    </Button>
+                  )}
                 </div>
               </section>
             ))}
@@ -248,74 +378,76 @@ export function PatchControls({
                   onBlocked?.(blocked);
                 }}
               />
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  onClick={() => {
-                    void submit({
-                      operations: [
-                        { type: "setEnabled", patchId: patch.id, enabled: !patch.enabled },
-                      ],
-                    });
-                  }}
-                >
-                  {t(patch.enabled ? "patch.disable" : "patch.enable")}
-                </Button>
-                {patch.author === "agent" && (
+              {!readOnly && (
+                <div className="flex flex-wrap gap-2">
                   <Button
-                    variant="outline"
-                    disabled={!patch.enabled}
-                    onClick={() => {
-                      void submit({
-                        operations: [{ type: "setEnabled", patchId: patch.id, enabled: false }],
-                      });
-                    }}
-                  >
-                    {t("patch.revert")}
-                  </Button>
-                )}
-                {patch.author === "agent" && (
-                  <Button
-                    variant="outline"
                     onClick={() => {
                       void submit({
                         operations: [
-                          { type: "setPinned", patchId: patch.id, pinned: !patch.pinned },
+                          { type: "setEnabled", patchId: patch.id, enabled: !patch.enabled },
                         ],
                       });
                     }}
                   >
-                    {t(patch.pinned ? "patch.unpin" : "patch.pin")}
+                    {t(patch.enabled ? "patch.disable" : "patch.enable")}
                   </Button>
-                )}
-                {patch.operation === "marginNote" && patch.author === "reader" && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setEditor({
-                        anchor: patch.anchor,
-                        expected: patch,
-                        text: plainText(patch.note),
-                      });
-                    }}
-                  >
-                    {t("patch.edit")}
-                  </Button>
-                )}
-                {patch.operation !== "conversation" && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      void submit({
-                        operations: [{ type: "remove", patchId: patch.id, expected: patch }],
-                      }).then((success) => {
-                        if (success) onInspect(undefined);
-                      });
-                    }}
-                  >
-                    {t("patch.delete")}
-                  </Button>
-                )}
-              </div>
+                  {patch.author === "agent" && (
+                    <Button
+                      variant="outline"
+                      disabled={!patch.enabled}
+                      onClick={() => {
+                        void submit({
+                          operations: [{ type: "setEnabled", patchId: patch.id, enabled: false }],
+                        });
+                      }}
+                    >
+                      {t("patch.revert")}
+                    </Button>
+                  )}
+                  {patch.author === "agent" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        void submit({
+                          operations: [
+                            { type: "setPinned", patchId: patch.id, pinned: !patch.pinned },
+                          ],
+                        });
+                      }}
+                    >
+                      {t(patch.pinned ? "patch.unpin" : "patch.pin")}
+                    </Button>
+                  )}
+                  {patch.operation === "marginNote" && patch.author === "reader" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setEditor({
+                          anchor: patch.anchor,
+                          expected: patch,
+                          text: plainText(patch.note),
+                        });
+                      }}
+                    >
+                      {t("patch.edit")}
+                    </Button>
+                  )}
+                  {patch.operation !== "conversation" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        void submit({
+                          operations: [{ type: "remove", patchId: patch.id, expected: patch }],
+                        }).then((success) => {
+                          if (success) onInspect(undefined);
+                        });
+                      }}
+                    >
+                      {t("patch.delete")}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </DialogContent>
@@ -419,4 +551,106 @@ function PatchContent({
       }}
     />
   );
+}
+
+/**
+ * The passage a detached patch referred to: the block of the version its anchor was written on,
+ * with the quotation marked, the date of that version, and a link that opens it there.
+ */
+function FormerPassage({
+  sourceId,
+  anchor,
+  onOpen,
+}: {
+  sourceId: string;
+  anchor: Anchor;
+  onOpen: () => void;
+}) {
+  const t = useT();
+  const [passage, setPassage] = useState<
+    { versionId: string; date?: number; text: string; current: boolean } | null | undefined
+  >();
+  useEffect(() => {
+    const request = { cancelled: false };
+    void (async () => {
+      try {
+        const located = await call("locate", { sourceId, blockId: anchor.blockId }, null);
+        if (located === null) throw new Error("not found");
+        const [chapter, versions] = await Promise.all([
+          call(
+            "versionChapter",
+            { sourceId, versionId: located.versionId, chapterId: located.chapterId },
+            null,
+          ),
+          call("versions", { sourceId }, null),
+        ]);
+        const block =
+          chapter === null ? undefined : findLeaf(chapter.chapter.blocks, anchor.blockId);
+        if (block === undefined) throw new Error("not found");
+        const version = versions?.versions.find((entry) => entry.id === located.versionId);
+        if (!request.cancelled)
+          setPassage({
+            versionId: located.versionId,
+            ...(version === undefined ? {} : { date: version.importedAt }),
+            text: blockText(block),
+            current: version?.current ?? false,
+          });
+      } catch {
+        if (!request.cancelled) setPassage(null);
+      }
+    })();
+    return () => {
+      request.cancelled = true;
+    };
+  }, [sourceId, anchor.blockId]);
+  if (passage === undefined) return null;
+  if (passage === null) return <p className="former-passage">{t("patch.formerUnavailable")}</p>;
+  const start = passage.text.indexOf(anchor.quote);
+  return (
+    <figure className="former-passage" data-former-passage>
+      <figcaption>
+        {passage.date === undefined ? "" : t("patch.formerPassage", { date: t.date(passage.date) })}
+      </figcaption>
+      <p>
+        {start < 0 ? (
+          passage.text
+        ) : (
+          <>
+            {passage.text.slice(0, start)}
+            <mark>{anchor.quote}</mark>
+            {passage.text.slice(start + anchor.quote.length)}
+          </>
+        )}
+      </p>
+      {!passage.current && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            onOpen();
+            navigate({
+              screen: "reader",
+              sourceId,
+              versionId: passage.versionId,
+              blockId: anchor.blockId,
+            });
+          }}
+        >
+          {t("patch.openVersion")}
+        </Button>
+      )}
+    </figure>
+  );
+}
+
+function findLeaf(blocks: readonly Block[], id: string): LeafBlock | undefined {
+  for (const block of blocks) {
+    if (isLeafBlock(block)) {
+      if (block.id === id) return block;
+    } else {
+      const found = findLeaf(childBlocks(block), id);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 }
