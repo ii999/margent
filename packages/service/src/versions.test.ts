@@ -241,6 +241,50 @@ it("checks a web page on request and ignores changed markup around the same cont
   });
 });
 
+it("runs the work after a move for the version it moved to, and again until a scan is recorded", async () => {
+  page = `<html><head><title>Notes</title></head><body><article><h1>Notes</h1><p>${"A sentence that the page keeps. ".repeat(12)}</p><p>${"A sentence that the page drops. ".repeat(12)}</p></article></body></html>`;
+  const imported = await library.import({ kind: "address", url: "https://example.com/notes" });
+  if (!imported.ok) throw new Error("The page was not imported.");
+  const sourceId = imported.source.id;
+  const calls: [string, string][] = [];
+  let failing = true;
+  versions.stop();
+  versions = new Versions({
+    library,
+    documents: parts.documents,
+    broadcast: (message) => messages.push(message),
+    log: () => undefined,
+    afterUpdate: (source, version) => {
+      calls.push([source, version]);
+      if (failing) throw new Error("The scan could not start.");
+    },
+  });
+  handlers = createHandlers({ ...parts, versions });
+
+  page = page.replace(/A sentence that the page drops\. /gu, "A sentence that replaced it. ");
+  const update = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (update.outcome !== "updated") throw new Error("The page was not updated.");
+  const versionId = update.source.versionId;
+  await versions.settled();
+  expect(calls).toEqual([[sourceId, versionId]]);
+
+  // The version has no scan record, so the next check runs the work again.
+  failing = false;
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  await versions.settled();
+  expect(calls).toEqual([
+    [sourceId, versionId],
+    [sourceId, versionId],
+  ]);
+
+  await library.recordScan(sourceId, versionId, { outcome: "failed", flagged: [] });
+  await handlers.updateSource({ sourceId }, null);
+  await versions.settled();
+  expect(calls).toHaveLength(2);
+});
+
 it("keeps the earlier version current when the new version cannot be written", async () => {
   const { sourceId, versionId } = await importGuide();
   await annotate(sourceId, versionId);

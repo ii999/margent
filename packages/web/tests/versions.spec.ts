@@ -106,6 +106,8 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
 }) => {
   const other = highlight("other", "version001.2", "leave the page");
   const peer = await library(context, [kept, lost, other], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.2"]')).toBeVisible();
   peer.newVersion({
     id: "version002",
     chapters: [second],
@@ -113,8 +115,9 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
     reanchored: 0,
     detached: 2,
   });
-  await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+  const notice = page.getByRole("status").filter({ hasText: "This document was updated" });
+  await expect(notice).toContainText("2 patches are detached");
 
   await page.getByRole("button", { name: "Detached patches (2)" }).click();
   const list = page.getByRole("dialog", { name: "Detached patches (2)" });
@@ -130,6 +133,8 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
   await bar.getByRole("button", { name: "Anchor here" }).click();
   await expect(page.getByText("Select the passage for this patch.")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Detached patches (1)" })).toBeVisible();
+  // The notice counts the patches that are still detached.
+  await expect(notice).toContainText("1 patch is detached");
   expect(peer.layer.patches.find((patch) => patch.id === "lost")?.anchor).toMatchObject({
     blockId: "version002.2",
     quote: "newly writ",
@@ -143,6 +148,8 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
   const deleted = page.getByRole("status").filter({ hasText: "The patch was deleted." });
   await expect(deleted).toBeVisible();
   expect(peer.layer.patches.some((patch) => patch.id === "other")).toBe(false);
+  await expect(notice).not.toContainText("detached");
+  await expect(notice.getByRole("button", { name: "Show detached patches" })).toHaveCount(0);
   await deleted.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("button", { name: "Detached patches (1)" })).toBeVisible();
   expect(peer.layer.patches.some((patch) => patch.id === "other")).toBe(true);

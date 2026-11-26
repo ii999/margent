@@ -129,17 +129,22 @@ export function EarlierVersionBar({
 /** The notice after the window moved to a new version of its source. */
 export function UpdateNotice({
   update,
+  detachedNow,
   onShowDetached,
   onDismiss,
 }: {
   update: VersionUpdate;
+  /** The patches detached in the window now, once its layer is composed. */
+  detachedNow: number | undefined;
   onShowDetached: () => void;
   onDismiss: () => void;
 }) {
   const t = useT();
+  // Patches that the reader re-anchored or deleted since the update no longer count.
+  const detached = Math.min(update.detached, detachedNow ?? update.detached);
   const sentences = [t("update.notice")];
-  if (update.detached > 0) sentences.push(t.plural("update.detached", update.detached));
-  else if (update.reanchored > 0) sentences.push(t("update.moved"));
+  if (detached > 0) sentences.push(t.plural("update.detached", detached));
+  else if (update.reanchored > 0 || update.detached > 0) sentences.push(t("update.moved"));
   if (update.rulesLeft > 0) sentences.push(t.plural("update.rulesLeft", update.rulesLeft));
   return (
     <div
@@ -147,7 +152,7 @@ export function UpdateNotice({
       className="flex flex-wrap items-center gap-3 border-b border-line bg-chrome px-4 py-2 text-[13px]"
     >
       <span className="min-w-0 flex-1">{sentences.join(" ")}</span>
-      {update.detached > 0 && (
+      {detached > 0 && (
         <Button size="sm" variant="outline" onClick={onShowDetached}>
           {t("update.showDetached")}
         </Button>

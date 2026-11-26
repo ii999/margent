@@ -7,7 +7,7 @@
 
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import type { ServerMessage, UpdateSourceResponse } from "@interleaf/protocol";
+import type { ServerMessage, SourceSummary, UpdateSourceResponse } from "@interleaf/protocol";
 import { describeError } from "./diagnostics.js";
 import type { Documents } from "./documents.js";
 import type { Library } from "./library/library.js";
@@ -24,8 +24,11 @@ export interface VersionsOptions {
   readonly documents: Documents;
   readonly broadcast: (message: ServerMessage) => void;
   readonly log: (message: string) => void;
-  /** Runs after a new version is published, such as the import scan and the rule scheduler. */
-  readonly afterUpdate?: (sourceId: string) => Promise<void> | void;
+  /**
+   * Runs after the layer of a source moved to a new version, such as the import scan of that
+   * version and the rule scheduler.
+   */
+  readonly afterUpdate?: (sourceId: string, versionId: string) => Promise<void> | void;
   /** Runs work that no change to the source's rules interleaves with. */
   readonly exclusive?: <T>(sourceId: string, work: () => Promise<T>) => Promise<T>;
   readonly watch?: typeof watch;
@@ -47,8 +50,10 @@ export class Versions {
   readonly #observed = new Map<string, Observation>();
   /** The running check of each source, which a later check waits for. */
   readonly #checks = new Map<string, Promise<unknown>>();
-  /** Checks that observation started, for tests and shutdown. */
+  /** Checks that observation started, and the work after moves, for tests and shutdown. */
   readonly #pending = new Set<Promise<unknown>>();
+  /** The versions whose work after their move is running, by `source/version`. */
+  readonly #following = new Set<string>();
   #stopped = false;
 
   constructor(options: VersionsOptions) {
@@ -69,16 +74,40 @@ export class Versions {
         rulesLeft: plan.rulesLeft,
       });
       options.broadcast({ type: "libraryChanged" });
-      const after = Promise.resolve()
-        .then(() => options.afterUpdate?.(sourceId))
-        .catch((error: unknown) => {
-          options.log(
-            `the work after a new version of source ${sourceId} failed: ${describeError(error)}`,
-          );
-        });
-      this.#pending.add(after);
-      void after.finally(() => this.#pending.delete(after));
+      this.#follow(sourceId, versionId);
     });
+  }
+
+  /** Runs the work after the move of a source's layer to `versionId`. */
+  #follow(sourceId: string, versionId: string): void {
+    const { afterUpdate, log } = this.#options;
+    if (afterUpdate === undefined) return;
+    const key = `${sourceId}/${versionId}`;
+    if (this.#following.has(key)) return;
+    this.#following.add(key);
+    const after = Promise.resolve()
+      .then(() => afterUpdate(sourceId, versionId))
+      .catch((error: unknown) => {
+        log(`the work after a new version of source ${sourceId} failed: ${describeError(error)}`);
+      })
+      .finally(() => {
+        this.#following.delete(key);
+        this.#pending.delete(after);
+      });
+    this.#pending.add(after);
+  }
+
+  /**
+   * Runs the work after the move again for a source whose latest version was made from another
+   * one and has no scan record, because that work failed or the service stopped before it ran.
+   */
+  #resume(source: SourceSummary): void {
+    if (
+      source.versionCount > 1 &&
+      source.scan.state === "notScanned" &&
+      source.scan.reason === "notRun"
+    )
+      this.#follow(source.id, source.versionId);
   }
 
   /**
@@ -86,6 +115,7 @@ export class Versions {
    * a change made while the service was not running is found.
    */
   async start(): Promise<void> {
+    for (const source of await this.#options.library.list()) this.#resume(source);
     const sources = await this.refresh();
     for (const sourceId of sources) {
       if (this.#stopped) return;
@@ -145,7 +175,11 @@ export class Versions {
     for (let attempt = 1; ; attempt += 1) {
       const check = await library.checkOrigin(sourceId);
       if (check === undefined) return undefined;
-      if (check.outcome !== "changed") return check;
+      if (check.outcome !== "changed") {
+        const source = await library.summary(sourceId);
+        if (source !== undefined) this.#resume(source);
+        return check;
+      }
       const { update } = check;
       // Rule changes wait for the update, so that none lands on the earlier version after the
       // rules were copied from it.

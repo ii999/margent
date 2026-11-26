@@ -59,14 +59,16 @@ export class Scanner {
   }
 
   /**
-   * Runs the scan of a source that was just imported when it is untrusted and the budget mode lets
-   * the scan run, and records why it did not run otherwise.
+   * Runs the scan of a source version that was just imported or made when the source is untrusted
+   * and the budget mode lets the scan run, and records why it did not run otherwise. Without
+   * `versionId` it is the latest version.
    */
-  async afterImport(sourceId: string): Promise<void> {
+  async afterImport(sourceId: string, versionId?: string): Promise<void> {
     const summary = await this.#options.library.summary(sourceId);
     if (summary?.trust !== "untrusted") return;
+    const version = versionId ?? summary.versionId;
     if (!this.#options.installation.scansImports) {
-      await this.#options.library.recordScan(sourceId, summary.versionId, {
+      await this.#options.library.recordScan(sourceId, version, {
         outcome: "skipped",
         reason: "budget",
         flagged: [],
@@ -74,40 +76,44 @@ export class Scanner {
       return;
     }
     if (this.#options.settings.model() === undefined) {
-      await this.#options.library.recordScan(sourceId, summary.versionId, {
+      await this.#options.library.recordScan(sourceId, version, {
         outcome: "skipped",
         reason: "noCredential",
         flagged: [],
       });
       return;
     }
-    await this.start(sourceId);
+    await this.start(sourceId, version);
   }
 
-  /** Starts the scan of a source's latest version, which the reader asked for. */
-  async start(sourceId: string): Promise<ScanStart> {
+  /**
+   * Starts the scan of a source version, the latest one without `versionId`, which the reader or
+   * an import asked for.
+   */
+  async start(sourceId: string, versionId?: string): Promise<ScanStart> {
     const summary = await this.#options.library.summary(sourceId);
     if (summary === undefined) return "notFound";
     if (summary.trust !== "untrusted") return "notNeeded";
     const model = this.#options.settings.model();
     if (model === undefined) return "noCredential";
-    const key = `${sourceId}/${summary.versionId}`;
+    const version = versionId ?? summary.versionId;
+    const key = `${sourceId}/${version}`;
     if (this.#running.has(key)) return "started";
     const { library } = this.#options;
     const controller = new AbortController();
     this.#controllers.set(key, controller);
-    library.setScanning(sourceId, summary.versionId, true);
+    library.setScanning(sourceId, version, true);
     this.#options.broadcast({ type: "libraryChanged" });
     const signal = AbortSignal.any([this.#controller.signal, controller.signal]);
-    const run = this.#scan(sourceId, summary.versionId, model, signal)
+    const run = this.#scan(sourceId, version, model, signal)
       .catch((error: unknown) => {
         this.#options.log(
           `the scan of a source failed: ${error instanceof Error ? error.name : "error"}`,
         );
-        return library.recordScan(sourceId, summary.versionId, { outcome: "failed", flagged: [] });
+        return library.recordScan(sourceId, version, { outcome: "failed", flagged: [] });
       })
       .finally(() => {
-        library.setScanning(sourceId, summary.versionId, false);
+        library.setScanning(sourceId, version, false);
         this.#running.delete(key);
         this.#controllers.delete(key);
         this.#options.broadcast({ type: "libraryChanged" });

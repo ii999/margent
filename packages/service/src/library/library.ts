@@ -1097,11 +1097,14 @@ export class Library {
     const from = source?.versions.find((version) => version.id === versionId)?.metadata.previous;
     if (source === undefined || from === undefined) return undefined;
     if (!source.versions.some((version) => version.id === from)) return undefined;
+    const moved = (records: readonly SourceRecord[]) =>
+      records.some((record) => record.kind === "versionMoved" && record.versionId === versionId);
+    // A settled version needs no walk through the versions before it.
+    if (moved(await this.#observeRecords(sourceId))) return undefined;
     // The earlier version is complete before its layer moves on.
     await this.settleVersion(sourceId, from);
     const records = await this.#observeRecords(sourceId);
-    if (records.some((record) => record.kind === "versionMoved" && record.versionId === versionId))
-      return undefined;
+    if (moved(records)) return undefined;
     const [previous, next] = await Promise.all([
       this.#version(sourceId, from),
       this.#version(sourceId, versionId),
@@ -1119,7 +1122,7 @@ export class Library {
     const patches = plan.layer.patches.filter((patch) => !present.patches.has(patch.id));
     this.#assertPresent(sourceId);
     if (ruleRecords.length > 0) await this.recordRules(sourceId, ruleRecords);
-    const moved: SourceRecord[] = [];
+    const appended: SourceRecord[] = [];
     if (patches.length > 0) {
       const record: PatchRecord = {
         kind: "patches",
@@ -1128,11 +1131,11 @@ export class Library {
         states: patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
       };
       this.#notePatchStamps(sourceId, record);
-      moved.push(record);
+      appended.push(record);
     }
     // The marker follows the records it vouches for in the same log.
-    moved.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
-    await this.#storage.appendRecords(sourceId, moved);
+    appended.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
+    await this.#storage.appendRecords(sourceId, appended);
     for (const listener of this.#moveListeners) {
       try {
         listener(sourceId, { versionId, from, plan });

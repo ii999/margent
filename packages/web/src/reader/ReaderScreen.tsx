@@ -262,6 +262,15 @@ export function ReaderScreen({
     () => (source === undefined ? undefined : compose(source, viewLayer)),
     [source, viewLayer],
   );
+  const detached = useMemo(
+    () =>
+      new Set(
+        [...(composed?.patches ?? [])]
+          .filter(([, status]) => status.status === "detached")
+          .map(([id]) => id),
+      ),
+    [composed],
+  );
   const leafIndex = useMemo(
     () => (source === undefined ? undefined : indexLeafBlocks(source)),
     [source],
@@ -1487,13 +1496,7 @@ export function ReaderScreen({
           readOnly={readOnly}
           showDetached={showDetached}
           layer={session.layer}
-          detached={
-            new Set(
-              [...(composed?.patches ?? [])]
-                .filter(([, status]) => status.status === "detached")
-                .map(([id]) => id),
-            )
-          }
+          detached={detached}
           selected={draft || ruleDraft ? undefined : selection?.anchor}
           inspected={inspected}
           onInspect={setInspected}
@@ -1555,6 +1558,7 @@ export function ReaderScreen({
         {updateNotice !== undefined && (
           <UpdateNotice
             update={updateNotice}
+            detachedNow={composed === undefined ? undefined : detached.size}
             onShowDetached={() => {
               setShowDetached((count) => count + 1);
             }}

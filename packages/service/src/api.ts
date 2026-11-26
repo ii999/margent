@@ -70,11 +70,12 @@ const NOT_FOUND = { status: 404, body: { error: "notFound" } } as const;
 /** The work after a source gained a version: the import scan of an untrusted version, and rules. */
 export async function afterVersion(
   sourceId: string,
+  versionId: string,
   scanner: Scanner,
   rules: Rules,
 ): Promise<void> {
   rules.wake();
-  await scanner.afterImport(sourceId);
+  await scanner.afterImport(sourceId, versionId);
 }
 
 export interface Parts {
@@ -111,7 +112,7 @@ export function createHandlers(parts: Parts): Handlers {
       documents,
       broadcast,
       log: parts.log ?? (() => undefined),
-      afterUpdate: (sourceId) => afterVersion(sourceId, scanner, rules),
+      afterUpdate: (sourceId, versionId) => afterVersion(sourceId, versionId, scanner, rules),
       exclusive: (sourceId, work) => rules.exclusive(sourceId, work),
     });
   const memory = library.readerMemory;
