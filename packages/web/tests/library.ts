@@ -507,6 +507,16 @@ export async function library(
                 }),
               );
           }
+          socket.send(
+            JSON.stringify({
+              type: "operationsReplayed",
+              sourceId,
+              popovers: [...popovers].map(([operationId, body]) => ({
+                operationId,
+                body: [...body],
+              })),
+            } satisfies ServerMessage),
+          );
         }
         if (message.type === "unsubscribeLayer") sockets.delete(socket);
         if (message.type === "readingWindow") readingWindows.push(message);
@@ -542,7 +552,7 @@ export async function library(
       removeSource();
       await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
     } else if (path === rulesPath && method === "GET") {
-      await route.fulfill({ json: { versionId, rules } });
+      await route.fulfill({ json: { versionId, rules, failures: [] } });
     } else if (path === rulesPath && method === "POST") {
       const body = route.request().postDataJSON() as CreateRuleRequest;
       ruleRequests.created.push(body);

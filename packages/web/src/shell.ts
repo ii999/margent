@@ -21,6 +21,8 @@ export interface Preferences {
   readonly textSize?: number;
   readonly insertedBlockStyle?: "rule" | "sheet" | "indented";
   readonly marginNoteStyle?: "rule" | "card" | "plain";
+  /** The form in which documents are read: scrolling, or one page at a time. */
+  readonly view?: "scroll" | "pages";
 }
 
 type Command =

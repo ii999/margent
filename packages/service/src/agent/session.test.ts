@@ -197,3 +197,61 @@ describe("agent sessions", () => {
     expect(existsSync(join(agentDir, "sessions"))).toBe(false);
   });
 });
+
+describe("the reader's selection in the reading tools", () => {
+  it("gives a selection in rewritten text with its rewrite, which a modification can quote", async () => {
+    const rewrite: Patch = {
+      id: "plain",
+      kind: "transform",
+      operation: "rewrite",
+      anchor: { blockId: "b1", quote: "The harbour froze" },
+      author: "reader",
+      trigger: { kind: "readerAction" },
+      pinned: false,
+      enabled: true,
+      createdAt: 1,
+      replacement: [{ type: "text", text: "Ice closed the port" }],
+    };
+    let layer: PatchLayer = { patches: [rewrite] };
+    const tools = createReadingTools({
+      source,
+      layer: () => Promise.resolve(layer),
+      visible: () => true,
+      view: () => ({
+        firstBlockId: "b1",
+        selection: { blockId: "b1", transformId: "plain", quote: "the port", prefix: "closed " },
+      }),
+      commit: (patch: Patch) => {
+        const applied = applyTransaction(layer, { operations: [{ type: "add", patch }] });
+        if (!applied.ok) return Promise.resolve({ ok: false, reason: applied.error.reason.kind });
+        layer = applied.value.layer;
+        return Promise.resolve({ ok: true });
+      },
+      showPopover: () => false,
+      gate: (content) => Promise.resolve(content),
+      now: () => 1,
+    });
+    const run = (name: string, parameters: unknown) => {
+      const tool = tools.find((candidate) => candidate.name === name);
+      if (tool === undefined) throw new Error(`No tool ${name}.`);
+      return tool.execute(parameters, undefined);
+    };
+
+    const view = (await run("get_view", {})).text;
+    expect(view).toContain("The reader selected, in block b1: the port");
+    expect(view).toContain("Pass transformId plain to quote it.");
+    expect(view).toContain("Ice closed the port in the winter of 1709.");
+
+    const highlighted = await run("highlight", {
+      blockId: "b1",
+      quote: "the port",
+      transformId: "plain",
+    });
+    expect(highlighted).toEqual({ text: "Highlighted." });
+    expect(layer.patches.find((patch) => patch.id !== "plain")?.anchor).toEqual({
+      blockId: "b1",
+      quote: "the port",
+      transformId: "plain",
+    });
+  });
+});

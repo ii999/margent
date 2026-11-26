@@ -7,6 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  anchorText,
   indexLeafBlocks,
   resolveAnchor,
   type Anchor,
@@ -42,7 +43,8 @@ export interface ToolContext {
   readonly view: () => {
     readonly firstBlockId?: string;
     readonly lastBlockId?: string;
-    readonly selection?: { readonly blockId: string; readonly text: string };
+    /** The anchor of the reader's selection, which may quote the text of a rewrite. */
+    readonly selection?: Anchor;
   };
   /** Commits a patch as one transaction, or returns why the layer rejected it. */
   readonly commit: (patch: Patch) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -173,6 +175,26 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     return { ok: true, anchor, leaf };
   };
 
+  /**
+   * The reader's selection with every part of its anchor, so that the model can quote it back. A
+   * selection in rewritten text names the rewrite and gives the block's text after it, which the
+   * other reading tools, showing the source text, do not.
+   */
+  const describeSelection = async (selection: Anchor): Promise<string> => {
+    const lines = [`The reader selected, in block ${selection.blockId}: ${selection.quote}`];
+    if (selection.prefix !== undefined) lines.push(`Text right before it: ${selection.prefix}`);
+    if (selection.suffix !== undefined) lines.push(`Text right after it: ${selection.suffix}`);
+    if (selection.transformId !== undefined) {
+      const text = anchorText(context.source, await context.layer(), selection);
+      lines.push(
+        text.ok
+          ? `The selection is in the text of rewrite ${selection.transformId}. Pass transformId ${selection.transformId} to quote it. The text of block ${selection.blockId} after the rewrite is:\n${text.value}`
+          : `The selection was in the text of rewrite ${selection.transformId}, which is no longer active on block ${selection.blockId}.`,
+      );
+    }
+    return lines.join("\n");
+  };
+
   const header = (anchor: Anchor) =>
     ({
       id: randomUUID(),
@@ -232,7 +254,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       "Get the reader's view",
       "Return the blocks the reader sees and the reader's selection.",
       Type.Object({}),
-      () => {
+      async () => {
         const view = context.view();
         const orderForTurn = order();
         const first =
@@ -243,8 +265,8 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         const selection =
           view.selection === undefined
             ? "The reader has selected nothing."
-            : `The reader selected, in block ${view.selection.blockId}: ${view.selection.text}`;
-        return Promise.resolve({ text: `${render(visible, leaves)}\n\n${selection}` });
+            : await describeSelection(view.selection);
+        return { text: `${render(visible, leaves)}\n\n${selection}` };
       },
     ),
     tool(

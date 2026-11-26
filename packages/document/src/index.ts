@@ -74,7 +74,7 @@ export { createLayer, emptyLayer } from "./patch.js";
 export type { AnchorCandidate, AnchorError, DetachReason } from "./chain.js";
 export type { RewriteError } from "./rewrite.js";
 export type { CreatedAnchor, Selection, SelectionError } from "./anchor.js";
-export { createAnchor, resolveAnchor } from "./anchor.js";
+export { anchorText, createAnchor, resolveAnchor } from "./anchor.js";
 
 export type {
   AppliedTransaction,

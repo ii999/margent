@@ -38,6 +38,7 @@ import { answerBlocks } from "./output.js";
 import {
   conversationPrompt,
   conversationSystemPrompt,
+  memoryBudget,
   readerMemoryPrompt,
   type MemoryLocation,
 } from "./prompts.js";
@@ -732,7 +733,12 @@ export class Conversations {
       signal.throwIfAborted();
       const { library } = this.#options;
       const memory = await library.readerMemory.snapshot();
-      const memoryPrompt = await readerMemoryPrompt(library, memory, prepared.memoryLocation);
+      const memoryPrompt = await readerMemoryPrompt(
+        library,
+        memory,
+        prepared.memoryLocation,
+        memoryBudget(prepared.model.contextWindow),
+      );
       const untrusted = prepared.summary.trust === "untrusted" || memoryPrompt.untrusted;
       // Session messages may be summarized and persisted. Memory belongs after the cached
       // document in the system prompt, which is kept out of the conversation records.
@@ -846,9 +852,7 @@ export class Conversations {
         const first = positionBlockId ?? anchor?.blockId;
         return {
           ...(first === undefined ? {} : { firstBlockId: first }),
-          ...(anchor === undefined
-            ? {}
-            : { selection: { blockId: anchor.blockId, text: anchor.quote } }),
+          ...(anchor === undefined ? {} : { selection: anchor }),
         };
       },
       layer: async () => {

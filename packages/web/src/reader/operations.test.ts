@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Block } from "@interleaf/document";
+import type { ServerMessage } from "@interleaf/protocol";
+import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
+
+vi.mock("../api.js", () => ({
+  call: vi.fn(() => Promise.resolve({ operationId: "unused" })),
+  ServiceError: class extends Error {},
+}));
+
+const sourceId = "source0001";
+const anchor = { blockId: "p1", quote: "ledger" };
+const answer: Block[] = [
+  { type: "paragraph", id: "answer", content: [{ type: "text", text: "A kept answer." }] },
+];
+
+function started(
+  operationId: string,
+  transactionId: string,
+  form: "insertBlocks" | "popover",
+): ServerMessage {
+  return {
+    type: "operationStarted",
+    operationId,
+    sourceId,
+    versionId: "version001",
+    transactionId,
+    action: form === "popover" ? "meaning" : "background",
+    form,
+    anchor,
+    targetWords: 60,
+  };
+}
+
+function output(operationId: string, text: string): ServerMessage {
+  return { type: "operationOutput", operationId, sourceId, offset: 0, text };
+}
+
+/** The answer to a subscription after a reconnection, as the service sends it. */
+const resubscribed: ServerMessage = {
+  type: "layerTransactions",
+  sourceId,
+  versionId: "version001",
+  epoch: "epoch",
+  transactions: [],
+};
+
+function replayed(popovers: { operationId: string; body: Block[] }[] = []): ServerMessage {
+  return { type: "operationsReplayed", sourceId, popovers };
+}
+
+/** Starts an operation from this window, so that the tracker shows its popover. */
+async function startOwn(tracker: OperationTracker): Promise<string> {
+  let transactionId = "";
+  await tracker.start({
+    request: {
+      versionId: "version001",
+      action: "meaning",
+      selection: { kind: "word", anchor, text: "ledger" },
+      readerLanguage: "en",
+    },
+    expect: (id) => {
+      transactionId = id;
+    },
+  });
+  return transactionId;
+}
+
+describe("operations after a reconnection", () => {
+  it("drops the provisional patch and running state of an operation that ended meanwhile", () => {
+    const tracker = new OperationTracker(sourceId);
+    tracker.receive(started("op-1", "t-1", "insertBlocks"));
+    tracker.receive(output("op-1", "A partial answer"));
+    expect(tracker.running).toHaveLength(1);
+
+    tracker.receive(resubscribed);
+    // Until the replay ends, the provisional patch stays in place.
+    expect(tracker.running).toHaveLength(1);
+    tracker.receive(replayed());
+
+    expect(tracker.running).toEqual([]);
+    const shown = tracker.provisional({ patches: [] }).patches;
+    expect(shown.filter((patch) => patch.id.startsWith(PROVISIONAL_PREFIX))).toEqual([]);
+  });
+
+  it("does not notify for a replay that changes nothing, which would display the chapter again", () => {
+    const tracker = new OperationTracker(sourceId);
+    let notified = 0;
+    tracker.onChange(() => {
+      notified += 1;
+    });
+    tracker.receive(resubscribed);
+    tracker.receive(replayed([{ operationId: "another-window", body: answer }]));
+    expect(notified).toBe(0);
+  });
+
+  it("keeps an operation that the service still runs, with its text from the replay", () => {
+    const tracker = new OperationTracker(sourceId);
+    tracker.receive(started("op-1", "t-1", "insertBlocks"));
+    tracker.receive(output("op-1", "A partial"));
+    tracker.receive(resubscribed);
+    tracker.receive(started("op-1", "t-1", "insertBlocks"));
+    tracker.receive(output("op-1", "A partial answer, longer now"));
+    tracker.receive(replayed());
+
+    expect(tracker.running.map(({ id, text }) => ({ id, text }))).toEqual([
+      { id: "op-1", text: "A partial answer, longer now" },
+    ]);
+  });
+
+  it("shows the kept result of this window's popover that ended while disconnected", async () => {
+    const tracker = new OperationTracker(sourceId);
+    const transactionId = await startOwn(tracker);
+    tracker.receive(started("op-1", transactionId, "popover"));
+    tracker.receive(output("op-1", "A kept"));
+    expect(tracker.popover?.body).toBeUndefined();
+
+    tracker.receive(resubscribed);
+    tracker.receive(replayed([{ operationId: "op-1", body: answer }]));
+
+    expect(tracker.running).toEqual([]);
+    expect(tracker.popover).toMatchObject({ operationId: "op-1", body: answer });
+    expect(tracker.report).toBeUndefined();
+  });
+
+  it("reports this window's popover as lost when the service no longer keeps its result", async () => {
+    const tracker = new OperationTracker(sourceId);
+    const transactionId = await startOwn(tracker);
+    tracker.receive(started("op-1", transactionId, "popover"));
+
+    tracker.receive(resubscribed);
+    tracker.receive(replayed());
+
+    expect(tracker.popover).toBeUndefined();
+    expect(tracker.report).toEqual({ kind: "lost", action: "meaning" });
+  });
+});

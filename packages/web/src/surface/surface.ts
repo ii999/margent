@@ -1,12 +1,15 @@
 /**
- * The document surface in its scrolling form. It renders one chapter into a host element inside a
- * scroll container, manages that part of the DOM itself, and reports the passage at the top of the
- * view.
+ * The document surface. It renders one chapter into a host element inside a scroll container,
+ * manages that part of the DOM itself, and reports the passage at the top of the view. It has a
+ * scrolling form and a paginated form, and the chapter is rendered the same way in both.
  *
- * Blocks outside the view are not laid out (`content-visibility: auto`) and hold their predicted
- * height. When a block above the passage at the top of the view changes height, for example when
- * it is laid out for the first time or an image loads, the surface corrects the scroll offset so
- * that the passage stays where it is on screen.
+ * In the scrolling form, blocks outside the view are not laid out (`content-visibility: auto`)
+ * and hold their predicted height. When a block above the passage at the top of the view changes
+ * height, for example when it is laid out for the first time or an image loads, the surface
+ * corrects the scroll offset so that the passage stays where it is on screen.
+ *
+ * In the paginated form, the chapter is shown one page at a time, as page-view.ts describes. The
+ * page begins at the reading position and keeps its start when the content changes.
  */
 
 import {
@@ -19,9 +22,10 @@ import katex from "katex";
 import type { ExplainedTerm } from "@interleaf/protocol";
 import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { HeightEstimator } from "./estimate.js";
-import { lineTopAt, selectionOffsets } from "./position.js";
+import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";
 import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
 import { decorateChapter, type PatchView } from "./patches.js";
+import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 
 /** A location in the source text of a leaf block of the displayed chapter. */
 export interface ViewPosition {
@@ -39,6 +43,22 @@ export interface ReadingView {
   readonly ahead: string;
 }
 
+/** The two forms of the view. */
+export type ViewForm = "scroll" | "pages";
+
+/** The current page of the paginated form, with its estimated number. */
+export interface PageReport {
+  readonly number: number;
+  /** The estimated number of pages of the document, never less than `number`. */
+  readonly count: number;
+  /** Whether the page begins at the start of its chapter, or ends at its end. */
+  readonly first: boolean;
+  readonly last: boolean;
+}
+
+/** What a turn did: moved to another page, or found no page there in the chapter. */
+export type TurnResult = "moved" | "chapterEnd" | "chapterStart";
+
 export interface SurfaceOptions {
   /** The element that scrolls. */
   readonly container: HTMLElement;
@@ -55,6 +75,8 @@ export interface SurfaceOptions {
   readonly onMarker?: (marker: TermMarker | undefined) => void;
   /** Called when a chapter is shown and when the view settles after scrolling. */
   readonly onReadingView?: (view: ReadingView) => void;
+  /** Called in the paginated form when the page or its estimated number changes. */
+  readonly onPage?: (page: PageReport) => void;
 }
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
@@ -63,6 +85,10 @@ const TOP_INSET = 4;
 const SETTLE_MS = 150;
 /** The shortest interval between two reports of the reading view. */
 const READING_VIEW_INTERVAL_MS = 500;
+/** The height kept free below a page for its foot. */
+const PAGE_FOOT = 56;
+/** How long a selecting drag rests at an edge of the page before the page turns. */
+const EDGE_TURN_MS = 400;
 
 export class DocumentSurface {
   readonly #options: SurfaceOptions;
@@ -96,10 +122,32 @@ export class DocumentSurface {
   #viewReported: string | undefined;
   /** Blocks that a standing rewrite rule is being applied to. */
   #applying: ReadonlySet<string> = new Set();
+  #form: ViewForm = "scroll";
+  #pages: PageView | undefined;
+  #page: PageState | undefined;
+  /** The source position of the page's start, for a start whose leaf changes. */
+  #pageSource: ViewPosition | undefined;
+  /** Pages already turned through, by the key of their start: where the next page begins. */
+  #nextPages = new Map<string, PageStart | undefined>();
+  #previousPages = new Map<string, PageStart>();
+  /** The start of the last page of a chapter that the reader turned forward from, by chapter. */
+  #lastPages = new Map<string, PageStart>();
+  #pageNumber = 1;
+  #chapters: readonly Chapter[] = [];
+  #pageEstimates = new WeakMap<Chapter, number>();
+  #estimateKey = "";
+  #pageFrame = 0;
+  #dragging = false;
+  #edgeTimer = 0;
+  #edgeDirection: 1 | -1 | 0 = 0;
 
   constructor(options: SurfaceOptions) {
     this.#options = options;
     this.#resizeObserver = new ResizeObserver(() => {
+      if (this.#form === "pages") {
+        this.#schedulePageLayout();
+        return;
+      }
       this.#keepAnchor();
       if (
         this.#article &&
@@ -131,6 +179,13 @@ export class DocumentSurface {
     options.host.addEventListener("click", this.#onClick);
     document.addEventListener("selectionchange", this.#onSelection);
     options.host.addEventListener("pointerdown", this.#onFocus);
+    window.addEventListener("pointermove", this.#onDrag);
+    window.addEventListener("pointerup", this.#onDragEnd);
+    window.addEventListener("pointercancel", this.#onDragEnd);
+  }
+
+  get form(): ViewForm {
+    return this.#form;
   }
 
   get fontSize(): number {
@@ -143,11 +198,540 @@ export class DocumentSurface {
     this.#onSelection();
   }
 
+  /** Switches between the scrolling and the paginated form and keeps the passage at the top. */
+  setView(form: ViewForm): void {
+    if (form === this.#form) return;
+    // The displayed passage, not its source position: several places inside inserted content map
+    // to the same source position, the block the insertion is anchored to.
+    const position = this.#topDisplay();
+    this.#form = form;
+    this.#options.container.dataset["view"] = form;
+    const article = this.#article;
+    if (article === undefined) return;
+    this.#nextPages.clear();
+    this.#previousPages.clear();
+    this.#lastPages.clear();
+    if (form === "pages") {
+      // The page's height is measured from the top of the chapter, which scrolling moves.
+      this.#setScroll(0);
+      this.#pages = new PageView(
+        article,
+        this.#pageHeight(),
+        (id) => this.#leafText.get(id)?.length ?? 0,
+      );
+      if (position !== undefined) this.#goTo(this.#pages, position);
+      else
+        this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
+      return;
+    }
+    this.#pages?.destroy();
+    this.#pages = undefined;
+    this.#page = undefined;
+    this.#estimate();
+    if (position === undefined || !this.#scrollToDisplay(position)) {
+      this.#setScroll(0);
+      this.#captureAnchor();
+    }
+  }
+
+  /** Continues the page count from a page of another chapter that the reader turned from. */
+  setPageNumber(number: number): void {
+    if (this.#page === undefined) return;
+    this.#pageNumber = Math.max(1, number);
+    this.#reportPage();
+  }
+
+  /** The chapters of the document, from which page numbers are estimated. */
+  setChapters(chapters: readonly Chapter[]): void {
+    this.#chapters = chapters;
+    if (this.#pages !== undefined && this.#page !== undefined) this.#reportPage();
+  }
+
+  /** Turns to the next or the previous page of the chapter. */
+  turn(direction: 1 | -1): TurnResult {
+    const pages = this.#pages;
+    const page = this.#page;
+    if (pages === undefined || page === undefined) {
+      return direction === 1 ? "chapterEnd" : "chapterStart";
+    }
+    if (direction === 1) {
+      if (page.next === undefined) {
+        // The reader may turn back into this chapter; its last page is then this one.
+        if (this.#chapter !== undefined) this.#lastPages.set(this.#chapter.id, page.start);
+        return "chapterEnd";
+      }
+      const state = this.#stateFrom(pages, page.next);
+      this.#previousPages.set(startKey(state.start), page.start);
+      this.#layoutPage(pages, state, "forward");
+      return "moved";
+    }
+    if (page.first) return "chapterStart";
+    const known = this.#previousPages.get(startKey(page.start));
+    let state = known === undefined ? undefined : this.#stateFrom(pages, known);
+    // A page turned through before is shown again only while it still ends where this page
+    // begins; otherwise the page before is filled upward to end there.
+    if (state?.next === undefined || startKey(state.next) !== startKey(page.start)) {
+      state = pages.backward(page.start);
+      this.#nextPages.set(startKey(state.start), page.start);
+    }
+    this.#layoutPage(pages, state, "backward");
+    return "moved";
+  }
+
+  /** Shows the last page of the chapter. */
+  goToEnd(): void {
+    const pages = this.#pages;
+    if (pages === undefined) return;
+    // The last page the reader left the chapter from, while it still ends the chapter.
+    const left = this.#chapter === undefined ? undefined : this.#lastPages.get(this.#chapter.id);
+    let state = left === undefined ? undefined : pages.forward(left);
+    if (state?.next !== undefined || state === undefined) {
+      state = pages.backward(undefined);
+      this.#nextPages.set(startKey(state.start), undefined);
+    }
+    this.#layoutPage(pages, state, "jump");
+    const top = this.topPosition();
+    if (top !== undefined) this.#report(top);
+  }
+
+  /** Lays out the page that begins at `start`, as it was shown when the reader turned through it. */
+  #stateFrom(pages: PageView, start: PageStart): PageState {
+    const key = startKey(start);
+    return this.#nextPages.has(key)
+      ? pages.backward(this.#nextPages.get(key))
+      : pages.forward(start);
+  }
+
+  #firstStart(pages: PageView): PageStart {
+    const first = pages.items[0];
+    return { item: (first && itemKey(first)) ?? "" };
+  }
+
+  #layoutPage(
+    pages: PageView,
+    state: PageState,
+    how: "forward" | "backward" | "jump" | "refill",
+  ): void {
+    this.#page = state;
+    this.#width = this.#article?.clientWidth ?? 0;
+    this.#containerWidth = this.#options.container.clientWidth;
+    this.#pageSource = this.#pageTopPosition(pages);
+    if (how === "forward") this.#pageNumber += 1;
+    else if (how === "backward") this.#pageNumber = Math.max(1, this.#pageNumber - 1);
+    else if (how === "jump") this.#pageNumber = this.#estimatePageNumber(pages, state.start);
+    this.#reportPage();
+    this.#scheduleView();
+    if ((how === "forward" || how === "backward") && this.#pageSource !== undefined) {
+      this.#report(this.#pageSource);
+    }
+  }
+
+  /** Shows the page that holds the display position, starting at its line. */
+  #goTo(pages: PageView, position: ViewPosition, flash?: HTMLElement): void {
+    const index = pages.itemOfBlock(position.blockId);
+    const item = pages.items[index];
+    const key = item === undefined ? undefined : itemKey(item);
+    const start: PageStart =
+      key === undefined
+        ? this.#firstStart(pages)
+        : this.#element(position.blockId)?.dataset["leaf"] !== undefined
+          ? { item: key, leaf: position.blockId, offset: position.offset }
+          : { item: key };
+    this.#nextPages.clear();
+    this.#previousPages.clear();
+    this.#layoutPage(pages, pages.forward(start), "jump");
+    const top = this.topPosition();
+    if (top !== undefined) this.#report(top);
+    if (flash !== undefined) {
+      flash.classList.remove("flash");
+      flash.getBoundingClientRect();
+      flash.classList.add("flash");
+    }
+  }
+
+  /** Displays a change of the patch layer on the current page, whose start stays where it is. */
+  #updatePage(chapter: Chapter, context: RenderContext, patchView: PatchView): void {
+    const previous = this.#page;
+    const source = this.#pageSource;
+    const oldText = this.#leafText;
+    const oldLeaf = previous && this.#startLeaf(previous.start);
+    const oldShown = new Map<string, { element: HTMLElement; height: number }>();
+    for (const element of this.#pages?.shown ?? []) {
+      const key = itemKey(element);
+      if (key !== undefined) {
+        oldShown.set(key, { element, height: element.getBoundingClientRect().height });
+      }
+    }
+    this.#render(chapter, context, this.#fontSize, patchView);
+    const pages = this.#pages;
+    if (pages === undefined) return;
+    let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText);
+    if (start === undefined) {
+      // The text before the start changed, as in a rewrite of its block: its source position
+      // finds the line again.
+      const display = source && this.#displayPosition(source);
+      start = display === undefined ? this.#firstStart(pages) : this.#startFor(pages, display);
+    }
+    this.#layoutPage(pages, pages.forward(start), "refill");
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const element of pages.shown) {
+      const key = itemKey(element);
+      const old = key === undefined ? undefined : oldShown.get(key);
+      if (old?.element.textContent === element.textContent) continue;
+      if (element.classList.contains("streaming") || element.querySelector(".streaming") !== null) {
+        continue;
+      }
+      this.#transition(element, old, false);
+    }
+  }
+
+  /**
+   * The leaf and offset where a page start lies, before the chapter is rendered again. A start at
+   * the top of an item lies at the start of the item's first leaf.
+   */
+  #startLeaf(start: PageStart): { leaf: string; offset: number } | undefined {
+    if (start.leaf !== undefined && start.offset !== undefined) {
+      return { leaf: start.leaf, offset: start.offset };
+    }
+    if (start.row !== undefined || start.shift !== undefined) return undefined;
+    const pages = this.#pages;
+    const item = pages?.items[pages.indexOf(start.item)];
+    const leaf = item === undefined ? undefined : firstLeaf(item);
+    return leaf === undefined ? undefined : { leaf, offset: 0 };
+  }
+
+  /**
+   * The page start after the chapter was rendered again, while the text before it is unchanged.
+   * Streamed text grows after the start, and the answer that ends a stream replaces its
+   * provisional blocks with blocks of the same text under other IDs; neither moves the start.
+   * Inserted content has no source position of its own, so mapping through the source would
+   * move the start to the block the insertion is anchored to.
+   */
+  #carryStart(
+    pages: PageView,
+    start: PageStart,
+    position: { leaf: string; offset: number } | undefined,
+    oldText: ReadonlyMap<string, string>,
+  ): PageStart | undefined {
+    if (
+      (start.leaf === undefined || start.offset === undefined) &&
+      pages.indexOf(start.item) !== -1
+    ) {
+      return start;
+    }
+    if (position === undefined) return undefined;
+    const { leaf, offset } = position;
+    const text = oldText.get(leaf);
+    if (text === undefined) return undefined;
+    const at = (id: string): PageStart | undefined => {
+      const item = pages.items[pages.itemOfBlock(id)];
+      const key = item === undefined ? undefined : itemKey(item);
+      return key === undefined
+        ? undefined
+        : { item: key, leaf: id, offset, ...(start.exact === true ? { exact: true } : {}) };
+    };
+    if (this.#leafText.get(leaf)?.startsWith(text.slice(0, offset)) === true) {
+      return at(leaf);
+    }
+    // The text up to the start, and at least this much of the leaf, identifies the block that
+    // took the leaf's place. A block new to this rendering is preferred; the committed answer
+    // may also have been shown beside its provisional block before that block was removed.
+    const identifying = text.slice(0, Math.max(offset, 40));
+    if (identifying.trim() === "") return undefined;
+    const matching = [...this.#leafText].filter(
+      ([id, newText]) => id !== leaf && newText.startsWith(identifying),
+    );
+    const found = matching.find(([id]) => !oldText.has(id)) ?? matching[0];
+    return found === undefined ? undefined : at(found[0]);
+  }
+
+  #startFor(pages: PageView, position: ViewPosition): PageStart {
+    const item = pages.items[pages.itemOfBlock(position.blockId)];
+    const key = item === undefined ? undefined : itemKey(item);
+    if (key === undefined) return this.#firstStart(pages);
+    return this.#element(position.blockId)?.dataset["leaf"] !== undefined
+      ? { item: key, leaf: position.blockId, offset: position.offset }
+      : { item: key };
+  }
+
+  #displayPosition(position: ViewPosition): ViewPosition | undefined {
+    if (this.#patchView === undefined) return position;
+    const mapped = toDisplayPosition(this.#patchView.composed, position);
+    return mapped.ok ? mapped.value : position;
+  }
+
+  /** Fills the current page again from its start, after the page or the text changed size. */
+  #relayoutPages(): void {
+    const pages = this.#pages;
+    if (pages === undefined) return;
+    pages.setHeight(this.#pageHeight());
+    this.#nextPages.clear();
+    this.#previousPages.clear();
+    this.#lastPages.clear();
+    this.#layoutPage(pages, pages.forward(this.#page?.start ?? this.#firstStart(pages)), "jump");
+  }
+
+  #schedulePageLayout(): void {
+    if (this.#pageFrame !== 0 || this.#pages === undefined) return;
+    this.#pageFrame = requestAnimationFrame(() => {
+      this.#pageFrame = 0;
+      const pages = this.#pages;
+      const article = this.#article;
+      if (pages === undefined || article === undefined) return;
+      const height = this.#pageHeight();
+      if (
+        Math.abs(height - pages.height) >= 1 ||
+        article.clientWidth !== this.#width ||
+        this.#options.container.clientWidth !== this.#containerWidth
+      ) {
+        this.#width = article.clientWidth;
+        this.#containerWidth = this.#options.container.clientWidth;
+        this.#relayoutPages();
+      } else if (pages.contentResized) {
+        // An image or a formula on the page took its size after the page was laid out, so the
+        // page's end and the start of the next page are found again from the same start.
+        this.#nextPages.clear();
+        this.#previousPages.clear();
+        this.#lastPages.clear();
+        this.#layoutPage(
+          pages,
+          pages.forward(this.#page?.start ?? this.#firstStart(pages)),
+          "refill",
+        );
+      }
+    });
+  }
+
+  /** The height of a page: the view below the top of the chapter, less the page's foot. */
+  #pageHeight(): number {
+    const container = this.#options.container;
+    const top =
+      this.#options.host.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    return Math.max(120, container.clientHeight - top - PAGE_FOOT);
+  }
+
+  #pageTopPosition(pages: PageView): ViewPosition | undefined {
+    const display = this.#pageTopDisplay(pages);
+    return display && this.#sourcePosition(display.blockId, display.offset);
+  }
+
+  /** The displayed leaf and offset at which the page begins. */
+  #pageTopDisplay(pages: PageView): ViewPosition | undefined {
+    const start = this.#page?.start;
+    if (start?.leaf !== undefined && start.offset !== undefined) {
+      return { blockId: start.leaf, offset: start.offset };
+    }
+    // A page that continues a table begins at a row, which the table's text locates.
+    const row = start === undefined ? undefined : pages.tablePosition(start);
+    if (row !== undefined) return { blockId: row.leaf, offset: row.offset };
+    const index = start === undefined ? 0 : Math.max(0, pages.indexOf(start.item));
+    for (const item of pages.items.slice(index)) {
+      for (const leaf of [
+        ...(item.dataset["leaf"] !== undefined ? [item] : []),
+        ...item.querySelectorAll<HTMLElement>("[data-leaf]"),
+      ]) {
+        const id = leaf.dataset["block"];
+        if (id !== undefined && (this.#leafText.get(id) ?? "").trim() !== "") {
+          return { blockId: id, offset: 0 };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** The source leaves on the page, and the one about two pages ahead by predicted heights. */
+  #pageReadingView(pages: PageView): ReadingView | undefined {
+    const sourceLeaves = this.#patchView?.composed.mappings;
+    const isSource = (element: HTMLElement): boolean => {
+      const id = element.dataset["block"];
+      return (
+        id !== undefined &&
+        (sourceLeaves === undefined || sourceLeaves.has(id)) &&
+        element.closest("[hidden]") === null
+      );
+    };
+    const leavesOf = (item: HTMLElement): HTMLElement[] =>
+      [
+        ...(item.dataset["leaf"] !== undefined ? [item] : []),
+        ...item.querySelectorAll<HTMLElement>("[data-leaf]"),
+      ].filter(isSource);
+    const band = pages.band();
+    const visible = pages.shown.flatMap(leavesOf).filter((leaf) => {
+      const rect = leaf.getBoundingClientRect();
+      return rect.height > 0 && rect.bottom > band.top && rect.top < band.bottom;
+    });
+    const first = visible[0]?.dataset["block"];
+    const last = visible.at(-1)?.dataset["block"];
+    if (first === undefined || last === undefined) return undefined;
+    const lastItem = pages.shown.at(-1);
+    let ahead = last;
+    if (lastItem !== undefined && this.#chapter !== undefined) {
+      const byId = new Map(this.#chapter.blocks.map((block) => [block.id, block]));
+      const width = this.#article?.clientWidth ?? 0;
+      let height = 0;
+      for (const item of pages.items.slice(pages.items.indexOf(lastItem) + 1)) {
+        const block = byId.get(itemKey(item) ?? "");
+        if (block !== undefined) height += this.#estimator.height(block, width, this.#fontSize);
+        const leaf = leavesOf(item).at(-1)?.dataset["block"];
+        if (leaf !== undefined) ahead = leaf;
+        if (height >= 2 * pages.height) break;
+      }
+    }
+    return { first, last, ahead };
+  }
+
+  #reportPage(): void {
+    const page = this.#page;
+    if (page === undefined) return;
+    const count = Math.max(this.#pageNumber, this.#pageCount());
+    this.#options.onPage?.({
+      number: this.#pageNumber,
+      count,
+      first: page.first,
+      last: page.next === undefined,
+    });
+  }
+
+  /** The predicted number of the page that begins at `start`. */
+  #estimatePageNumber(pages: PageView, start: PageStart): number {
+    const chapter = this.#chapter;
+    if (chapter === undefined) return 1;
+    let before = 0;
+    for (const other of this.#chapters) {
+      if (other.id === chapter.id) break;
+      before += this.#chapterPages(other);
+    }
+    const index = pages.indexOf(start.item);
+    const blocks = new Set(
+      pages.items.slice(0, Math.max(0, index)).map((item) => itemKey(item) ?? ""),
+    );
+    const width = this.#article?.clientWidth ?? 0;
+    const gap = this.#fontSize * 0.9;
+    let height = 0;
+    for (const block of chapter.blocks) {
+      if (!blocks.has(block.id)) continue;
+      height += this.#estimator.height(block, width, this.#fontSize) + gap;
+    }
+    return before + Math.floor(height / pages.height) + 1;
+  }
+
+  #pageCount(): number {
+    if (this.#chapters.length === 0) return 1;
+    return this.#chapters.reduce((sum, chapter) => sum + this.#chapterPages(chapter), 0);
+  }
+
+  #chapterPages(chapter: Chapter): number {
+    const pages = this.#pages;
+    if (pages === undefined) return 1;
+    const width = this.#article?.clientWidth ?? 0;
+    const key = `${String(width)} ${String(this.#fontSize)} ${String(pages.height)}`;
+    if (key !== this.#estimateKey) {
+      this.#estimateKey = key;
+      this.#pageEstimates = new WeakMap();
+    }
+    const known = this.#pageEstimates.get(chapter);
+    if (known !== undefined) return known;
+    const gap = this.#fontSize * 0.9;
+    const height = chapter.blocks.reduce(
+      (sum, block) => sum + this.#estimator.height(block, width, this.#fontSize) + gap,
+      0,
+    );
+    const count = Math.max(1, Math.ceil(height / pages.height));
+    this.#pageEstimates.set(chapter, count);
+    return count;
+  }
+
+  /** Turns the page while a selecting drag rests at its bottom or top edge. */
+  readonly #onDrag = (event: PointerEvent): void => {
+    const pages = this.#pages;
+    const selection = window.getSelection();
+    if (
+      pages === undefined ||
+      !this.#dragging ||
+      (event.buttons & 1) === 0 ||
+      selection === null ||
+      selection.isCollapsed
+    ) {
+      this.#cancelEdgeTurn();
+      return;
+    }
+    const band = pages.band();
+    const direction = event.clientY >= band.bottom - 4 ? 1 : event.clientY <= band.top + 4 ? -1 : 0;
+    if (direction === this.#edgeDirection) return;
+    this.#cancelEdgeTurn();
+    this.#edgeDirection = direction;
+    if (direction === 0) return;
+    this.#edgeTimer = window.setTimeout(() => {
+      this.#edgeTimer = 0;
+      this.#edgeDirection = 0;
+      this.turn(direction);
+    }, EDGE_TURN_MS);
+  };
+
+  readonly #onDragEnd = (): void => {
+    this.#dragging = false;
+    this.#cancelEdgeTurn();
+  };
+
+  #cancelEdgeTurn(): void {
+    window.clearTimeout(this.#edgeTimer);
+    this.#edgeTimer = 0;
+    this.#edgeDirection = 0;
+  }
+
+  /**
+   * Keeps the moving end of a selection on the lines the page shows: a drag below the page's last
+   * line would otherwise reach lines that the page clips. Returns whether it moved the end.
+   */
+  #clampSelection(selection: globalThis.Selection): boolean {
+    const pages = this.#pages;
+    const focus = selection.focusNode;
+    if (pages === undefined || focus === null || selection.anchorNode === null) return false;
+    const leaf = (focus instanceof Element ? focus : focus.parentElement)?.closest<HTMLElement>(
+      "[data-leaf]",
+    );
+    const id = leaf?.dataset["block"];
+    if (leaf === undefined || leaf === null || id === undefined) return false;
+    const point = document.createRange();
+    point.setStart(focus, selection.focusOffset);
+    const rect = point.getClientRects()[0] ?? point.getBoundingClientRect();
+    if (rect.height === 0 && rect.top === 0) return false;
+    const band = pages.band();
+    const below = rect.top >= band.bottom - 0.5;
+    const above = rect.bottom <= band.top + 0.5;
+    if (!below && !above) return false;
+    const length = this.#leafText.get(id)?.length ?? 0;
+    // The first character on a line at or below the page's top, or below its bottom.
+    const edge = below ? band.bottom : band.top;
+    let low = 0;
+    let high = length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const top = lineTopAt(leaf, middle);
+      if (top === undefined || top < edge - 0.5) low = middle + 1;
+      else high = middle;
+    }
+    const target = rangeAt(leaf, Math.min(low, length));
+    selection.setBaseAndExtent(
+      selection.anchorNode,
+      selection.anchorOffset,
+      target.startContainer,
+      target.startOffset,
+    );
+    return true;
+  }
+
   /** Displays a chapter at its start. */
   show(chapter: Chapter, context: RenderContext, fontSize: number, patchView?: PatchView): void {
     this.#render(chapter, context, fontSize, patchView);
+    this.#nextPages.clear();
+    this.#previousPages.clear();
     this.#setScroll(0);
-    this.#captureAnchor();
+    if (this.#pages !== undefined) {
+      this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
+    } else {
+      this.#captureAnchor();
+    }
     // A caller that opens the chapter at a position scrolls there before the frame.
     window.clearTimeout(this.#viewTimer);
     this.#viewTimer = window.setTimeout(() => {
@@ -182,6 +766,7 @@ export class DocumentSurface {
   readingView(): ReadingView | undefined {
     const article = this.#article;
     if (article === undefined) return undefined;
+    if (this.#pages !== undefined) return this.#pageReadingView(this.#pages);
     const sourceLeaves = this.#patchView?.composed.mappings;
     // A hidden leaf, such as a rewrite while its source is shown, has no place in the view.
     const isSource = (element: HTMLElement): boolean => {
@@ -261,7 +846,17 @@ export class DocumentSurface {
     if (patchView !== undefined)
       this.#decorationCleanup = decorateChapter(this.#article, context, patchView, this.#leafText);
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
+    // The page's height is read before the chapter is attached, so that attaching it lays out no
+    // more than the page.
+    const pageHeight = this.#form === "pages" ? this.#pageHeight() : 0;
     this.#options.host.replaceChildren(this.#article);
+    if (this.#form === "pages") {
+      this.#pages = new PageView(
+        this.#article,
+        pageHeight,
+        (id) => this.#leafText.get(id)?.length ?? 0,
+      );
+    }
     this.#markers.render(this.#article, this.#leafText);
     this.#markApplying();
     for (const element of this.#article.querySelectorAll(".math")) {
@@ -271,7 +866,7 @@ export class DocumentSurface {
     for (const block of this.#article.children) {
       this.#resizeObserver.observe(block);
     }
-    this.#estimate();
+    if (this.#form === "scroll") this.#estimate();
   }
 
   /**
@@ -290,6 +885,10 @@ export class DocumentSurface {
     }
     for (const animation of this.#animations) animation.finish();
     this.#animations = [];
+    if (this.#pages !== undefined) {
+      this.#updatePage(chapter, context, patchView);
+      return;
+    }
     const container = this.#options.container;
     const bounds = container.getBoundingClientRect();
     const focus = this.#focusElement(bounds);
@@ -463,6 +1062,10 @@ export class DocumentSurface {
     const position = this.topPosition();
     this.#fontSize = fontSize;
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
+    if (this.#pages !== undefined) {
+      this.#relayoutPages();
+      return;
+    }
     this.#estimate();
     if (position !== undefined) {
       this.scrollTo(position);
@@ -481,6 +1084,10 @@ export class DocumentSurface {
   }
 
   restoreOffset(position: ViewPosition, offset: number): void {
+    if (this.#pages !== undefined) {
+      this.scrollTo(position);
+      return;
+    }
     const current = this.screenOffset(position);
     if (current !== undefined) {
       this.#setScroll(this.#options.container.scrollTop + current - offset);
@@ -499,9 +1106,18 @@ export class DocumentSurface {
       const mapped = toDisplayPosition(this.#patchView.composed, position);
       if (mapped.ok) position = mapped.value;
     }
+    return this.#scrollToDisplay(position, options);
+  }
+
+  /** Places a displayed leaf and offset at the top of the view. */
+  #scrollToDisplay(position: ViewPosition, options: { flash?: boolean } = {}): boolean {
     const element = this.#element(position.blockId);
     if (element === undefined) {
       return false;
+    }
+    if (this.#pages !== undefined) {
+      this.#goTo(this.#pages, position, options.flash === true ? element : undefined);
+      return true;
     }
     const container = this.#options.container;
     // The block may be outside the view and not laid out, in which case its text has no boxes to
@@ -537,10 +1153,17 @@ export class DocumentSurface {
 
   /** The source position of the passage at the top of the view. */
   topPosition(): ViewPosition | undefined {
+    const display = this.#topDisplay();
+    return display && this.#sourcePosition(display.blockId, display.offset);
+  }
+
+  /** The displayed leaf and offset of the passage at the top of the view. */
+  #topDisplay(): ViewPosition | undefined {
     const article = this.#article;
     if (article === undefined) {
       return undefined;
     }
+    if (this.#pages !== undefined) return this.#pageTopDisplay(this.#pages);
     const containerTop = this.#options.container.getBoundingClientRect().top + TOP_INSET;
     const leaves = [...article.querySelectorAll<HTMLElement>("[data-leaf]")];
     const first = firstBelow(leaves, containerTop);
@@ -554,9 +1177,9 @@ export class DocumentSurface {
       }
       const rect = leaf.getBoundingClientRect();
       if (index !== first || rect.top >= containerTop - 1) {
-        return this.#sourcePosition(id, 0);
+        return { blockId: id, offset: 0 };
       }
-      return this.#sourcePosition(id, this.#offsetAtTop(leaf, containerTop));
+      return { blockId: id, offset: this.#offsetAtTop(leaf, containerTop) };
     }
     return undefined;
   }
@@ -571,6 +1194,9 @@ export class DocumentSurface {
     this.#options.host.removeEventListener("click", this.#onClick);
     document.removeEventListener("selectionchange", this.#onSelection);
     this.#options.host.removeEventListener("pointerdown", this.#onFocus);
+    window.removeEventListener("pointermove", this.#onDrag);
+    window.removeEventListener("pointerup", this.#onDragEnd);
+    window.removeEventListener("pointercancel", this.#onDragEnd);
   }
 
   #sourcePosition(blockId: string, offset: number): ViewPosition {
@@ -588,6 +1214,7 @@ export class DocumentSurface {
 
   /** Notes the block the reader presses in, or whose patch controls the reader presses. */
   readonly #onFocus = (event: PointerEvent): void => {
+    this.#dragging = event.button === 0;
     const target = event.target instanceof Element ? event.target : null;
     const leaf =
       target?.closest<HTMLElement>("[data-leaf]") ??
@@ -603,6 +1230,7 @@ export class DocumentSurface {
       this.#options.onSelection?.(undefined);
       return;
     }
+    if (this.#pages !== undefined && this.#clampSelection(selection)) return;
     const range = selection.getRangeAt(0);
     const elementOf = (node: Node): Element | null =>
       node instanceof Element ? node : node.parentElement;
@@ -721,6 +1349,11 @@ export class DocumentSurface {
 
   readonly #onScroll = (): void => {
     const container = this.#options.container;
+    if (this.#form === "pages") {
+      // The paginated form does not scroll; focus or a link can still move the offset.
+      if (container.scrollTop !== 0) container.scrollTop = 0;
+      return;
+    }
     const own = this.#ownScroll;
     this.#ownScroll = undefined;
     if (own === undefined || Math.abs(own - container.scrollTop) >= 1) {
@@ -832,6 +1465,10 @@ export class DocumentSurface {
       this.#resizeObserver.unobserve(this.#article);
     }
     this.#mathObserver.disconnect();
+    cancelAnimationFrame(this.#pageFrame);
+    this.#pageFrame = 0;
+    this.#pages = undefined;
+    this.#page = undefined;
     this.#article = undefined;
     this.#chapter = undefined;
     this.#anchor = undefined;
@@ -918,4 +1555,16 @@ function topLevelOf(element: HTMLElement, article: HTMLElement | undefined): HTM
     current = current.parentElement;
   }
   return current;
+}
+
+/** A key that identifies a page start. */
+function startKey(start: PageStart): string {
+  return JSON.stringify([
+    start.item,
+    start.leaf ?? null,
+    start.offset ?? null,
+    start.row ?? null,
+    start.shift ?? null,
+    start.exact ?? null,
+  ]);
 }

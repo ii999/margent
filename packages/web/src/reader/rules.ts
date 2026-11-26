@@ -234,6 +234,18 @@ export class RuleSession {
       const ids = new Set(this.rules.map((rule) => rule.id));
       for (const map of [this.#applying, this.#results, this.#awaited])
         for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+      // Failures recorded before this window followed the rule, such as in an earlier session of
+      // the document. An outcome the window received itself is newer and stays.
+      for (const failure of response?.failures ?? []) {
+        const results = this.#results.get(failure.ruleId) ?? new Map<string, BlockResult>();
+        if (!results.has(failure.blockId)) {
+          results.set(failure.blockId, {
+            outcome: "failed",
+            ...(failure.message === undefined ? {} : { message: failure.message }),
+          });
+        }
+        this.#results.set(failure.ruleId, results);
+      }
     } catch (error) {
       if (load !== this.#loads) return;
       console.error("Could not load the rules of the document", error);

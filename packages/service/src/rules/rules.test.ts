@@ -683,6 +683,90 @@ describe("recomputation, exclusion, and deletion", () => {
       body: { error: "notFound" },
     });
   });
+
+  it("removes a deleted rule's result that another writer recorded before it saw the deletion", async () => {
+    agent.script(model(toRust));
+    const listing = blocks("codeListing", "setup done")[0] ?? "";
+    const rule = await create({ kind: "codeTranslation", language: "rust" });
+    await readAll();
+    const [transform] = (await patchesOf(rule.id)).filter(
+      (patch) => patch.anchor.blockId === listing,
+    );
+    if (transform === undefined) throw new Error("The rule did not translate the listing.");
+    expect((await handlers.deleteRule({ sourceId, ruleId: rule.id }, null)).status).toBe(200);
+
+    // Another computer computed the rule while offline and a reader noted its result there; its
+    // records arrive after the deletion.
+    const offline: Patch = { ...transform, id: "offline-result" };
+    const note: Patch = {
+      id: "offline-note",
+      anchor: { blockId: listing, transformId: offline.id, quote: "setup done" },
+      author: "reader",
+      trigger: { kind: "readerAction" },
+      pinned: false,
+      enabled: true,
+      createdAt: Date.now(),
+      kind: "annotation",
+      operation: "marginNote",
+      note: [{ type: "paragraph", id: "n1", content: [{ type: "text", text: "Mine." }] }],
+    };
+    await new FileStorage(installation.settings.library, "otherwrite").appendRecord(sourceId, {
+      kind: "patches",
+      writer: "otherwrite",
+      versionId,
+      time: Date.now() + 60_000,
+      counter: 0,
+      states: [
+        { patchId: offline.id, patch: offline, erase: false },
+        { patchId: note.id, patch: note, erase: false },
+      ],
+    });
+
+    // The document is opened again by a new service, which reads every writer's records.
+    await setUp();
+    expect(await patchesOf(rule.id)).toEqual([]);
+    const kept = (await layer()).patches.find((patch) => patch.id === note.id);
+    expect(kept?.anchor.transformId).toBeUndefined();
+    const source = await library.source(sourceId, versionId);
+    expect(resolveAnchor(source, await layer(), kept?.anchor ?? note.anchor).ok).toBe(true);
+    // The removal is recorded, so the records alone no longer show the result.
+    const stored = await library.loadLayer(sourceId, versionId);
+    expect(stored.patches.map((patch) => patch.id)).not.toContain(offline.id);
+  });
+
+  it("lists a rule's failed blocks to a window that opens the document later", async () => {
+    await setUp({ maxTokens: 1_000_000 });
+    const paragraph = blocks("paragraph")[0] ?? "";
+    agent.script([() => fauxAssistantMessage('{"blocks": [{"id": ', { stopReason: "length" })]);
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    const failure = {
+      ruleId: rule.id,
+      blockId: paragraph,
+      message: expect.stringContaining("cut off") as unknown,
+    };
+    expect(await handlers.listRules({ sourceId }, null)).toMatchObject({
+      status: 200,
+      body: { rules: [{ id: rule.id }], failures: [failure] },
+    });
+
+    // A new service, as when the document is reopened, still holds the block back until a retry.
+    await setUp({ maxTokens: 1_000_000 });
+    expect(await handlers.listRules({ sourceId }, null)).toMatchObject({
+      status: 200,
+      body: { failures: [failure] },
+    });
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    expect((await handlers.retryRule({ sourceId, ruleId: rule.id }, null)).status).toBe(204);
+    await settle();
+    expect(await handlers.listRules({ sourceId }, null)).toMatchObject({
+      status: 200,
+      body: { failures: [] },
+    });
+  });
 });
 
 describe("erasure", () => {

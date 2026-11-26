@@ -207,9 +207,10 @@ export type OperationRejection = Static<typeof OperationRejection>;
  * - `popover`: the result of a popover, which the requesting client shows until the reader pins
  *   or dismisses it.
  * - `failed`: nothing was committed. `provider` means the model provider refused or failed the
- *   request, and `message` is its explanation; `rejected` means the result could not be applied
- *   to the layer, because the selection changed while the model was writing; `internal` is a
- *   defect of the service.
+ *   request, and `message` is its explanation; `cutOff` means the answer stopped at the call's
+ *   output limit, so it may be incomplete; `rejected` means the result could not be applied to
+ *   the layer, because the selection changed while the model was writing; `internal` is a defect
+ *   of the service.
  * - `cancelled`: the reader cancelled it, and nothing was committed.
  */
 export const OperationOutcome = Type.Union([
@@ -219,6 +220,7 @@ export const OperationOutcome = Type.Union([
     kind: Type.Literal("failed"),
     reason: Type.Union([
       Type.Literal("provider"),
+      Type.Literal("cutOff"),
       Type.Literal("rejected"),
       Type.Literal("internal"),
     ]),
@@ -255,6 +257,20 @@ export const OperationMessage = Type.Union([
     operationId: Type.String(),
     sourceId: Id,
     outcome: OperationOutcome,
+  }),
+  /**
+   * Ends the state the service sends after it answers a subscription to the layer: an
+   * `operationStarted`, and an `operationOutput` with the text so far, for each operation still
+   * running, then this message with the popovers the service keeps for the source. A client drops
+   * its provisional state at the answer to the subscription and rebuilds it from these messages,
+   * so that an operation that ended while the client was not subscribed leaves nothing behind.
+   */
+  Type.Object({
+    type: Type.Literal("operationsReplayed"),
+    sourceId: Id,
+    popovers: Type.Array(
+      Type.Object({ operationId: Type.String(), body: Type.Array(BlockSchema) }),
+    ),
   }),
 ]);
 export type OperationMessage = Static<typeof OperationMessage>;

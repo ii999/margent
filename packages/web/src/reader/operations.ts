@@ -9,6 +9,12 @@
  * the service's transaction, takes its place.
  *
  * The window that started an operation also shows its popover, its progress, and its outcome.
+ *
+ * Each answer to a subscription to the layer, such as after a reconnection, is followed by the
+ * operations still running and the popovers the service keeps. What this window held before the
+ * answer and the service did not send again ended while the window was not subscribed: its
+ * provisional patch and its running state are dropped, and a popover it was streaming shows the
+ * kept result or is reported as lost.
  */
 
 import {
@@ -59,9 +65,12 @@ export type Report =
   | { readonly kind: "noCredential"; readonly action: Action }
   | { readonly kind: "unavailable"; readonly action: Action | "conversation" }
   | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
+  | { readonly kind: "cutOff"; readonly action: Action }
   | { readonly kind: "rejected"; readonly action: Action }
   | { readonly kind: "internal"; readonly action: Action }
-  | { readonly kind: "cancelled"; readonly action: Action };
+  | { readonly kind: "cancelled"; readonly action: Action }
+  /** The popover's operation ended while the window was disconnected, and its result is gone. */
+  | { readonly kind: "lost"; readonly action: Action };
 
 export interface StartOptions {
   readonly request: Omit<OperationRequest, "transactionId">;
@@ -77,6 +86,11 @@ export class OperationTracker {
   readonly #mine = new Set<string>();
   readonly #rects = new Map<string, PopoverState["rect"]>();
   readonly #listeners = new Set<() => void>();
+  /**
+   * After an answer to a subscription, the running operations that the service has not sent
+   * again yet. Undefined outside a replay.
+   */
+  #unconfirmed: Set<string> | undefined;
   popover: PopoverState | undefined;
   report: Report | undefined;
 
@@ -185,9 +199,19 @@ export class OperationTracker {
       this.#notify();
       return;
     }
+    if (
+      (message.type === "layerSnapshot" && message.snapshot.sourceId === this.#sourceId) ||
+      (message.type === "layerTransactions" && message.sourceId === this.#sourceId)
+    ) {
+      // The service follows the answer with the operations it still runs. Until the replay ends,
+      // the provisional patches stay, so that they do not disappear and return.
+      this.#unconfirmed = new Set(this.#running.keys());
+      return;
+    }
     if (!isOperationMessage(message) || message.sourceId !== this.#sourceId) return;
     switch (message.type) {
       case "operationStarted": {
+        this.#unconfirmed?.delete(message.operationId);
         const mine = this.#mine.has(message.transactionId);
         const existing = this.#running.get(message.operationId);
         this.#running.set(message.operationId, {
@@ -232,8 +256,44 @@ export class OperationTracker {
         if (operation.mine) this.#end(operation, message.outcome);
         break;
       }
+      case "operationsReplayed":
+        // Most replays change nothing; a notification would display the chapter again.
+        if (!this.#endReplay(message.popovers)) return;
+        break;
     }
     this.#notify();
+  }
+
+  /**
+   * Drops the operations that ended while the window was not subscribed. Returns whether it
+   * dropped any.
+   */
+  #endReplay(
+    kept: readonly { readonly operationId: string; readonly body: readonly Block[] }[],
+  ): boolean {
+    const unconfirmed = this.#unconfirmed;
+    this.#unconfirmed = undefined;
+    let changed = false;
+    for (const id of unconfirmed ?? []) {
+      const operation = this.#running.get(id);
+      if (operation === undefined) continue;
+      changed = true;
+      this.#running.delete(id);
+      this.#mine.delete(operation.transactionId);
+      this.#rects.delete(operation.transactionId);
+      const popover = this.popover;
+      if (!operation.mine || popover?.operationId !== id || popover.body !== undefined) continue;
+      // The window was streaming this popover. A committed result reaches the layer by itself, but
+      // a popover's result exists only while the service keeps it.
+      const body = kept.find((entry) => entry.operationId === id)?.body;
+      if (body !== undefined) {
+        this.popover = { ...popover, body };
+      } else {
+        this.popover = undefined;
+        this.report = { kind: "lost", action: operation.action };
+      }
+    }
+    return changed;
   }
 
   #end(operation: RunningOperation, outcome: OperationOutcome): void {
@@ -248,16 +308,28 @@ export class OperationTracker {
         if (popover !== undefined) this.popover = undefined;
         this.report = { kind: "cancelled", action: operation.action };
         return;
-      case "failed":
+      case "failed": {
         if (popover !== undefined) this.popover = undefined;
-        this.report =
-          outcome.reason === "provider"
-            ? {
-                kind: "provider",
-                action: operation.action,
-                ...(outcome.message === undefined ? {} : { message: outcome.message }),
-              }
-            : { kind: outcome.reason, action: operation.action };
+        const { action } = operation;
+        switch (outcome.reason) {
+          case "provider":
+            this.report = {
+              kind: "provider",
+              action,
+              ...(outcome.message === undefined ? {} : { message: outcome.message }),
+            };
+            return;
+          case "cutOff":
+            this.report = { kind: "cutOff", action };
+            return;
+          case "rejected":
+            this.report = { kind: "rejected", action };
+            return;
+          case "internal":
+            this.report = { kind: "internal", action };
+            return;
+        }
+      }
     }
   }
 
@@ -332,6 +404,7 @@ function isOperationMessage(message: ServerMessage): message is OperationMessage
   return (
     message.type === "operationStarted" ||
     message.type === "operationOutput" ||
-    message.type === "operationEnded"
+    message.type === "operationEnded" ||
+    message.type === "operationsReplayed"
   );
 }

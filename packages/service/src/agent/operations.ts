@@ -2,7 +2,7 @@
 //
 // An operation streams its result to every client subscribed to the source. The service keeps the
 // text of each running operation, so a client that subscribes during the stream receives it from
-// the start. The complete result is committed as one transaction under the transaction ID the
+// the start, followed by the popovers it keeps for the source. The complete result is committed as one transaction under the transaction ID the
 // requesting client chose, except a popover, which stays with the service until the reader pins
 // or dismisses it. An operation that fails or is cancelled commits nothing.
 
@@ -48,6 +48,7 @@ import {
   ACTION_SPECS,
   actionPrompt,
   maxTokens,
+  memoryBudget,
   readerMemoryPrompt,
   systemPrompt,
   targetWords,
@@ -221,14 +222,19 @@ export class Operations {
       Array.from(term).length <= TERM_LIMIT;
     const memory = library.readerMemory;
     const snapshot = await memory.snapshot();
-    const memoryPrompt = await readerMemoryPrompt(library, snapshot, {
-      sourceId,
-      versionId: current.versionId,
-      chapterId: leaf.chapterId,
-      leaves,
-      ...(term === undefined ? {} : { term }),
-      ...(summary.fiction ? { visible } : {}),
-    });
+    const memoryPrompt = await readerMemoryPrompt(
+      library,
+      snapshot,
+      {
+        sourceId,
+        versionId: current.versionId,
+        chapterId: leaf.chapterId,
+        leaves,
+        ...(term === undefined ? {} : { term }),
+        ...(summary.fiction ? { visible } : {}),
+      },
+      memoryBudget(model.contextWindow),
+    );
     await memory.record({
       kind: "asked",
       sourceId,
@@ -266,7 +272,10 @@ export class Operations {
         ? {
             explanation: {
               term,
-              dependencies: explanationDependencies(snapshot.revisions, memoryPrompt.bodies),
+              dependencies: explanationDependencies(
+                snapshot.revisions.filter(({ id }) => memoryPrompt.profileIds.has(id)),
+                memoryPrompt.bodies,
+              ),
             },
           }
         : {}),
@@ -529,6 +538,10 @@ export class Operations {
           reason: "provider",
           message: this.#options.credentials.redact(completion.message),
         };
+      } else if (completion.cutOff) {
+        // The text may end in the middle of the answer, or be empty when reasoning used the
+        // limit; committing it would replace the selection or explain it with an incomplete result.
+        outcome = { kind: "failed", reason: "cutOff" };
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
@@ -723,6 +736,10 @@ export class Operations {
     }
   }
 
+  /**
+   * Sends a subscriber the operations of the source that are still running, with their text so
+   * far, and then the popovers kept for the source, which end the replay.
+   */
   #replay(sourceId: string, deliver: (message: ServerMessage) => void): void {
     for (const operation of this.#running.values()) {
       if (operation.sourceId !== sourceId) continue;
@@ -737,6 +754,11 @@ export class Operations {
         });
       }
     }
+    const popovers: { operationId: string; body: Block[] }[] = [];
+    for (const [operationId, popover] of this.#popovers) {
+      if (popover.sourceId === sourceId) popovers.push({ operationId, body: [...popover.body] });
+    }
+    deliver({ type: "operationsReplayed", sourceId, popovers });
   }
 }
 

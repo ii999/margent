@@ -34,6 +34,7 @@ import {
   type GlossReport,
   type ReadingWindow,
   type Rule,
+  type RuleBlockFailure,
   type RuleBlockOutcome,
   type RuleParameters,
   type RuleScope,
@@ -47,7 +48,7 @@ import type { Credentials } from "../agent/credentials.js";
 import { listingCode, type Listings } from "../agent/listings.js";
 import type { Operations } from "../agent/operations.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "../agent/output.js";
-import { readerMemoryPrompt, systemPrompt } from "../agent/prompts.js";
+import { memoryBudget, readerMemoryPrompt, systemPrompt } from "../agent/prompts.js";
 import type { AgentRuntime, CallUsage, ModelInfo } from "../agent/runtime.js";
 import type { EventsConnection, HandlerResult } from "../api.js";
 import { describeError } from "../diagnostics.js";
@@ -228,6 +229,8 @@ export class Rules {
     options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) => {
       this.#clientCommitted(sourceId, versionId, previous, transaction);
     };
+    options.documents.settleLoaded = (sourceId, versionId, layer) =>
+      this.#withoutDeletedRules(sourceId, versionId, layer);
     options.library.onSourceRemoved((sourceId) => {
       this.#forget(sourceId);
     });
@@ -251,14 +254,28 @@ export class Rules {
   // Routes.
 
   async list(sourceId: string): Promise<HandlerResult<"listRules">> {
-    const { library } = this.#options;
-    const versionId = await library.currentVersion(sourceId);
-    if (versionId === undefined) return NOT_FOUND;
-    const ruleSet = await this.#ruleSet(sourceId);
-    return {
-      status: 200,
-      body: { versionId, rules: ruleSet.rules.filter((rule) => rule.versionId === versionId) },
-    };
+    const snapshot = await this.#snapshot(sourceId);
+    if (snapshot === undefined) return NOT_FOUND;
+    const { ruleSet, versionId, rules } = snapshot;
+    // The failures the scheduler holds back until the reader asks to apply the rule again.
+    const failures: RuleBlockFailure[] = [];
+    for (const rule of rules) {
+      for (const result of ruleSet.results(versionId, rule.id)) {
+        if (
+          result.outcome !== "failed" ||
+          snapshot.candidates.get(rule.id)?.has(result.blockId) !== true ||
+          this.#running.has(runningKey(sourceId, rule.id, result.blockId)) ||
+          this.#state(snapshot, rule, result.blockId).status !== "failed"
+        )
+          continue;
+        failures.push({
+          ruleId: rule.id,
+          blockId: result.blockId,
+          ...(result.message === undefined ? {} : { message: result.message }),
+        });
+      }
+    }
+    return { status: 200, body: { versionId, rules: [...rules], failures } };
   }
 
   async create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
@@ -900,13 +917,18 @@ export class Rules {
     });
     const visible = readableBlocks(source, summary.fiction, firstId, lastId);
     const memory = await library.readerMemory.snapshot();
-    const memoryPrompt = await readerMemoryPrompt(library, memory, {
-      sourceId,
-      versionId,
-      chapterId: snapshot.leaves.get(firstId)?.chapterId ?? "",
-      leaves: snapshot.leaves,
-      ...(summary.fiction ? { visible } : {}),
-    });
+    const memoryPrompt = await readerMemoryPrompt(
+      library,
+      memory,
+      {
+        sourceId,
+        versionId,
+        chapterId: snapshot.leaves.get(firstId)?.chapterId ?? "",
+        leaves: snapshot.leaves,
+        ...(summary.fiction ? { visible } : {}),
+      },
+      memoryBudget(model.contextWindow),
+    );
     const texts = items.map(({ input }) => termText(input.text));
     const occurs = (term: string) => texts.some((text) => termOccurrences(text, term).length > 0);
     const purpose = glossaryPurpose(rule.parameters);
@@ -1498,6 +1520,28 @@ export class Rules {
         throw new Error(`The rule's patches could not be changed (${error}).`);
       }
     }
+  }
+
+  /**
+   * The removal of the patches of deleted rules from a layer just read, as deleting the rule
+   * removes them: patches anchored to a removed rewrite move to the text below it. Deletion is
+   * permanent, so a result that another writer recorded before it saw the deletion, and that
+   * arrived after it, is removed when the layer is read.
+   */
+  async #withoutDeletedRules(
+    sourceId: string,
+    versionId: string,
+    layer: PatchLayer,
+  ): Promise<Transaction | undefined> {
+    const { library } = this.#options;
+    const { deleted } = await library.ruleSet(sourceId);
+    const remove = layer.patches.filter((patch) => {
+      const ruleId = ruleOf(patch);
+      return ruleId !== undefined && deleted.has(ruleId);
+    });
+    if (remove.length === 0) return undefined;
+    const source = await library.source(sourceId, versionId);
+    return changeTransaction(source, layer, { put: [], remove });
   }
 
   /** Records an exclusion when a client's transaction removes a rule's patch. */

@@ -9,6 +9,7 @@ import { parse, stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
+import { estimateTokens } from "../agent/context.js";
 import { Gate } from "../gate/gate.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
 import { startTransport } from "../transport.js";
@@ -1976,4 +1977,27 @@ it("validates pauses, erases removed history and keeps events after a peer clear
     status: 200,
     body: { explained: [], passages: 0 },
   });
+});
+
+it("keeps reader memory within its share of a small model's context window", async () => {
+  await startService({ contextWindow: 8192 });
+  const detail =
+    "The reader works through each chapter slowly, checks every claim against a second source, and wants the reasoning laid out in full sentences rather than in short lists. ";
+  for (let index = 0; index < 100; index += 1) {
+    await addProfile(`Entry ${String(index)}. ${detail.repeat(3)}`.slice(0, 490), "style");
+  }
+  const prompts: string[] = [];
+  agent.script([
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("An example within the reader's setup.");
+    },
+  ]);
+  await operate("example");
+
+  const prompt = prompts[0] ?? "";
+  const kept = prompt.match(/Entry \d+\./g) ?? [];
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.length).toBeLessThan(100);
+  expect(estimateTokens(prompt)).toBeLessThan(8192 * 0.75);
 });

@@ -34,7 +34,14 @@ import {
   PaletteIcon,
   PlusIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import type { Anchor } from "@interleaf/document";
 import { indexLocations, historyFor, remember, takeBookmark } from "./locations.js";
@@ -68,7 +75,12 @@ import { cn } from "../lib/utils.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
-import { DocumentSurface, type ReadingView, type ViewPosition } from "../surface/surface.js";
+import {
+  DocumentSurface,
+  type PageReport,
+  type ReadingView,
+  type ViewPosition,
+} from "../surface/surface.js";
 import type { PreviewState, RulePreviews } from "../surface/patches.js";
 import { GlossTracker } from "./glosses.js";
 import { MakeRulePanel, RuleList, useModelAvailable, WordingDialog } from "./RuleControls.js";
@@ -207,6 +219,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
+  const viewForm = app.preferences.view ?? "scroll";
+  const [page, setPage] = useState<PageReport | undefined>();
+  const pageRef = useRef<PageReport | undefined>(undefined);
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document.
   const viewLayer = useMemo(
@@ -722,6 +737,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       onReadingView: (view) => {
         callbacks.current.reportView(view);
       },
+      onPage: (report) => {
+        pageRef.current = report;
+        setPage(report);
+      },
       onSelection: (selected, marker) => {
         // WebKit can collapse the document selection as keyboard focus enters its actions.
         if (
@@ -759,6 +778,110 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   useEffect(() => {
     surfaceRef.current?.setFontSize(textSize);
   }, [textSize]);
+
+  useEffect(() => {
+    surfaceRef.current?.setView(viewForm);
+    if (viewForm === "scroll") {
+      pageRef.current = undefined;
+      setPage(undefined);
+    }
+  }, [viewForm]);
+
+  useEffect(() => {
+    if (composed !== undefined) surfaceRef.current?.setChapters(composed.chapters);
+  }, [composed]);
+
+  /** Turns the page, and past the end or the start of a chapter opens the next or previous one. */
+  const turnPage = useCallback(
+    (direction: 1 | -1) => {
+      const surface = surfaceRef.current;
+      if (surface === undefined) return;
+      const number = pageRef.current?.number;
+      const result = surface.turn(direction);
+      if (result === "moved") return;
+      const chapters = currentView.current?.composed.chapters ?? [];
+      const index = chapters.findIndex((chapter) => chapter.id === chapterRef.current);
+      const target = chapters[index + direction];
+      if (index === -1 || target === undefined) return;
+      openChapter(target.id);
+      if (result === "chapterStart") surface.goToEnd();
+      // The count goes on from the page turned from, rather than from a new estimate.
+      if (number !== undefined) surface.setPageNumber(number + direction);
+    },
+    [openChapter],
+  );
+
+  // In the paginated form, the arrow and page keys and the wheel turn the page.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (viewForm !== "pages" || container === null) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isEditing()) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null
+      )
+        return;
+      const direction =
+        event.key === "ArrowRight" || event.key === "PageDown"
+          ? 1
+          : event.key === "ArrowLeft" || event.key === "PageUp"
+            ? -1
+            : 0;
+      if (direction === 0) return;
+      event.preventDefault();
+      turnPage(direction);
+    };
+    let wheel = 0;
+    let quiet = 0;
+    let locked = false;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey) return;
+      // A code listing, a table, a formula, or a long margin thread that scrolls along the
+      // gesture keeps the gesture, also at its end, so that reading it never turns the page.
+      if (
+        event.target instanceof Element &&
+        (event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null ||
+          scrollsAlong(event.target, container, event))
+      )
+        return;
+      event.preventDefault();
+      window.clearTimeout(quiet);
+      // One gesture turns one page: the wheel unlocks once it has been still for a moment.
+      quiet = window.setTimeout(() => {
+        wheel = 0;
+        locked = false;
+      }, 220);
+      if (locked) return;
+      wheel += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (Math.abs(wheel) < 40) return;
+      locked = true;
+      turnPage(wheel > 0 ? 1 : -1);
+    };
+    let swipe: { x: number; y: number; id: number } | undefined;
+    const onDown = (event: PointerEvent): void => {
+      if (event.pointerType === "touch")
+        swipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    };
+    const onUp = (event: PointerEvent): void => {
+      if (swipe?.id !== event.pointerId) return;
+      const dx = event.clientX - swipe.x;
+      const dy = event.clientY - swipe.y;
+      swipe = undefined;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turnPage(dx < 0 ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKey);
+    container.addEventListener("wheel", onWheel, { passive: false });
+    container.addEventListener("pointerdown", onDown);
+    container.addEventListener("pointerup", onUp);
+    return () => {
+      window.clearTimeout(quiet);
+      window.removeEventListener("keydown", onKey);
+      container.removeEventListener("wheel", onWheel);
+      container.removeEventListener("pointerdown", onDown);
+      container.removeEventListener("pointerup", onUp);
+    };
+  }, [viewForm, turnPage]);
 
   useEffect(() => {
     if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
@@ -1502,7 +1625,11 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         <div />
       )}
 
-      <div ref={containerRef} className="reader-scroll relative min-h-0 overflow-y-auto">
+      <div
+        ref={containerRef}
+        data-view={viewForm}
+        className="reader-scroll relative min-h-0 overflow-y-auto"
+      >
         {state === "notFound" && (
           <p className="mt-16 text-center text-ink2">{t("reader.notFound")}</p>
         )}
@@ -1512,7 +1639,10 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         <div className="reader-page px-11 pt-11">
           <div ref={hostRef} />
         </div>
-        {state === "ready" && (
+        {state === "ready" && viewForm === "pages" && (
+          <PageControls page={page} onTurn={turnPage} />
+        )}
+        {state === "ready" && viewForm === "scroll" && (
           <div className="mx-auto flex max-w-[680px] justify-between gap-4 px-11 pt-6 pb-40">
             {previous !== undefined ? (
               <Button
@@ -1637,6 +1767,29 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   );
 }
 
+/**
+ * Whether an element between `target` and `container` can scroll along the main direction of a
+ * wheel gesture: it lets its content overflow in that direction, and its content is larger than
+ * it. Its position within the content does not matter.
+ */
+function scrollsAlong(target: Element, container: Element, event: WheelEvent): boolean {
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  for (
+    let element: Element | null = target;
+    element !== null && element !== container;
+    element = element.parentElement
+  ) {
+    const style = getComputedStyle(element);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    const extent = horizontal
+      ? element.scrollWidth - element.clientWidth
+      : element.scrollHeight - element.clientHeight;
+    if (extent > 1) return true;
+  }
+  return false;
+}
+
 function renderContext(
   sourceId: string,
   versionId: string,
@@ -1746,6 +1899,18 @@ function ThemeMenu({
             {t(`theme.${option}`)}
           </DropdownMenuItem>
         ))}
+        <p className="px-2 py-1 text-xs text-ink2">{t("reader.view")}</p>
+        {(["scroll", "pages"] as const).map((form) => (
+          <DropdownMenuItem
+            key={form}
+            className={cn((preferences.view ?? "scroll") === form && "font-semibold")}
+            onSelect={() => {
+              setPreferences({ view: form });
+            }}
+          >
+            {t(`reader.view.${form}`)}
+          </DropdownMenuItem>
+        ))}
         <p className="px-2 py-1 text-xs text-ink2">{t("patch.insertedStyle")}</p>
         {(["rule", "sheet", "indented"] as const).map((style) => (
           <DropdownMenuItem
@@ -1772,5 +1937,77 @@ function ThemeMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * The controls of the paginated form: the strips at the left and right edges of the view, which
+ * turn the page without changing the selection, and the foot with the page number.
+ */
+function PageControls({
+  page,
+  onTurn,
+}: {
+  page: PageReport | undefined;
+  onTurn: (direction: 1 | -1) => void;
+}) {
+  const t = useT();
+  // Pressing an edge keeps the selection, so that it can be extended on the next page.
+  const keep = (event: ReactPointerEvent): void => {
+    event.preventDefault();
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="page-edge left-0"
+        aria-label={t("reader.previousPage")}
+        tabIndex={-1}
+        onPointerDown={keep}
+        onClick={() => {
+          onTurn(-1);
+        }}
+      />
+      <button
+        type="button"
+        className="page-edge right-0"
+        aria-label={t("reader.nextPage")}
+        tabIndex={-1}
+        onPointerDown={keep}
+        onClick={() => {
+          onTurn(1);
+        }}
+      />
+      <div className="page-foot">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t("reader.previousPage")}
+          title={t("reader.previousPage")}
+          onPointerDown={keep}
+          onClick={() => {
+            onTurn(-1);
+          }}
+        >
+          <ChevronLeftIcon />
+        </Button>
+        <p className="m-0 min-w-36 text-center text-xs text-ink2 tabular-nums" aria-live="polite">
+          {page === undefined ? "" : t("reader.pageOf", { number: page.number, count: page.count })}
+        </p>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t("reader.nextPage")}
+          title={t("reader.nextPage")}
+          data-last={String(page?.last ?? false)}
+          onPointerDown={keep}
+          onClick={() => {
+            onTurn(1);
+          }}
+        >
+          <ChevronRightIcon />
+        </Button>
+      </div>
+    </>
   );
 }
