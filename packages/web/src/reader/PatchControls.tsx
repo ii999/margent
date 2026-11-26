@@ -273,7 +273,7 @@ export function PatchControls({
                     {t("patch.revert")}
                   </Button>
                 )}
-                {patch.operation === "popover" && (
+                {patch.author === "agent" && (
                   <Button
                     variant="outline"
                     onClick={() => {

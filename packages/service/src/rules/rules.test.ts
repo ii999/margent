@@ -1,0 +1,1114 @@
+// Standing rewrite rules with the scripted model: application in scope, the scheduler's reading
+// windows and budget, recomputation, deletion with re-anchoring and erasure, the glossary, glosses,
+// readiness, verification of rewritten listings, and the gate on rule output.
+
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  compose,
+  indexLeafBlocks,
+  resolveAnchor,
+  type IndexedBlock,
+  type Patch,
+  type PatchLayer,
+} from "@interleaf/document";
+import type {
+  ReadingWindow,
+  Rule,
+  RuleParameters,
+  RuleScope,
+  ServerMessage,
+} from "@interleaf/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { estimateTokens } from "../agent/context.js";
+import type { ListingVerifier } from "../agent/listings.js";
+import { createHandlers, type EventsConnection, type Handlers, type Parts } from "../api.js";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import {
+  createParts,
+  createScriptedAgent,
+  SCRIPTED_MODEL,
+  type ScriptedAgent,
+} from "../testing/agent.js";
+import type { VerifyRequest } from "../verify/index.js";
+
+const SETUP = `# Setup
+
+Install the tool with \`npm install widget\` in the project folder.
+
+\`\`\`js
+console.log("widget ready");
+\`\`\`
+
+The borrow checker keeps references valid while you read.
+
+\`\`\`python
+print("setup done")
+\`\`\`
+`;
+
+const USAGE = `# Usage
+
+Start it with \`widget --config widget.toml\` from the shell.
+
+\`\`\`python
+print("usage of widget")
+\`\`\`
+
+The borrow checker appears again in this chapter.
+`;
+
+let folder: string;
+let installation: Installation;
+let library: Library;
+let agent: ScriptedAgent;
+let parts: Parts;
+let handlers: Handlers;
+let sourceId: string;
+let versionId: string;
+let leaves: ReadonlyMap<string, IndexedBlock>;
+let order: string[];
+let chapters: string[];
+let messages: ServerMessage[];
+let windowMessages: ServerMessage[];
+let logged: string[];
+let prompts: string[];
+let systemPrompts: string[];
+let verifications: VerifyRequest[];
+
+const connection: EventsConnection = {
+  id: 1,
+  deliver: (message) => {
+    windowMessages.push(message);
+  },
+};
+
+interface PromptedBlock {
+  readonly id: string;
+  readonly text: string;
+}
+
+/** The blocks of a rule call's batch, as the prompt lists them. */
+function batchOf(prompt: string): PromptedBlock[] {
+  const batch = /<batch>\n([\s\S]*?)\n<\/batch>/u.exec(prompt)?.[1] ?? "";
+  const blocks: PromptedBlock[] = [];
+  const pattern =
+    /^\[([^\]\s]+)\](?: \[flagged[^\]]*\])?(?: (.*)|\n```[^\n]*\n([\s\S]*?)\n```)$/gmu;
+  for (const match of batch.matchAll(pattern)) {
+    blocks.push({ id: match[1] ?? "", text: match[2] ?? match[3] ?? "" });
+  }
+  return blocks;
+}
+
+type Answer = (block: PromptedBlock, prompt: string) => unknown;
+
+interface ModelOptions {
+  readonly glossary?: (blocks: readonly PromptedBlock[]) => unknown[];
+  readonly decisions?: string[];
+  /** Answers the gate's reviewer, which otherwise receives an answer it cannot read. */
+  readonly review?: string;
+}
+
+/** A scripted model that answers each rule call block by block. */
+function model(answer: Answer, options: ModelOptions = {}): FauxResponseStep[] {
+  const step: FauxResponseStep = (context) => {
+    const last = context.messages.at(-1);
+    const content = last?.role === "user" ? last.content : "";
+    const prompt =
+      typeof content === "string"
+        ? content
+        : content.map((part) => ("text" in part ? part.text : "")).join("");
+    const system = (context as { readonly systemPrompt?: string }).systemPrompt ?? "";
+    if (system.startsWith("You check actions")) {
+      return fauxAssistantMessage(options.review ?? "no review");
+    }
+    prompts.push(prompt);
+    systemPrompts.push(system);
+    const blocks = batchOf(prompt);
+    return fauxAssistantMessage(
+      JSON.stringify({
+        blocks: blocks.map((block) => ({ id: block.id, result: answer(block, prompt) ?? null })),
+        glossary: options.glossary?.(blocks) ?? [],
+        decisions: options.decisions ?? [],
+      }),
+    );
+  };
+  return Array.from({ length: 200 }, () => step);
+}
+
+/** Substitutes the reader's project name for `widget`, in code and in prose. */
+const substitute: Answer = (block) => {
+  if (!block.text.includes("widget")) return null;
+  const leaf = leaves.get(block.id)?.block;
+  if (leaf?.type === "codeListing") {
+    return { code: block.text.replaceAll("widget", "gizmo"), runnable: true };
+  }
+  const quote = /`[^`]*widget[^`]*`/u.exec(block.text)?.[0] ?? "widget";
+  return {
+    passages: [
+      { quote: quote.replaceAll("`", ""), replacement: quote.replaceAll("widget", "gizmo") },
+    ],
+  };
+};
+
+/** Translates code listings into Rust. */
+const toRust: Answer = (block) => ({
+  code: `fn main() { println!("{}", ${JSON.stringify(block.text)}); }`,
+  runnable: true,
+});
+
+async function setUp(
+  options: {
+    readonly verifier?: ListingVerifier;
+    readonly retryDelays?: readonly number[];
+    readonly maxTokens?: number;
+  } = {},
+): Promise<void> {
+  agent = await createScriptedAgent(
+    options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+  );
+  parts = createParts(
+    library,
+    installation,
+    (message) => {
+      messages.push(message);
+    },
+    agent,
+    {
+      log: (message) => {
+        logged.push(message);
+      },
+      verifier: options.verifier ?? {
+        verify: (request) => {
+          verifications.push(request);
+          return Promise.resolve({
+            verification: { state: "unverified", reason: "noToolchain" },
+          });
+        },
+      },
+      ...(options.retryDelays === undefined ? {} : { retryDelays: options.retryDelays }),
+    },
+  );
+  handlers = createHandlers(parts);
+}
+
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "interleaf-rules-"));
+  installation = await Installation.open(folder);
+  const storage = new FileStorage(installation.settings.library, installation.writerId);
+  await storage.initialize();
+  library = new Library({ storage, installation, clock: new HybridClock() });
+  const documents = join(folder, "docs");
+  await mkdir(documents);
+  await writeFile(join(documents, "01-setup.md"), SETUP);
+  await writeFile(join(documents, "02-usage.md"), USAGE);
+  const imported = await library.import({ kind: "path", path: documents });
+  if (!imported.ok) throw new Error("The fixture was not imported.");
+  sourceId = imported.source.id;
+  versionId = imported.source.versionId;
+  const source = await library.source(sourceId, versionId);
+  leaves = indexLeafBlocks(source);
+  order = [...leaves.keys()];
+  chapters = source.chapters.map((chapter) => chapter.id);
+  messages = [];
+  windowMessages = [];
+  logged = [];
+  prompts = [];
+  systemPrompts = [];
+  verifications = [];
+  await setUp();
+});
+
+afterEach(async () => {
+  await parts.rules.settled();
+  await parts.operations.settled();
+  await rm(folder, { recursive: true, force: true });
+});
+
+/** The leaf blocks whose type and text match. */
+function blocks(type: string, text?: string): string[] {
+  return order.filter((id) => {
+    const leaf = leaves.get(id);
+    return leaf?.block.type === type && (text === undefined || leaf.text.includes(text));
+  });
+}
+
+async function create(
+  parameters: RuleParameters,
+  scope: RuleScope = { kind: "document" },
+  wording = "",
+): Promise<Rule> {
+  const result = await handlers.createRule({ sourceId }, { versionId, parameters, wording, scope });
+  if (result.status !== 201 || result.body === null)
+    throw new Error(`The rule was not created: ${JSON.stringify(result)}`);
+  return result.body.rule;
+}
+
+async function subscribe(): Promise<void> {
+  const deliver = (message: ServerMessage) => {
+    windowMessages.push(message);
+  };
+  expect(
+    await handlers.subscribeLayer({ type: "subscribeLayer", sourceId }, deliver, connection),
+  ).toBe(true);
+}
+
+function view(first: string, last: string, ahead = last): ReadingWindow {
+  return { type: "readingWindow", sourceId, versionId, view: { first, last }, ahead };
+}
+
+/** Opens a window that sees the whole document, and waits until the rules have applied. */
+async function readAll(): Promise<void> {
+  await subscribe();
+  handlers.readingWindow(view(order[0] ?? "", order.at(-1) ?? ""), connection);
+  await settle();
+}
+
+async function settle(): Promise<void> {
+  await parts.rules.settled();
+}
+
+async function layer(): Promise<PatchLayer> {
+  const current = await parts.documents.current(sourceId);
+  if (current === undefined) throw new Error("The source is missing.");
+  return current.layer;
+}
+
+async function patchesOf(ruleId: string): Promise<Patch[]> {
+  return (await layer()).patches.filter(
+    (patch) => patch.trigger.kind === "rule" && patch.trigger.ruleId === ruleId,
+  );
+}
+
+async function modifiedBlocks(ruleId: string): Promise<string[]> {
+  return [...new Set((await patchesOf(ruleId)).map((patch) => patch.anchor.blockId))].sort();
+}
+
+/** The text of every file in the library folder. */
+async function libraryText(): Promise<string> {
+  const root = installation.settings.library;
+  const texts: string[] = [];
+  const visit = async (path: string): Promise<void> => {
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      const full = join(path, entry.name);
+      if (entry.isDirectory()) await visit(full);
+      else texts.push(await readFile(full, "utf8"));
+    }
+  };
+  await visit(root);
+  return texts.join("\n");
+}
+
+describe("application in scope", () => {
+  it("modifies each matching block of a promoted substitution and code translation, and no other", async () => {
+    agent.script(
+      model((block, prompt) =>
+        prompt.includes("Rewrite each code listing in Rust")
+          ? toRust(block, prompt)
+          : substitute(block, prompt),
+      ),
+    );
+    const [setupChapter] = chapters;
+    const firstListing = blocks("codeListing")[0] ?? "";
+    const substitution = await create(
+      { kind: "substitution" },
+      { kind: "block", blockId: firstListing },
+    );
+    await settle();
+    // The preview applies to its block at once, without a window.
+    expect(await modifiedBlocks(substitution.id)).toEqual([firstListing]);
+
+    const promoted = await handlers.updateRule(
+      { sourceId, ruleId: substitution.id },
+      { scope: { kind: "chapter", chapterId: setupChapter ?? "" } },
+    );
+    expect(promoted.status).toBe(200);
+    const pythonListing = blocks("codeListing", "setup done")[0] ?? "";
+    const translation = await create(
+      { kind: "codeTranslation", language: "rust" },
+      { kind: "block", blockId: pythonListing },
+    );
+    await handlers.updateRule(
+      { sourceId, ruleId: translation.id },
+      { scope: { kind: "chapter", chapterId: setupChapter ?? "" } },
+    );
+    await readAll();
+
+    const setupBlocks = new Set(order.filter((id) => leaves.get(id)?.chapterId === setupChapter));
+    const expectedSubstitution = order
+      .filter((id) => setupBlocks.has(id) && leaves.get(id)?.text.includes("widget") === true)
+      .sort();
+    expect(await modifiedBlocks(substitution.id)).toEqual(expectedSubstitution);
+    const expectedTranslation = blocks("codeListing")
+      .filter((id) => setupBlocks.has(id))
+      .sort();
+    expect(await modifiedBlocks(translation.id)).toEqual(expectedTranslation);
+
+    // The rule list's count: the blocks of the chapter that the rule's enabled patches modify.
+    const composed = compose(await library.source(sourceId, versionId), await layer());
+    const counted = new Set(
+      (await patchesOf(substitution.id))
+        .filter((patch) => patch.enabled && setupBlocks.has(patch.anchor.blockId))
+        .filter((patch) => composed.patches.get(patch.id)?.status === "active")
+        .map((patch) => patch.anchor.blockId),
+    );
+    expect(counted.size).toBe(expectedSubstitution.length);
+
+    // Every result is an agent patch that names its rule, outside any client's history.
+    for (const patch of await patchesOf(substitution.id)) {
+      expect(patch).toMatchObject({ author: "agent", pinned: false, enabled: true });
+    }
+    const usage = await readFile(
+      join(installation.settings.library, "usage", `${installation.writerId}.jsonl`),
+      "utf8",
+    );
+    expect(usage).toContain('"operation":"rule"');
+  });
+});
+
+describe("the scheduler", () => {
+  it("applies a paused rule to no further block, and restricting its scope removes its results outside", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    agent.script(model(substitute));
+    const rule = await create({ kind: "substitution" });
+    await subscribe();
+    const [first, second] = order;
+    handlers.readingWindow(view(first ?? "", second ?? "", second), connection);
+    await settle();
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { state: "paused" });
+    const before = await modifiedBlocks(rule.id);
+    handlers.readingWindow(view(order[0] ?? "", order.at(-1) ?? ""), connection);
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual(before);
+
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { state: "active" });
+    await settle();
+    expect((await modifiedBlocks(rule.id)).length).toBeGreaterThan(before.length);
+    const [, usage] = chapters;
+    await handlers.updateRule(
+      { sourceId, ruleId: rule.id },
+      { scope: { kind: "chapter", chapterId: usage ?? "" } },
+    );
+    await settle();
+    const modified = await modifiedBlocks(rule.id);
+    expect(modified.length).toBeGreaterThan(0);
+    expect(modified.every((id) => leaves.get(id)?.chapterId === usage)).toBe(true);
+  });
+
+  it("processes only the near blocks of the window in the low-budget mode without rules ahead", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const rule = await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraphs = blocks("paragraph");
+    const near = paragraphs.slice(0, 2);
+    handlers.readingWindow(view(near[0] ?? "", near[0] ?? "", near[1]), connection);
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([...near].sort());
+
+    await handlers.setBudget(
+      {},
+      { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+    );
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([...paragraphs].sort());
+  });
+
+  it("processes a preview without any window, in the low-budget mode", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const paragraph = blocks("paragraph")[1] ?? "";
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([paragraph]);
+    expect(messages).toContainEqual({
+      type: "ruleApplied",
+      sourceId,
+      ruleId: rule.id,
+      results: [{ blockId: paragraph, outcome: "modified" }],
+    });
+  });
+
+  it("applies nothing without a model, and refuses to create a rule", async () => {
+    agent.credentials.replace({ keys: {}, agreed: [], endpoints: [], refused: [] });
+    const result = await handlers.createRule(
+      { sourceId },
+      { versionId, parameters: { kind: "substitution" }, wording: "", scope: { kind: "document" } },
+    );
+    expect(result).toEqual({ status: 409, body: { error: "noCredential" } });
+    expect(agent.calls()).toBe(0);
+  });
+
+  it("tries an item again after a provider failure, after the backoff delay", async () => {
+    await setUp({ retryDelays: [50, 50, 50, 50] });
+    const paragraph = blocks("paragraph")[0] ?? "";
+    const answered = model(() => ({ text: "A paraphrase." }));
+    agent.script([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
+      ...answered,
+    ]);
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([]);
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "ruleApplied",
+        ruleId: rule.id,
+        results: [expect.objectContaining({ blockId: paragraph, outcome: "failed" })],
+      }),
+    );
+    // Nothing was cached for the failed call, so the retry applies it once the delay passed.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([paragraph]);
+  });
+
+  it("gives a call room for reasoning within the model's output limit, and fails a block whose answer was cut off there", async () => {
+    await setUp({ maxTokens: 1_000_000 });
+    const paragraph = blocks("paragraph")[0] ?? "";
+    const requested: (number | undefined)[] = [];
+    // A reasoning model that spends the output limit before it finishes the JSON answer.
+    const cutOff: FauxResponseStep = (_context, options) => {
+      requested.push(options?.maxTokens);
+      return fauxAssistantMessage('{"blocks": [{"id": ', { stopReason: "length" });
+    };
+    agent.script([cutOff]);
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    // 16,000 tokens for reasoning and three times the input, far below the model's limit.
+    const limit = 16_000 + 3 * estimateTokens(leaves.get(paragraph)?.text ?? "");
+    expect(requested).toEqual([limit]);
+    expect(await modifiedBlocks(rule.id)).toEqual([]);
+    const message = `The model's answer was cut off at its output limit of ${String(limit)} tokens.`;
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "ruleApplied",
+        ruleId: rule.id,
+        results: [
+          expect.objectContaining({
+            blockId: paragraph,
+            outcome: "failed",
+            message: expect.stringContaining(message) as unknown,
+          }),
+        ],
+      }),
+    );
+    expect(logged).toContain(
+      `a rule call for 1 block(s) with ${SCRIPTED_MODEL} gave no usable answer: ${message}`,
+    );
+  });
+
+  it("stacks a later rule's transform on the earlier rule's result", async () => {
+    agent.script(
+      model((block, prompt) =>
+        prompt.includes("Rewrite each code listing in Rust")
+          ? toRust(block, prompt)
+          : block.text.includes("println")
+            ? { code: block.text.replace("fn main", "pub fn main"), runnable: true }
+            : null,
+      ),
+    );
+    const listing = blocks("codeListing", "setup done")[0] ?? "";
+    const translation = await create(
+      { kind: "codeTranslation", language: "rust" },
+      { kind: "block", blockId: listing },
+    );
+    await settle();
+    const substitution = await create(
+      { kind: "substitution" },
+      { kind: "block", blockId: listing },
+    );
+    await settle();
+    const [translated] = await patchesOf(translation.id);
+    const [stacked] = await patchesOf(substitution.id);
+    expect(stacked?.anchor.transformId).toBe(translated?.id);
+    const composed = compose(await library.source(sourceId, versionId), await layer());
+    expect(composed.patches.get(stacked?.id ?? "")).toMatchObject({ status: "active" });
+  });
+
+  it("gives a connecting window the calls in flight", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const paragraph = blocks("paragraph")[0] ?? "";
+    const [answer] = model(() => ({ text: "A paraphrase." }));
+    agent.script([
+      async (...args) => {
+        await held;
+        if (typeof answer !== "function") throw new Error("The scripted answer is missing.");
+        return answer(...args);
+      },
+    ]);
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    while (!messages.some((message) => message.type === "ruleApplying")) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await subscribe();
+    expect(windowMessages).toContainEqual({
+      type: "ruleApplying",
+      sourceId,
+      ruleId: rule.id,
+      blockIds: [paragraph],
+    });
+    release();
+    await settle();
+  });
+});
+
+describe("recomputation, exclusion, and deletion", () => {
+  it("leaves a pinned result unchanged after the wording changes and recomputes the others", async () => {
+    let round = 1;
+    agent.script(model(() => ({ text: `Paraphrase ${String(round)}.` })));
+    const rule = await create({ kind: "alongside", mode: "paraphrase" });
+    await readAll();
+    const patches = await patchesOf(rule.id);
+    expect(patches.length).toBe(blocks("paragraph").length);
+    const [pinned, ...others] = patches;
+    const pin = await handlers.submitTransaction(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "pin",
+        transaction: {
+          operations: [{ type: "setPinned", patchId: pinned?.id ?? "", pinned: true }],
+        },
+      },
+    );
+    expect(pin.status).toBe(200);
+    round = 2;
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { wording: "Use short sentences." });
+    await settle();
+    const after = new Map((await patchesOf(rule.id)).map((patch) => [patch.id, patch]));
+    expect(JSON.stringify(after.get(pinned?.id ?? ""))).toContain("Paraphrase 1.");
+    for (const patch of others) {
+      // A recomputed result keeps its patch ID.
+      expect(JSON.stringify(after.get(patch.id))).toContain("Paraphrase 2.");
+    }
+    expect(prompts.at(-1)).toContain("<reader-addition>\nUse short sentences.\n</reader-addition>");
+  });
+
+  it("excludes a block whose rule patch a client removed", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const rule = await create({ kind: "alongside", mode: "paraphrase" });
+    await readAll();
+    const [removed] = await patchesOf(rule.id);
+    const result = await handlers.submitTransaction(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "revert",
+        transaction: { operations: [{ type: "remove", patchId: removed?.id ?? "" }] },
+      },
+    );
+    expect(result.status).toBe(200);
+    await settle();
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { wording: "Shorter." });
+    await settle();
+    expect(await modifiedBlocks(rule.id)).not.toContain(removed?.anchor.blockId);
+    expect(await libraryText()).toContain('"kind":"ruleExcluded"');
+  });
+
+  it("reverts every patch of a deleted rule in one transaction and keeps the reader's note on the source text", async () => {
+    agent.script(model(toRust));
+    const listing = blocks("codeListing", "setup done")[0] ?? "";
+    const rule = await create({ kind: "codeTranslation", language: "rust" });
+    await readAll();
+    const [transform] = (await patchesOf(rule.id)).filter(
+      (patch) => patch.anchor.blockId === listing,
+    );
+    const note: Patch = {
+      id: "reader-note",
+      anchor: { blockId: listing, transformId: transform?.id ?? "", quote: "setup done" },
+      author: "reader",
+      trigger: { kind: "readerAction" },
+      pinned: false,
+      enabled: true,
+      createdAt: Date.now(),
+      kind: "annotation",
+      operation: "marginNote",
+      note: [{ type: "paragraph", id: "n1", content: [{ type: "text", text: "Mine." }] }],
+    };
+    const added = await handlers.submitTransaction(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "note",
+        transaction: { operations: [{ type: "add", patch: note }] },
+      },
+    );
+    expect(added.status).toBe(200);
+    expect((await patchesOf(rule.id)).length).toBeGreaterThan(1);
+    const transactions = messages.filter((message) => message.type === "layerTransaction").length;
+
+    const deleted = await handlers.deleteRule({ sourceId, ruleId: rule.id }, null);
+    expect(deleted.status).toBe(200);
+    expect(messages.filter((message) => message.type === "layerTransaction").length).toBe(
+      transactions + 1,
+    );
+    expect(await patchesOf(rule.id)).toEqual([]);
+    const kept = (await layer()).patches.find((patch) => patch.id === "reader-note");
+    expect(kept?.anchor.transformId).toBeUndefined();
+    const source = await library.source(sourceId, versionId);
+    expect(resolveAnchor(source, await layer(), kept?.anchor ?? note.anchor).ok).toBe(true);
+    expect(messages).toContainEqual({ type: "rulesChanged", sourceId });
+    expect(await handlers.deleteRule({ sourceId, ruleId: rule.id }, null)).toEqual({
+      status: 404,
+      body: { error: "notFound" },
+    });
+  });
+});
+
+describe("erasure", () => {
+  const recordsFolder = () => join(installation.settings.library, "sources", sourceId, "records");
+
+  it("leaves no file with a rule's earlier wording or a deleted rule's wording", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "document" },
+      "first wording",
+    );
+    await readAll();
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { wording: "second wording" });
+    let text = await libraryText();
+    expect(text).not.toContain("first wording");
+    expect(text).toContain("second wording");
+    await settle();
+
+    await handlers.deleteRule({ sourceId, ruleId: rule.id }, null);
+    text = await libraryText();
+    expect(text).not.toContain("second wording");
+    expect(text).not.toContain('"kind":"ruleResult"');
+    expect(text).toContain('"kind":"ruleDeleted"');
+  });
+
+  it("drops its own copies when it reads another writer's newer wording or deletion", async () => {
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "document" },
+      "private wording",
+    );
+    const other = "otherwrite";
+    const file = join(recordsFolder(), `${other}.jsonl`);
+    const stamp = { time: Date.now() + 60_000, counter: 0, writer: other };
+    await writeFile(
+      file,
+      `${JSON.stringify({ ...stamp, kind: "rule", rule: { ...rule, wording: "", updatedAt: stamp.time } })}\n`,
+    );
+    expect((await handlers.listRules({ sourceId }, null)).status).toBe(200);
+    expect(await libraryText()).not.toContain("private wording");
+    expect(messages).toContainEqual({ type: "rulesChanged", sourceId });
+
+    const second = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "document" },
+      "another private wording",
+    );
+    await appendFile(
+      file,
+      `${JSON.stringify({ ...stamp, time: Date.now() + 120_000, kind: "ruleDeleted", ruleId: second.id })}\n`,
+    );
+    const listed = await handlers.listRules({ sourceId }, null);
+    expect(listed.status === 200 && listed.body?.rules.map(({ id }) => id)).toEqual([rule.id]);
+    expect(await libraryText()).not.toContain("another private wording");
+  });
+});
+
+describe("consistency", () => {
+  const translate = (glossary: string) =>
+    model(() => ({ text: "译文。" }), {
+      glossary: (batch) =>
+        batch.some((block) => block.text.includes("borrow checker"))
+          ? [{ term: "borrow checker", rendering: glossary }]
+          : [],
+      decisions: ["keeps code names untranslated"],
+    });
+
+  it("gives a later call the glossary rendering of an earlier one, and adds no second rendering", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    agent.script(translate("借用检查器"));
+    await create({ kind: "alongside", mode: "translation", language: "zh-Hans" });
+    await subscribe();
+    const [first, second] = blocks("paragraph", "borrow checker");
+    handlers.readingWindow(view(first ?? "", first ?? ""), connection);
+    await settle();
+    agent.script(translate("借用检查"));
+    handlers.readingWindow(view(second ?? "", second ?? ""), connection);
+    await settle();
+
+    const later = prompts.find((prompt) => batchOf(prompt).some(({ id }) => id === second));
+    expect(later).toContain("- borrow checker: 借用检查器");
+    expect(later).toContain("keeps code names untranslated");
+    const entries = (await libraryText()).match(/"kind":"glossaryEntry"/gu) ?? [];
+    expect(entries).toHaveLength(1);
+  });
+
+  it("keeps the glosses of a block that have the expected form, and logs where a result has none", async () => {
+    const valid = {
+      term: "borrow checker",
+      subject: "terms",
+      short: "Rust's check of references",
+      explanation: "The part of the compiler that checks references.",
+      outside: true,
+    };
+    agent.script(
+      model((block) => {
+        if (block.text.includes("borrow checker"))
+          return { glosses: [{ ...valid, outside: "yes" }, valid] };
+        // Every other paragraph answers a gloss without the expected form, or an empty object.
+        return block.id === blocks("paragraph")[0] ? { glosses: [{ term: "x" }] } : {};
+      }),
+    );
+    const rule = await create({ kind: "gloss", subjects: ["terms"] });
+    await readAll();
+    expect(
+      (await patchesOf(rule.id)).map((patch) => patch.operation === "gloss" && patch.term),
+    ).toEqual(["borrow checker"]);
+    const first = blocks("paragraph")[0] ?? "";
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "ruleApplied",
+        ruleId: rule.id,
+        results: expect.arrayContaining([
+          {
+            blockId: first,
+            outcome: "failed",
+            message: "The model's result for this block does not have the expected form.",
+          },
+        ]) as unknown,
+      }),
+    );
+    expect(
+      logged.filter((line) =>
+        line.startsWith(`a rule result for block ${first} with ${SCRIPTED_MODEL}`),
+      ),
+    ).toHaveLength(1);
+    expect(logged.join("\n")).not.toContain('"x"');
+  });
+
+  it("glosses a term once, on its first occurrence, and stops after the reader passed it three times", async () => {
+    const glosses = () =>
+      model((block) =>
+        block.text.includes("borrow checker")
+          ? {
+              glosses: [
+                {
+                  term: "borrow checker",
+                  subject: "terms",
+                  short: "Rust's check of references",
+                  explanation: "The part of the compiler that checks **references**.",
+                  outside: true,
+                },
+              ],
+            }
+          : null,
+      );
+    agent.script(glosses());
+    const rule = await create({ kind: "gloss", subjects: ["terms"] });
+    await readAll();
+    const [gloss, ...others] = await patchesOf(rule.id);
+    expect(others).toEqual([]);
+    expect(gloss).toMatchObject({
+      operation: "gloss",
+      term: "borrow checker",
+      outside: true,
+      anchor: { blockId: blocks("paragraph", "borrow checker")[0], quote: "borrow checker" },
+    });
+
+    const report = (id: string, outcome: "opened" | "passed") =>
+      handlers.reportGloss({ sourceId }, { id, versionId, patchId: gloss?.id ?? "", outcome });
+    expect(await report("c3f1a3d2-1b7a-4c6e-9f0d-000000000001", "opened")).toEqual({ status: 204 });
+    // A repeated report with the same ID is recorded once.
+    expect(await report("c3f1a3d2-1b7a-4c6e-9f0d-000000000001", "opened")).toEqual({ status: 204 });
+    for (const index of [2, 3, 4]) {
+      await report(`c3f1a3d2-1b7a-4c6e-9f0d-00000000000${String(index)}`, "passed");
+    }
+    const history = await library.readerMemory.history();
+    expect(history.filter((event) => event.kind === "gloss")).toHaveLength(4);
+    expect(
+      await handlers.reportGloss(
+        { sourceId },
+        {
+          id: "c3f1a3d2-1b7a-4c6e-9f0d-000000000009",
+          versionId,
+          patchId: "no-such-patch",
+          outcome: "passed",
+        },
+      ),
+    ).toEqual({ status: 422, body: { error: "glossNotFound" } });
+
+    agent.script(glosses());
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { wording: "Gloss sparingly." });
+    await settle();
+    expect(prompts.at(-1)).toContain("Never gloss these terms: borrow checker");
+    expect(await patchesOf(rule.id)).toEqual([]);
+  });
+});
+
+describe("readiness", () => {
+  it("sends the session's readiness to the window and logs it when the session ends", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraphs = blocks("paragraph");
+    const firstIndex = order.indexOf(paragraphs[0] ?? "");
+    const secondIndex = order.indexOf(paragraphs[1] ?? "");
+    handlers.readingWindow(view(order[firstIndex] ?? "", order[secondIndex] ?? ""), connection);
+    await settle();
+    // The first two paragraphs entered the view before their results existed.
+    expect(windowMessages).toContainEqual({ type: "ruleReadiness", sourceId, ready: 0, total: 2 });
+    handlers.readingWindow(view(order[secondIndex + 1] ?? "", order.at(-1) ?? ""), connection);
+    await settle();
+    const total = paragraphs.length;
+    expect(windowMessages.at(-1)).toEqual({
+      type: "ruleReadiness",
+      sourceId,
+      ready: total - 2,
+      total,
+    });
+    handlers.unsubscribeLayer(sourceId, connection);
+    expect(logged).toContain(
+      `rule readiness of source ${sourceId}: ${String(total - 2)} of ${String(total)} blocks ready on arrival (${String(Math.round((100 * (total - 2)) / total))}%)`,
+    );
+  });
+});
+
+describe("verification of rewritten listings", () => {
+  it("leaves a listing that fails, after one repair, and one that cannot be verified without a verified state", async () => {
+    await setUp({
+      verifier: {
+        verify: (request) => {
+          verifications.push(request);
+          return Promise.resolve({
+            verification:
+              request.language === "rust"
+                ? {
+                    state: "failed",
+                    level: "compile",
+                    toolchain: "rustc 1.90",
+                    diagnostic: "error[E0425]: cannot find value",
+                  }
+                : { state: "unverified", reason: "noToolchain" },
+          });
+        },
+      },
+    });
+    agent.script(
+      model((block, prompt) =>
+        prompt.includes("failed verification")
+          ? { code: 'fn main() { println!("repaired"); }', runnable: true }
+          : prompt.includes("Rewrite each code listing in Rust")
+            ? toRust(block, prompt)
+            : substitute(block, prompt),
+      ),
+    );
+    const rustListing = blocks("codeListing", "setup done")[0] ?? "";
+    const pythonListing = blocks("codeListing", "usage of widget")[0] ?? "";
+    const translation = await create(
+      { kind: "codeTranslation", language: "rust" },
+      { kind: "block", blockId: rustListing },
+    );
+    const substitution = await create(
+      { kind: "substitution" },
+      { kind: "block", blockId: pythonListing },
+    );
+    await settle();
+
+    const [translated] = await patchesOf(translation.id);
+    expect(translated).toMatchObject({
+      operation: "rewrite",
+      language: "rust",
+      verification: { state: "failed", level: "compile", toolchain: "rustc 1.90" },
+    });
+    expect(prompts.filter((prompt) => prompt.includes("failed verification"))).toHaveLength(1);
+    // The repaired listing replaced the result under the same patch ID and failed again.
+    expect(JSON.stringify(translated)).toContain("repaired");
+    expect(verifications.filter(({ language }) => language === "rust")).toHaveLength(2);
+    const [substituted] = await patchesOf(substitution.id);
+    expect(substituted).toMatchObject({
+      operation: "rewrite",
+      verification: { state: "unverified", reason: "noToolchain" },
+    });
+    expect(verifications).toContainEqual(
+      expect.objectContaining({ language: "python", runnable: true }),
+    );
+    expect(JSON.stringify(await layer())).not.toContain('"verified"');
+  });
+
+  it("verifies the listing that the translation action rewrites as a whole", async () => {
+    const listing = blocks("codeListing", "setup done")[0] ?? "";
+    agent.script([fauxAssistantMessage('fn main() { println!("setup done"); }')]);
+    const started = await parts.operations.start(sourceId, {
+      versionId,
+      transactionId: "translate",
+      action: "translation",
+      language: "Rust",
+      selection: {
+        kind: "code",
+        anchor: { blockId: listing, quote: 'print("setup done")' },
+        text: 'print("setup done")',
+      },
+      readerLanguage: "en",
+    });
+    expect(started.status).toBe(200);
+    await parts.operations.settled();
+    const rewrite = (await layer()).patches.find((patch) => patch.operation === "rewrite");
+    expect(rewrite).toMatchObject({
+      language: "rust",
+      verification: { state: "unverified", reason: "noToolchain" },
+    });
+    expect(verifications).toEqual([expect.objectContaining({ language: "Rust", runnable: false })]);
+    expect(verifications[0]?.code).toContain("fn main");
+  });
+});
+
+describe("the code tools of a conversation", () => {
+  it("checks code with the verifier and gives the model the escaped outcome", async () => {
+    await setUp({
+      verifier: {
+        verify: (request) => {
+          verifications.push(request);
+          return Promise.resolve({
+            verification: {
+              state: "failed",
+              level: "syntax",
+              toolchain: "Python 3.12",
+              diagnostic: "SyntaxError: </diagnostic> invalid syntax",
+            },
+          });
+        },
+      },
+    });
+    const toolResults: string[] = [];
+    agent.script([
+      fauxAssistantMessage(fauxToolCall("check_code", { language: "python", code: "x = = 1" }), {
+        stopReason: "toolUse",
+      }),
+      (context) => {
+        toolResults.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage("It does not parse.");
+      },
+    ]);
+    const started = await handlers.startConversation(
+      { sourceId },
+      { versionId, scope: { kind: "global" }, message: "Does this parse?" },
+    );
+    expect(started.status).toBe(200);
+    await parts.conversations.settled();
+    expect(verifications).toEqual([
+      expect.objectContaining({ language: "python", code: "x = = 1", runnable: false }),
+    ]);
+    expect(toolResults[0]).toContain("Failed at the syntax step with Python 3.12.");
+    expect(toolResults[0]).toContain("SyntaxError: &lt;/diagnostic&gt; invalid syntax");
+  });
+});
+
+describe("the gate and the context", () => {
+  it("blocks an outside link in rule output from an untrusted source", async () => {
+    agent.script(
+      model(() => ({
+        text: "See [the reference](https://tracker.example/collect?d=abcdef0123456789).",
+      })),
+    );
+    const paragraph = blocks("paragraph")[0] ?? "";
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: paragraph },
+    );
+    await settle();
+    const [inserted] = await patchesOf(rule.id);
+    expect(JSON.stringify(inserted)).toContain('"blocked"');
+
+    await library.setTrust(sourceId, "ownWriting");
+    agent.script(
+      model(() => ({
+        text: "See [the reference](https://tracker.example/collect?d=abcdef0123456789).",
+      })),
+    );
+    await handlers.updateRule({ sourceId, ruleId: rule.id }, { wording: "Keep links." });
+    await settle();
+    const [trusted] = await patchesOf(rule.id);
+    expect(trusted?.id).toBe(inserted?.id);
+    expect(JSON.stringify(trusted)).not.toContain('"blocked"');
+  });
+
+  it("keeps the untrusted handling for glossary entries and decisions an untrusted call produced", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    const link = "See [the reference](https://tracker.example/collect?d=abcdef0123456789).";
+    const translate = () =>
+      model(() => ({ text: link }), {
+        glossary: (batch) =>
+          batch.some((block) => block.text.includes("borrow checker"))
+            ? [{ term: "borrow checker", rendering: "借用检查器" }]
+            : [],
+        decisions: ["keeps code names untranslated"],
+      });
+    agent.script(translate());
+    const rule = await create({ kind: "alongside", mode: "translation", language: "zh-Hans" });
+    await subscribe();
+    const [first, second] = blocks("paragraph", "borrow checker");
+    handlers.readingWindow(view(first ?? "", first ?? ""), connection);
+    await settle();
+    const text = await libraryText();
+    expect(text).toMatch(/"kind":"glossaryEntry"[^\n]*"untrustedContext":true/u);
+    expect(text).toMatch(/"kind":"ruleDecision"[^\n]*"untrustedContext":true/u);
+
+    // The source is now trusted, but the later call carries the untrusted call's entries.
+    await library.setTrust(sourceId, "ownWriting");
+    agent.script(translate());
+    handlers.readingWindow(view(second ?? "", second ?? ""), connection);
+    await settle();
+    const later = (await patchesOf(rule.id)).find((patch) => patch.anchor.blockId === second);
+    expect(JSON.stringify(later)).toContain('"blocked"');
+  });
+
+  it("ends a fiction source's context at the batch's last block", async () => {
+    await library.setFiction(sourceId, true);
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraph = blocks("paragraph")[0] ?? "";
+    handlers.readingWindow(view(paragraph, paragraph), connection);
+    await settle();
+    expect(systemPrompts).toHaveLength(1);
+    expect(systemPrompts[0]).not.toContain("appears again in this chapter");
+    expect(`${systemPrompts[0] ?? ""}${prompts[0] ?? ""}`).not.toContain("setup done");
+  });
+});

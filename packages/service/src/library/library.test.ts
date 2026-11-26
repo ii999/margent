@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyTransaction, type Patch } from "@interleaf/document";
 import { beforeEach, describe, expect, it } from "vitest";
 import { describeError } from "../diagnostics.js";
-import { HybridClock } from "./clock.js";
+import { COUNTER_LIMIT, HybridClock, MAX_DRIFT } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
 import { Installation } from "./installation.js";
 import { Library } from "./library.js";
@@ -26,12 +28,15 @@ beforeEach(async () => {
   await writeFile(join(documents, "other.md"), NOTE);
 });
 
-async function openLibrary(dataFolder = data): Promise<{ library: Library; root: string }> {
+async function openLibrary(
+  dataFolder = data,
+  clock = new HybridClock(),
+): Promise<{ library: Library; root: string }> {
   const installation = await Installation.open(dataFolder);
   const root = installation.settings.library;
   const storage = new FileStorage(root, installation.writerId);
   await storage.initialize();
-  return { library: new Library({ storage, installation, clock: new HybridClock() }), root };
+  return { library: new Library({ storage, installation, clock }), root };
 }
 
 async function importFile(library: Library, path: string): Promise<string> {
@@ -231,5 +236,176 @@ describe("library", () => {
     const { library } = await openLibrary();
     await importFile(library, join(documents, "other.md"));
     expect(await readFile(join(documents, "other.md"), "utf8")).toBe(NOTE);
+  });
+});
+
+describe("records dated beyond the clock's drift bound", () => {
+  const peer = "zzzzzzzzzz";
+  const now = Date.now();
+  /** A stamp a year past this computer's clock, from another writer. */
+  const ahead = { time: now + 365 * MAX_DRIFT, counter: 0, writer: peer };
+
+  async function openAtNow(): Promise<{ library: Library; root: string; clock: HybridClock }> {
+    const clock = new HybridClock(() => now);
+    return { ...(await openLibrary(data, clock)), clock };
+  }
+
+  function expectBounded(clock: HybridClock): void {
+    expect(clock.tick().time).toBeLessThanOrEqual(now + MAX_DRIFT);
+  }
+
+  async function writePeerRecord(root: string, sourceId: string, record: object): Promise<void> {
+    const records = join(root, "sources", sourceId, "records");
+    await mkdir(records, { recursive: true });
+    await appendFile(join(records, `${peer}.jsonl`), `${JSON.stringify(record)}\n`);
+  }
+
+  it("deletes and edits a profile entry stamped far ahead", async () => {
+    const { library, root, clock } = await openAtNow();
+    const entry = (id: string, text: string) => ({
+      id,
+      category: "environment" as const,
+      text,
+      origin: "stated" as const,
+      createdAt: ahead.time,
+      updatedAt: ahead.time,
+    });
+    const deleted = entry(randomUUID(), "The reader works in a quiet room.");
+    const edited = entry(randomUUID(), "The reader reads on a train.");
+    await new FileStorage(root, peer).writeProfileRecords([
+      { ...ahead, kind: "entry", entry: deleted },
+      { ...ahead, kind: "entry", entry: edited },
+    ]);
+    expect((await library.readerMemory.profile()).map(({ text }) => text).sort()).toEqual(
+      [deleted.text, edited.text].sort(),
+    );
+
+    expect(await library.readerMemory.deleteEntry(deleted.id)).toBe(true);
+    await library.readerMemory.updateEntry(edited.id, {
+      category: "environment",
+      text: "The reader reads at home.",
+    });
+    await library.readerMemory.updateEntry(edited.id, {
+      category: "environment",
+      text: "The reader reads in a library.",
+    });
+    expectBounded(clock);
+
+    const reopened = (await openAtNow()).library;
+    expect((await reopened.readerMemory.profile()).map(({ text }) => text)).toEqual([
+      "The reader reads in a library.",
+    ]);
+  });
+
+  it("removes a patch stamped far ahead", async () => {
+    const { library, root, clock } = await openAtNow();
+    const id = await importFile(library, join(documents, "other.md"));
+    const document = await library.document(id, "desktop");
+    const chapter = document?.chapters[0];
+    if (document === undefined || chapter === undefined)
+      expect.fail("The document has no chapter.");
+    const block = (await library.chapter(id, chapter.id))?.chapter.blocks.find(
+      (candidate) => candidate.type === "paragraph",
+    );
+    if (block === undefined) expect.fail("The chapter has no paragraph.");
+    const { versionId } = document.source;
+    const patch: Patch = {
+      id: "peer-highlight",
+      kind: "annotation",
+      operation: "highlight",
+      anchor: { blockId: block.id, quote: "The first paragraph" },
+      author: "reader",
+      trigger: { kind: "readerAction" },
+      enabled: true,
+      pinned: true,
+      createdAt: ahead.time,
+    };
+    await writePeerRecord(root, id, {
+      ...ahead,
+      kind: "patches",
+      versionId,
+      states: [{ patchId: patch.id, patch, erase: false }],
+    });
+    const layer = await library.loadLayer(id, versionId);
+    expect(layer.patches.map(({ id }) => id)).toEqual([patch.id]);
+
+    const transaction = { operations: [{ type: "remove" as const, patchId: patch.id }] };
+    const applied = applyTransaction(layer, transaction);
+    if (!applied.ok) expect.fail("The removal was rejected.");
+    await library.persistTransaction(id, versionId, transaction, layer, applied.value.layer);
+    expectBounded(clock);
+
+    const reopened = (await openAtNow()).library;
+    expect((await reopened.loadLayer(id, versionId)).patches).toEqual([]);
+    expect(await reopened.readerPatches(id)).toEqual([]);
+  });
+
+  it("changes a trust mark stamped far ahead", async () => {
+    const { library, root, clock } = await openAtNow();
+    const id = await importFile(library, join(documents, "other.md"));
+    await writePeerRecord(root, id, { ...ahead, kind: "trust", trust: "ownWriting" });
+    expect((await library.list())[0]).toMatchObject({ trust: "ownWriting" });
+
+    await library.setTrust(id, "untrusted");
+    expect((await library.list())[0]).toMatchObject({ trust: "untrusted", trustBasis: "source" });
+    await library.setTrust(id, null);
+    expect((await library.list())[0]).toMatchObject({ trust: "untrusted", trustBasis: "default" });
+    expectBounded(clock);
+  });
+
+  it("does not read a record whose counter reaches the counter bound", async () => {
+    const { library, root } = await openAtNow();
+    const id = await importFile(library, join(documents, "other.md"));
+    await writePeerRecord(root, id, {
+      time: now,
+      counter: COUNTER_LIMIT,
+      writer: peer,
+      kind: "trust",
+      trust: "ownWriting",
+    });
+    expect((await library.list())[0]).toMatchObject({ trust: "untrusted", trustBasis: "default" });
+  });
+});
+
+describe("history records at the end of the clock's range", () => {
+  const peer = "zzzzzzzzzz";
+  const end = { time: Number.MAX_SAFE_INTEGER, counter: COUNTER_LIMIT - 1, writer: peer };
+  const passage = { sourceId: "aaaaaaaaaa", versionId: "bbbbbbbbbb", blockId: "p1" };
+
+  async function openWithLog(): Promise<{ library: Library; root: string; lines: string[] }> {
+    const lines: string[] = [];
+    const installation = await Installation.open(data);
+    const root = installation.settings.library;
+    const storage = new FileStorage(root, installation.writerId);
+    await storage.initialize();
+    const library = new Library({
+      storage,
+      installation,
+      clock: new HybridClock(),
+      log: (line) => lines.push(line),
+    });
+    return { library, root, lines };
+  }
+
+  it("records new events after another writer's event stamped at the end of the range", async () => {
+    const { library, root } = await openWithLog();
+    await new FileStorage(root, peer).writeHistoryRecords([
+      { ...end, kind: "asked", id: randomUUID(), ...passage, via: "meaning" },
+    ]);
+    await library.readerMemory.record({ kind: "paused", ...passage });
+    expect((await library.readerMemory.history()).map(({ kind }) => kind).sort()).toEqual([
+      "asked",
+      "paused",
+    ]);
+  });
+
+  it("logs and skips an event that cannot follow a clearing stamped at the end of the range", async () => {
+    const { library, root, lines } = await openWithLog();
+    await new FileStorage(root, peer).writeHistoryRecords([{ ...end, kind: "cleared" }]);
+    await library.readerMemory.record({ kind: "paused", ...passage });
+    expect(await library.readerMemory.history()).toEqual([]);
+    expect(lines).toEqual([
+      "a paused history record was not written: a history record of another writer is stamped at the end of the clock's range",
+    ]);
   });
 });

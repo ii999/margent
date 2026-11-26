@@ -136,6 +136,12 @@ export class GateInputs {
         content.addresses.forEach(allow);
         notes.push(...content.texts.map(withoutAddresses));
       }
+      // The wording of a standing rewrite rule is the reader's own text, as a note is.
+      for (const { wording } of (await this.#library.ruleSet(sourceId)).rules) {
+        if (wording.trim() === "") continue;
+        addressesIn(wording).forEach(allow);
+        notes.push(withoutAddresses(wording));
+      }
       const conversation = await this.#conversation(sourceId);
       conversation.addresses.forEach(allow);
       conversations.push(

@@ -22,7 +22,7 @@ export class Connection {
   createLayer(sourceId: string): LayerSession {
     return new LayerSession(sourceId, {
       send: (message) => {
-        this.#send(message);
+        this.send(message);
       },
       submit: (body) => call("submitTransaction", { sourceId }, body),
     });
@@ -34,11 +34,12 @@ export class Connection {
   }
 
   closeLayer(sourceId: string): void {
-    this.#send({ type: "unsubscribeLayer", sourceId });
+    this.send({ type: "unsubscribeLayer", sourceId });
     this.#layers.delete(sourceId);
   }
 
-  #send(message: ClientMessage): void {
+  /** Sends a message if the connection is open; a closed connection drops it. */
+  send(message: ClientMessage): void {
     if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message));
   }
   #state: ConnectionState = "connecting";

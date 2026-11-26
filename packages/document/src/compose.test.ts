@@ -11,7 +11,14 @@ import {
   visitNodes,
   withBrokenPatches,
 } from "./testing/arbitraries.js";
-import { highlight, insertBlocks, marginNote, rewrite, sourceOf } from "./testing/examples.js";
+import {
+  highlight,
+  insertBlocks,
+  marginNote,
+  paragraph,
+  rewrite,
+  sourceOf,
+} from "./testing/examples.js";
 import { applyTransaction } from "./transaction.js";
 
 function layerOf(...patches: Parameters<typeof createLayer>[0]): PatchLayer {
@@ -357,6 +364,54 @@ describe("compose", () => {
       status: "detached",
       reason: { kind: "chainConflict" },
     });
+  });
+
+  it("gives a rewritten code listing the rewrite's language, and shows a gloss as a decoration", () => {
+    const source = {
+      id: "v1",
+      chapters: [
+        {
+          id: "c",
+          title: "C",
+          blocks: [
+            { type: "codeListing" as const, id: "code", language: "python", code: "print(1)" },
+            paragraph("p", "The borrow checker rejects it."),
+          ],
+        },
+      ],
+    };
+    const translated = {
+      ...rewrite("r1", { blockId: "code", quote: "print(1)" }, 'fn main() { println!("1"); }'),
+      language: "rust",
+      verification: { state: "pending" as const },
+    };
+    const gloss = {
+      ...highlight("g1", { blockId: "p", quote: "borrow checker" }),
+      author: "agent" as const,
+      trigger: { kind: "rule" as const, ruleId: "rule-1" },
+      operation: "gloss" as const,
+      term: "borrow checker",
+      short: "Rust's check of references",
+      body: [paragraph("g1-p", "The part of the compiler that checks references.")],
+      outside: true,
+    };
+    const composed = compose(source, layerOf(translated, gloss));
+    const [listing] = composed.chapters[0]?.blocks ?? [];
+    expect(listing).toMatchObject({
+      type: "codeListing",
+      language: "rust",
+      code: 'fn main() { println!("1"); }',
+    });
+    expect(composed.decorations).toContainEqual(
+      expect.objectContaining({
+        patchId: "g1",
+        type: "gloss",
+        term: "borrow checker",
+        short: "Rust's check of references",
+        outside: true,
+        range: { start: 4, end: 18 },
+      }),
+    );
   });
 
   it("rewrites the quoted text of a table that has an empty row", () => {

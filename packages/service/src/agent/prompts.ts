@@ -222,6 +222,7 @@ async function readerHistoryPrompt(
         otherTerms.set(term, event);
       }
     } else if (
+      event.kind !== "gloss" &&
       sameVersion &&
       chapterId !== undefined &&
       leaves.get(event.blockId)?.chapterId === chapterId &&

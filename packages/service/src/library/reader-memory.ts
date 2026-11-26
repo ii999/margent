@@ -11,7 +11,7 @@ import {
   type HistoryRecord,
 } from "@interleaf/protocol";
 import { normalize } from "../gate/material.js";
-import type { HybridClock, Stamped } from "./clock.js";
+import { latestOf, type HybridClock, type Stamped, type Timestamp } from "./clock.js";
 import type { Installation } from "./installation.js";
 import {
   latestProfileRecords,
@@ -46,6 +46,7 @@ export class ReaderMemory {
   readonly #clock: HybridClock;
   readonly #installation: Installation;
   readonly #writer: string;
+  readonly #log: (message: string) => void;
   #pending: Promise<unknown> = Promise.resolve();
   #profile: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] } = {
     records: [],
@@ -57,11 +58,17 @@ export class ReaderMemory {
   };
   #snapshot?: ReaderMemorySnapshot;
 
-  constructor(storage: LibraryStorage, clock: HybridClock, installation: Installation) {
+  constructor(
+    storage: LibraryStorage,
+    clock: HybridClock,
+    installation: Installation,
+    log: (message: string) => void = () => undefined,
+  ) {
     this.#storage = storage;
     this.#clock = clock;
     this.#installation = installation;
     this.#writer = installation.writerId;
+    this.#log = log;
   }
 
   profile(): Promise<readonly ProfileEntry[]> {
@@ -120,7 +127,7 @@ export class ReaderMemory {
     return this.#serialized(async () => {
       const existing = (await this.#readProfile()).find((entry) => entry.id === id);
       if (existing === undefined) return undefined;
-      const stamp = this.#stamp();
+      const stamp = this.#stamp(this.#latestProfileRecord(id));
       const entry: ProfileEntry = {
         ...request,
         id,
@@ -136,7 +143,10 @@ export class ReaderMemory {
   deleteEntry(id: string): Promise<boolean> {
     return this.#serialized(async () => {
       if (!(await this.#readProfile()).some((entry) => entry.id === id)) return false;
-      await this.#writeProfile({ ...this.#stamp(), kind: "entryRemoved", id }, true);
+      await this.#writeProfile(
+        { ...this.#stamp(this.#latestProfileRecord(id)), kind: "entryRemoved", id },
+        true,
+      );
       return true;
     });
   }
@@ -145,8 +155,35 @@ export class ReaderMemory {
     return this.#serialized(async () => {
       await this.#readHistory();
       if (event.kind === "paused" && !(await this.#installation.rememberPause(id))) return;
-      await this.#writeHistory({ ...this.#stamp(), ...event, id });
+      if (event.kind === "gloss" && !(await this.#installation.rememberGlossReport(id))) return;
+      let stamp: Stamped;
+      try {
+        stamp = this.#stamp(this.#latestPrecedingEvent(event));
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        this.#log(
+          `a ${event.kind} history record was not written: a history record of another writer is stamped at the end of the clock's range`,
+        );
+        return;
+      }
+      await this.#writeHistory({ ...stamp, ...event, id });
     });
+  }
+
+  /**
+   * The latest record that a new history event has to follow: the latest clearing, which would
+   * otherwise remove it, and for a gloss the latest gloss of the same term, which the gloss
+   * counting reads in order. Other records leave the event's meaning unchanged in any order.
+   */
+  #latestPrecedingEvent(event: NewHistoryEvent): Timestamp | undefined {
+    const key = event.kind === "gloss" ? termKey(event.term) : undefined;
+    return latestOf(
+      this.#history.records.filter(
+        (record) =>
+          record.kind === "cleared" ||
+          (key !== undefined && record.kind === "gloss" && termKey(record.term) === key),
+      ),
+    );
   }
 
   deleteHistoryRecord(id: string): Promise<boolean> {
@@ -160,7 +197,10 @@ export class ReaderMemory {
   clearHistory(): Promise<void> {
     return this.#serialized(async () => {
       await this.#readHistory();
-      await this.#writeHistory({ ...this.#stamp(), kind: "cleared" });
+      await this.#writeHistory({
+        ...this.#stamp(latestOf(this.#history.records)),
+        kind: "cleared",
+      });
     });
   }
 
@@ -169,7 +209,8 @@ export class ReaderMemory {
     const passages = new Set<string>();
     for (const event of await this.history()) {
       if (event.kind === "explained") explanations.push(event);
-      else passages.add(`${event.sourceId}/${event.versionId}/${event.blockId}`);
+      else if (event.kind !== "gloss")
+        passages.add(`${event.sourceId}/${event.versionId}/${event.blockId}`);
     }
     return { explained: await this.explanationSummaries(explanations), passages: passages.size };
   }
@@ -273,8 +314,17 @@ export class ReaderMemory {
     if (changed) this.onChanged("history");
   }
 
-  #stamp(): Stamped {
-    return { ...this.#clock.tick(), writer: this.#writer };
+  /** The latest record of a profile entry in every writer's log. */
+  #latestProfileRecord(id: string): StampedProfileRecord | undefined {
+    return latestProfileRecords(this.#profile.records).get(id);
+  }
+
+  /**
+   * A stamp for a new record of this writer. A record that supersedes others passes the latest of
+   * them, so that it orders after them even when they are dated beyond the clock's drift bound.
+   */
+  #stamp(superseded?: Timestamp): Stamped {
+    return { ...this.#clock.tickAfter(superseded), writer: this.#writer };
   }
 
   #serialized<T>(work: () => Promise<T>): Promise<T> {

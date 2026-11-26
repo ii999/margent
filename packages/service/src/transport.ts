@@ -31,7 +31,7 @@ import { Compile } from "typebox/compile";
 import type { Validator } from "typebox/compile";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { AccessPolicy } from "./access.js";
-import type { Handlers, HandlerResult } from "./api.js";
+import type { EventsConnection, Handlers, HandlerResult } from "./api.js";
 import { StaticFiles } from "./static-files.js";
 import { describeError } from "./diagnostics.js";
 
@@ -119,6 +119,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   const policy = new AccessPolicy(options.secret, port);
   const files = new StaticFiles(options.webRoot);
   const events = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  let connections = 0;
   /** The sources each connection subscribed to, and the subscriptions it is still waiting for. */
   const subscriptions = new Map<
     WebSocket,
@@ -321,21 +322,38 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       const subscribed = new Set<string>();
       const pending = new Map<string, object>();
       subscriptions.set(connection, { subscribed, pending, clientId });
+      connections += 1;
+      const window: EventsConnection = {
+        id: connections,
+        deliver: (message) => {
+          const sourceId = "sourceId" in message ? message.sourceId : undefined;
+          if (connection.readyState === 1 && (sourceId === undefined || subscribed.has(sourceId))) {
+            send(connection, message);
+          }
+        },
+      };
       acceptEventsConnection(connection, log, (message) => {
         if (message.type === "unsubscribeLayer") {
-          pending.delete(message.sourceId);
-          subscribed.delete(message.sourceId);
+          const waiting = pending.delete(message.sourceId);
+          if (subscribed.delete(message.sourceId) || waiting)
+            handlers.unsubscribeLayer(message.sourceId, window);
           releaseIfUnused(message.sourceId);
+        } else if (message.type === "readingWindow") {
+          if (subscribed.has(message.sourceId)) handlers.readingWindow(message, window);
         } else if (message.type === "subscribeLayer") {
           const token = {};
           pending.set(message.sourceId, token);
           subscribed.delete(message.sourceId);
           handlers
-            .subscribeLayer(message, (reply) => {
-              if (connection.readyState !== 1 || pending.get(message.sourceId) !== token) return;
-              subscribed.add(message.sourceId);
-              send(connection, reply);
-            })
+            .subscribeLayer(
+              message,
+              (reply) => {
+                if (connection.readyState !== 1 || pending.get(message.sourceId) !== token) return;
+                subscribed.add(message.sourceId);
+                send(connection, reply);
+              },
+              window,
+            )
             .then((found) => {
               if (!found) log("layer subscription refused: source not found");
             })
@@ -348,7 +366,10 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         const sources = new Set([...subscribed, ...pending.keys()]);
         pending.clear();
         subscriptions.delete(connection);
-        for (const sourceId of sources) releaseIfUnused(sourceId);
+        for (const sourceId of sources) {
+          handlers.unsubscribeLayer(sourceId, window);
+          releaseIfUnused(sourceId);
+        }
       });
     });
   });

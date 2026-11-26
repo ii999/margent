@@ -29,6 +29,16 @@ export interface ViewPosition {
   readonly offset: number;
 }
 
+/**
+ * The leaf blocks of the source in the view: the first and last in the viewport, and the last
+ * one within two viewport heights below it, as the predicted heights of blocks place them.
+ */
+export interface ReadingView {
+  readonly first: string;
+  readonly last: string;
+  readonly ahead: string;
+}
+
 export interface SurfaceOptions {
   /** The element that scrolls. */
   readonly container: HTMLElement;
@@ -43,10 +53,16 @@ export interface SurfaceOptions {
   readonly onBlocked?: (blocked: BlockedChip) => void;
   readonly onSelection?: (selection: Selection | undefined, marker?: TermMarker) => void;
   readonly onMarker?: (marker: TermMarker | undefined) => void;
+  /** Called when a chapter is shown and when the view settles after scrolling. */
+  readonly onReadingView?: (view: ReadingView) => void;
 }
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
 const TOP_INSET = 4;
+/** How long the view stays still before it counts as settled after scrolling. */
+const SETTLE_MS = 150;
+/** The shortest interval between two reports of the reading view. */
+const READING_VIEW_INTERVAL_MS = 500;
 
 export class DocumentSurface {
   readonly #options: SurfaceOptions;
@@ -75,6 +91,11 @@ export class DocumentSurface {
   #knownScroll = 0;
   #animations: Animation[] = [];
   #decorationCleanup: (() => void) | undefined;
+  #viewTimer = 0;
+  #viewReportedAt = -Infinity;
+  #viewReported: string | undefined;
+  /** Blocks that a standing rewrite rule is being applied to. */
+  #applying: ReadonlySet<string> = new Set();
 
   constructor(options: SurfaceOptions) {
     this.#options = options;
@@ -127,6 +148,105 @@ export class DocumentSurface {
     this.#render(chapter, context, fontSize, patchView);
     this.#setScroll(0);
     this.#captureAnchor();
+    // A caller that opens the chapter at a position scrolls there before the frame.
+    window.clearTimeout(this.#viewTimer);
+    this.#viewTimer = window.setTimeout(() => {
+      this.#reportView(true);
+    }, 0);
+  }
+
+  /** Marks the blocks that a standing rewrite rule is being applied to. */
+  setApplying(blockIds: ReadonlySet<string>): void {
+    this.#applying = blockIds;
+    this.#markApplying();
+  }
+
+  #markApplying(): void {
+    const article = this.#article;
+    if (article === undefined) return;
+    for (const element of article.querySelectorAll<HTMLElement>(".rule-applying")) {
+      if (!this.#applying.has(element.dataset["block"] ?? "")) {
+        element.classList.remove("rule-applying");
+        element.removeAttribute("aria-busy");
+      }
+    }
+    for (const id of this.#applying) {
+      const element = this.#element(id);
+      if (element?.dataset["leaf"] === undefined) continue;
+      element.classList.add("rule-applying");
+      element.setAttribute("aria-busy", "true");
+    }
+  }
+
+  /** The leaf blocks of the source in the view, or undefined before a chapter is displayed. */
+  readingView(): ReadingView | undefined {
+    const article = this.#article;
+    if (article === undefined) return undefined;
+    const sourceLeaves = this.#patchView?.composed.mappings;
+    // A hidden leaf, such as a rewrite while its source is shown, has no place in the view.
+    const isSource = (element: HTMLElement): boolean => {
+      const id = element.dataset["block"];
+      return (
+        id !== undefined &&
+        (sourceLeaves === undefined || sourceLeaves.has(id)) &&
+        element.closest("[hidden]") === null
+      );
+    };
+    const leaves = [...article.querySelectorAll<HTMLElement>("[data-leaf]")].filter(isSource);
+    const bounds = this.#options.container.getBoundingClientRect();
+    const firstIndex = Math.min(firstBelow(leaves, bounds.top), leaves.length - 1);
+    const lastIndex = Math.max(firstIndex, lastAbove(leaves, bounds.bottom));
+    const first = leaves[firstIndex];
+    const last = leaves[lastIndex];
+    if (first === undefined || last === undefined) return undefined;
+    // Blocks below the view are not laid out and hold their predicted height, so the top-level
+    // blocks place the limit; the last source leaf of the last one that starts above it is ahead.
+    // Popovers and other controls appended to the chapter hold no source leaf.
+    const limit = bounds.bottom + 2 * bounds.height;
+    const blocks = [...article.children].flatMap((block) => {
+      if (!(block instanceof HTMLElement)) return [];
+      const inner = [
+        ...(block.dataset["leaf"] !== undefined ? [block] : []),
+        ...block.querySelectorAll<HTMLElement>("[data-leaf]"),
+      ].filter(isSource);
+      const lastLeaf = inner.at(-1);
+      return lastLeaf === undefined ? [] : [{ block, lastLeaf }];
+    });
+    const reached =
+      blocks[
+        lastAbove(
+          blocks.map(({ block }) => block),
+          limit,
+        )
+      ];
+    const ahead =
+      reached !== undefined && leaves.indexOf(reached.lastLeaf) > lastIndex
+        ? reached.lastLeaf
+        : last;
+    const id = (element: HTMLElement): string => element.dataset["block"] ?? "";
+    return { first: id(first), last: id(last), ahead: id(ahead) };
+  }
+
+  /** Reports the reading view after the view settles, at most once per interval. */
+  #scheduleView(): void {
+    window.clearTimeout(this.#viewTimer);
+    const wait = Math.max(
+      SETTLE_MS,
+      this.#viewReportedAt + READING_VIEW_INTERVAL_MS - performance.now(),
+    );
+    this.#viewTimer = window.setTimeout(() => {
+      this.#reportView(false);
+    }, wait);
+  }
+
+  #reportView(always: boolean): void {
+    const view = this.readingView();
+    if (view === undefined) return;
+    const key = JSON.stringify(view);
+    if (!always && key === this.#viewReported) return;
+    this.#viewReported = key;
+    this.#viewReportedAt = performance.now();
+    this.#options.onReadingView?.(view);
   }
 
   /** Replaces the rendered chapter without changing the scroll offset. */
@@ -143,6 +263,7 @@ export class DocumentSurface {
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
     this.#options.host.replaceChildren(this.#article);
     this.#markers.render(this.#article, this.#leafText);
+    this.#markApplying();
     for (const element of this.#article.querySelectorAll(".math")) {
       this.#mathObserver.observe(element);
     }
@@ -441,6 +562,7 @@ export class DocumentSurface {
   }
 
   destroy(): void {
+    window.clearTimeout(this.#viewTimer);
     this.#clear();
     this.#resizeObserver.disconnect();
     this.#mathObserver.disconnect();
@@ -616,6 +738,7 @@ export class DocumentSurface {
       }
     }
     this.#knownScroll = container.scrollTop;
+    this.#scheduleView();
     if (this.#frame !== 0) {
       return;
     }
@@ -723,6 +846,22 @@ function topLevelBlock(element: HTMLElement): HTMLElement {
     current = current.parentElement;
   }
   return current;
+}
+
+/** The index of the last element, in document order, whose top edge lies above `y`, or -1. */
+function lastAbove(elements: readonly Element[], y: number): number {
+  let low = 0;
+  let high = elements.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const element = elements[middle];
+    if (element !== undefined && element.getBoundingClientRect().top < y) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low - 1;
 }
 
 /** The index of the first element, in document order, whose bottom edge lies below `y`. */

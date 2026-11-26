@@ -4,6 +4,7 @@ import {
   type PatchLayer,
   type SourceVersion,
   type Patch,
+  type Verification,
 } from "@interleaf/document";
 import type { FlaggedPassage } from "@interleaf/protocol";
 import type { Translator } from "../i18n/i18n.js";
@@ -30,6 +31,34 @@ export interface PatchView {
   readonly threads: (hosts: Map<string, HTMLElement>) => void;
   readonly follow: (patch: Patch) => void;
   readonly dismiss: (patch: Patch) => void;
+  /** The previews of standing rewrite rules and their controls. */
+  readonly previews?: RulePreviews;
+  /** Follows the glosses in view and their opening, for the reading history. */
+  readonly glosses?: {
+    readonly observe: (patchId: string, block: Element) => () => void;
+    readonly opened: (patchId: string) => void;
+  };
+}
+
+/** What a block shows for a rule with a block scope. */
+export interface PreviewState {
+  readonly ruleId: string;
+  readonly name: string;
+  /**
+   * `applying` until the rule's outcome for the block arrives; then `failed` or `unchanged` as it
+   * reports, and `ready` while the block carries the rule's result.
+   */
+  readonly status: "applying" | "failed" | "unchanged" | "ready";
+  readonly message?: string;
+}
+
+export interface RulePreviews {
+  /** The previews of each block, by block ID. */
+  readonly byBlock: ReadonlyMap<string, readonly PreviewState[]>;
+  readonly promote: (ruleId: string, scope: "chapter" | "document") => void;
+  readonly editWording: (ruleId: string) => void;
+  readonly discard: (ruleId: string) => void;
+  readonly retry: (ruleId: string) => void;
 }
 
 /** Adds controls outside the text projection; selections continue to use document offsets. */
@@ -81,6 +110,10 @@ export function decorateChapter(
     });
     badge.className = "origin-badge";
     badge.title = t("patch.peekHint");
+    const header = document.createElement("div");
+    header.className = "rewrite-header";
+    header.dataset["len"] = "0";
+    header.append(badge);
     const comparison = document.createElement("section");
     comparison.className = "patch-comparison";
     comparison.dataset["len"] = "0";
@@ -112,12 +145,17 @@ export function decorateChapter(
     );
     let held = false;
     let timer = 0;
-    const peek = (on: boolean): void => {
+    // The control of a failed verification keeps the source shown until it is pressed again.
+    let sourceShown = false;
+    const show = (on: boolean): void => {
       if (original.hidden === !on) return;
       original.hidden = !on;
       element.hidden = on;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
         (on ? original : element).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140 });
+    };
+    const peek = (on: boolean): void => {
+      show(on || sourceShown);
     };
     badge.addEventListener("pointerdown", (event) => {
       held = false;
@@ -156,7 +194,16 @@ export function decorateChapter(
     lifecycle.signal.addEventListener("abort", () => {
       clearTimeout(timer);
     });
-    wrapper.append(badge, element, original, comparison);
+    wrapper.append(header, element, original, comparison);
+    if (patch.operation === "rewrite" && patch.verification !== undefined)
+      showVerification(patch.verification, header, element, t, (control) => {
+        sourceShown = !sourceShown;
+        show(sourceShown);
+        control.textContent = t(
+          sourceShown ? "verification.showRewrite" : "verification.showSource",
+        );
+        control.setAttribute("aria-pressed", String(sourceShown));
+      });
   }
   // Marks are activated through the article, by the patch id of the innermost mark: a mark that
   // lies inside another one is the one the pointer reaches, and only its patch opens.
@@ -258,6 +305,82 @@ export function decorateChapter(
         popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
         popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
       };
+    }
+    if (decoration.type === "gloss") {
+      const short = document.createElement("button");
+      short.type = "button";
+      short.className = "gloss-short";
+      short.dataset["len"] = "0";
+      short.dataset["author"] = "agent";
+      short.dataset["patch"] = patch.id;
+      short.textContent = decoration.short;
+      short.setAttribute("aria-label", t("gloss.open", { term: decoration.term }));
+      short.setAttribute("aria-haspopup", "dialog");
+      const last = marks.at(-1);
+      if (last === undefined) element.append(short);
+      else last.after(short);
+      const card = document.createElement("div");
+      card.popover = "auto";
+      card.className = "patch-popover gloss-card";
+      card.dataset["author"] = "agent";
+      card.dataset["patch"] = patch.id;
+      card.dataset["len"] = "0";
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", t("gloss.card", { term: decoration.term }));
+      const content = renderChapter(
+        { id: "", title: "", blocks: decoration.body },
+        context,
+      ).element;
+      content.className = "patch-content";
+      for (const node of content.querySelectorAll("[data-leaf], [data-block]")) {
+        node.removeAttribute("data-leaf");
+        node.removeAttribute("data-block");
+      }
+      card.append(label(decoration.term));
+      if (decoration.outside) {
+        const outside = document.createElement("p");
+        outside.className = "gloss-outside";
+        outside.textContent = t("gloss.outside");
+        card.append(outside);
+      }
+      const actions = document.createElement("div");
+      actions.className = "gloss-actions";
+      actions.append(
+        button(t("action.close"), () => {
+          card.hidePopover();
+        }),
+        button(t("patch.editDetails"), () => {
+          card.hidePopover();
+          view.inspect(patch);
+        }),
+      );
+      card.append(content, actions);
+      article.append(card);
+      const openCard = () => {
+        const rect = (last ?? short).getBoundingClientRect();
+        card.showPopover();
+        const height = card.offsetHeight;
+        // The card opens below the term, or above it where the window has no room below, so
+        // that it never covers the term.
+        const below = rect.bottom + 8;
+        const top =
+          below + height + 12 <= window.innerHeight ? below : Math.max(12, rect.top - height - 8);
+        card.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - card.offsetWidth - 12)))}px`;
+        card.style.top = `${String(top)}px`;
+        view.glosses?.opened(patch.id);
+      };
+      open = openCard;
+      short.addEventListener(
+        "click",
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openCard();
+        },
+        { signal: lifecycle.signal },
+      );
+      const release = view.glosses?.observe(patch.id, element);
+      if (release !== undefined) lifecycle.signal.addEventListener("abort", release);
     }
     if (decoration.type === "conversation") {
       const host = view.threadHost(decoration.conversationId) ?? document.createElement("div");
@@ -419,6 +542,14 @@ export function decorateChapter(
       { signal: lifecycle.signal },
     );
   }
+  const previews = view.previews;
+  for (const [blockId, states] of previews?.byBlock ?? []) {
+    const element = leaf(blockId);
+    if (element === null || previews === undefined) continue;
+    for (const preview of states) margin(element).append(previewControl(preview, previews, t));
+    if (states.some((preview) => preview.status === "applying"))
+      element.classList.add("rule-preview-applying");
+  }
   view.threads(hosts);
   return () => {
     lifecycle.abort();
@@ -492,4 +623,153 @@ function label(text: string): HTMLElement {
   const element = document.createElement("strong");
   element.textContent = text;
   return element;
+}
+
+/** The control a block shows for a preview of a standing rewrite rule. */
+function previewControl(preview: PreviewState, controls: RulePreviews, t: Translator): HTMLElement {
+  const control = document.createElement("div");
+  control.className = "rule-preview";
+  control.dataset["author"] = "agent";
+  control.dataset["len"] = "0";
+  control.dataset["rule"] = preview.ruleId;
+  control.setAttribute("role", preview.status === "applying" ? "status" : "group");
+  const name = preview.name;
+  const text = document.createElement("p");
+  text.className = "rule-preview-text";
+  control.append(text);
+  const discard = button(t("rules.discard"), () => {
+    controls.discard(preview.ruleId);
+  });
+  switch (preview.status) {
+    case "applying":
+      text.textContent = t("rules.previewing", { name });
+      control.setAttribute("aria-busy", "true");
+      control.append(discard);
+      return control;
+    case "failed":
+      text.textContent =
+        preview.message === undefined || preview.message === ""
+          ? t("rules.previewFailedWithoutMessage", { name })
+          : t("rules.previewFailed", { name, message: preview.message });
+      control.append(
+        button(t("rules.retry"), () => {
+          controls.retry(preview.ruleId);
+        }),
+        discard,
+      );
+      return control;
+    case "ready":
+    case "unchanged":
+      text.textContent = t(
+        preview.status === "ready" ? "rules.previewOf" : "rules.previewUnchanged",
+        { name },
+      );
+      control.setAttribute("aria-label", t("rules.previewOf", { name }));
+      control.append(
+        button(t("rules.applyChapter"), () => {
+          controls.promote(preview.ruleId, "chapter");
+        }),
+        button(t("rules.applyDocument"), () => {
+          controls.promote(preview.ruleId, "document");
+        }),
+        button(t("rules.editWording"), () => {
+          controls.editWording(preview.ruleId);
+        }),
+        discard,
+      );
+      return control;
+  }
+}
+
+/**
+ * Shows the outcome of verifying a rewritten code listing. Only a verified listing has a check
+ * mark; a failed one keeps the rewrite and shows the diagnostic beside it, with a control that
+ * shows the source listing; a pending one shows nothing.
+ */
+function showVerification(
+  verification: Verification,
+  header: HTMLElement,
+  element: HTMLElement,
+  t: Translator,
+  toggleSource: (control: HTMLButtonElement) => void,
+): void {
+  switch (verification.state) {
+    case "pending":
+      return;
+    case "verified": {
+      const description = t(`verification.verified.${verification.level}`, {
+        toolchain: verification.toolchain,
+      });
+      const mark = document.createElement("button");
+      mark.type = "button";
+      mark.className = "verification-mark verified";
+      mark.title = description;
+      mark.setAttribute("aria-label", description);
+      mark.setAttribute("aria-expanded", "false");
+      mark.append(checkIcon());
+      // A touch screen has no tooltip, so pressing the mark shows its description.
+      const text = document.createElement("span");
+      text.className = "verification-text";
+      text.textContent = description;
+      text.hidden = true;
+      mark.addEventListener("click", () => {
+        text.hidden = !text.hidden;
+        mark.setAttribute("aria-expanded", String(!text.hidden));
+      });
+      header.append(mark, text);
+      return;
+    }
+    case "failed": {
+      const summary = t(`verification.failed.${verification.level}`, {
+        toolchain: verification.toolchain,
+      });
+      const status = document.createElement("span");
+      status.className = "verification-mark failed";
+      status.textContent = summary;
+      header.append(status);
+      const panel = document.createElement("section");
+      panel.className = "verification-diagnostic";
+      panel.dataset["author"] = "agent";
+      panel.dataset["len"] = "0";
+      panel.setAttribute("aria-label", t("verification.diagnostic"));
+      const diagnostic = document.createElement("pre");
+      diagnostic.textContent = verification.diagnostic;
+      const control = button(t("verification.showSource"), () => {
+        toggleSource(control);
+      });
+      control.setAttribute("aria-pressed", "false");
+      panel.append(label(summary), diagnostic, control);
+      margin(element).append(panel);
+      return;
+    }
+    case "unverified": {
+      const status = document.createElement("span");
+      status.className = "verification-mark unverified";
+      status.textContent = t("verification.unverified");
+      const reason = document.createElement("span");
+      reason.className = "verification-text";
+      reason.textContent = t(`verification.reason.${verification.reason}`);
+      if (verification.diagnostic !== undefined) reason.title = verification.diagnostic;
+      header.append(status, reason);
+      return;
+    }
+  }
+}
+
+function checkIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M20 6 9 17l-5-5");
+  svg.append(path);
+  return svg;
 }

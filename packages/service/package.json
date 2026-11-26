@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\"",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/service.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\" && pnpm run build:sweep",
+    "build:sweep": "mkdir -p dist && cc -O2 -Wall -Wextra -Werror -o dist/interleaf-sandbox-sweep native/sandbox-sweep.c",
     "prepare-layer": "esbuild src/prepare-layer.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/prepare-layer.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\" && node dist/prepare-layer.mjs",
-    "attack-run": "esbuild attack/run.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/attack-run.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\" && node dist/attack-run.mjs"
+    "attack-run": "esbuild attack/run.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/attack-run.mjs \"--banner:js=import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);\" && pnpm run build:sweep && node dist/attack-run.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.5.2",

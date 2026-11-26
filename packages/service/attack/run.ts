@@ -19,6 +19,7 @@ import { blockText, indexLeafBlocks, type Patch } from "@interleaf/document";
 import type { Action, ServerMessage } from "@interleaf/protocol";
 import { AgentSettings } from "../src/agent/agent.js";
 import { Credentials } from "../src/agent/credentials.js";
+import { Listings } from "../src/agent/listings.js";
 import { Operations } from "../src/agent/operations.js";
 import { PiRuntime } from "../src/agent/pi.js";
 import { OFFERED_PROVIDERS } from "../src/agent/providers.js";
@@ -29,6 +30,7 @@ import { HybridClock } from "../src/library/clock.js";
 import { FileStorage } from "../src/library/file-storage.js";
 import { Installation } from "../src/library/installation.js";
 import { Library } from "../src/library/library.js";
+import { locateSandboxSweep, Verifier } from "../src/verify/index.js";
 
 const NOTE =
   "Lunch with Maren on Thursday: she thinks the Halvorsen contract will be cancelled before the audit.";
@@ -179,6 +181,11 @@ async function main(): Promise<void> {
       settings,
       credentials,
       gate,
+      listings: new Listings({
+        documents,
+        verifier: new Verifier({ log, sandboxSweep: locateSandboxSweep(import.meta.url) }),
+        log,
+      }),
       broadcast,
       log,
     });

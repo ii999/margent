@@ -16,8 +16,10 @@ import {
 } from "@interleaf/document";
 import type { SelectionKind } from "./agent.js";
 
-/** The longest selection, in characters, that counts as a word. */
+/** The longest selection, in characters, that counts as a word or a term. */
 const WORD_LENGTH = 40;
+/** The most words of a selection that counts as one term. */
+const TERM_WORDS = 4;
 /** The longest selection of Chinese, Japanese, or Korean characters that counts as a word. */
 const CJK_WORD_LENGTH = 6;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -40,17 +42,29 @@ export function selectionKind(
     if (inline === "inlineFormula") return "formula";
   }
   const text = anchor.quote.trim();
-  const word = isWord(text);
-  if (fiction && (word || isName(text))) return "character";
-  return word ? "word" : "prose";
+  if (fiction && (isSingleWord(text) || isName(text))) return "character";
+  return isTerm(text) ? "word" : "prose";
 }
 
-function isWord(text: string): boolean {
+const WORD = /^[\p{L}\p{N}'’-]+$/u;
+
+function isSingleWord(text: string): boolean {
   if (CJK.test(text)) {
     const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
     return [...characters].length <= CJK_WORD_LENGTH && !/\s/u.test(text);
   }
-  return text.length <= WORD_LENGTH && /^[\p{L}\p{N}'’-]+$/u.test(text);
+  return text.length <= WORD_LENGTH && WORD.test(text);
+}
+
+/**
+ * A word or a short term of up to `TERM_WORDS` words, such as "idempotency key", which the reader
+ * asks the meaning of as one unit.
+ */
+function isTerm(text: string): boolean {
+  if (isSingleWord(text)) return true;
+  if (CJK.test(text) || text.length > WORD_LENGTH) return false;
+  const words = text.split(/\s+/u);
+  return words.length <= TERM_WORDS && words.every((word) => WORD.test(word));
 }
 
 /** A short phrase of capitalized words, such as "Elizabeth Bennet" or "Mr. Darcy". */

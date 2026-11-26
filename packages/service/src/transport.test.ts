@@ -19,7 +19,9 @@ const notFound = () => Promise.resolve({ status: 404, body: { error: "notFound" 
 const imports: unknown[] = [];
 const handlers: Handlers = {
   subscribeLayer: () => Promise.resolve(false),
+  unsubscribeLayer: () => undefined,
   releaseLayer: () => undefined,
+  readingWindow: () => undefined,
   library: () => Promise.resolve({ status: 200, body: { sources: [] } }),
   importSource: (_params, body) => {
     imports.push(body);
@@ -49,6 +51,12 @@ const handlers: Handlers = {
   clearHistory: () => Promise.resolve({ status: 204 }),
   explainedTerms: notFound,
   reportPause: notFound,
+  reportGloss: notFound,
+  listRules: notFound,
+  createRule: notFound,
+  updateRule: notFound,
+  deleteRule: notFound,
+  retryRule: notFound,
   submitTransaction: notFound,
   settings: () =>
     Promise.resolve({

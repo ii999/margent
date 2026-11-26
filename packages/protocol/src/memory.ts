@@ -97,9 +97,30 @@ export type ExplainedTermsResponse = Static<typeof ExplainedTermsResponse>;
 export const PauseRequest = object({ id: MemoryId, versionId: Id, blockId: BlockId });
 export type PauseRequest = Static<typeof PauseRequest>;
 
+export const GlossOutcome = Type.Union([Type.Literal("opened"), Type.Literal("passed")]);
+export type GlossOutcome = Static<typeof GlossOutcome>;
+
+/**
+ * Reports that the reader opened the gloss patch `patchId`, or passed it: its block left the view
+ * after it was in view for at least two seconds without the gloss being opened. The client chooses
+ * `id` once for a report and keeps it across retries, as for a pause.
+ */
+export const GlossReport = object({
+  id: MemoryId,
+  versionId: Id,
+  patchId: Type.String({ minLength: 1, maxLength: 200 }),
+  outcome: GlossOutcome,
+});
+export type GlossReport = Static<typeof GlossReport>;
+
+/** How many times the reader may pass a term's gloss, since last opening it, before glosses of the term stop. */
+export const GLOSS_PASS_LIMIT = 3;
+
 export const MemoryRejection = Type.Union([
   object({ error: Type.Literal("profileFull") }),
   object({ error: Type.Literal("blockNotFound") }),
+  /** A gloss report names a patch that is not a gloss in the version. */
+  object({ error: Type.Literal("glossNotFound") }),
 ]);
 export type MemoryRejection = Static<typeof MemoryRejection>;
 
@@ -130,6 +151,8 @@ export const HistoryRecord = Type.Union([
     via: Type.Union([Action, Type.Literal("conversation")]),
   }),
   object({ kind: Type.Literal("paused"), ...passage }),
+  /** The reader opened a gloss of a standing rewrite rule, or passed it without opening it. */
+  object({ kind: Type.Literal("gloss"), ...passage, term: Term, outcome: GlossOutcome }),
   /** Removes one record of any writer. */
   object({ kind: Type.Literal("removed"), id: MemoryId }),
   /** Removes every history record of every writer that precedes it. */

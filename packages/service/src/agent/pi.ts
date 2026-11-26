@@ -530,7 +530,12 @@ async function complete(
         usage,
       };
     default:
-      return { kind: "completed", text: textOf(message), usage };
+      return {
+        kind: "completed",
+        text: textOf(message),
+        usage,
+        cutOff: message.stopReason === "length",
+      };
   }
 }
 

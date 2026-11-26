@@ -9,13 +9,22 @@
 import {
   assetPath,
   fetchedPath,
+  isRuleCandidate,
   selectionKind,
   termKey,
   type DocumentResponse,
   type OutlineChapter,
+  type Rule,
+  type RuleParameters,
   type SourcePosition,
 } from "@interleaf/protocol";
-import { compose, createAnchor, type Patch, type SourceVersion } from "@interleaf/document";
+import {
+  compose,
+  createAnchor,
+  indexLeafBlocks,
+  type Patch,
+  type SourceVersion,
+} from "@interleaf/document";
 import type { Action } from "@interleaf/protocol";
 import {
   ChevronLeftIcon,
@@ -59,7 +68,19 @@ import { cn } from "../lib/utils.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
-import { DocumentSurface, type ViewPosition } from "../surface/surface.js";
+import { DocumentSurface, type ReadingView, type ViewPosition } from "../surface/surface.js";
+import type { PreviewState, RulePreviews } from "../surface/patches.js";
+import { GlossTracker } from "./glosses.js";
+import { MakeRulePanel, RuleList, useModelAvailable, WordingDialog } from "./RuleControls.js";
+import {
+  describeRuleError,
+  hasKind,
+  kindOptions,
+  ruleName,
+  ruleOf,
+  RuleSession,
+  type KindOptions,
+} from "./rules.js";
 import {
   AnswerPopover,
   BlockedActionCard,
@@ -196,6 +217,122 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     () => (source === undefined ? undefined : compose(source, viewLayer)),
     [source, viewLayer],
   );
+  const leafIndex = useMemo(
+    () => (source === undefined ? undefined : indexLeafBlocks(source)),
+    [source],
+  );
+  const chapterOf = useMemo(
+    () => new Map([...(leafIndex ?? [])].map(([id, entry]) => [id, entry.chapterId])),
+    [leafIndex],
+  );
+  const documentOptions = useMemo(
+    () => kindOptions([...(leafIndex?.values() ?? [])].map((entry) => entry.block)),
+    [leafIndex],
+  );
+  const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
+  const [ruleRevision, setRuleRevision] = useState(0);
+  const modelAvailable = useModelAvailable(app.connection);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [ruleDraft, setRuleDraft] = useState<{ blockId: string; options: KindOptions }>();
+  const [wordingRule, setWordingRule] = useState<string>();
+  const [ruleNotice, setRuleNotice] = useState<string>();
+  /** The reading view when the rule list opened, for restricting a rule to a block in view. */
+  const [listView, setListView] = useState<ReadingView>();
+  const readingView = useRef<ReadingView | undefined>(undefined);
+  const glossRef = useRef<GlossTracker | undefined>(undefined);
+  const ruleById = (id: string): Rule | undefined => rules.rules?.find((rule) => rule.id === id);
+  const reportRuleError = (error: unknown): void => {
+    setRuleNotice(describeRuleError(t, error));
+  };
+  const ruleActions = useRef<Omit<RulePreviews, "byBlock">>({
+    promote: () => undefined,
+    editWording: () => undefined,
+    discard: () => undefined,
+    retry: () => undefined,
+  });
+  ruleActions.current = {
+    promote: (id, scope) => {
+      const rule = ruleById(id);
+      if (rule?.scope.kind !== "block") return;
+      const chapter = chapterOf.get(rule.scope.blockId);
+      if (scope === "chapter" && chapter === undefined) return;
+      rules
+        .update(rule, {
+          scope:
+            scope === "chapter" && chapter !== undefined
+              ? { kind: "chapter", chapterId: chapter }
+              : { kind: "document" },
+        })
+        .catch(reportRuleError);
+    },
+    editWording: (id) => {
+      setWordingRule(id);
+    },
+    discard: (id) => {
+      rules.remove(id).catch(reportRuleError);
+    },
+    retry: (id) => {
+      rules.retry(id).catch(reportRuleError);
+    },
+  };
+  // What each previewed block shows. The surface displays the chapter again only when this
+  // changes, not with every message about the rules.
+  const previewList: [string, PreviewState][] = [];
+  for (const rule of rules.rules ?? []) {
+    if (rule.scope.kind !== "block") continue;
+    const blockId = rule.scope.blockId;
+    const result = rules.result(rule.id, blockId);
+    const modified = session.layer.patches.some((patch) => ruleOf(patch) === rule.id);
+    const status: PreviewState["status"] = rules.isApplying(rule.id, blockId)
+      ? "applying"
+      : result?.outcome === "failed"
+        ? "failed"
+        : !modified && result?.outcome === "unchanged"
+          ? "unchanged"
+          : "ready";
+    previewList.push([
+      blockId,
+      {
+        ruleId: rule.id,
+        name: ruleName(t, rule.parameters),
+        status,
+        ...(status === "failed" && result?.message !== undefined
+          ? { message: result.message }
+          : {}),
+      },
+    ]);
+  }
+  const previewKey = JSON.stringify(previewList);
+  const previews = useMemo((): RulePreviews => {
+    const byBlock = new Map<string, PreviewState[]>();
+    for (const [blockId, state] of JSON.parse(previewKey) as [string, PreviewState][])
+      byBlock.set(blockId, [...(byBlock.get(blockId) ?? []), state]);
+    return {
+      byBlock,
+      promote: (id, scope) => {
+        ruleActions.current.promote(id, scope);
+      },
+      editWording: (id) => {
+        ruleActions.current.editWording(id);
+      },
+      discard: (id) => {
+        ruleActions.current.discard(id);
+      },
+      retry: (id) => {
+        ruleActions.current.retry(id);
+      },
+    };
+  }, [previewKey]);
+  const glosses = useMemo(
+    () => ({
+      observe: (patchId: string, block: Element) =>
+        glossRef.current?.observe(patchId, block) ?? (() => undefined),
+      opened: (patchId: string) => {
+        glossRef.current?.opened(patchId);
+      },
+    }),
+    [],
+  );
   const streaming = useMemo(
     () =>
       new Map(
@@ -247,8 +384,21 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 operations: [{ type: "remove", patchId: patch.id, expected: patch }],
               });
             },
+            previews,
+            glosses,
           },
-    [source, composed, viewLayer, document_?.flagged, streaming, visibleThreads, session, t],
+    [
+      source,
+      composed,
+      viewLayer,
+      document_?.flagged,
+      streaming,
+      visibleThreads,
+      session,
+      t,
+      previews,
+      glosses,
+    ],
   );
   const currentView = useRef(patchView);
   currentView.current = patchView;
@@ -263,6 +413,44 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       app.connection.closeLayer(sourceId);
     };
   }, [app.connection, session, sourceId]);
+
+  useEffect(() => {
+    const unsubscribe = rules.onChange(() => {
+      setRuleRevision((value) => value + 1);
+    });
+    const unlisten = app.connection.onMessage((message) => {
+      rules.receive(message);
+      // The service's reading session of a new connection starts without a reading view.
+      const view = readingView.current;
+      if (message.type === "hello" && view !== undefined) callbacks.current.reportView(view);
+    });
+    void rules.load();
+    return () => {
+      unsubscribe();
+      unlisten();
+    };
+  }, [app.connection, rules]);
+
+  useEffect(() => {
+    surfaceRef.current?.setApplying(rules.applyingBlocks);
+  }, [rules, ruleRevision]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    const tracker = new GlossTracker(sourceId, container);
+    glossRef.current = tracker;
+    const unfollow = tracker.follow(app.connection);
+    return () => {
+      unfollow();
+      tracker.destroy();
+      glossRef.current = undefined;
+    };
+  }, [app.connection, sourceId]);
+
+  useEffect(() => {
+    glossRef.current?.setVersion(source?.id);
+  }, [app.connection, sourceId, source?.id]);
 
   // Streamed text is displayed at most once per frame interval.
   useEffect(() => {
@@ -473,6 +661,18 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       setNewChat(false);
     }
   };
+  const reportView = (view: ReadingView): void => {
+    readingView.current = view;
+    const versionId = versionRef.current;
+    if (versionId === undefined) return;
+    app.connection.send({
+      type: "readingWindow",
+      sourceId,
+      versionId,
+      view: { first: view.first, last: view.last },
+      ahead: view.ahead,
+    });
+  };
   const callbacks = useRef({
     reportPosition,
     followLink,
@@ -481,6 +681,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     previewLink,
     jump,
     revealChat,
+    reportView,
   });
   callbacks.current = {
     reportPosition,
@@ -490,6 +691,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     previewLink,
     jump,
     revealChat,
+    reportView,
   };
   useEffect(() => {
     const container = containerRef.current;
@@ -516,6 +718,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       onMarker: (marker) => {
         if (marker) setOpenMarker(marker);
         else closeMarker();
+      },
+      onReadingView: (view) => {
+        callbacks.current.reportView(view);
       },
       onSelection: (selected, marker) => {
         // WebKit can collapse the document selection as keyboard focus enters its actions.
@@ -836,8 +1041,42 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       }
     />
   );
+  const selectedBlock =
+    selection === undefined ? undefined : leafIndex?.get(selection.anchor.blockId)?.block;
+  const selectedOptions = selectedBlock === undefined ? undefined : kindOptions([selectedBlock]);
+  const selectionRuleOptions =
+    selectedOptions !== undefined && hasKind(selectedOptions) ? selectedOptions : undefined;
+  const blockInView = (rule: Rule): string | undefined => {
+    if (listView === undefined || leafIndex === undefined) return undefined;
+    let inside = false;
+    for (const [id, entry] of leafIndex) {
+      if (id === listView.first) inside = true;
+      if (inside && isRuleCandidate(entry.block, rule.parameters)) return id;
+      if (id === listView.last) break;
+    }
+    return undefined;
+  };
+  const createPreview = async (parameters: RuleParameters, wording: string): Promise<void> => {
+    const versionId = session.versionId ?? source?.id;
+    if (ruleDraft === undefined || versionId === undefined) return;
+    await rules.create({
+      versionId,
+      parameters,
+      wording,
+      scope: { kind: "block", blockId: ruleDraft.blockId },
+    });
+    setRuleDraft(undefined);
+    clearSelection();
+  };
   const chapters = document_?.chapters ?? [];
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
+  const chapterTitle = (id: string): string => {
+    const position = chapters.findIndex((chapter) => chapter.id === id);
+    const title = chapters[position]?.title;
+    return title !== undefined && title !== ""
+      ? title
+      : t("reader.untitledChapter", { number: Math.max(position, 0) + 1 });
+  };
   const previous = index > 0 ? chapters[index - 1] : undefined;
   const next = index >= 0 ? chapters[index + 1] : undefined;
 
@@ -944,6 +1183,17 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             app.setPreferences({ theme });
           }}
         />
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setListView(readingView.current);
+            setRulesOpen(true);
+          }}
+        >
+          {t("rules.button", { count: rules.rules?.length ?? 0 })}
+        </Button>
         <PatchControls
           layer={session.layer}
           detached={
@@ -953,13 +1203,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 .map(([id]) => id),
             )
           }
-          selected={draft ? undefined : selection?.anchor}
+          selected={draft || ruleDraft ? undefined : selection?.anchor}
           inspected={inspected}
           onInspect={setInspected}
           onClearSelection={clearSelection}
           firstSelectionAction={
             selectedMarker &&
-            !draft && (
+            !draft &&
+            !ruleDraft && (
               <Button
                 onClick={() => {
                   setOpenMarker(selectedMarker);
@@ -980,6 +1231,19 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 >
                   {t("chat.ask")}
                 </Button>
+                {selectionRuleOptions !== undefined && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setRuleDraft({
+                        blockId: selection.anchor.blockId,
+                        options: selectionRuleOptions,
+                      });
+                    }}
+                  >
+                    {t("rules.make")}
+                  </Button>
+                )}
               </>
             )
           }
@@ -1013,6 +1277,43 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             </Button>
           </div>
         )}
+        {ruleDraft && (
+          <MakeRulePanel
+            key={ruleDraft.blockId}
+            options={ruleDraft.options}
+            onSubmit={createPreview}
+            onClose={() => {
+              setRuleDraft(undefined);
+            }}
+          />
+        )}
+        <RuleList
+          open={rulesOpen}
+          onOpenChange={setRulesOpen}
+          session={rules}
+          versionId={session.versionId ?? source?.id}
+          layer={session.layer}
+          composed={composed}
+          chapterOf={chapterOf}
+          chapterId={chapterId}
+          chapterTitle={chapterTitle}
+          documentOptions={documentOptions}
+          blockInView={blockInView}
+          modelAvailable={modelAvailable}
+          onEditWording={(rule) => {
+            setWordingRule(rule.id);
+          }}
+        />
+        <WordingDialog
+          rule={wordingRule === undefined ? undefined : ruleById(wordingRule)}
+          onClose={() => {
+            setWordingRule(undefined);
+          }}
+          onSave={async (rule, wording) => {
+            await rules.update(rule, { wording });
+            setWordingRule(undefined);
+          }}
+        />
         {preview?.origin && createPortal(card, preview.origin)}
         {openMarker && openTerm && memoryVersion && (
           <ExplanationCard
@@ -1030,6 +1331,23 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         {/* Over the document rather than above it, so that it never moves the text. */}
         <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
           <RunningOperations tracker={tracker} />
+          {ruleNotice !== undefined && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-md"
+            >
+              <span className="min-w-0 flex-1">{ruleNotice}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setRuleNotice(undefined);
+                }}
+              >
+                {t("action.dismiss")}
+              </Button>
+            </div>
+          )}
           {tracker.report !== undefined && (
             <OperationReport
               report={tracker.report}

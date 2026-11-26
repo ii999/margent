@@ -37,14 +37,24 @@ mkdir -p "${contents}/Helpers" "${resources}/service" "${resources}/web"
 
 rsync -a --delete "${repo_root}/packages/web/dist/" "${resources}/web/"
 cp "${repo_root}/packages/service/dist/service.mjs" "${resources}/service/service.mjs"
+# The verifier of rewritten code listings runs the TypeScript compiler beside service.mjs. Only the
+# compiler, its command-line entry, and the standard library declarations are needed.
+typescript_dir=$(cd "${repo_root}/node_modules/typescript" && pwd -P)
+rsync -a --delete \
+	--exclude 'lib/*/' --exclude 'lib/*tsserver*' --exclude 'lib/typingsInstaller.js' \
+	--exclude 'lib/_typingsInstaller.js' --exclude 'lib/watchGuard.js' \
+	"${typescript_dir}/" "${resources}/service/typescript/"
 # A clone shares storage with the source until codesign rewrites the copy.
 # clonefile(2) does not replace an existing file, so the previous copy goes first.
 rm -f "${contents}/Helpers/node"
 cp -c "${node_binary}" "${contents}/Helpers/node"
 chmod 755 "${contents}/Helpers/node"
+# The verifier finds the helper that ends a verification's leftover processes beside node.
+cp "${repo_root}/packages/service/dist/interleaf-sandbox-sweep" "${contents}/Helpers/interleaf-sandbox-sweep"
+chmod 755 "${contents}/Helpers/interleaf-sandbox-sweep"
 
-# The nested runtime is signed on its own, with the hardened runtime and its own
-# entitlements, before Xcode signs the application around it.
+# The nested runtime and the sweep helper are signed on their own, with the hardened
+# runtime, before Xcode signs the application around them.
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ]; then
 	identity=${EXPANDED_CODE_SIGN_IDENTITY:--}
 	if [ "${identity}" = "-" ]; then
@@ -55,4 +65,6 @@ if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ]; then
 	codesign --force --sign "${identity}" --options runtime "${timestamp}" \
 		--entitlements "${SRCROOT}/BuildSupport/node.entitlements" \
 		"${contents}/Helpers/node"
+	codesign --force --sign "${identity}" --options runtime "${timestamp}" \
+		"${contents}/Helpers/interleaf-sandbox-sweep"
 fi

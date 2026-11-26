@@ -22,6 +22,7 @@ import type {
   PatchLayer,
   RejectReason,
   Transaction,
+  Verification,
 } from "@interleaf/document";
 import { Type, type Static, type TSchema } from "typebox";
 import { ConversationId, Id } from "./library.js";
@@ -158,6 +159,39 @@ export const AnchorSchema = Type.Unsafe<Anchor>(
   }),
 );
 
+const VerificationLevelSchema = Type.Union([
+  Type.Literal("syntax"),
+  Type.Literal("compile"),
+  Type.Literal("run"),
+]);
+
+/** The outcome of verifying a rewritten code listing. The type is the document package's. */
+export const VerificationSchema = Type.Unsafe<Verification>(
+  Type.Union([
+    object({ state: Type.Literal("pending") }),
+    object({
+      state: Type.Literal("verified"),
+      level: VerificationLevelSchema,
+      toolchain: Type.String({ maxLength: 200 }),
+    }),
+    object({
+      state: Type.Literal("failed"),
+      level: VerificationLevelSchema,
+      toolchain: Type.String({ maxLength: 200 }),
+      diagnostic: Type.String({ maxLength: 4000 }),
+    }),
+    object({
+      state: Type.Literal("unverified"),
+      reason: Type.Union([
+        Type.Literal("noToolchain"),
+        Type.Literal("noChecker"),
+        Type.Literal("packages"),
+      ]),
+      diagnostic: Type.Optional(Type.String({ maxLength: 4000 })),
+    }),
+  ]),
+);
+
 const TriggerSchema = Type.Union([
   object({ kind: Type.Literal("conversation") }),
   object({ kind: Type.Literal("rule"), ruleId: NodeId }),
@@ -183,6 +217,8 @@ export const PatchSchema = Type.Unsafe<Patch>(
       kind: Type.Literal("transform"),
       operation: Type.Literal("rewrite"),
       replacement: Type.Array(InlineSchema),
+      language: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+      verification: Type.Optional(VerificationSchema),
     }),
     object({ ...header, kind: Type.Literal("annotation"), operation: Type.Literal("highlight") }),
     object({
@@ -202,6 +238,15 @@ export const PatchSchema = Type.Unsafe<Patch>(
       kind: Type.Literal("annotation"),
       operation: Type.Literal("popover"),
       body: Type.Array(BlockSchema),
+    }),
+    object({
+      ...header,
+      kind: Type.Literal("annotation"),
+      operation: Type.Literal("gloss"),
+      term: Type.String({ minLength: 1, maxLength: 100 }),
+      short: Type.String({ minLength: 1, maxLength: 120 }),
+      body: Type.Array(BlockSchema),
+      outside: Type.Boolean(),
     }),
     object({
       ...header,

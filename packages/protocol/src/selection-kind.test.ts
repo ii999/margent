@@ -57,13 +57,18 @@ describe("selection kinds", () => {
   it("tells a word from prose, in Latin and in Chinese text", () => {
     expect(kind("p", "called")).toBe("word");
     expect(kind("p", "called map() on the list")).toBe("prose");
+    expect(kind("p", "idempotency key")).toBe("word");
+    expect(kind("p", "write-ahead log segment")).toBe("word");
+    expect(kind("p", "the key of every request")).toBe("prose");
+    expect(kind("p", "key, request")).toBe("prose");
     expect(kind("p", "经济学")).toBe("word");
     expect(kind("p", "经济学的基本问题")).toBe("prose");
   });
 
   it("offers a character's actions for a name only in fiction", () => {
     expect(kind("p", "Elizabeth Bennet", true)).toBe("character");
-    expect(kind("p", "Elizabeth Bennet")).toBe("prose");
+    expect(kind("p", "Elizabeth Bennet")).toBe("word");
+    expect(kind("p", "the door", true)).toBe("word");
     expect(kind("p", "called map() on the list", true)).toBe("prose");
   });
 

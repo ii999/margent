@@ -779,3 +779,212 @@ body {
   display: grid;
   gap: 8px;
 }
+
+/* Standing rewrite rules: progress, previews, glosses, and verified listings. */
+/* The mark lies outside the block, which an element that skips its layout off screen would clip. */
+.doc [data-leaf].rule-applying,
+.doc [data-leaf].rule-preview-applying {
+  position: relative;
+  content-visibility: visible;
+}
+/* A faint mark beside the block, outside its text, so that it moves nothing. */
+.doc [data-leaf].rule-applying::before,
+.doc [data-leaf].rule-preview-applying::before {
+  content: "";
+  position: absolute;
+  top: 0.3em;
+  bottom: 0.3em;
+  left: -12px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--agent-line);
+  opacity: 0.35;
+  animation: rule-applying 1.6s ease-in-out infinite;
+}
+@keyframes rule-applying {
+  50% {
+    opacity: 0.1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc [data-leaf].rule-applying::before,
+  .doc [data-leaf].rule-preview-applying::before {
+    animation: none;
+  }
+}
+.rule-preview {
+  margin-bottom: 12px;
+  padding: 4px 0 4px 12px;
+  border-left: 1.5px solid var(--author-line);
+  font: 13px/1.5 var(--font-sans);
+}
+.rule-preview-text {
+  margin: 0 0 2px;
+}
+.doc button.gloss-short {
+  display: inline;
+  min-height: 0;
+  margin: 0 0 0 0.3em;
+  padding: 0 0.2em;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--agent);
+  font: 0.78em/1.2 var(--font-sans);
+  text-decoration: underline dotted color-mix(in srgb, var(--agent-line) 70%, transparent);
+  text-underline-offset: 3px;
+  vertical-align: baseline;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+.doc button.gloss-short:hover {
+  background: var(--agent-tint);
+}
+.gloss-card:popover-open {
+  display: grid;
+  gap: 8px;
+}
+.gloss-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.gloss-outside {
+  justify-self: start;
+  margin: 0;
+  padding: 1px 8px;
+  border: 1px dashed var(--agent-line);
+  border-radius: 999px;
+  font: 11px/1.5 var(--font-sans);
+}
+.rewrite-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+.rewrite-header > .origin-badge {
+  margin: 0;
+}
+.doc button.verification-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--agent-line);
+  border-radius: 999px;
+  background: var(--agent-tint);
+  color: var(--agent);
+  touch-action: manipulation;
+}
+.verification-mark.failed {
+  color: var(--warn);
+  font: 12px/1.4 var(--font-sans);
+}
+.verification-mark.unverified {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink2);
+  font: 11px/1.4 var(--font-sans);
+}
+.verification-text {
+  color: var(--ink2);
+  font: 12px/1.4 var(--font-sans);
+}
+.verification-diagnostic {
+  margin-bottom: 12px;
+  padding: 4px 0 4px 12px;
+  border-left: 1.5px solid var(--warn);
+  font: 12px/1.5 var(--font-sans);
+}
+.verification-diagnostic > strong {
+  display: block;
+  color: var(--warn);
+}
+.verification-diagnostic pre {
+  max-height: 16em;
+  margin: 6px 0;
+  overflow: auto;
+  color: var(--ink);
+  font:
+    12px/1.45 Menlo,
+    "PingFang SC",
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rule-draft.selection-actions {
+  z-index: 45;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(72vh, 600px);
+  padding: 12px 14px;
+  overflow: auto;
+}
+.rule-form {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.rule-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.rule-option input {
+  width: 16px;
+  height: 16px;
+}
+.rule-parameter {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 4px 24px;
+}
+.rule-wording {
+  min-height: 4.5em;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 13px/1.5 var(--font-sans);
+  resize: vertical;
+}
+.rule-entry {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-left: 2px solid var(--author-line);
+  color: var(--ink);
+}
+.rule-entry h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.rule-paused {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--chrome);
+  color: var(--ink2);
+}
+.rule-failures {
+  display: grid;
+  gap: 4px;
+  color: var(--warn);
+  font-size: 12px;
+}
+.rule-failures ul {
+  margin: 0;
+  padding-left: 18px;
+}
