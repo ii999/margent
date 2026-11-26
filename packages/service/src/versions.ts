@@ -1,0 +1,254 @@
+// New versions of sources whose content changed at its origin.
+//
+// The service observes the origins of Markdown files, Markdown file sets, and plain-text files
+// that are read in place, and checks any source's origin when the reader asks. When the content
+// changed, the source gains a new version: its layer and rules move to it in the source's queue
+// of the documents part, and every window hears of it.
+
+import { watch, type FSWatcher } from "node:fs";
+import { basename, dirname } from "node:path";
+import type { ServerMessage, UpdateSourceResponse } from "@interleaf/protocol";
+import { describeError } from "./diagnostics.js";
+import type { Documents } from "./documents.js";
+import type { Library } from "./library/library.js";
+import { planMove } from "./library/version-move.js";
+
+/** How long an origin has to be quiet after a change before it is read again. */
+export const QUIET_PERIOD = 1_500;
+/** How long before a watch that could not be set up, or that ended, is set up again. */
+export const WATCH_RETRY = 60_000;
+/** How often a check starts again when another version appeared while it ran. */
+const CHECK_ATTEMPTS = 3;
+
+export interface VersionsOptions {
+  readonly library: Library;
+  readonly documents: Documents;
+  readonly broadcast: (message: ServerMessage) => void;
+  readonly log: (message: string) => void;
+  /** Runs after a new version is published, such as the import scan and the rule scheduler. */
+  readonly afterUpdate?: (sourceId: string) => Promise<void> | void;
+  readonly watch?: typeof watch;
+  readonly quietPeriod?: number;
+  readonly watchRetry?: number;
+}
+
+interface Observation {
+  readonly path: string;
+  /** Whether the origin is a folder of Markdown files, watched with its subfolders. */
+  readonly folder: boolean;
+  watcher?: FSWatcher;
+  quiet?: NodeJS.Timeout;
+  retry?: NodeJS.Timeout;
+}
+
+export class Versions {
+  readonly #options: VersionsOptions;
+  readonly #observed = new Map<string, Observation>();
+  /** The running check of each source, which a later check waits for. */
+  readonly #checks = new Map<string, Promise<unknown>>();
+  /** Checks that observation started, for tests and shutdown. */
+  readonly #pending = new Set<Promise<unknown>>();
+  #stopped = false;
+
+  constructor(options: VersionsOptions) {
+    this.#options = options;
+    options.library.onSourceRemoved((sourceId) => {
+      this.#unobserve(sourceId);
+    });
+  }
+
+  /**
+   * Starts observing the origins of the library's sources and checks each of them once, so that
+   * a change made while the service was not running is found.
+   */
+  async start(): Promise<void> {
+    const sources = await this.refresh();
+    for (const sourceId of sources) {
+      if (this.#stopped) return;
+      await this.#observedCheck(sourceId);
+    }
+  }
+
+  /** Observes every observed source of the library and stops observing those that left it. */
+  async refresh(): Promise<string[]> {
+    const sources = (await this.#options.library.list()).filter((source) => source.observed);
+    const wanted = new Map(
+      sources.flatMap((source) =>
+        source.origin.kind === "path"
+          ? [[source.id, { path: source.origin.path, folder: source.kind === "markdownSet" }]]
+          : [],
+      ),
+    );
+    for (const [sourceId, observation] of this.#observed) {
+      const target = wanted.get(sourceId);
+      if (target?.path !== observation.path || target.folder !== observation.folder)
+        this.#unobserve(sourceId);
+    }
+    for (const [sourceId, target] of wanted) {
+      if (!this.#observed.has(sourceId)) this.#observe(sourceId, target.path, target.folder);
+    }
+    return [...wanted.keys()];
+  }
+
+  /** Stops every observation; checks that are running finish. */
+  stop(): void {
+    this.#stopped = true;
+    for (const sourceId of [...this.#observed.keys()]) this.#unobserve(sourceId);
+  }
+
+  /** Waits for the checks that observation started. */
+  async settled(): Promise<void> {
+    while (this.#pending.size > 0) await Promise.allSettled([...this.#pending]);
+  }
+
+  /**
+   * Reads a source's origin again and makes a new version when its content changed. Checks of
+   * one source run one after another. Undefined for a source the library does not have.
+   */
+  update(sourceId: string): Promise<UpdateSourceResponse | undefined> {
+    const previous = this.#checks.get(sourceId) ?? Promise.resolve();
+    const next = previous.then(() => this.#update(sourceId));
+    const barrier = next.catch(() => undefined);
+    this.#checks.set(sourceId, barrier);
+    void barrier.then(() => {
+      if (this.#checks.get(sourceId) === barrier) this.#checks.delete(sourceId);
+    });
+    return next;
+  }
+
+  async #update(sourceId: string): Promise<UpdateSourceResponse | undefined> {
+    const { library, documents, broadcast } = this.#options;
+    for (let attempt = 1; ; attempt += 1) {
+      const check = await library.checkOrigin(sourceId);
+      if (check === undefined) return undefined;
+      if (check.outcome !== "changed") return check;
+      const { update } = check;
+      const moved = await documents.replaceVersion(sourceId, async (current) => {
+        // Another writer's version can appear between the check and the queue.
+        if (current.versionId !== update.version.metadata.previous) return undefined;
+        const plan = planMove({
+          previous: update.previous,
+          next: update.next,
+          layer: current.layer,
+          ruleSet: await library.ruleSet(sourceId),
+        });
+        await library.publishVersion(sourceId, update, plan);
+        return plan;
+      });
+      if (moved === null) return undefined;
+      if (moved === undefined) {
+        if (attempt >= CHECK_ATTEMPTS)
+          throw new Error(`Source ${sourceId} kept gaining versions while it was checked.`);
+        continue;
+      }
+      const source = await library.summary(sourceId);
+      if (source === undefined) return undefined;
+      broadcast({
+        type: "sourceUpdated",
+        sourceId,
+        versionId: update.versionId,
+        previousVersionId: update.version.metadata.previous,
+        reanchored: moved.reanchored,
+        detached: moved.detached,
+        rulesLeft: moved.rulesLeft,
+      });
+      broadcast({ type: "libraryChanged" });
+      try {
+        await this.#options.afterUpdate?.(sourceId);
+      } catch (error) {
+        this.#options.log(
+          `the work after a new version of source ${sourceId} failed: ${describeError(error)}`,
+        );
+      }
+      return {
+        outcome: "updated",
+        source,
+        reanchored: moved.reanchored,
+        detached: moved.detached,
+        rulesLeft: moved.rulesLeft,
+      };
+    }
+  }
+
+  #observe(sourceId: string, path: string, folder: boolean): void {
+    const observation: Observation = { path, folder };
+    this.#observed.set(sourceId, observation);
+    this.#arm(sourceId, observation);
+  }
+
+  /**
+   * Watches the origin. A single file is watched through its folder, filtered by its name, so a
+   * save that writes a new file and renames it over the old one is followed. A folder of Markdown
+   * files is watched with its subfolders.
+   */
+  #arm(sourceId: string, observation: Observation): void {
+    if (this.#stopped || this.#observed.get(sourceId) !== observation) return;
+    const watchFile = this.#options.watch ?? watch;
+    const changed = (): void => {
+      this.#changed(sourceId, observation);
+    };
+    const failed = (error: unknown): void => {
+      observation.watcher?.close();
+      delete observation.watcher;
+      this.#options.log(
+        `the origin of source ${sourceId} is not observed until the next attempt: ${describeError(error)}`,
+      );
+      observation.retry = setTimeout(() => {
+        delete observation.retry;
+        this.#arm(sourceId, observation);
+        // A change made while the watch was missing is found by reading the origin again.
+        this.#changed(sourceId, observation);
+      }, this.#options.watchRetry ?? WATCH_RETRY);
+      observation.retry.unref();
+    };
+    try {
+      observation.watcher = observation.folder
+        ? watchFile(observation.path, { recursive: true, persistent: false }, changed)
+        : watchFile(dirname(observation.path), { persistent: false }, (_event, name) => {
+            if (name === null || name === basename(observation.path)) changed();
+          });
+      observation.watcher.on("error", failed);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
+  #changed(sourceId: string, observation: Observation): void {
+    if (this.#stopped || this.#observed.get(sourceId) !== observation) return;
+    if (observation.quiet !== undefined) clearTimeout(observation.quiet);
+    observation.quiet = setTimeout(() => {
+      delete observation.quiet;
+      void this.#observedCheck(sourceId);
+    }, this.#options.quietPeriod ?? QUIET_PERIOD);
+    observation.quiet.unref();
+  }
+
+  /** A check that observation started, whose failure is logged. */
+  #observedCheck(sourceId: string): Promise<void> {
+    const check = this.update(sourceId).then(
+      (outcome) => {
+        if (outcome?.outcome === "failed")
+          this.#options.log(
+            `the origin of source ${sourceId} could not be imported again: ${outcome.error.kind}`,
+          );
+      },
+      (error: unknown) => {
+        this.#options.log(
+          `the origin of source ${sourceId} could not be checked: ${describeError(error)}`,
+        );
+      },
+    );
+    this.#pending.add(check);
+    void check.finally(() => this.#pending.delete(check));
+    return check;
+  }
+
+  #unobserve(sourceId: string): void {
+    const observation = this.#observed.get(sourceId);
+    if (observation === undefined) return;
+    this.#observed.delete(sourceId);
+    observation.watcher?.close();
+    if (observation.quiet !== undefined) clearTimeout(observation.quiet);
+    if (observation.retry !== undefined) clearTimeout(observation.retry);
+  }
+}

@@ -22,6 +22,7 @@ import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
 import type { Rules } from "./rules/rules.js";
+import { Versions } from "./versions.js";
 
 /**
  * The device whose reading positions a request reads and writes. Every client of this stage is the
@@ -66,6 +67,16 @@ export type Handlers = {
 
 const NOT_FOUND = { status: 404, body: { error: "notFound" } } as const;
 
+/** The work after a source gained a version: the import scan of an untrusted version, and rules. */
+export async function afterVersion(
+  sourceId: string,
+  scanner: Scanner,
+  rules: Rules,
+): Promise<void> {
+  rules.wake();
+  await scanner.afterImport(sourceId);
+}
+
 export interface Parts {
   readonly library: Library;
   readonly installation: Installation;
@@ -76,6 +87,9 @@ export interface Parts {
   readonly scanner: Scanner;
   readonly rules: Rules;
   readonly broadcast: (message: ServerMessage) => void;
+  /** New versions of sources; created here without observation when absent. */
+  readonly versions?: Versions;
+  readonly log?: (message: string) => void;
 }
 
 export function createHandlers(parts: Parts): Handlers {
@@ -90,6 +104,15 @@ export function createHandlers(parts: Parts): Handlers {
     rules,
     broadcast,
   } = parts;
+  const versions =
+    parts.versions ??
+    new Versions({
+      library,
+      documents,
+      broadcast,
+      log: parts.log ?? (() => undefined),
+      afterUpdate: (sourceId) => afterVersion(sourceId, scanner, rules),
+    });
   const memory = library.readerMemory;
   memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
@@ -135,6 +158,7 @@ export function createHandlers(parts: Parts): Handlers {
       const response = await library.import(body.input);
       if (response.ok) {
         await scanner.afterImport(response.source.id);
+        await versions.refresh();
         broadcast({ type: "libraryChanged" });
         const source = await library.summary(response.source.id);
         return { status: 200, body: { ...response, source: source ?? response.source } };
@@ -222,8 +246,35 @@ export function createHandlers(parts: Parts): Handlers {
     },
 
     locate: async (params) => {
-      const chapterId = await library.locate(params.sourceId, params.blockId);
-      return chapterId === undefined ? NOT_FOUND : { status: 200, body: { chapterId } };
+      const located = await library.locate(params.sourceId, params.blockId);
+      return located === undefined ? NOT_FOUND : { status: 200, body: located };
+    },
+
+    updateSource: async (params) => {
+      const outcome = await versions.update(params.sourceId);
+      return outcome === undefined ? NOT_FOUND : { status: 200, body: outcome };
+    },
+
+    versions: async (params) => {
+      const list = await library.versionList(params.sourceId);
+      return list === undefined ? NOT_FOUND : { status: 200, body: { versions: list } };
+    },
+
+    versionDocument: async (params) => {
+      const document = await library.versionDocument(params.sourceId, params.versionId);
+      return document === undefined ? NOT_FOUND : { status: 200, body: document };
+    },
+
+    versionChapter: async (params) => {
+      const chapter = await library.chapter(params.sourceId, params.chapterId, params.versionId);
+      return chapter === undefined ? NOT_FOUND : { status: 200, body: chapter };
+    },
+
+    versionLayer: async (params) => {
+      const layer = await library.versionLayer(params.sourceId, params.versionId);
+      return layer === undefined
+        ? NOT_FOUND
+        : { status: 200, body: { versionId: params.versionId, layer } };
     },
 
     setPosition: async (params, body) => {

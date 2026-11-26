@@ -111,4 +111,4 @@ export {
 } from "./position.js";
 
 export type { MovedLayer, ReanchoredDependents, ReanchorOutcome } from "./reanchor.js";
-export { moveLayer, reanchorDependents, relocateAnchor } from "./reanchor.js";
+export { mapLeafBlocks, moveLayer, reanchorDependents, relocateAnchor } from "./reanchor.js";

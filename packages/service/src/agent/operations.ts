@@ -633,7 +633,8 @@ export class Operations {
     );
     if (result.status !== 200) {
       await this.removeUnusedFetched(operation.sourceId);
-      return { kind: "failed", reason: "rejected" };
+      const versionChanged = "body" in result && result.body.error === "versionMismatch";
+      return { kind: "failed", reason: versionChanged ? "sourceUpdated" : "rejected" };
     }
     if (patch.operation === "insertBlocks") {
       await this.#recordExplanation(operation, patch.blocks);

@@ -19,7 +19,8 @@ import { Listings } from "./agent/listings.js";
 import { Operations } from "./agent/operations.js";
 import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
-import { createHandlers } from "./api.js";
+import { afterVersion, createHandlers } from "./api.js";
+import { Versions } from "./versions.js";
 import { Documents } from "./documents.js";
 import { Gate } from "./gate/gate.js";
 import { Scanner } from "./gate/scan.js";
@@ -99,6 +100,7 @@ async function run(): Promise<void> {
   let conversations: Conversations | undefined;
   let scanner: Scanner | undefined;
   let rules: Rules | undefined;
+  let versions: Versions | undefined;
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
@@ -132,7 +134,15 @@ async function run(): Promise<void> {
         sendToWindow,
         log,
       });
-      scanner = new Scanner({ library, installation, runtime, settings: agent, broadcast, log });
+      const scannerPart = new Scanner({
+        library,
+        installation,
+        runtime,
+        settings: agent,
+        broadcast,
+        log,
+      });
+      scanner = scannerPart;
       const ruleParts = new Rules({
         library,
         documents,
@@ -151,7 +161,16 @@ async function run(): Promise<void> {
         broadcast({ type: "agentChanged" });
         ruleParts.wake();
       });
+      versions = new Versions({
+        library,
+        documents,
+        broadcast,
+        log,
+        afterUpdate: (sourceId) => afterVersion(sourceId, scannerPart, ruleParts),
+      });
       return createHandlers({
+        versions,
+        log,
         library,
         installation,
         documents,
@@ -193,6 +212,9 @@ async function run(): Promise<void> {
     providers: agent.providers(),
   });
   log(`listening on 127.0.0.1:${String(transport.port)}`);
+  versions?.start().catch((error: unknown) => {
+    log(`the origins of the library's sources were not checked: ${describeError(error)}`);
+  });
 
   let stopping = false;
   const stop = (cause: string): void => {
@@ -205,6 +227,7 @@ async function run(): Promise<void> {
     conversations?.cancelAll();
     scanner?.cancelAll();
     rules?.cancelAll();
+    versions?.stop();
     transport
       .close()
       .then(() => conversations?.settled())

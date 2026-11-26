@@ -288,7 +288,8 @@ export class Rules {
     const scopeError = checkScope(source, body.parameters, body.scope);
     if (scopeError !== undefined) return { status: 422, body: { error: scopeError } };
     const ruleSet = await this.#ruleSet(sourceId);
-    if (ruleSet.rules.length >= RULE_LIMIT) return { status: 409, body: { error: "tooManyRules" } };
+    if (ruleSet.rules.filter((rule) => rule.versionId === versionId).length >= RULE_LIMIT)
+      return { status: 409, body: { error: "tooManyRules" } };
     if (settings.model() === undefined) return { status: 409, body: { error: "noCredential" } };
     const now = this.#now();
     const rule: Rule = {
@@ -316,6 +317,8 @@ export class Rules {
     const { library } = this.#options;
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     const source = await library.source(sourceId, rule.versionId);
     if (body.scope !== undefined) {
       const scopeError = checkScope(source, rule.parameters, body.scope);
@@ -344,6 +347,8 @@ export class Rules {
     const { library } = this.#options;
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     this.#deleting.add(ruleId);
     try {
       for (const call of this.#calls.values()) {
@@ -1578,6 +1583,17 @@ export class Rules {
   }
 
   // Helpers.
+
+  /** The rejection of a change to a rule of an earlier version, which no client changes. */
+  async #earlierVersion(
+    sourceId: string,
+    rule: Rule,
+  ): Promise<{ status: 409; body: { error: "versionMismatch"; versionId: string } } | undefined> {
+    const versionId = await this.#options.library.currentVersion(sourceId);
+    return versionId === undefined || versionId === rule.versionId
+      ? undefined
+      : { status: 409, body: { error: "versionMismatch", versionId } };
+  }
 
   /** Reads a source's rules and tells the windows when another writer changed them. */
   async #ruleSet(sourceId: string): Promise<RuleSet> {

@@ -43,12 +43,15 @@ export const FlaggedPassage = Type.Object({
 export type FlaggedPassage = Static<typeof FlaggedPassage>;
 
 /**
- * The document of a source: its latest version's outline and the reading position of the device.
- * `position` is absent when the document has not been read on this device, or when the stored
- * position no longer resolves in this version.
+ * The document of a source: a version's outline and the reading position of the device. The
+ * document of a source is its latest version; an earlier version is read by its ID and has no
+ * position. `position` is absent when the document has not been read on this device, or when the
+ * stored position no longer resolves in this version.
  */
 export const DocumentResponse = Type.Object({
   source: SourceSummary,
+  /** The version the outline belongs to: the latest one, or the earlier one that was asked for. */
+  versionId: Id,
   chapters: Type.Array(OutlineChapter),
   position: Type.Optional(SourcePosition),
   /** The passages of the version that the import scan flagged. */
@@ -66,6 +69,10 @@ export type ChapterResponse = Static<typeof ChapterResponse>;
 export const PositionRequest = Type.Object({ versionId: Id, position: SourcePosition });
 export type PositionRequest = Static<typeof PositionRequest>;
 
-/** The chapter that holds a block, for following a location link or a footnote reference. */
-export const LocateResponse = Type.Object({ chapterId: Type.String() });
+/**
+ * The chapter that holds a block, for following a location link or a footnote reference, and the
+ * version it belongs to. A block of an earlier version is found as well, for the passage a
+ * detached patch referred to.
+ */
+export const LocateResponse = Type.Object({ chapterId: Type.String(), versionId: Id });
 export type LocateResponse = Static<typeof LocateResponse>;

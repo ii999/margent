@@ -103,6 +103,7 @@ const VersionFile = Compile(
     fiction: Type.Optional(Type.Boolean()),
     origin: SourceOrigin,
     importedAt: Type.Number(),
+    previous: Type.Optional(Type.String({ pattern: ID_PATTERN.source })),
   }),
 );
 
@@ -352,7 +353,10 @@ export class FileStorage implements LibraryStorage {
     if (versions.length === 0) {
       return undefined;
     }
-    versions.sort((a, b) => a.metadata.importedAt - b.metadata.importedAt);
+    versions.sort(
+      (a, b) =>
+        a.metadata.importedAt - b.metadata.importedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
     return { id: sourceId, versions };
   }
 
@@ -572,6 +576,26 @@ export class FileStorage implements LibraryStorage {
       throw new LibraryFormatError(`${file} does not hold a block tree.`);
     }
     return value as SourceVersion;
+  }
+
+  async readOriginals(sourceId: string, versionId: string): Promise<StoredFile[]> {
+    const folder = join(this.#versionFolder(sourceId, versionId), "original");
+    const files: StoredFile[] = [];
+    const visit = async (relative: string): Promise<void> => {
+      for (const entry of await readdir(join(folder, relative), { withFileTypes: true }).catch(
+        (error: unknown) => {
+          if (isNotFound(error)) return [];
+          throw error;
+        },
+      )) {
+        const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+        if (entry.isDirectory()) await visit(path);
+        else if (entry.isFile())
+          files.push({ path, bytes: new Uint8Array(await readFile(join(folder, path))) });
+      }
+    };
+    await visit("");
+    return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
   async readAsset(
@@ -1394,6 +1418,7 @@ function versionToml(metadata: VersionMetadata): string {
     ...(metadata.fiction === undefined ? {} : { fiction: metadata.fiction }),
     importedAt: new TomlDate(new Date(metadata.importedAt)),
     origin: { ...metadata.origin },
+    ...(metadata.previous === undefined ? {} : { previous: metadata.previous }),
   });
 }
 

@@ -1,0 +1,282 @@
+// New source versions: observation of files read in place, checks on request, the move of the
+// layer, earlier versions, and reading positions.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compose, type Patch } from "@interleaf/document";
+import type { RouteName, RouteResponse, ServerMessage } from "@interleaf/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createHandlers, type HandlerResult, type Handlers, type Parts } from "./api.js";
+import { HybridClock } from "./library/clock.js";
+import { FileStorage } from "./library/file-storage.js";
+import { Installation } from "./library/installation.js";
+import { Library } from "./library/library.js";
+import { createParts, createScriptedAgent } from "./testing/agent.js";
+import { Versions } from "./versions.js";
+
+const GUIDE = `# Guide
+
+The first paragraph stays the same.
+
+The second paragraph is about to change.
+
+The third paragraph stays as well.
+`;
+
+let folder: string;
+let file: string;
+let storage: FileStorage;
+let library: Library;
+let parts: Parts;
+let versions: Versions;
+let handlers: Handlers;
+let messages: ServerMessage[];
+let page: string;
+
+async function open(): Promise<void> {
+  const installation = await Installation.open(folder);
+  storage = new FileStorage(installation.settings.library, installation.writerId);
+  await storage.initialize();
+  library = new Library({
+    storage,
+    installation,
+    clock: new HybridClock(),
+    fetch: () => Promise.resolve(new Response(page, { headers: { "content-type": "text/html" } })),
+  });
+  const agent = await createScriptedAgent({ withCredential: false });
+  messages = [];
+  const broadcast = (message: ServerMessage) => messages.push(message);
+  parts = createParts(library, installation, broadcast, agent);
+  versions = new Versions({
+    library,
+    documents: parts.documents,
+    broadcast,
+    log: () => undefined,
+    quietPeriod: 50,
+    watchRetry: 100,
+  });
+  handlers = createHandlers({ ...parts, versions });
+}
+
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "interleaf-versions-"));
+  file = join(folder, "guide.md");
+  await writeFile(file, GUIDE);
+  page = "";
+  await open();
+});
+afterEach(async () => {
+  versions.stop();
+  await versions.settled();
+  vi.restoreAllMocks();
+  await rm(folder, { recursive: true, force: true });
+});
+
+async function importGuide(): Promise<{ sourceId: string; versionId: string }> {
+  const imported = await library.import({ kind: "path", path: file });
+  if (!imported.ok) throw new Error("The guide was not imported.");
+  return { sourceId: imported.source.id, versionId: imported.source.versionId };
+}
+
+async function blockWith(sourceId: string, versionId: string, text: string): Promise<string> {
+  const document = await library.source(sourceId, versionId);
+  for (const chapter of document.chapters)
+    for (const block of chapter.blocks)
+      if (
+        block.type === "paragraph" &&
+        block.content.some((run) => "text" in run && run.text === text)
+      )
+        return block.id;
+  throw new Error(`No block holds ${text}`);
+}
+
+function highlight(id: string, blockId: string, quote: string): Patch {
+  return {
+    id,
+    author: "reader",
+    trigger: { kind: "readerAction" },
+    anchor: { blockId, quote },
+    enabled: true,
+    pinned: false,
+    createdAt: 1,
+    kind: "annotation",
+    operation: "highlight",
+  };
+}
+
+async function annotate(sourceId: string, versionId: string): Promise<void> {
+  const first = await blockWith(sourceId, versionId, "The first paragraph stays the same.");
+  const second = await blockWith(sourceId, versionId, "The second paragraph is about to change.");
+  const committed = await handlers.submitTransaction(
+    { sourceId },
+    {
+      versionId,
+      transactionId: "annotate",
+      transaction: {
+        operations: [
+          { type: "add", patch: highlight("kept", first, "stays the same") },
+          { type: "add", patch: highlight("lost", second, "about to change") },
+        ],
+      },
+    },
+  );
+  expect(committed.status).toBe(200);
+}
+
+/** The body of a handler's answer of status 200. */
+function bodyOf<Name extends RouteName>(
+  result: HandlerResult<Name>,
+): NonNullable<RouteResponse<Name>> {
+  if (!("body" in result) || result.status !== 200 || result.body === null)
+    throw new Error(`Status ${String(result.status)}`);
+  return result.body as NonNullable<RouteResponse<Name>>;
+}
+
+async function until<T>(read: () => T | undefined, timeout = 5_000): Promise<T> {
+  const started = Date.now();
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() - started > timeout) throw new Error("Timed out.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+function updated(): Extract<ServerMessage, { type: "sourceUpdated" }> | undefined {
+  return messages.find(
+    (message): message is Extract<ServerMessage, { type: "sourceUpdated" }> =>
+      message.type === "sourceUpdated",
+  );
+}
+
+it("makes a version after an edit of an observed file, moving the layer and keeping the earlier one", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await annotate(sourceId, versionId);
+  await versions.start();
+  expect(messages.some((message) => message.type === "sourceUpdated")).toBe(false);
+
+  await writeFile(file, GUIDE.replace("is about to change", "has changed its wording"));
+  const event = await until(updated);
+  expect(event).toMatchObject({
+    sourceId,
+    previousVersionId: versionId,
+    reanchored: 1,
+    detached: 1,
+    rulesLeft: 0,
+  });
+  await versions.settled();
+
+  const listed = await handlers.versions({ sourceId }, null);
+  expect(bodyOf(listed).versions.map((entry) => entry.current)).toEqual([false, true]);
+  const current = await parts.documents.current(sourceId);
+  expect(current?.versionId).toBe(event.versionId);
+  const states = compose(
+    await library.source(sourceId, event.versionId),
+    current?.layer ?? {
+      patches: [],
+    },
+  ).patches;
+  expect(states.get("kept")?.status).not.toBe("detached");
+  expect(states.get("lost")?.status).toBe("detached");
+
+  // The earlier version and its layer stay readable, and no client changes them.
+  const earlier = await handlers.versionLayer({ sourceId, versionId }, null);
+  expect(
+    compose(await library.source(sourceId, versionId), bodyOf(earlier).layer).patches.get("lost")
+      ?.status,
+  ).toBe("attached");
+  expect((await handlers.versionDocument({ sourceId, versionId }, null)).status).toBe(200);
+  const lost = current?.layer.patches.find((patch) => patch.id === "lost");
+  const located = await handlers.locate({ sourceId, blockId: lost?.anchor.blockId ?? "" }, null);
+  expect(bodyOf(located).versionId).toBe(versionId);
+  expect(
+    await handlers.submitTransaction(
+      { sourceId },
+      {
+        versionId,
+        transactionId: "late",
+        transaction: { operations: [{ type: "setEnabled", patchId: "kept", enabled: false }] },
+      },
+    ),
+  ).toMatchObject({ status: 409, body: { error: "versionMismatch", versionId: event.versionId } });
+});
+
+it("makes no version for the same bytes or an edit that changes no block, and none for a missing origin", async () => {
+  const { sourceId } = await importGuide();
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  await writeFile(file, `${GUIDE}\n\n\n`);
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  await rm(file);
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "failed", error: { kind: "notFound" } },
+  });
+  expect((await library.versionList(sourceId))?.length).toBe(1);
+});
+
+it("finds an edit made while the service was not running when it starts", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await writeFile(file, GUIDE.replace("as well", "too"));
+  await open();
+  await versions.start();
+  expect(updated()).toMatchObject({ sourceId, previousVersionId: versionId });
+  expect((await library.versionList(sourceId))?.length).toBe(2);
+});
+
+it("checks a web page on request and ignores changed markup around the same content", async () => {
+  page = `<html><head><title>Notes</title></head><body><article><h1>Notes</h1><p>${"A sentence that the page keeps. ".repeat(12)}</p><p>${"A sentence that the page drops. ".repeat(12)}</p></article></body></html>`;
+  const imported = await library.import({ kind: "address", url: "https://example.com/notes" });
+  if (!imported.ok) throw new Error("The page was not imported.");
+  const sourceId = imported.source.id;
+  page = page.replace("<article>", '<article class="restyled">');
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  page = page.replace(/A sentence that the page drops\. /gu, "A sentence that replaced it. ");
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "updated", source: { versionCount: 2, observed: false } },
+  });
+});
+
+it("keeps the earlier version current when the new version cannot be written", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await annotate(sourceId, versionId);
+  await writeFile(file, GUIDE.replace("is about to change", "has changed its wording"));
+  const write = vi.spyOn(storage, "writeVersion").mockRejectedValueOnce(new Error("disk full"));
+  await expect(handlers.updateSource({ sourceId }, null)).rejects.toThrow("disk full");
+  expect(await library.currentVersion(sourceId)).toBe(versionId);
+  expect((await parts.documents.current(sourceId))?.layer.patches).toHaveLength(2);
+
+  // The records written before the failure belong to no version; a later update writes its own.
+  write.mockRestore();
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "updated", reanchored: 1, detached: 1 },
+  });
+  expect((await parts.documents.current(sourceId))?.layer.patches).toHaveLength(2);
+});
+
+it("opens a new version at the passage of the position stored in the earlier one", async () => {
+  const { sourceId, versionId } = await importGuide();
+  const third = await blockWith(sourceId, versionId, "The third paragraph stays as well.");
+  const document = await library.source(sourceId, versionId);
+  const chapterId = document.chapters[0]?.id ?? "";
+  expect(
+    await handlers.setPosition(
+      { sourceId },
+      { versionId, position: { chapterId, blockId: third, offset: 4 } },
+    ),
+  ).toMatchObject({ status: 204 });
+  await writeFile(file, `Opening words.\n\n${GUIDE}`);
+  const outcome = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (outcome.outcome !== "updated") throw new Error("No update.");
+  const reopened = bodyOf(await handlers.document({ sourceId }, null));
+  const newVersion = outcome.source.versionId;
+  expect(reopened.position).toEqual({
+    chapterId: (await library.source(sourceId, newVersion)).chapters[0]?.id,
+    blockId: await blockWith(sourceId, newVersion, "The third paragraph stays as well."),
+    offset: 4,
+  });
+});

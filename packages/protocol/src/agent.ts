@@ -209,8 +209,9 @@ export type OperationRejection = Static<typeof OperationRejection>;
  * - `failed`: nothing was committed. `provider` means the model provider refused or failed the
  *   request, and `message` is its explanation; `cutOff` means the answer stopped at the call's
  *   output limit, so it may be incomplete; `rejected` means the result could not be applied to
- *   the layer, because the selection changed while the model was writing; `internal` is a defect
- *   of the service.
+ *   the layer, because the selection changed while the model was writing; `sourceUpdated` means the
+ *   source gained a new version, which the operation's selection does not belong to; `internal`
+ *   is a defect of the service.
  * - `cancelled`: the reader cancelled it, and nothing was committed.
  */
 export const OperationOutcome = Type.Union([
@@ -222,6 +223,7 @@ export const OperationOutcome = Type.Union([
       Type.Literal("provider"),
       Type.Literal("cutOff"),
       Type.Literal("rejected"),
+      Type.Literal("sourceUpdated"),
       Type.Literal("internal"),
     ]),
     message: Type.Optional(Type.String()),

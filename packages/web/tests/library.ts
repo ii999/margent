@@ -364,6 +364,8 @@ export async function library(
     authors: ["Source author"],
     origin: { kind: "path", path: "/fixture.txt" },
     importedAt: 1,
+    versionCount: 1,
+    observed: true,
     trust: "untrusted",
     trustBasis: "default",
     fiction: false,

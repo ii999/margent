@@ -189,6 +189,10 @@ export interface RuleSet {
   /** Every latest result of a rule in a version. */
   results(versionId: string, ruleId: string): readonly RuleResultRecord[];
   excluded(versionId: string, ruleId: string, blockId: string): boolean;
+  /** The blocks of a version that the reader excluded from a rule. */
+  exclusions(versionId: string, ruleId: string): readonly string[];
+  /** Every glossary entry of a version that applies, in the order of the clock. */
+  glossaryEntries(versionId: string): readonly GlossaryEntryRecord[];
   /** The glossary entries of a version that apply, by purpose. */
   glossary(versionId: string, purpose: string): readonly GlossaryEntryRecord[];
   /** Whether an entry for the purpose and term exists in the version. */
@@ -206,6 +210,7 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
   const rules = new Map<string, Rule>();
   const results = new Map<string, Map<string, RuleResultRecord>>();
   const excluded = new Set<string>();
+  const exclusions = new Map<string, Set<string>>();
   const winners = new Map<string, GlossaryEntryRecord>();
   const losingEntries = new Set<string>();
   const decisions = new Map<string, RuleDecisionRecord[]>();
@@ -224,9 +229,14 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
         results.set(key, byBlock);
         break;
       }
-      case "ruleExcluded":
+      case "ruleExcluded": {
         excluded.add(`${record.versionId}\u0000${itemKey(ruleId, record.blockId)}`);
+        const key = `${record.versionId}\u0000${ruleId}`;
+        const blocks = exclusions.get(key) ?? new Set<string>();
+        blocks.add(record.blockId);
+        exclusions.set(key, blocks);
         break;
+      }
       case "glossaryEntry": {
         const key = glossaryKey(record.versionId, record.purpose, record.term);
         if (winners.has(key)) losingEntries.add(record.id);
@@ -261,6 +271,9 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
     ],
     excluded: (versionId, ruleId, blockId) =>
       excluded.has(`${versionId}\u0000${itemKey(ruleId, blockId)}`),
+    exclusions: (versionId, ruleId) => [...(exclusions.get(`${versionId}\u0000${ruleId}`) ?? [])],
+    glossaryEntries: (versionId) =>
+      [...winners.values()].filter((entry) => entry.versionId === versionId),
     glossary: (versionId, purpose) => glossaryByPurpose.get(`${versionId}\u0000${purpose}`) ?? [],
     hasGlossaryEntry: (versionId, purpose, term) =>
       winners.has(glossaryKey(versionId, purpose, term)),

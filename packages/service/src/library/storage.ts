@@ -28,6 +28,8 @@ export interface VersionMetadata {
   readonly origin: SourceOrigin;
   /** Milliseconds since the Unix epoch. */
   readonly importedAt: number;
+  /** The version this one was made from when its origin changed. Absent in a first version. */
+  readonly previous?: string;
 }
 
 export interface StoredFile {
@@ -51,7 +53,7 @@ export interface StoredVersion {
 
 export interface StoredSource {
   readonly id: string;
-  /** Ordered by time of import, the latest last. */
+  /** Ordered by time of import and then by ID, the latest last. */
   readonly versions: readonly StoredVersion[];
 }
 
@@ -247,6 +249,8 @@ export interface LibraryStorage {
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;
+  /** The original files of a version, as the import read them. */
+  readOriginals(sourceId: string, versionId: string): Promise<StoredFile[]>;
   /** The bytes of an asset, or undefined when the version has no asset of that name. */
   readAsset(sourceId: string, versionId: string, name: string): Promise<Uint8Array | undefined>;
   /**

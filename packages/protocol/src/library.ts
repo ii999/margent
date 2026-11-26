@@ -83,8 +83,17 @@ export const SourceSummary = Type.Object({
   authors: Type.Array(Type.String()),
   language: Type.Optional(Type.String()),
   origin: SourceOrigin,
-  /** Milliseconds since the Unix epoch. */
+  /** When the source was added to the library: the import of its first version, in milliseconds since the Unix epoch. */
   importedAt: Type.Number(),
+  /** When the latest version was made, if the source has more than one. */
+  updatedAt: Type.Optional(Type.Number()),
+  /** How many versions the source has. */
+  versionCount: Type.Integer({ minimum: 1 }),
+  /**
+   * Whether the service follows the source's origin, a Markdown file, a Markdown file set, or a
+   * plain-text file, and makes a new version when it changes.
+   */
+  observed: Type.Boolean(),
   trust: TrustLevel,
   trustBasis: TrustBasis,
   /**
@@ -164,6 +173,42 @@ export const ImportError = Type.Union([
 export type ImportError = Static<typeof ImportError>;
 
 export const LibraryResponse = Type.Object({ sources: Type.Array(SourceSummary) });
+
+/** One version of a source. */
+export const VersionSummary = Type.Object({
+  id: Id,
+  title: Type.String(),
+  /** Milliseconds since the Unix epoch. */
+  importedAt: Type.Number(),
+  current: Type.Boolean(),
+});
+export type VersionSummary = Static<typeof VersionSummary>;
+
+/** The versions of a source, the latest last. */
+export const VersionsResponse = Type.Object({ versions: Type.Array(VersionSummary) });
+export type VersionsResponse = Static<typeof VersionsResponse>;
+
+/**
+ * The outcome of checking a source's origin for a newer version.
+ *
+ * - `updated`: the origin changed, and `source` describes the new version. `reanchored` and
+ *   `detached` count the patches of the new layer that are attached and detached in it, and
+ *   `rulesLeft` the rules whose chapter or block the new version no longer has.
+ * - `unchanged`: the origin holds the content of the latest version.
+ * - `failed`: the origin could not be read or imported, for `error`.
+ */
+export const UpdateSourceResponse = Type.Union([
+  Type.Object({
+    outcome: Type.Literal("updated"),
+    source: SourceSummary,
+    reanchored: Type.Integer({ minimum: 0 }),
+    detached: Type.Integer({ minimum: 0 }),
+    rulesLeft: Type.Integer({ minimum: 0 }),
+  }),
+  Type.Object({ outcome: Type.Literal("unchanged") }),
+  Type.Object({ outcome: Type.Literal("failed"), error: ImportError }),
+]);
+export type UpdateSourceResponse = Static<typeof UpdateSourceResponse>;
 export type LibraryResponse = Static<typeof LibraryResponse>;
 
 export const ImportRequest = Type.Object({ input: ImportInput });

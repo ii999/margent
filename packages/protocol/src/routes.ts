@@ -55,11 +55,14 @@ import {
   LibraryResponse,
   SourceResponse,
   SourceTrustRequest,
+  UpdateSourceResponse,
+  VersionsResponse,
 } from "./library.js";
 import {
   SubmitTransactionRequest,
   SubmitTransactionResponse,
   TransactionRejection,
+  VersionLayerResponse,
 } from "./layer.js";
 import {
   AllowPatchItemRequest,
@@ -114,6 +117,11 @@ const ConversationMessageParams = Type.Object({
   messageId: ConversationMessageId,
 });
 const VersionParams = Type.Object({ sourceId: Id, versionId: Id });
+const VersionChapterParams = Type.Object({
+  sourceId: Id,
+  versionId: Id,
+  chapterId: Type.String({ minLength: 1 }),
+});
 const ProfileEntryParams = Type.Object({ entryId: MemoryId });
 const HistoryRecordParams = Type.Object({ recordId: MemoryId });
 const RuleParams = Type.Object({ sourceId: Id, ruleId: RuleId });
@@ -171,6 +179,43 @@ export const routes = {
     ChapterParams,
     NoBody,
   ),
+  /**
+   * Reads the source's origin again and makes a new version when its content changed, moving the
+   * layer and the rules to it. Answered with status 404 when the library has no such source.
+   */
+  updateSource: route<"POST", typeof SourceParams, typeof NoBody, UpdateSourceResponse>(
+    "POST",
+    "/api/sources/:sourceId/update",
+    SourceParams,
+    NoBody,
+  ),
+  versions: route<"GET", typeof SourceParams, typeof NoBody, VersionsResponse>(
+    "GET",
+    "/api/sources/:sourceId/versions",
+    SourceParams,
+    NoBody,
+  ),
+  /** The outline of one version, the latest or an earlier one, without a reading position. */
+  versionDocument: route<"GET", typeof VersionParams, typeof NoBody, DocumentResponse>(
+    "GET",
+    "/api/sources/:sourceId/versions/:versionId",
+    VersionParams,
+    NoBody,
+  ),
+  versionChapter: route<"GET", typeof VersionChapterParams, typeof NoBody, ChapterResponse>(
+    "GET",
+    "/api/sources/:sourceId/versions/:versionId/chapters/:chapterId",
+    VersionChapterParams,
+    NoBody,
+  ),
+  /** The patch layer of a version as it is stored, for reading an earlier version. */
+  versionLayer: route<"GET", typeof VersionParams, typeof NoBody, VersionLayerResponse>(
+    "GET",
+    "/api/sources/:sourceId/versions/:versionId/layer",
+    VersionParams,
+    NoBody,
+  ),
+  /** Finds a block in any version of the source. */
   locate: route<"GET", typeof BlockParams, typeof NoBody, LocateResponse>(
     "GET",
     "/api/sources/:sourceId/blocks/:blockId",

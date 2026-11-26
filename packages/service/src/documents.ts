@@ -96,6 +96,27 @@ export class Documents {
     });
   }
 
+  /**
+   * Makes a new version of a source in its queue, so that no transaction of the source is
+   * committed between reading the current layer and publishing the version. The open document
+   * is read again at the next use, at the new version and with a new epoch. Answers null for an
+   * unknown source.
+   */
+  replaceVersion<T>(
+    sourceId: string,
+    make: (current: { versionId: string; layer: PatchLayer }) => Promise<T>,
+  ): Promise<T | null> {
+    return this.#run(sourceId, async () => {
+      const document = await this.#load(sourceId);
+      if (document === undefined) return null;
+      try {
+        return await make({ versionId: document.versionId, layer: document.layer });
+      } finally {
+        this.#open.delete(sourceId);
+      }
+    });
+  }
+
   #run<T>(sourceId: string, action: () => T | Promise<T>): Promise<T> {
     const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
     const barrier = next.catch(() => undefined);

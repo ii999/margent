@@ -254,3 +254,24 @@ export function reanchorDependents(
   }
   return { transaction: { operations }, results };
 }
+
+/**
+ * Pairs the leaf blocks of one source version with those of another that have the same type and
+ * the same text, from the block ID in `from` to the block ID in `to`. Blocks of equal type and
+ * text are paired in document order, and a block without a partner is left out.
+ */
+export function mapLeafBlocks(from: SourceVersion, to: SourceVersion): Map<string, string> {
+  const waiting = new Map<string, string[]>();
+  for (const [id, { block, text }] of indexLeafBlocks(to)) {
+    const key = `${block.type}\u0000${text}`;
+    const list = waiting.get(key) ?? [];
+    list.push(id);
+    waiting.set(key, list);
+  }
+  const mapping = new Map<string, string>();
+  for (const [id, { block, text }] of indexLeafBlocks(from)) {
+    const partner = waiting.get(`${block.type}\u0000${text}`)?.shift();
+    if (partner !== undefined) mapping.set(id, partner);
+  }
+  return mapping;
+}

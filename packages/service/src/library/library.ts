@@ -1,8 +1,12 @@
 // The library: its sources, their import, their trust, the scan of untrusted sources, the images
 // fetched for agent output, the reading positions of each device, and the removal of sources.
 
+import { isDeepStrictEqual } from "node:util";
 import {
   createLayer,
+  indexLeafBlocks,
+  relocateAnchor,
+  type Anchor,
   type PatchLayer,
   type Transaction,
   type Patch,
@@ -30,6 +34,8 @@ import {
   type SourceSummary,
   type TrustBasis,
   type TrustLevel,
+  type ImportError,
+  type VersionSummary,
 } from "@interleaf/protocol";
 import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
@@ -63,9 +69,28 @@ import type {
   ScanRecord,
   SourceRecord,
   StampedConversationRecord,
+  StoredFile,
   StoredSource,
   StoredVersion,
+  NewVersion,
+  VersionMetadata,
 } from "./storage.js";
+import type { PlannedMove } from "./version-move.js";
+
+/** A new version of a source whose origin changed, before it is written. */
+export interface OriginUpdate {
+  readonly versionId: string;
+  /** The block tree of the latest version, which the new one follows. */
+  readonly previous: SourceVersion;
+  readonly next: SourceVersion;
+  readonly version: NewVersion & { readonly metadata: { readonly previous: string } };
+}
+
+/** The outcome of reading a source's origin again. */
+export type OriginCheck =
+  | { readonly outcome: "changed"; readonly update: OriginUpdate }
+  | { readonly outcome: "unchanged" }
+  | { readonly outcome: "failed"; readonly error: ImportError };
 import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
@@ -878,26 +903,178 @@ export class Library {
     const document = await this.#version(sourceId, latest.id);
     const stored = (await this.#storage.readPositions(sourceId)).get(device);
     let position: SourcePosition | undefined;
-    if (stored?.versionId === latest.id) {
-      const resolved = resolvePosition(document, {
-        anchor: {
-          blockId: stored.blockId,
-          quote: stored.quote,
-          ...(stored.prefix === undefined ? {} : { prefix: stored.prefix }),
-          ...(stored.suffix === undefined ? {} : { suffix: stored.suffix }),
-        },
-        edge: stored.edge,
-      });
-      if (resolved.ok) {
-        position = { chapterId: stored.chapterId, ...resolved.value };
+    if (stored !== undefined) {
+      const anchor: Anchor = {
+        blockId: stored.blockId,
+        quote: stored.quote,
+        ...(stored.prefix === undefined ? {} : { prefix: stored.prefix }),
+        ...(stored.suffix === undefined ? {} : { suffix: stored.suffix }),
+      };
+      // A position stored in an earlier version is found in the latest one by its quotation.
+      const relocated =
+        stored.versionId === latest.id
+          ? ({ ok: true, value: anchor } as const)
+          : relocateAnchor(document, anchor);
+      const resolved = relocated.ok
+        ? resolvePosition(document, { anchor: relocated.value, edge: stored.edge })
+        : undefined;
+      const chapterId =
+        stored.versionId === latest.id
+          ? stored.chapterId
+          : relocated.ok
+            ? indexLeafBlocks(document).get(relocated.value.blockId)?.chapterId
+            : undefined;
+      if (resolved?.ok === true && chapterId !== undefined) {
+        position = { chapterId, ...resolved.value };
       }
     }
     return {
       source: await this.#summarize(source),
+      versionId: latest.id,
       chapters: document.chapters.map(outlineOf),
       ...(position === undefined ? {} : { position }),
       flagged: await this.flagged(sourceId, latest.id),
     };
+  }
+
+  /** The versions of a source, the latest last, or undefined for an unknown source. */
+  async versionList(sourceId: string): Promise<VersionSummary[] | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source === undefined) return undefined;
+    const latest = latestVersion(source);
+    return source.versions.map((version) => ({
+      id: version.id,
+      title: version.metadata.title,
+      importedAt: version.metadata.importedAt,
+      current: version.id === latest.id,
+    }));
+  }
+
+  /** The outline of one version of a source, without a reading position. */
+  async versionDocument(
+    sourceId: string,
+    versionId: string,
+  ): Promise<DocumentResponse | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source?.versions.some((version) => version.id === versionId) !== true) return undefined;
+    return this.#liveRead(
+      sourceId,
+      async () => {
+        const document = await this.#version(sourceId, versionId);
+        return {
+          source: await this.#summarize(source),
+          versionId,
+          chapters: document.chapters.map(outlineOf),
+          flagged: await this.flagged(sourceId, versionId),
+        };
+      },
+      undefined,
+    );
+  }
+
+  /** The stored patch layer of one version of a source, or undefined for an unknown version. */
+  async versionLayer(sourceId: string, versionId: string): Promise<PatchLayer | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source?.versions.some((version) => version.id === versionId) !== true) return undefined;
+    return this.#liveRead(sourceId, () => this.loadLayer(sourceId, versionId), undefined);
+  }
+
+  /**
+   * Imports the origin of a source again and compares it with the latest version. The origin has
+   * changed when its original files differ from the latest version's and the imported document
+   * or its metadata differ as well, so an unchanged file makes no version, also after the importer
+   * changed, and a web page whose markup changed around the same content makes none either.
+   */
+  async checkOrigin(sourceId: string): Promise<OriginCheck | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source === undefined) return undefined;
+    const latest = latestVersion(source);
+    const origin = latest.metadata.origin;
+    const versionId = newId();
+    const imported = await importSource(
+      origin.kind === "path"
+        ? { kind: "path", path: origin.path }
+        : { kind: "address", url: origin.url },
+      {
+        versionId,
+        importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
+        ownWriting: this.#installation.settings.ownWriting,
+        ...(this.#fetch === undefined ? {} : { fetch: this.#fetch }),
+      },
+    );
+    if (!imported.ok) return { outcome: "failed", error: imported.error };
+    return this.#liveRead(
+      sourceId,
+      async (): Promise<OriginCheck> => {
+        const { metadata, version, assets, originals } = imported.value;
+        const stored = await this.#storage.readOriginals(sourceId, latest.id);
+        if (sameFiles(stored, originals)) return { outcome: "unchanged" };
+        const previous = await this.#version(sourceId, latest.id);
+        if (
+          isDeepStrictEqual(renameVersion(previous, latest.id, versionId), version) &&
+          metadata.title === latest.metadata.title &&
+          isDeepStrictEqual(metadata.authors, latest.metadata.authors) &&
+          metadata.language === latest.metadata.language &&
+          metadata.kind === latest.metadata.kind
+        )
+          return { outcome: "unchanged" };
+        return {
+          outcome: "changed",
+          update: {
+            versionId,
+            previous,
+            next: version,
+            version: {
+              metadata: {
+                kind: metadata.kind,
+                title: metadata.title,
+                authors: metadata.authors,
+                ...(metadata.language === undefined ? {} : { language: metadata.language }),
+                fiction: metadata.fiction,
+                origin: metadata.origin,
+                importedAt: metadata.importedAt,
+                previous: latest.id,
+              },
+              document: version,
+              assets: assets.map((asset) => ({ path: asset.name, bytes: asset.bytes })),
+              originals,
+            },
+          },
+        };
+      },
+      undefined,
+    );
+  }
+
+  /**
+   * Makes a new version of a source from a changed origin. The records of the new version are
+   * appended first: records of a version that is not on disk are ignored, so an interruption
+   * before the version is renamed into place leaves the latest version current and unchanged.
+   */
+  async publishVersion(
+    sourceId: string,
+    update: OriginUpdate,
+    move: Pick<PlannedMove, "layer" | "records">,
+  ): Promise<void> {
+    this.#assertPresent(sourceId);
+    const source = await this.#readSource(sourceId);
+    if (source === undefined)
+      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    if (latestVersion(source).id !== update.version.metadata.previous)
+      throw new DiagnosticError(`Source ${sourceId} gained another version during the update.`);
+    if (move.records.length > 0) await this.recordRules(sourceId, move.records);
+    if (move.layer.patches.length > 0) {
+      const record: PatchRecord = {
+        kind: "patches",
+        versionId: update.versionId,
+        ...this.#stamp(),
+        states: move.layer.patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
+      };
+      await this.#storage.appendRecord(sourceId, record);
+      this.#notePatchStamps(sourceId, record);
+    }
+    this.#assertPresent(sourceId);
+    await this.#storage.writeVersion(sourceId, update.versionId, update.version);
   }
 
   /** The passages of a source version that its latest complete scan flagged. */
@@ -1205,12 +1382,19 @@ export class Library {
     return used;
   }
 
-  async chapter(sourceId: string, chapterId: string): Promise<ChapterResponse | undefined> {
+  /** A chapter of the latest version, or of the version `versionId`. */
+  async chapter(
+    sourceId: string,
+    chapterId: string,
+    versionId?: string,
+  ): Promise<ChapterResponse | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) {
       return undefined;
     }
-    const versionId = latestVersion(source).id;
+    if (versionId !== undefined && !source.versions.some((version) => version.id === versionId))
+      return undefined;
+    versionId ??= latestVersion(source).id;
     const document = await this.#liveRead(
       sourceId,
       () => this.#version(sourceId, versionId),
@@ -1220,18 +1404,32 @@ export class Library {
     return chapter === undefined ? undefined : { versionId, chapter };
   }
 
-  /** The chapter of the latest version that holds a block, or undefined. */
-  async locate(sourceId: string, blockId: string): Promise<string | undefined> {
+  /**
+   * The chapter that holds a block, and its version: the latest version, or the earlier version
+   * whose ID begins the block's ID, since block IDs are derived from their version's ID.
+   */
+  async locate(
+    sourceId: string,
+    blockId: string,
+  ): Promise<{ chapterId: string; versionId: string } | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) {
       return undefined;
     }
-    const document = await this.#liveRead(
-      sourceId,
-      () => this.#version(sourceId, latestVersion(source).id),
-      undefined,
-    );
-    return document?.chapters.find((chapter) => containsBlock(chapter.blocks, blockId))?.id;
+    const latest = latestVersion(source).id;
+    const named = source.versions.find((version) => blockId.startsWith(`${version.id}.`))?.id;
+    for (const versionId of named === undefined || named === latest ? [latest] : [latest, named]) {
+      const document = await this.#liveRead(
+        sourceId,
+        () => this.#version(sourceId, versionId),
+        undefined,
+      );
+      const chapterId = document?.chapters.find((chapter) =>
+        containsBlock(chapter.blocks, blockId),
+      )?.id;
+      if (chapterId !== undefined) return { chapterId, versionId };
+    }
+    return undefined;
   }
 
   /** Stores the position at the top of a device's view as an anchor in the source version. */
@@ -1297,6 +1495,7 @@ export class Library {
   async #summarize(source: StoredSource): Promise<SourceSummary> {
     const latest = latestVersion(source);
     const { metadata } = latest;
+    const first = source.versions[0] ?? latest;
     const records = await this.#observeRecords(source.id);
     const { trust, basis } = await this.#trustOf(records, latest);
     const fictionMark = records
@@ -1311,7 +1510,10 @@ export class Library {
       authors: [...metadata.authors],
       ...(metadata.language === undefined ? {} : { language: metadata.language }),
       origin: metadata.origin,
-      importedAt: metadata.importedAt,
+      importedAt: first.metadata.importedAt,
+      ...(source.versions.length > 1 ? { updatedAt: metadata.importedAt } : {}),
+      versionCount: source.versions.length,
+      observed: isObserved(metadata),
       trust,
       trustBasis: basis,
       fiction: fictionMark ?? metadata.fiction ?? false,
@@ -1466,6 +1668,47 @@ export function fetchedAssets(value: unknown): string[] {
   };
   visit(value);
   return assets;
+}
+
+/** Whether the service follows a version's origin for changes. */
+export function isObserved(metadata: VersionMetadata): boolean {
+  return (
+    metadata.origin.kind === "path" &&
+    (metadata.kind === "markdown" ||
+      metadata.kind === "markdownSet" ||
+      metadata.kind === "plainText")
+  );
+}
+
+function sameFiles(a: readonly StoredFile[], b: readonly StoredFile[]): boolean {
+  if (a.length !== b.length) return false;
+  const byPath = new Map(a.map((file) => [file.path, file.bytes]));
+  return b.every((file) => {
+    const bytes = byPath.get(file.path);
+    return bytes !== undefined && Buffer.from(bytes).equals(Buffer.from(file.bytes));
+  });
+}
+
+/**
+ * A version's block tree with the IDs of version `from` renamed to those of version `to`. Chapter
+ * and block IDs are the version's ID followed by a counter, so an unchanged document imported as
+ * `to` equals the renamed tree.
+ */
+function renameVersion(document: SourceVersion, from: string, to: string): SourceVersion {
+  const prefix = `${from}.`;
+  const rename = (value: unknown): unknown => {
+    if (typeof value === "string")
+      return value === from
+        ? to
+        : value.startsWith(prefix)
+          ? `${to}.${value.slice(prefix.length)}`
+          : value;
+    if (Array.isArray(value)) return value.map(rename);
+    if (typeof value === "object" && value !== null)
+      return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, rename(child)]));
+    return value;
+  };
+  return rename(document) as SourceVersion;
 }
 
 function latestVersion(source: StoredSource): StoredVersion {
