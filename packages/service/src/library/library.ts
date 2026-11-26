@@ -790,13 +790,14 @@ export class Library {
         latest.set(state, record);
     }
     if (this.#removedSources.has(sourceId)) return;
-    let previous: Timestamp | undefined;
+    // A record follows the latest earlier record of its own state, including one of this batch,
+    // so that a state dated far ahead does not carry its time to the records of other states.
     await this.#storage.appendRecords(
       sourceId,
       records.map((record) => {
         const state = ruleStateOf(record);
-        const stamp = this.#stamp(previous, state === undefined ? undefined : latest.get(state));
-        previous = stamp;
+        const stamp = this.#stamp(state === undefined ? undefined : latest.get(state));
+        if (state !== undefined) latest.set(state, stamp);
         return { ...record, ...stamp };
       }),
     );
@@ -1068,6 +1069,8 @@ export class Library {
     if (latestVersion(source).id !== update.version.metadata.previous)
       throw new DiagnosticError(`Source ${sourceId} gained another version during the update.`);
     await this.settleVersion(sourceId, update.version.metadata.previous);
+    // A removal during the settlement leaves no new version.
+    this.#assertPresent(sourceId);
     await this.#storage.writeVersion(sourceId, update.versionId, update.version);
     return this.settleVersion(sourceId, update.versionId);
   }
@@ -1135,7 +1138,12 @@ export class Library {
     }
     // The marker follows the records it vouches for in the same log.
     appended.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
+    // A removal while the rules were recorded leaves the rest unwritten; a write that a removal
+    // overtakes leaves at the next read of the removal logs.
+    this.#assertPresent(sourceId);
     await this.#storage.appendRecords(sourceId, appended);
+    // Nothing is announced of a source removed meanwhile.
+    if (this.#removedSources.has(sourceId)) return plan;
     for (const listener of this.#moveListeners) {
       try {
         listener(sourceId, { versionId, from, plan });
