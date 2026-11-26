@@ -25,7 +25,7 @@ import { HeightEstimator } from "./estimate.js";
 import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";
 import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
 import { decorateChapter, type PatchView } from "./patches.js";
-import { itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
+import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 
 /** A location in the source text of a leaf block of the displayed chapter. */
 export interface ViewPosition {
@@ -354,6 +354,7 @@ export class DocumentSurface {
     const previous = this.#page;
     const source = this.#pageSource;
     const oldText = this.#leafText;
+    const oldLeaf = previous && this.#startLeaf(previous.start);
     const oldShown = new Map<string, { element: HTMLElement; height: number }>();
     for (const element of this.#pages?.shown ?? []) {
       const key = itemKey(element);
@@ -364,7 +365,7 @@ export class DocumentSurface {
     this.#render(chapter, context, this.#fontSize, patchView);
     const pages = this.#pages;
     if (pages === undefined) return;
-    let start = previous && this.#carryStart(pages, previous.start, oldText);
+    let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText);
     if (start === undefined) {
       // The text before the start changed, as in a rewrite of its block: its source position
       // finds the line again.
@@ -385,33 +386,57 @@ export class DocumentSurface {
   }
 
   /**
+   * The leaf and offset where a page start lies, before the chapter is rendered again. A start at
+   * the top of an item lies at the start of the item's first leaf.
+   */
+  #startLeaf(start: PageStart): { leaf: string; offset: number } | undefined {
+    if (start.leaf !== undefined && start.offset !== undefined) {
+      return { leaf: start.leaf, offset: start.offset };
+    }
+    if (start.row !== undefined) return undefined;
+    const pages = this.#pages;
+    const item = pages?.items[pages.indexOf(start.item)];
+    const leaf = item === undefined ? undefined : firstLeaf(item);
+    return leaf === undefined ? undefined : { leaf, offset: 0 };
+  }
+
+  /**
    * The page start after the chapter was rendered again, while the text before it is unchanged.
    * Streamed text grows after the start, and the answer that ends a stream replaces its
-   * provisional block with a block of the same text under another ID; neither moves the start.
+   * provisional blocks with blocks of the same text under other IDs; neither moves the start.
    * Inserted content has no source position of its own, so mapping through the source would
    * move the start to the block the insertion is anchored to.
    */
   #carryStart(
     pages: PageView,
     start: PageStart,
+    position: { leaf: string; offset: number } | undefined,
     oldText: ReadonlyMap<string, string>,
   ): PageStart | undefined {
-    const { leaf, offset } = start;
-    if (leaf === undefined || offset === undefined) {
-      return pages.indexOf(start.item) === -1 ? undefined : start;
+    if (
+      (start.leaf === undefined || start.offset === undefined) &&
+      pages.indexOf(start.item) !== -1
+    ) {
+      return start;
     }
-    const before = oldText.get(leaf)?.slice(0, offset);
-    if (before === undefined) return undefined;
+    if (position === undefined) return undefined;
+    const { leaf, offset } = position;
+    const text = oldText.get(leaf);
+    if (text === undefined) return undefined;
     const at = (id: string): PageStart | undefined => {
       const item = pages.items[pages.itemOfBlock(id)];
       const key = item === undefined ? undefined : itemKey(item);
       return key === undefined ? undefined : { item: key, leaf: id, offset };
     };
-    if (this.#leafText.get(leaf)?.startsWith(before) === true) return at(leaf);
-    // A prefix this long identifies the block that took the start's place.
-    if (before.length < 40) return undefined;
-    for (const [id, text] of this.#leafText) {
-      if (id !== leaf && !oldText.has(id) && text.startsWith(before)) return at(id);
+    if (this.#leafText.get(leaf)?.startsWith(text.slice(0, offset)) === true) {
+      return at(leaf);
+    }
+    // The text up to the start, and at least this much of the leaf, identifies the block that
+    // took the leaf's place.
+    const identifying = text.slice(0, Math.max(offset, 40));
+    if (identifying.trim() === "") return undefined;
+    for (const [id, newText] of this.#leafText) {
+      if (id !== leaf && !oldText.has(id) && newText.startsWith(identifying)) return at(id);
     }
     return undefined;
   }

@@ -377,6 +377,15 @@ function blockIn(item: HTMLElement, id: string): HTMLElement | undefined {
   return item.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`) ?? undefined;
 }
 
+/** The ID of the first leaf in `item`, which may be the item itself, outside its margin content. */
+export function firstLeaf(item: HTMLElement): string | undefined {
+  if (item.dataset["leaf"] !== undefined) return item.dataset["block"];
+  for (const leaf of item.querySelectorAll<HTMLElement>("[data-leaf]")) {
+    if (leaf.closest(OUTSIDE) === null) return leaf.dataset["block"];
+  }
+  return undefined;
+}
+
 /** Reads the lines, rows, and atomic boxes of a displayed item, relative to `origin`. */
 export function measureItem(item: HTMLElement, origin: number): ItemGeometry {
   const rect = item.getBoundingClientRect();
