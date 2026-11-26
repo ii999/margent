@@ -9,7 +9,7 @@
  * a page may end are in pagination.ts.
  */
 
-import { lineTopAt } from "./position.js";
+import { lineTopAt, selectionOffsets } from "./position.js";
 import {
   cuts,
   pageEnd,
@@ -20,7 +20,10 @@ import {
   type LineGeometry,
 } from "./pagination.js";
 
-/** Where a page begins: the top of an item, a line of a leaf in it, or a row of its table. */
+/**
+ * Where a page begins: the top of an item, a line of a leaf in it, a row of its table, or, after
+ * a forced break where no line or row begins, a distance below the item's top.
+ */
 export interface PageStart {
   /** The key of the top-level element, see `itemKey`. */
   readonly item: string;
@@ -29,6 +32,12 @@ export interface PageStart {
   readonly offset?: number;
   /** The index of the first row of the page, for a page that divides a table. */
   readonly row?: number;
+  /**
+   * The distance in pixels from the item's top, for a page that a forced break begins inside a
+   * line, a table row, or an atomic box taller than the page. The page begins exactly there, so
+   * that every turn moves on.
+   */
+  readonly shift?: number;
 }
 
 /** The current page. */
@@ -87,6 +96,8 @@ export class PageView {
   readonly #items: HTMLElement[];
   readonly #keys: string[];
   #shown: HTMLElement[] = [];
+  /** The heights of the shown items when the page was laid out. */
+  #heights: number[] = [];
   #inert: HTMLElement[] = [];
   #margins: HTMLElement[] = [];
 
@@ -142,6 +153,17 @@ export class PageView {
     return this.#shown;
   }
 
+  /**
+   * Whether an item of the page changed its height since the page was laid out, as when an image
+   * or a formula on it finished loading. The page's own styles change no item's height.
+   */
+  get contentResized(): boolean {
+    return this.#shown.some(
+      (item, index) =>
+        Math.abs(item.getBoundingClientRect().height - (this.#heights[index] ?? 0)) >= 1,
+    );
+  }
+
   /** Lays out the page that begins at `start`, moved up to a valid start when needed. */
   forward(start: PageStart): PageState {
     const index = Math.max(0, this.indexOf(start.item));
@@ -153,7 +175,9 @@ export class PageView {
     for (;;) {
       const candidates = cuts(run.geometry);
       const wanted = this.#position(start, run, candidates);
-      begin = validStartAt(candidates, wanted, 0);
+      // A start that a forced break made lies where no valid cut is; moving it up to one would
+      // show the page before it again.
+      begin = start.shift === undefined ? validStartAt(candidates, wanted, 0) : wanted;
       const bottom = run.geometry.at(-1)?.bottom ?? 0;
       // One item beyond the page is measured, so that the cut at its top can be judged.
       if (bottom > begin + this.#height || to >= this.#items.length - 1) break;
@@ -241,6 +265,7 @@ export class PageView {
     const item = run.items[index];
     const geometry = run.geometry[index];
     if (item === undefined || geometry === undefined) return 0;
+    if (start.shift !== undefined) return Math.min(geometry.top + start.shift, geometry.bottom);
     if (start.row !== undefined) {
       const row = item.querySelectorAll("tr")[start.row];
       if (row !== undefined) return row.getBoundingClientRect().top - run.origin;
@@ -267,14 +292,54 @@ export class PageView {
     const key = this.#keys[run.from + index] ?? "";
     if (geometry === undefined || item === undefined || y <= geometry.top + 0.5)
       return { item: key };
-    const line = geometry.lines.find((entry) => entry.top >= y - 0.5);
     const rows = geometry.rows.findIndex((row) => Math.abs(row - y) <= 0.5);
     if (rows !== -1) return { item: key, row: rows + 1 };
-    if (line === undefined) return { item: key };
+    const forced = { item: key, shift: y - geometry.top };
+    // A cut between lines begins the page at the line below it. A forced break may lie inside a
+    // line, a table row, or an atomic box, and the page then begins at the break itself.
+    const spans = (box: { readonly top: number; readonly bottom: number }): boolean =>
+      box.top < y - 0.5 && box.bottom > y + 0.5;
+    const tables = [...item.querySelectorAll("table")].map((table) => {
+      const rect = table.getBoundingClientRect();
+      return { top: rect.top - run.origin, bottom: rect.bottom - run.origin };
+    });
+    if ([...geometry.lines, ...geometry.atoms, ...tables].some(spans)) return forced;
+    const line = geometry.lines.find((entry) => entry.top >= y - 0.5);
+    if (line === undefined) return forced;
     const leaf = blockIn(item, line.leaf);
-    if (leaf === undefined) return { item: key };
+    if (leaf === undefined) return forced;
     const offset = firstOffsetOnLine(leaf, this.#textLength(line.leaf), line.top + run.origin);
     return { item: key, leaf: line.leaf, offset };
+  }
+
+  /**
+   * The leaf and text offset of a page start in a table: the start of its row, or of the row in
+   * which a forced break lies. Undefined for other starts, and while the item is not displayed.
+   */
+  tablePosition(start: PageStart): { leaf: string; offset: number } | undefined {
+    if (start.row === undefined && start.shift === undefined) return undefined;
+    const item = this.#items[this.indexOf(start.item)];
+    if (item === undefined || item.getClientRects().length === 0) return undefined;
+    const rows = [...item.querySelectorAll("tr")];
+    let row: HTMLTableRowElement | undefined;
+    if (start.row !== undefined) row = rows[start.row];
+    else {
+      const y = item.getBoundingClientRect().top + (start.shift ?? 0);
+      row = rows.filter((candidate) => candidate.getBoundingClientRect().top <= y + 0.5).at(-1);
+    }
+    const leaf = row?.closest<HTMLElement>("[data-leaf]");
+    const id = leaf?.dataset["block"];
+    if (row === undefined || leaf === null || leaf === undefined || id === undefined)
+      return undefined;
+    // The row's first character: a separator before it may be rendered at the row's start.
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode();
+    while (text !== null && (text.textContent ?? "").trim() === "") text = walker.nextNode();
+    const range = document.createRange();
+    if (text === null) range.setStart(row, 0);
+    else range.setStart(text, (text.textContent ?? "").search(/\S/u));
+    range.collapse(true);
+    return { leaf: id, offset: selectionOffsets(leaf, range).start };
   }
 
   /** Displays items from `from` on until `enough` holds for the displayed run, and measures it. */
@@ -335,6 +400,7 @@ export class PageView {
         }
       }
     }
+    this.#heights = shown.map((item) => item.getBoundingClientRect().height);
   }
 
   /**
@@ -359,6 +425,7 @@ export class PageView {
     for (const item of this.#shown) item.classList.add(OFF_PAGE);
     this.#article.style.height = "";
     this.#shown = [];
+    this.#heights = [];
   }
 }
 

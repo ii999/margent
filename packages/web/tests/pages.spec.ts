@@ -68,9 +68,9 @@ function bookChapter(id = "chapter"): Chapter {
   return { id, title: "A paginated chapter", blocks };
 }
 
-async function openPages(page: Page, textSize: number) {
+async function openPages(page: Page, textSize: number, firstBlock = "h0") {
   await page.goto(`/#/read/${sourceId}`);
-  await expect(page.locator('[data-block="h0"]')).toBeAttached();
+  await expect(page.locator(`[data-block="${firstBlock}"]`)).toBeAttached();
   await page.evaluate(
     (size) => window.interleaf?.preferencesChanged({ view: "pages", textSize: size }),
     textSize,
@@ -738,3 +738,220 @@ for (const [where, order] of [
     expect(await pageNumber(page)).toBe(number);
   });
 }
+
+/**
+ * The text of the first table row at the top of the view: on a page, the first row that begins
+ * on it; when scrolling, the first row that reaches below the view's top edge.
+ */
+function firstRowAtTop(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => {
+    const container = document.querySelector<HTMLElement>(".reader-scroll");
+    const article = document.querySelector<HTMLElement>(".doc");
+    if (container === null || article === null) return undefined;
+    const pages = container.dataset["view"] === "pages";
+    const top = pages ? article.getBoundingClientRect().top : container.getBoundingClientRect().top;
+    const rows = [...article.querySelectorAll<HTMLElement>("tr")].filter(
+      (row) => row.getClientRects().length > 0,
+    );
+    return rows
+      .find((row) =>
+        pages
+          ? row.getBoundingClientRect().top >= top - 0.5
+          : row.getBoundingClientRect().bottom > top + 4,
+      )
+      ?.querySelector("td, th")
+      ?.textContent.trim();
+  });
+}
+
+test("a page that continues a table keeps its row across view switches", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await library(context, [], { chapter: bookChapter() });
+  await openPages(page, 32);
+  const continues = () =>
+    page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>('[data-block="table"]');
+      const article = document.querySelector<HTMLElement>(".doc");
+      if (table === null || article === null || table.getClientRects().length === 0) return false;
+      return table.getBoundingClientRect().top < article.getBoundingClientRect().top - 1;
+    });
+  for (let index = 0; index < 60 && !(await continues()); index += 1) await turn(page);
+  expect(await continues()).toBe(true);
+  const row = await firstRowAtTop(page);
+  expect(row).toMatch(/^Row [1-9]/u);
+
+  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  // The scrolling view settles its position once the heights around it are estimated.
+  await expect.poll(() => firstRowAtTop(page)).toBe(row);
+  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+  await expect(page.locator(".page-foot")).toBeVisible();
+  await expect.poll(() => firstRowAtTop(page)).toBe(row);
+});
+
+test("a table row taller than the page is read across pages, and turning moves past it", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 720, height: 900 });
+  await library(context, [], {
+    chapter: {
+      id: "chapter",
+      title: "A tall row",
+      blocks: [
+        { type: "paragraph", id: "before", content: [{ type: "text", text: words(40, 1) }] },
+        {
+          type: "table",
+          id: "tall",
+          headerRows: 0,
+          rows: [
+            [
+              { content: [{ type: "text", text: words(1500, 2) }] },
+              { content: [{ type: "text", text: "A short cell" }] },
+            ],
+            [
+              { content: [{ type: "text", text: "Row after" }] },
+              { content: [{ type: "text", text: words(4, 3) }] },
+            ],
+          ],
+        },
+        { type: "paragraph", id: "after", content: [{ type: "text", text: words(40, 4) }] },
+      ],
+    },
+  });
+  await openPages(page, 18, "before");
+  const tableTop = () =>
+    page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>('[data-block="tall"]');
+      const article = document.querySelector<HTMLElement>(".doc");
+      if (table === null || article === null || table.getClientRects().length === 0)
+        return undefined;
+      return table.getBoundingClientRect().top - article.getBoundingClientRect().top;
+    });
+  const tops: number[] = [];
+  for (
+    let index = 0;
+    index < 40 && !(await readPage(page)).visible.some((line) => line.leaf === "after");
+    index += 1
+  ) {
+    const top = await tableTop();
+    if (top !== undefined) tops.push(top);
+    await turn(page);
+  }
+  expect((await readPage(page)).visible.some((line) => line.leaf === "after")).toBe(true);
+  // Every turn showed a later part of the row.
+  expect(tops.length).toBeGreaterThan(2);
+  for (let index = 1; index < tops.length; index += 1) {
+    expect(tops[index] ?? 0).toBeLessThan(tops[index - 1] ?? 0);
+  }
+});
+
+test("a page repaginates when an image on it loads, and no line is skipped", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const paragraphs: Block[] = Array.from({ length: 14 }, (_, index) => ({
+    type: "paragraph",
+    id: `q${String(index)}`,
+    content: [{ type: "text", text: `${String(index)}. ${words(30 + index * 9, index)}` }],
+  }));
+  const chapter: Chapter = {
+    id: "chapter",
+    title: "A late image",
+    blocks: [
+      ...paragraphs.slice(0, 1),
+      { type: "figure", id: "late", asset: "late.svg", alt: "A tall diagram", caption: [] },
+      ...paragraphs.slice(1),
+    ],
+  };
+  await library(context, [], { chapter });
+  let release: () => void = () => undefined;
+  const loaded = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route("**/assets/late.svg", async (route) => {
+    await loaded;
+    await route.fulfill({
+      status: 200,
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="420"><rect width="400" height="420" fill="#3b98a1"/></svg>',
+    });
+  });
+  await openPages(page, 18, "q0");
+  release();
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-block="late"] img')
+        .evaluate((image: HTMLImageElement) => image.complete && image.naturalHeight > 0),
+    )
+    .toBe(true);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const seen = new Map<string, number[]>();
+  for (let index = 0; index < 40; index += 1) {
+    const lines = await readPage(page);
+    expect(lines.partial, `page ${String(index + 1)}`).toEqual([]);
+    for (const line of lines.visible) {
+      const counts = seen.get(line.leaf) ?? new Array<number>(line.count).fill(0);
+      counts[line.line] = (counts[line.line] ?? 0) + 1;
+      seen.set(line.leaf, counts);
+    }
+    if (await lastPage(page)) break;
+    await turn(page);
+  }
+  for (const { id } of paragraphs) {
+    const counts = seen.get(id);
+    expect(
+      counts?.every((count) => count === 1),
+      `${id}: ${JSON.stringify(counts)}`,
+    ).toBe(true);
+  }
+});
+
+test("the wheel scrolls a wide code listing sideways and leaves the page where it is", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await library(context, [], {
+    chapter: {
+      id: "chapter",
+      title: "A wide listing",
+      blocks: [
+        {
+          type: "codeListing",
+          id: "wide",
+          language: "rust",
+          code: Array.from(
+            { length: 6 },
+            (_, line) => `let value${String(line)} = "${"x".repeat(400)}";`,
+          ).join("\n"),
+        },
+        ...Array.from({ length: 12 }, (_, index) => ({
+          type: "paragraph" as const,
+          id: `w${String(index)}`,
+          content: [{ type: "text" as const, text: words(120, index) }],
+        })),
+      ],
+    },
+  });
+  await openPages(page, 18, "wide");
+  const label = page.locator(".page-foot p");
+  const listing = page.locator('[data-block="wide"] pre').first();
+  const box = await listing.boundingBox();
+  if (box === null) throw new Error("The listing is not displayed");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(240, 0);
+  await expect.poll(() => listing.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  await expect(label).toContainText("Page 1 of about");
+  // Along the direction in which the listing does not scroll, the wheel turns the page.
+  await page.mouse.wheel(0, 120);
+  await expect(label).toContainText("Page 2 of about");
+});

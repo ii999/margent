@@ -837,6 +837,14 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     let locked = false;
     const onWheel = (event: WheelEvent): void => {
       if (event.ctrlKey) return;
+      // A code listing, a table, a formula, or a long margin thread that scrolls along the
+      // gesture keeps the gesture, also at its end, so that reading it never turns the page.
+      if (
+        event.target instanceof Element &&
+        (event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null ||
+          scrollsAlong(event.target, container, event))
+      )
+        return;
       event.preventDefault();
       window.clearTimeout(quiet);
       // One gesture turns one page: the wheel unlocks once it has been still for a moment.
@@ -1757,6 +1765,29 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       )}
     </div>
   );
+}
+
+/**
+ * Whether an element between `target` and `container` can scroll along the main direction of a
+ * wheel gesture: it lets its content overflow in that direction, and its content is larger than
+ * it. Its position within the content does not matter.
+ */
+function scrollsAlong(target: Element, container: Element, event: WheelEvent): boolean {
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  for (
+    let element: Element | null = target;
+    element !== null && element !== container;
+    element = element.parentElement
+  ) {
+    const style = getComputedStyle(element);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    const extent = horizontal
+      ? element.scrollWidth - element.clientWidth
+      : element.scrollHeight - element.clientHeight;
+    if (extent > 1) return true;
+  }
+  return false;
 }
 
 function renderContext(

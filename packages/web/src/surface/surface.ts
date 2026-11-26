@@ -393,7 +393,7 @@ export class DocumentSurface {
     if (start.leaf !== undefined && start.offset !== undefined) {
       return { leaf: start.leaf, offset: start.offset };
     }
-    if (start.row !== undefined) return undefined;
+    if (start.row !== undefined || start.shift !== undefined) return undefined;
     const pages = this.#pages;
     const item = pages?.items[pages.indexOf(start.item)];
     const leaf = item === undefined ? undefined : firstLeaf(item);
@@ -485,6 +485,17 @@ export class DocumentSurface {
         this.#width = article.clientWidth;
         this.#containerWidth = this.#options.container.clientWidth;
         this.#relayoutPages();
+      } else if (pages.contentResized) {
+        // An image or a formula on the page took its size after the page was laid out, so the
+        // page's end and the start of the next page are found again from the same start.
+        this.#nextPages.clear();
+        this.#previousPages.clear();
+        this.#lastPages.clear();
+        this.#layoutPage(
+          pages,
+          pages.forward(this.#page?.start ?? this.#firstStart(pages)),
+          "refill",
+        );
       }
     });
   }
@@ -508,6 +519,9 @@ export class DocumentSurface {
     if (start?.leaf !== undefined && start.offset !== undefined) {
       return { blockId: start.leaf, offset: start.offset };
     }
+    // A page that continues a table begins at a row, which the table's text locates.
+    const row = start === undefined ? undefined : pages.tablePosition(start);
+    if (row !== undefined) return { blockId: row.leaf, offset: row.offset };
     const index = start === undefined ? 0 : Math.max(0, pages.indexOf(start.item));
     for (const item of pages.items.slice(index)) {
       for (const leaf of [
@@ -1543,5 +1557,11 @@ function topLevelOf(element: HTMLElement, article: HTMLElement | undefined): HTM
 
 /** A key that identifies a page start. */
 function startKey(start: PageStart): string {
-  return JSON.stringify([start.item, start.leaf ?? null, start.offset ?? null, start.row ?? null]);
+  return JSON.stringify([
+    start.item,
+    start.leaf ?? null,
+    start.offset ?? null,
+    start.row ?? null,
+    start.shift ?? null,
+  ]);
 }
