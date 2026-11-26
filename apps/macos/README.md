@@ -42,8 +42,9 @@ log stream --style compact --predicate 'subsystem == "app.interleaf.Interleaf"'
 ## What the shell does
 
 - **Service.** The shell starts the service with a new launch secret, passes the secret, the location of the web core, and the data folder `~/Library/Application Support/Interleaf` over standard input, and restarts the service when it exits unexpectedly. When the service refuses to run because another service of this installation holds the library, the shell shows the reason.
+- **Model credentials.** The window Model Providers…, in the application menu and opened by the web core's settings, lists the providers the service offers. Adding a key for a provider the reader has not yet agreed to shows the notice about the content sent to that provider, and the key is stored only after the reader agrees. Keys are generic passwords in the Keychain under the service name `Interleaf model credential`, one per provider; the agreed providers are in the user defaults under `agreedModelProviders`. The same window adds, edits, and removes OpenAI-compatible endpoints: a name, a base URL, a key, and models with their context windows and output limits. The shell owns endpoint definitions, because the base URL decides where the key and the reader's text go; they are in the user defaults under `modelEndpoints`, and each endpoint's key is in the Keychain under its ID. The notice names the endpoint and its host, and the agreement, kept under `agreedEndpointOrigins`, applies to the origin of the base URL, so a changed origin asks again before the key is used. The form says when an `http` address leads to another computer, and accepts only endpoints the service's rules accept. The shell hands the complete set of keys and endpoints to the service over standard input after each start and whenever it changes. The web core never receives a key and cannot change an endpoint.
 - **Web view.** The web view loads the web core from the service. A content rule list blocks every request whose address is not the service's own origin, over HTTP and WebSocket, and a link to an outside address opens in the reader's browser. After a restart of the service, the web view loads the web core at the new address with the same fragment, so the same document opens. Before the application quits, the shell asks the web core to store its reading position.
-- **Services to the web core.** The web core sends messages to the script message handler `interleaf`: `chooseFiles` and `chooseFolder` open the system's file panel, `getPreferences` and `setPreferences` read and store the device's interface language, theme, and text size in the shell's user defaults, and `openExternal` opens an http, https, or mailto address. The shell answers only messages from the main frame of the service's origin.
+- **Services to the web core.** The web core sends messages to the script message handler `interleaf`: `chooseFiles` and `chooseFolder` open the system's file panel, `getPreferences` and `setPreferences` read and store the device's interface language, theme, and text size in the shell's user defaults, `openCredentials` opens the Model Providers window, optionally at the form for adding one provider's key, and `openExternal` opens an http, https, or mailto address. The shell answers only messages from the main frame of the service's origin.
 - **Interface copy.** The menus, file panels, and alerts are in `Interleaf/Localizable.xcstrings` in English and Simplified Chinese, and follow the language the reader chose in the web core. `pnpm lint` fails when a string lacks one of the two translations.
 
 ## What the build does
@@ -93,12 +94,19 @@ When the application launches, it:
 4. Reads the child's standard output until the service reports its port in one JSON line:
 
    ```json
-   {"event":"listening","port":53124}
+   {"event":"listening","port":53124,"providers":[{"id":"anthropic","name":"Anthropic"}]}
    ```
 
-   The service listens on `127.0.0.1` at a port the operating system assigns. When another service of this installation holds the library, the service writes `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` instead and exits, and the shell shows that reason. Standard output carries only these event lines; the service writes its log to standard error, and the shell forwards each line to the unified log. If no port arrives within 15 seconds, or the child exits first, the start fails.
+   The service listens on `127.0.0.1` at a port the operating system assigns, and `providers` names the model providers it offers. When another service of this installation holds the library, the service writes `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` instead and exits, and the shell shows that reason. Standard output carries only these event lines; the service writes its log to standard error, and the shell forwards each line to the unified log. If no port arrives within 15 seconds, or the child exits first, the start fails.
 5. Places the secret in the web view's cookie store (`WKHTTPCookieStore`) as the cookie `interleaf_secret` for the domain `127.0.0.1`, marked `HttpOnly` and `SameSite=Strict`. The web view uses a non-persistent data store, so the cookie is never written to disk, and `HttpOnly` keeps it out of reach of scripts in the page.
-6. Loads `http://127.0.0.1:<port>/` in the web view. The cookie store attaches the secret to the page request and to the WebSocket handshake alike. The web view cancels any navigation to another address.
+6. Writes the model credentials from the Keychain to the child's standard input as one more JSON line, and again whenever the reader adds, replaces, or removes a key:
+
+   ```json
+   {"type":"credentials","credentials":{"anthropic":"<key>"},"agreed":["anthropic"],"endpoints":[]}
+   ```
+
+   Like the secret, the keys never appear in the child's arguments or environment. The service holds them in memory only and ignores a key of a provider not listed in `agreed`. `endpoints` lists the definitions of the endpoints the reader added.
+7. Loads `http://127.0.0.1:<port>/` in the web view. The cookie store attaches the secret to the page request and to the WebSocket handshake alike. The web view cancels any navigation to another address.
 
 The service accepts an HTTP request or a WebSocket handshake only when the `interleaf_secret` cookie matches the secret, compared in constant time, when `Host` is exactly `127.0.0.1:<port>`, and when `Origin`, if present, is exactly `http://127.0.0.1:<port>`. It answers every other request with an empty `403 Forbidden` and records only the kind of refusal in its log. The web core opens a WebSocket connection to `/events`, over which the service announces changes to the library and the settings.
 
@@ -133,9 +141,12 @@ curl -H "Cookie: interleaf_secret=$secret" http://127.0.0.1:<port>/
 | `Interleaf/AppDelegate.swift` | The window, the reaction to service events, and quitting. |
 | `Interleaf/MainMenu.swift` | The menu bar. |
 | `Interleaf/ServiceSupervisor.swift` | Starting, restarting, and stopping the service. |
-| `Interleaf/ServiceProcess.swift` | One run of the service as a child process: the handshake over standard input and output, the forwarded log, and shutdown. |
+| `Interleaf/ServiceProcess.swift` | One run of the service as a child process: the handshake over standard input and output, the credentials sent to it, the forwarded log, and shutdown. |
 | `Interleaf/LaunchSecret.swift` | Creating the launch secret. |
 | `Interleaf/WebCoreView.swift` | The web view, the secret cookie, the content rule list, navigation and links, and the messages the web core sends to the shell. |
+| `Interleaf/ModelCredentials.swift` | The model providers' keys in the Keychain, the providers the reader agreed to, and what the service receives. |
+| `Interleaf/ModelEndpoints.swift` | The OpenAI-compatible endpoints the reader added, the service's rules for them, and the origins the reader agreed to. |
+| `Interleaf/CredentialsWindow.swift` | The Model Providers window and the notice shown before a provider's first key is stored. |
 | `Interleaf/DevicePreferences.swift` | The device's interface language, theme, and text size in the user defaults. |
 | `Interleaf/Localized.swift` | Looking up interface copy in the language the reader chose. |
 | `Interleaf/Localizable.xcstrings` | The shell's interface copy in English and Simplified Chinese. |
@@ -144,4 +155,4 @@ curl -H "Cookie: interleaf_secret=$secret" http://127.0.0.1:<port>/
 | `BuildSupport/bundle-service.sh` | The build phase that bundles the service, the web core, and Node.js. |
 | `BuildSupport/node.entitlements` | Entitlements of the bundled Node.js runtime. |
 
-The service's side of the startup is in `packages/service/src`: `launch.ts` reads the launch configuration and reports the port, `access.ts` decides whether a request is authorized, `transport.ts` provides the HTTP and WebSocket endpoints, and `static-files.ts` serves the web core.
+The service's side of the startup is in `packages/service/src`: `launch.ts` reads the launch configuration and the credential lines and reports the port and providers, `access.ts` decides whether a request is authorized, `transport.ts` provides the HTTP and WebSocket endpoints, and `static-files.ts` serves the web core.

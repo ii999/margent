@@ -1,9 +1,11 @@
-// The startup handshake between the native shell and the service.
+// The channel between the native shell and the service.
 //
-// The shell writes one JSON line to the service's standard input and keeps the
-// pipe open for the life of the process. Standard input is the one channel that
-// other programs on the computer cannot read, which is why the launch secret
-// travels there instead of in arguments or the environment. When the shell
+// The shell writes the launch configuration as one JSON line to the service's
+// standard input, follows it with one JSON line per message, such as the model
+// credentials whenever they change, and keeps the pipe open for the life of the
+// process. Standard input is the one channel that
+// other programs on the computer cannot read, which is why the launch secret and
+// the credentials travel there instead of in arguments or the environment. When the shell
 // closes the pipe, or exits, the service receives end-of-file and shuts down.
 //
 // The service answers on standard output with one JSON line per event. Standard
@@ -11,6 +13,7 @@
 
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import type { Endpoint, EndpointModel } from "./agent/providers.js";
 import { DiagnosticError } from "./diagnostics.js";
 
 export interface LaunchConfig {
@@ -27,10 +30,14 @@ export interface LaunchConfig {
   readonly port?: number;
 }
 
-/** The first line the service writes to standard output once it accepts connections. */
+/**
+ * The first line the service writes to standard output once it accepts connections. `providers`
+ * lists the model providers the service offers, for the shell's credentials window.
+ */
 export interface ListeningEvent {
   readonly event: "listening";
   readonly port: number;
+  readonly providers: readonly { readonly id: string; readonly name: string }[];
 }
 
 /**
@@ -48,60 +55,328 @@ export interface RefusedEvent {
 export const REFUSED_EXIT_STATUS = 3;
 
 const SECRET_PATTERN = /^[0-9a-f]{64}$/;
-const MAX_CONFIG_LINE_LENGTH = 64 * 1024;
+/** Room for the largest valid credentials line: 50 endpoints of 50 models and their keys. */
+const MAX_CONFIG_LINE_LENGTH = 1024 * 1024;
 
 export class LaunchConfigError extends DiagnosticError {
   override readonly name = "LaunchConfigError";
 }
 
 /**
- * Reads the launch configuration line from `input`. The stream stays open
- * afterwards so that the caller can treat its end as the request to shut down.
+ * A message the shell writes on standard input after the launch configuration.
+ *
+ * `credentials` replaces the model credentials the service holds: an API key for each provider
+ * that has one, the providers whose notice the reader agreed to, and the OpenAI-compatible
+ * endpoints the reader added.
  */
-export function readLaunchConfig(input: Readable): Promise<LaunchConfig> {
-  return new Promise((resolve, reject) => {
+export interface CredentialsMessage {
+  readonly type: "credentials";
+  readonly credentials: Readonly<Record<string, string>>;
+  readonly agreed: readonly string[];
+  readonly endpoints: readonly Endpoint[];
+  /** The endpoints of the line that break a rule, which the service leaves out. */
+  readonly refused: readonly RefusedEndpoint[];
+}
+export type ShellMessage = CredentialsMessage;
+
+const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,49}$/u;
+const MAX_KEY_LENGTH = 4096;
+const ENDPOINT_PATTERN = /^endpoint-[0-9a-f]{12}$/u;
+const MAX_ENDPOINTS = 50;
+const MAX_ENDPOINT_MODELS = 50;
+const MAX_BASE_URL_LENGTH = 2048;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/u;
+
+/**
+ * The service's end of standard input: the launch configuration on the first line, and the
+ * shell's messages on every later line. The stream stays open after the configuration, so the
+ * caller can treat its end as the request to shut down.
+ */
+export class ShellChannel {
+  readonly config: Promise<LaunchConfig>;
+  readonly #queued: ShellMessage[] = [];
+  #receiver: ((message: ShellMessage) => void) | undefined;
+  #invalid: ((error: LaunchConfigError) => void) | undefined;
+
+  constructor(input: Readable) {
     let buffered = "";
-
-    const finish = (outcome: () => LaunchConfig): void => {
-      input.off("data", onData);
-      input.off("end", onEnd);
-      input.off("error", onError);
-      try {
-        resolve(outcome());
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
+    let configured = false;
+    let settle: { resolve: (config: LaunchConfig) => void; reject: (error: Error) => void };
+    this.config = new Promise((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    const fail = (error: Error): void => {
+      if (!configured) {
+        configured = true;
+        settle.reject(error);
       }
     };
-    const onData = (chunk: string): void => {
-      buffered += chunk;
-      const newline = buffered.indexOf("\n");
-      if (newline !== -1) {
-        const line = buffered.slice(0, newline);
-        finish(() => parseLaunchConfig(line));
-      } else if (buffered.length > MAX_CONFIG_LINE_LENGTH) {
-        finish(() => {
-          throw new LaunchConfigError("The launch configuration line is too long.");
-        });
-      }
-    };
-    const onEnd = (): void => {
-      finish(() => {
-        throw new LaunchConfigError(
-          "Standard input closed before the launch configuration arrived.",
-        );
-      });
-    };
-    const onError = (error: Error): void => {
-      finish(() => {
-        throw error;
-      });
-    };
-
     input.setEncoding("utf8");
-    input.on("data", onData);
-    input.on("end", onEnd);
-    input.on("error", onError);
-  });
+    input.on("data", (chunk: string) => {
+      buffered += chunk;
+      for (let newline = buffered.indexOf("\n"); newline !== -1; newline = buffered.indexOf("\n")) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (!configured) {
+          configured = true;
+          try {
+            settle.resolve(parseLaunchConfig(line));
+          } catch (error) {
+            settle.reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        } else if (line.trim() !== "") {
+          this.#receive(line);
+        }
+      }
+      if (buffered.length > MAX_CONFIG_LINE_LENGTH) {
+        buffered = "";
+        const error = new LaunchConfigError("A line from the shell is too long.");
+        if (configured) this.#invalid?.(error);
+        else fail(error);
+      }
+    });
+    input.on("end", () => {
+      fail(new LaunchConfigError("Standard input closed before the launch configuration arrived."));
+    });
+    input.on("error", fail);
+  }
+
+  /**
+   * Delivers the shell's messages, including those that arrived before this call, to `receive`,
+   * and reports a line that is not a valid message to `invalid`.
+   */
+  listen(
+    receive: (message: ShellMessage) => void,
+    invalid: (error: LaunchConfigError) => void,
+  ): void {
+    this.#receiver = receive;
+    this.#invalid = invalid;
+    for (const message of this.#queued.splice(0)) receive(message);
+  }
+
+  #receive(line: string): void {
+    let message: ShellMessage;
+    try {
+      message = parseShellMessage(line);
+    } catch (error) {
+      if (error instanceof LaunchConfigError) this.#invalid?.(error);
+      return;
+    }
+    if (this.#receiver === undefined) this.#queued.push(message);
+    else this.#receiver(message);
+  }
+}
+
+/** Validates one message line from the shell. Error messages never contain a credential. */
+export function parseShellMessage(line: string): ShellMessage {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    throw new LaunchConfigError("A message from the shell is not valid JSON.");
+  }
+  if (typeof value !== "object" || value === null) {
+    throw new LaunchConfigError("A message from the shell is not a JSON object.");
+  }
+  const { type, credentials, agreed, endpoints } = value as Record<string, unknown>;
+  if (type !== "credentials") {
+    throw new LaunchConfigError("A message from the shell has an unknown `type`.");
+  }
+  if (typeof credentials !== "object" || credentials === null || Array.isArray(credentials)) {
+    throw new LaunchConfigError("The credentials message needs `credentials`: an object.");
+  }
+  const keys: Record<string, string> = {};
+  for (const [provider, key] of Object.entries(credentials)) {
+    if (!PROVIDER_PATTERN.test(provider)) {
+      throw new LaunchConfigError("The credentials message names a provider with an invalid ID.");
+    }
+    if (typeof key !== "string" || key === "" || key.length > MAX_KEY_LENGTH) {
+      throw new LaunchConfigError(
+        `The credential for ${provider} must be a string of 1 to ${String(MAX_KEY_LENGTH)} characters.`,
+      );
+    }
+    keys[provider] = key;
+  }
+  if (
+    !Array.isArray(agreed) ||
+    !agreed.every((item): item is string => typeof item === "string" && PROVIDER_PATTERN.test(item))
+  ) {
+    throw new LaunchConfigError("The credentials message needs `agreed`: a list of provider IDs.");
+  }
+  if (!Array.isArray(endpoints) || endpoints.length > MAX_ENDPOINTS) {
+    throw new LaunchConfigError(
+      `The credentials message needs \`endpoints\`: a list of at most ${String(MAX_ENDPOINTS)} endpoints.`,
+    );
+  }
+  const accepted: Endpoint[] = [];
+  const refused: RefusedEndpoint[] = [];
+  // The first endpoint that carries an ID owns it, even when it breaks another rule, so a later
+  // one cannot take the key and the agreement that belong to that ID.
+  const seen = new Set<string>();
+  for (const [index, value] of endpoints.entries()) {
+    const identity = identify(value);
+    try {
+      if (identity.id !== null) {
+        if (seen.has(identity.id)) {
+          throw new EndpointRefusal(
+            "id",
+            `Endpoint ${String(index + 1)} of the credentials message repeats the ID of an earlier one.`,
+          );
+        }
+        seen.add(identity.id);
+      }
+      accepted.push(parseEndpoint(value, index));
+    } catch (error) {
+      if (!(error instanceof EndpointRefusal)) throw error;
+      refused.push({ ...identity, problem: error.problem, reason: error.message });
+    }
+  }
+  return { type, credentials: keys, agreed, endpoints: accepted, refused };
+}
+
+/** Why the service refused an endpoint: the field that breaks a rule. */
+export type EndpointProblem = "endpoint" | "id" | "name" | "baseUrl" | "models";
+
+/**
+ * An endpoint of the credentials line that breaks a rule. The service leaves it out and keeps the
+ * rest of the line, so that one endpoint cannot take every provider out of use, and reports it to
+ * clients by its ID and name where those are valid, so the reader can find it and correct it.
+ */
+export interface RefusedEndpoint {
+  readonly id: string | null;
+  readonly name: string | null;
+  readonly problem: EndpointProblem;
+  /** The rule that failed and the endpoint's position, for the log; never a value. */
+  readonly reason: string;
+}
+
+class EndpointRefusal extends Error {
+  constructor(
+    readonly problem: EndpointProblem,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The ID and name of a refused endpoint, where each is valid. */
+function identify(value: unknown): { id: string | null; name: string | null } {
+  if (typeof value !== "object" || value === null) return { id: null, name: null };
+  const { id, name } = value as Record<string, unknown>;
+  return {
+    id: typeof id === "string" && ENDPOINT_PATTERN.test(id) ? id : null,
+    name:
+      typeof name === "string" && name.trim() !== "" && name.length <= 100 && !CONTROL.test(name)
+        ? name.trim()
+        : null,
+  };
+}
+
+/**
+ * Validates one endpoint of the credentials message. A refusal names the rule that failed and the
+ * endpoint's position, never a value.
+ */
+function parseEndpoint(value: unknown, index: number): Endpoint {
+  const at = `Endpoint ${String(index + 1)} of the credentials message`;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new EndpointRefusal("endpoint", `${at} is not a JSON object.`);
+  }
+  const { id, name, baseUrl, models } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !ENDPOINT_PATTERN.test(id)) {
+    throw new EndpointRefusal("id", `${at} needs \`id\`: endpoint- and 12 hexadecimal digits.`);
+  }
+  if (typeof name !== "string" || name.trim() === "" || name.length > 100 || CONTROL.test(name)) {
+    throw new EndpointRefusal("name", `${at} needs \`name\`: 1 to 100 characters.`);
+  }
+  if (
+    typeof baseUrl !== "string" ||
+    baseUrl.length > MAX_BASE_URL_LENGTH ||
+    /[?#@]/u.test(baseUrl)
+  ) {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} needs \`baseUrl\`: an address of at most ${String(MAX_BASE_URL_LENGTH)} characters without ?, #, or @.`,
+    );
+  }
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` that is not an absolute address.`,
+    );
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` that is not an http or https address.`,
+    );
+  }
+  // An IPv4 host in another form than four decimal numbers, such as `010.0.0.1`, is read as a
+  // different address than the reader agreed to.
+  const authority = baseUrl.slice(baseUrl.indexOf("//") + 2).split("/")[0] ?? "";
+  const writtenHost = authority.startsWith("[") ? authority : (authority.split(":")[0] ?? "");
+  if (/^\d+(\.\d+){3}$/u.test(url.hostname) && writtenHost.toLowerCase() !== url.hostname) {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` whose IPv4 host is not written as four decimal numbers.`,
+    );
+  }
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
+    throw new EndpointRefusal(
+      "baseUrl",
+      `${at} has a \`baseUrl\` with user information, a query, or a fragment.`,
+    );
+  }
+  if (!Array.isArray(models) || models.length === 0 || models.length > MAX_ENDPOINT_MODELS) {
+    throw new EndpointRefusal(
+      "models",
+      `${at} needs \`models\`: a list of 1 to ${String(MAX_ENDPOINT_MODELS)} models.`,
+    );
+  }
+  const parsedModels = models.map((model, position) =>
+    parseEndpointModel(model, `${at}, model ${String(position + 1)},`),
+  );
+  if (new Set(parsedModels.map((model) => model.id)).size !== parsedModels.length) {
+    throw new EndpointRefusal("models", `${at} lists a model ID twice.`);
+  }
+  return {
+    id,
+    name: name.trim(),
+    baseUrl: url.href.replace(/\/+$/u, ""),
+    models: parsedModels,
+  };
+}
+
+function parseEndpointModel(value: unknown, at: string): EndpointModel {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new EndpointRefusal("models", `${at} is not a JSON object.`);
+  }
+  const { id, contextWindow, maxTokens } = value as Record<string, unknown>;
+  if (typeof id !== "string" || id === "" || id.length > 200 || CONTROL.test(id)) {
+    throw new EndpointRefusal("models", `${at} needs \`id\`: 1 to 200 characters.`);
+  }
+  if (!isIntegerIn(contextWindow, 1024, 10_000_000)) {
+    throw new EndpointRefusal(
+      "models",
+      `${at} needs \`contextWindow\`: an integer from 1024 to 10000000.`,
+    );
+  }
+  if (!isIntegerIn(maxTokens, 1, contextWindow)) {
+    throw new EndpointRefusal(
+      "models",
+      `${at} needs \`maxTokens\`: an integer from 1 to the context window.`,
+    );
+  }
+  return { id, contextWindow, maxTokens };
+}
+
+function isIntegerIn(value: unknown, minimum: number, maximum: number): value is number {
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum
+  );
 }
 
 /** Validates one launch configuration line. Error messages never contain the secret. */

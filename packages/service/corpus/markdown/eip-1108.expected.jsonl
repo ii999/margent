@@ -1,4 +1,4 @@
-{"metadata":{"kind":"markdown","title":"Reduce alt_bn128 precompile gas costs","authors":["Antonio Salazar Cardozo (@shadowfiend), Zachary Williamson (@zac-williamson)"],"importedAt":0,"origin":{"kind":"path","path":"markdown/eips/EIPS/eip-1108.md"}},"trust":"untrusted","originals":[{"path":"eip-1108.md","size":11144,"sha256":"2102dbff8439cd56641914f5dd55fc076d11d6959e364454129b259c21ec595e"}],"assets":[]}
+{"metadata":{"kind":"markdown","title":"Reduce alt_bn128 precompile gas costs","authors":["Antonio Salazar Cardozo (@shadowfiend), Zachary Williamson (@zac-williamson)"],"fiction":false,"importedAt":0,"origin":{"kind":"path","path":"markdown/eips/EIPS/eip-1108.md"}},"trust":"untrusted","originals":[{"path":"eip-1108.md","size":11144,"sha256":"2102dbff8439cd56641914f5dd55fc076d11d6959e364454129b259c21ec595e"}],"assets":[]}
 {"warning":{"kind":"unresolvedLink","document":"eip-1108.md","href":"./eip-196.md"}}
 {"warning":{"kind":"unresolvedLink","document":"eip-1108.md","href":"./eip-197.md"}}
 {"warning":{"kind":"unresolvedLink","document":"eip-1108.md","href":"./eip-1829.md"}}

@@ -12,6 +12,7 @@ import { Library } from "./library/library.js";
 import { prepareLayer } from "./prepare-layer.js";
 import { WebSocket } from "ws";
 import { createHandlers } from "./api.js";
+import { createParts, createScriptedAgent } from "./testing/agent.js";
 import { startTransport } from "./transport.js";
 import { acquireLibraryLock } from "./library/lock.js";
 import { execFile } from "node:child_process";
@@ -276,11 +277,12 @@ it("runs the prepared-layer command and refuses the installation's active lock",
 
 it("delivers committed HTTP transactions only to subscribers and stops after unsubscribe", async () => {
   const secret = "0123456789abcdef".repeat(4);
+  const agent = await createScriptedAgent({});
   const transport = await startTransport({
     secret,
     webRoot: folder,
     log: () => undefined,
-    handlers: (broadcast) => createHandlers(library, installation, broadcast),
+    handlers: (broadcast) => createHandlers(createParts(library, installation, broadcast, agent)),
     asset: () => Promise.resolve(undefined),
   });
   const address = `127.0.0.1:${String(transport.port)}`;

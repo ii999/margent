@@ -1,6 +1,7 @@
 /**
  * The native shell's services to the web core: file and folder selection, the device's
- * preferences, and opening outside addresses in the reader's browser.
+ * preferences, opening outside addresses in the reader's browser, and the window in which the
+ * reader adds model credentials, which the web core never sees.
  *
  * The shell answers messages on the `interleaf` script message handler. Outside the shell, as when
  * the web core is opened in a browser during development, file selection is unavailable,
@@ -27,7 +28,8 @@ type Command =
   | { readonly command: "chooseFolder" }
   | { readonly command: "getPreferences" }
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
-  | { readonly command: "openExternal"; readonly url: string };
+  | { readonly command: "openExternal"; readonly url: string }
+  | { readonly command: "openCredentials"; readonly provider?: string };
 
 interface MessageHandler {
   postMessage(message: Command): Promise<unknown>;
@@ -97,6 +99,19 @@ export const shell = {
       return;
     }
     await native.postMessage({ command: "setPreferences", preferences });
+  },
+
+  /** Whether the shell has a window for model credentials. */
+  get canOpenCredentials(): boolean {
+    return handler() !== undefined;
+  },
+
+  /** Opens the shell's window for model credentials, with the form for `provider` when given. */
+  openCredentials(provider?: string): void {
+    void handler()?.postMessage({
+      command: "openCredentials",
+      ...(provider === undefined ? {} : { provider }),
+    });
   },
 
   /** Opens an http, https, or mailto address in the reader's browser or mail application. */

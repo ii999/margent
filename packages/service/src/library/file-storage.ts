@@ -8,6 +8,7 @@
 //     original/<path>                             The files the content was read from
 //   sources/<source>/records/<writer>.jsonl       Records of changes, one JSON object per line
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
+//   usage/<writer>.jsonl                          Tokens and cost of each model call
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
 // that changes belongs to one writer, so no two writers ever change the same file.
@@ -38,6 +39,7 @@ import type {
   StoredPosition,
   StoredSource,
   StoredVersion,
+  UsageRecord,
   VersionMetadata,
 } from "./storage.js";
 import { compareStamped, type Stamped } from "./clock.js";
@@ -60,6 +62,7 @@ const VersionFile = Compile(
     title: Type.String(),
     authors: Type.Array(Type.String()),
     language: Type.Optional(Type.String()),
+    fiction: Type.Optional(Type.Boolean()),
     origin: SourceOrigin,
     importedAt: Type.Number(),
   }),
@@ -76,6 +79,11 @@ const RecordLine = Compile(
       ...Stamp,
       kind: Type.Literal("trust"),
       trust: Type.Union([Type.Literal("ownWriting"), Type.Literal("untrusted"), Type.Null()]),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("fiction"),
+      fiction: Type.Union([Type.Boolean(), Type.Null()]),
     }),
     Type.Object({
       ...Stamp,
@@ -235,6 +243,15 @@ export class FileStorage implements LibraryStorage {
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
       // line without its newline. Ending that line first keeps the new record on a line of its
       // own; the incomplete line stays unreadable, as it was.
+      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+      await appendFile(file, `${prefix}${JSON.stringify(record)}\n`);
+    });
+  }
+
+  async appendUsage(record: UsageRecord): Promise<void> {
+    const file = join(this.#root, "usage", `${this.#writer}.jsonl`);
+    await this.#serialized(file, async () => {
+      await mkdir(dirname(file), { recursive: true });
       const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
       await appendFile(file, `${prefix}${JSON.stringify(record)}\n`);
     });
@@ -489,6 +506,7 @@ function versionToml(metadata: VersionMetadata): string {
     title: metadata.title,
     authors: [...metadata.authors],
     ...(metadata.language === undefined ? {} : { language: metadata.language }),
+    ...(metadata.fiction === undefined ? {} : { fiction: metadata.fiction }),
     importedAt: new TomlDate(new Date(metadata.importedAt)),
     origin: { ...metadata.origin },
   });

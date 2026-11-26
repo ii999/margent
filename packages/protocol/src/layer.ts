@@ -14,6 +14,7 @@
  */
 
 import type {
+  Anchor,
   Block,
   Inline,
   InsertedBlock,
@@ -117,13 +118,16 @@ export const InsertedBlockSchema = Type.Unsafe<InsertedBlock>(
   Type.Cyclic(modelDefinitions, "InsertedBlock"),
 );
 
-const AnchorSchema = object({
-  blockId: NodeId,
-  transformId: Type.Optional(NodeId),
-  quote: Type.String({ minLength: 1 }),
-  prefix: Type.Optional(Type.String()),
-  suffix: Type.Optional(Type.String()),
-});
+/** An anchor: a leaf block and a quotation of its source text or of a transform patch's text. */
+export const AnchorSchema = Type.Unsafe<Anchor>(
+  object({
+    blockId: NodeId,
+    transformId: Type.Optional(NodeId),
+    quote: Type.String({ minLength: 1 }),
+    prefix: Type.Optional(Type.String()),
+    suffix: Type.Optional(Type.String()),
+  }),
+);
 
 const TriggerSchema = Type.Union([
   object({ kind: Type.Literal("conversation") }),

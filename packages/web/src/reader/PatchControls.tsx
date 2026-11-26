@@ -9,7 +9,7 @@ import {
   type PatchLayer,
   type Transaction,
 } from "@interleaf/document";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { useT } from "../i18n/i18n.js";
@@ -25,6 +25,7 @@ export function PatchControls({
   submit,
   context,
   onLink,
+  selectionActions,
 }: {
   layer: PatchLayer;
   detached: ReadonlySet<string>;
@@ -36,6 +37,8 @@ export function PatchControls({
   context: RenderContext;
   /** Follows a link in patch content; dialogs close first when it leads into the document. */
   onLink: (link: HTMLAnchorElement) => void;
+  /** The agent's actions for the selection, shown after the reader's own. */
+  selectionActions?: ReactNode;
 }) {
   const t = useT();
   const followLink = (link: HTMLAnchorElement): void => {
@@ -139,6 +142,7 @@ export function PatchControls({
           >
             {t("patch.addNote")}
           </Button>
+          {selectionActions}
         </div>
       )}
       <Dialog

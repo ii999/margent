@@ -1,13 +1,20 @@
 // Entry point of the service program that the native shell starts.
 //
 // The startup sequence: read the launch configuration from standard input, open the installation's
-// data folder, take the library lock, open the library, listen on the loopback address at a port
-// the operating system assigns, report that port on standard output, and serve until standard
-// input closes or a termination signal arrives. When another service of this installation holds
+// data folder, take the library lock, open the library, create the agent runtime, listen on the
+// loopback address at a port the operating system assigns, report that port and the offered model
+// providers on standard output, and serve until standard input closes or a termination signal
+// arrives. Model credentials arrive on standard input whenever the shell sends them. When another service of this installation holds
 // the library, the service reports that on standard output instead and exits.
 
+import { AgentSettings } from "./agent/agent.js";
+import { Credentials } from "./agent/credentials.js";
+import { Operations } from "./agent/operations.js";
+import { PiRuntime } from "./agent/pi.js";
+import { OFFERED_PROVIDERS } from "./agent/providers.js";
 import { createHandlers } from "./api.js";
-import { announce, readLaunchConfig, REFUSED_EXIT_STATUS } from "./launch.js";
+import { Documents } from "./documents.js";
+import { announce, REFUSED_EXIT_STATUS, ShellChannel } from "./launch.js";
 import { HybridClock } from "./library/clock.js";
 import { FileStorage } from "./library/file-storage.js";
 import { describeError } from "./diagnostics.js";
@@ -21,7 +28,9 @@ function log(message: string): void {
 }
 
 async function run(): Promise<void> {
-  const config = await readLaunchConfig(process.stdin);
+  const channel = new ShellChannel(process.stdin);
+  const config = await channel.config;
+  const credentials = new Credentials(OFFERED_PROVIDERS);
   const installation = await Installation.open(config.dataFolder);
   const libraryFolder = installation.settings.library;
 
@@ -41,15 +50,58 @@ async function run(): Promise<void> {
   const storage = new FileStorage(libraryFolder, installation.writerId);
   await storage.initialize();
   const library = new Library({ storage, installation, clock: new HybridClock() });
+  const runtime = await PiRuntime.create({ credentials });
+  const agent = new AgentSettings({
+    runtime,
+    credentials,
+    installation,
+  });
+  let operations: Operations | undefined;
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
     ...(config.port === undefined ? {} : { port: config.port }),
     log,
-    handlers: (broadcast) => createHandlers(library, installation, broadcast),
+    handlers: (broadcast) => {
+      const documents = new Documents(library, broadcast);
+      operations = new Operations({
+        library,
+        documents,
+        runtime,
+        settings: agent,
+        credentials,
+        broadcast,
+        log,
+      });
+      credentials.onChange(() => {
+        broadcast({ type: "agentChanged" });
+      });
+      return createHandlers({ library, installation, documents, agent, operations, broadcast });
+    },
     asset: (sourceId, versionId, name) => library.asset(sourceId, versionId, name),
   });
-  announce(process.stdout, { event: "listening", port: transport.port });
+  channel.listen(
+    (message) => {
+      credentials.replace({
+        keys: message.credentials,
+        agreed: message.agreed,
+        endpoints: message.endpoints,
+        refused: message.refused,
+      });
+      log(
+        `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
+      );
+      for (const refused of message.refused) log(`left out an endpoint: ${refused.reason}`);
+    },
+    (error) => {
+      log(`ignored a message from the shell: ${error.message}`);
+    },
+  );
+  announce(process.stdout, {
+    event: "listening",
+    port: transport.port,
+    providers: agent.providers(),
+  });
   log(`listening on 127.0.0.1:${String(transport.port)}`);
 
   let stopping = false;
@@ -59,6 +111,7 @@ async function run(): Promise<void> {
     }
     stopping = true;
     log(`shutting down: ${cause}`);
+    operations?.cancelAll();
     transport
       .close()
       .then(() => lock.release())

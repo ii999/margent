@@ -81,6 +81,56 @@ describe("service program", () => {
     expect(next.event).toMatchObject({ event: "listening" });
   });
 
+  it("takes credentials from standard input and reveals none of them", async () => {
+    const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
+    const started = await start(data);
+    let log = "";
+    started.child.stderr.on("data", (chunk: Buffer) => {
+      log += chunk.toString("utf8");
+    });
+    expect(started.event).toMatchObject({ event: "listening" });
+    const providers = started.event["providers"] as { id: string; name: string }[];
+    expect(providers.map((provider) => provider.id)).toContain("anthropic");
+    expect(providers.find((provider) => provider.id === "anthropic")?.name).toBe("Anthropic");
+
+    const key = "sk-ant-test-4f9c2b7e1d0a8c3f";
+    const notAgreed = "sk-openai-test-77aa66bb55cc";
+    started.child.stdin.write(
+      `${JSON.stringify({
+        type: "credentials",
+        credentials: { anthropic: key, openai: notAgreed },
+        agreed: ["anthropic"],
+        endpoints: [],
+      })}\n`,
+    );
+    const address = `http://127.0.0.1:${String(started.event["port"])}`;
+    const headers = { Cookie: `interleaf_secret=${SECRET}` };
+    let status: { providers: { id: string; hasCredential: boolean; agreed: boolean }[] };
+    let text: string;
+    do {
+      text = await (await fetch(`${address}/api/agent`, { headers })).text();
+      status = JSON.parse(text) as typeof status;
+    } while (status.providers.every((provider) => !provider.hasCredential));
+    expect(status.providers.find((provider) => provider.id === "anthropic")).toMatchObject({
+      hasCredential: true,
+      agreed: true,
+    });
+    // A credential for a provider without the reader's agreement is not taken.
+    expect(status.providers.find((provider) => provider.id === "openai")).toMatchObject({
+      hasCredential: false,
+      agreed: false,
+    });
+    expect(text).not.toContain(key);
+    expect(text).toContain('"model":{"provider":"anthropic"');
+    started.child.stdin.write("not json, but carrying sk-ant-test-4f9c2b7e1d0a8c3f\n");
+    started.child.stdin.end();
+    await once(started.child, "exit");
+    expect(log).toContain("credentials received for 1 providers and 0 endpoints");
+    expect(log).toContain("ignored a message from the shell");
+    expect(log).not.toContain(key);
+    expect(log).not.toContain(notAgreed);
+  });
+
   it("releases the lock when the shell closes standard input", async () => {
     const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
     const first = await start(data);

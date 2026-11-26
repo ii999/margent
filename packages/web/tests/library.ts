@@ -10,6 +10,9 @@ import type { BrowserContext, WebSocketRoute } from "@playwright/test";
 import type {
   ClientMessage,
   NumberedTransaction,
+  OperationMessage,
+  OperationOutcome,
+  OperationRequest,
   SubmitTransactionRequest,
 } from "@interleaf/protocol";
 
@@ -146,6 +149,12 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
   const sockets = new Set<WebSocketRoute>();
   const log: NumberedTransaction[] = [];
   const submissions: SubmitTransactionRequest[] = [];
+  const operationRequests: OperationRequest[] = [];
+  /** Running operations, which a window that subscribes receives from their beginning. */
+  const running = new Map<string, { started: OperationMessage; text: string }>();
+  const broadcast = (message: OperationMessage) => {
+    for (const socket of sockets) socket.send(JSON.stringify(message));
+  };
   const apply = (transaction: Transaction, transactionId: string = crypto.randomUUID()) => {
     const result = applyTransaction(layer, transaction);
     if (!result.ok) return result;
@@ -187,6 +196,19 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
               snapshot: { sourceId, versionId, epoch: "test", sequence, layer },
             }),
           );
+        for (const [operationId, operation] of running) {
+          socket.send(JSON.stringify(operation.started));
+          if (operation.text !== "")
+            socket.send(
+              JSON.stringify({
+                type: "operationOutput",
+                operationId,
+                sourceId,
+                offset: 0,
+                text: operation.text,
+              }),
+            );
+        }
       }
       if (message.type === "unsubscribeLayer") sockets.delete(socket);
     });
@@ -207,6 +229,9 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
           ? { epoch: "test", sequence }
           : { error: "transactionRejected", ...result.error },
       });
+    } else if (path.endsWith("/operations")) {
+      operationRequests.push(route.request().postDataJSON() as OperationRequest);
+      await route.fulfill({ json: { operationId: `op${String(operationRequests.length)}` } });
     } else if (path.endsWith("/position")) await route.fulfill({ status: 204 });
     else if (path.includes("/chapters/")) await route.fulfill({ json: { versionId, chapter } });
     else
@@ -222,14 +247,53 @@ export async function library(context: BrowserContext, patches: readonly Patch[]
             importedAt: 1,
             trust: "untrusted",
             trustBasis: "default",
+            fiction: false,
+            fictionBasis: "importer",
           },
           chapters: [{ id: chapter.id, title: chapter.title, headings: [] }],
         },
       });
   });
+  /** Plays the service's part in operation `operationId` of request `index`. */
+  const operation = (operationId: string, request: OperationRequest) => ({
+    start(form: "popover" | "insertBlocks" | "rewrite", targetWords: number) {
+      const started: OperationMessage = {
+        type: "operationStarted",
+        operationId,
+        sourceId,
+        versionId,
+        transactionId: request.transactionId,
+        action: request.action,
+        form,
+        anchor: request.selection.anchor,
+        targetWords,
+      };
+      running.set(operationId, { started, text: "" });
+      broadcast(started);
+    },
+    output(text: string) {
+      const current = running.get(operationId);
+      if (current === undefined) throw new Error("The operation is not running");
+      broadcast({
+        type: "operationOutput",
+        operationId,
+        sourceId,
+        offset: current.text.length,
+        text,
+      });
+      current.text += text;
+    },
+    end(outcome: OperationOutcome, transaction?: Transaction) {
+      running.delete(operationId);
+      if (transaction !== undefined) apply(transaction, request.transactionId);
+      broadcast({ type: "operationEnded", operationId, sourceId, outcome });
+    },
+  });
   return {
     apply,
     submissions,
+    operationRequests,
+    operation,
     get layer() {
       return layer;
     },

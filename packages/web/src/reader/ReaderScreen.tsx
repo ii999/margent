@@ -12,13 +12,8 @@ import {
   type OutlineChapter,
   type SourcePosition,
 } from "@interleaf/protocol";
-import {
-  compose,
-  createAnchor,
-  type Anchor,
-  type Patch,
-  type SourceVersion,
-} from "@interleaf/document";
+import { compose, createAnchor, type Patch, type SourceVersion } from "@interleaf/document";
+import type { Action } from "@interleaf/protocol";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -50,20 +45,34 @@ import { cn } from "../lib/utils.js";
 import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
 import type { RenderContext } from "../surface/render.js";
 import { DocumentSurface, type ViewPosition } from "../surface/surface.js";
+import {
+  AnswerPopover,
+  OperationReport,
+  RunningOperations,
+  SelectionActions,
+  selectionRect,
+  type AgentSelection,
+} from "./AgentControls.js";
 import { languageName } from "./languages.js";
+import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
+import { selectionKind } from "./selection-kind.js";
 
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
+/** The shortest interval between two displays of streamed text. */
+const STREAM_FRAME_MS = 100;
 
 type LoadState = "loading" | "ready" | "notFound" | "failed";
 
 export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: string }) {
   const t = useT();
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
+  const tracker = useMemo(() => new OperationTracker(sourceId), [sourceId]);
   const [revision, setRevision] = useState(0);
+  const [operationRevision, setOperationRevision] = useState(0);
   const [source, setSource] = useState<SourceVersion | undefined>();
-  const [selection, setSelection] = useState<Anchor | undefined>();
+  const [selection, setSelection] = useState<AgentSelection | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
@@ -76,9 +85,24 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
+  // The layer of the view: the session's layer with a provisional patch for each operation that
+  // is streaming into the document.
+  const viewLayer = useMemo(
+    () => tracker.provisional(session.layer),
+    [tracker, session, revision, operationRevision],
+  );
   const composed = useMemo(
-    () => (source === undefined ? undefined : compose(source, session.layer)),
-    [source, session, revision],
+    () => (source === undefined ? undefined : compose(source, viewLayer)),
+    [source, viewLayer],
+  );
+  const streaming = useMemo(
+    () =>
+      new Map(
+        tracker.running
+          .filter((operation) => operation.form === "insertBlocks")
+          .map((operation) => [`${PROVISIONAL_PREFIX}${operation.id}`, operation.targetWords]),
+      ),
+    [tracker, operationRevision],
   );
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language),
@@ -90,8 +114,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         ? undefined
         : {
             source,
-            layer: session.layer,
+            layer: viewLayer,
             composed,
+            streaming,
             t,
             inspect: (patch: Patch) => {
               setInspected(patch.id);
@@ -112,7 +137,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
               });
             },
           },
-    [source, composed, session, t],
+    [source, composed, viewLayer, streaming, session, t],
   );
   const currentView = useRef(patchView);
   currentView.current = patchView;
@@ -127,6 +152,29 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       app.connection.closeLayer(sourceId);
     };
   }, [app.connection, session, sourceId]);
+
+  // Streamed text is displayed at most once per frame interval.
+  useEffect(() => {
+    let timer = 0;
+    let shown = 0;
+    const show = (): void => {
+      timer = 0;
+      shown = performance.now();
+      setOperationRevision((value) => value + 1);
+    };
+    const unsubscribe = tracker.onChange(() => {
+      if (timer !== 0) return;
+      timer = window.setTimeout(show, Math.max(0, STREAM_FRAME_MS - (performance.now() - shown)));
+    });
+    const unlisten = app.connection.onMessage((message) => {
+      tracker.receive(message);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+      unlisten();
+    };
+  }, [app.connection, tracker]);
 
   const flushPosition = useCallback(async () => {
     const waiting = pending.current;
@@ -208,8 +256,9 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   );
 
   // The surface lives as long as the screen; its callbacks read the latest functions from refs.
-  const callbacks = useRef({ reportPosition, followLink });
-  callbacks.current = { reportPosition, followLink };
+  const fiction = document_?.source.fiction ?? false;
+  const callbacks = useRef({ reportPosition, followLink, fiction });
+  callbacks.current = { reportPosition, followLink, fiction };
   useEffect(() => {
     const container = containerRef.current;
     const host = hostRef.current;
@@ -233,7 +282,16 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
           return;
         }
         const created = createAnchor(view.source, view.layer, selected);
-        setSelection(created.ok ? created.value.anchor : undefined);
+        if (!created.ok || created.value.anchor.transformId?.startsWith(PROVISIONAL_PREFIX)) {
+          setSelection(undefined);
+          return;
+        }
+        const anchor = created.value.anchor;
+        setSelection({
+          anchor,
+          text: anchor.quote,
+          kind: selectionKind(view.source, anchor, callbacks.current.fiction),
+        });
       },
     });
     surfaceRef.current = surface;
@@ -348,6 +406,36 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     };
   }, [flushPosition, session]);
 
+  const clearSelection = (): void => {
+    window.getSelection()?.removeAllRanges();
+    setSelection(undefined);
+  };
+
+  const startOperation = (action: Action, language?: string): void => {
+    const versionId = session.versionId;
+    if (selection === undefined || versionId === undefined) return;
+    const top = surfaceRef.current?.topPosition();
+    const chapter = chapterRef.current;
+    const rect = selectionRect();
+    void tracker.start({
+      request: {
+        versionId,
+        action,
+        selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
+        readerLanguage: t.language,
+        ...(top === undefined || chapter === undefined
+          ? {}
+          : { position: { chapterId: chapter, ...top } }),
+        ...(language === undefined ? {} : { language }),
+      },
+      ...(rect === undefined ? {} : { rect }),
+      expect: (transactionId) => {
+        session.expect(transactionId);
+      },
+    });
+    clearSelection();
+  };
+
   const chapters = document_?.chapters ?? [];
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
   const previous = index > 0 ? chapters[index - 1] : undefined;
@@ -435,13 +523,15 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 .map(([id]) => id),
             )
           }
-          selected={selection}
+          selected={selection?.anchor}
           inspected={inspected}
           onInspect={setInspected}
-          onClearSelection={() => {
-            window.getSelection()?.removeAllRanges();
-            setSelection(undefined);
-          }}
+          onClearSelection={clearSelection}
+          selectionActions={
+            selection === undefined ? undefined : (
+              <SelectionActions selection={selection} onAction={startOperation} />
+            )
+          }
           submit={(transaction) => session.change(transaction)}
           context={context}
           onLink={(link) => {
@@ -451,6 +541,32 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       </header>
       <div className="col-span-2">
         <ConnectionNotice state={app.connectionState} />
+        {/* Over the document rather than above it, so that it never moves the text. */}
+        <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
+          <RunningOperations tracker={tracker} />
+          {tracker.report !== undefined && (
+            <OperationReport
+              report={tracker.report}
+              onDismiss={() => {
+                tracker.dismissReport();
+              }}
+            />
+          )}
+        </div>
+        {tracker.popover !== undefined && (
+          <AnswerPopover
+            popover={tracker.popover}
+            context={context}
+            onPin={() => {
+              void tracker.pin((transactionId) => {
+                session.expect(transactionId);
+              });
+            }}
+            onDismiss={() => {
+              tracker.dismissPopover();
+            }}
+          />
+        )}
         {session.error !== undefined && (
           <p role="alert" className="m-0 bg-warn-tint px-4 py-2 text-warn">
             {t(`patch.error.${session.error}`)}

@@ -12,7 +12,9 @@ import type {
   RouteResponse,
   ServerMessage,
 } from "@interleaf/protocol";
-import { Documents } from "./documents.js";
+import type { AgentSettings } from "./agent/agent.js";
+import type { Operations } from "./agent/operations.js";
+import type { Documents } from "./documents.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
 
@@ -43,12 +45,17 @@ export type Handlers = {
 
 const NOT_FOUND = { status: 404, body: { error: "notFound" } } as const;
 
-export function createHandlers(
-  library: Library,
-  installation: Installation,
-  broadcast: (message: ServerMessage) => void,
-): Handlers {
-  const documents = new Documents(library, broadcast);
+export interface Parts {
+  readonly library: Library;
+  readonly installation: Installation;
+  readonly documents: Documents;
+  readonly agent: AgentSettings;
+  readonly operations: Operations;
+  readonly broadcast: (message: ServerMessage) => void;
+}
+
+export function createHandlers(parts: Parts): Handlers {
+  const { library, installation, documents, agent, operations, broadcast } = parts;
   return {
     subscribeLayer: (request, deliver) => documents.subscribe(request, deliver),
     releaseLayer: (sourceId) => {
@@ -72,6 +79,30 @@ export function createHandlers(
       }
       broadcast({ type: "libraryChanged" });
       return { status: 200, body: { source } };
+    },
+
+    setSourceFiction: async (params, body) => {
+      const source = await library.setFiction(params.sourceId, body.fiction);
+      if (source === undefined) {
+        return NOT_FOUND;
+      }
+      broadcast({ type: "libraryChanged" });
+      return { status: 200, body: { source } };
+    },
+
+    startOperation: (params, body) => operations.start(params.sourceId, body),
+    cancelOperation: (params) => Promise.resolve(operations.cancel(params.operationId)),
+    pinPopover: (params, body) => operations.pin(params.operationId, body.transactionId),
+    dismissPopover: (params) => Promise.resolve(operations.dismiss(params.operationId)),
+
+    agent: () => Promise.resolve({ status: 200, body: agent.status() }),
+
+    setModel: async (_params, body) => {
+      if (!(await agent.setModel(body.model))) {
+        return NOT_FOUND;
+      }
+      broadcast({ type: "agentChanged" });
+      return { status: 200, body: agent.status() };
     },
 
     document: async (params) => {

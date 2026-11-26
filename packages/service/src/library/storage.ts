@@ -14,6 +14,8 @@ export interface VersionMetadata {
   readonly title: string;
   readonly authors: readonly string[];
   readonly language?: string;
+  /** The importer's suggestion whether the source is fiction. Absent in versions imported before. */
+  readonly fiction?: boolean;
   readonly origin: SourceOrigin;
   /** Milliseconds since the Unix epoch. */
   readonly importedAt: number;
@@ -48,7 +50,7 @@ export interface StoredSource {
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = PatchRecord | TrustRecord;
+export type SourceRecord = PatchRecord | TrustRecord | FictionRecord;
 
 export interface PatchRecord extends Stamped {
   readonly kind: "patches";
@@ -64,6 +66,31 @@ export type TrustRecord = Stamped & {
   readonly kind: "trust";
   /** The trust level the reader set for the source, or null when the reader removed the mark. */
   readonly trust: TrustLevel | null;
+};
+
+export type FictionRecord = Stamped & {
+  readonly kind: "fiction";
+  /** Whether the reader marked the source as fiction, or null to return to the importer's suggestion. */
+  readonly fiction: boolean | null;
+};
+
+/**
+ * The tokens and cost of one model call. The record names the operation and the source the call
+ * served and holds none of the text that was sent or received.
+ */
+export type UsageRecord = Stamped & {
+  readonly kind: "usage";
+  readonly provider: string;
+  readonly model: string;
+  /** The action of an operation on a selection, or `session` for an agent session. */
+  readonly operation: string;
+  readonly sourceId: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  /** The cost in US dollars, from the model catalog's prices. */
+  readonly cost: number;
 };
 
 /** A reading position stored as an anchor in a source version. */
@@ -96,4 +123,6 @@ export interface LibraryStorage {
   /** The reading positions of the devices this writer serves, by device. */
   readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>>;
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
+  /** Appends a record to this writer's usage log. */
+  appendUsage(record: UsageRecord): Promise<void>;
 }

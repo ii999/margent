@@ -39,6 +39,11 @@ export class LayerSession {
    * An undo or redo entry stays in its stack meanwhile, and leaves it if the transaction arrives.
    */
   #unconfirmed = new Map<string, { intent: Intent; entry?: Transaction }>();
+  /**
+   * Transactions that the service commits for this window, such as the result of an operation the
+   * reader started here. They enter the undo history as this window's changes when they arrive.
+   */
+  readonly #expected = new Set<string>();
   error: "rejected" | "failed" | "resynced" | undefined;
 
   constructor(sourceId: string, transport: Transport) {
@@ -118,7 +123,8 @@ export class LayerSession {
       const unconfirmed = this.#unconfirmed.get(numbered.transactionId);
       const pending = this.#pending.get(numbered.transactionId);
       if (pending !== undefined) pending.acknowledged = true;
-      const intent = pending?.intent ?? unconfirmed?.intent;
+      const expected = this.#expected.delete(numbered.transactionId) ? "change" : undefined;
+      const intent = pending?.intent ?? unconfirmed?.intent ?? expected;
       this.#pending.delete(numbered.transactionId);
       this.#unconfirmed.delete(numbered.transactionId);
       if (unconfirmed?.entry !== undefined) {
@@ -131,6 +137,11 @@ export class LayerSession {
       if (intent === "change") this.#redo = [];
     }
     this.#notify();
+  }
+
+  /** Records that the service will commit transaction `transactionId` on this window's behalf. */
+  expect(transactionId: string): void {
+    this.#expected.add(transactionId);
   }
 
   async change(transaction: Transaction): Promise<boolean> {

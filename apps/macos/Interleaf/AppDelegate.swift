@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ReaderWindow] = []
     /// The service run the windows show, once the service is ready.
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
+    private let credentialsWindow = CredentialsWindow()
     private lazy var supervisor = ServiceSupervisor { [weak self] event in
         self?.handle(event)
     }
@@ -33,6 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// Interleaf > Model Providers: the window in which the reader adds and removes credentials.
+    @objc func showModelProviders(_ sender: Any?) {
+        credentialsWindow.show()
+    }
+
     /// File > New Window: another window of the web core on the running service.
     @objc func newWindow(_ sender: Any?) {
         openWindow()
@@ -46,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.mainMenu = MainMenu.make()
             }
             self?.preferencesChanged(except: window)
+        }
+        window.webCore.onOpenCredentials = { [weak self] provider in
+            self?.credentialsWindow.show(adding: provider)
         }
         window.onClose = { [weak self] closed in
             self?.windows.removeAll { $0 === closed }
@@ -67,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch event {
         case .ready(let endpoint, let secret):
             service = (endpoint, secret)
+            credentialsWindow.setProviders(endpoint.providers)
             for window in windows {
                 load(window, from: endpoint, secret: secret)
             }

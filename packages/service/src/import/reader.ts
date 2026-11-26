@@ -16,6 +16,8 @@ export interface ReaderOutput {
   readonly title: string;
   readonly authors: readonly string[];
   readonly language?: string;
+  /** Whether the input declares itself fiction, such as by the subjects of an EPUB file. */
+  readonly fiction?: boolean;
   readonly originals: readonly OriginalFile[];
 }
 

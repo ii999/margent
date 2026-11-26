@@ -6,11 +6,17 @@ import {
   type Patch,
 } from "@interleaf/document";
 import type { Translator } from "../i18n/i18n.js";
+import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
 import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
   readonly source: SourceVersion;
+  /**
+   * The number of words each running operation's result is expected to have, by the ID of its
+   * provisional patch, for the place reserved before its first words arrive.
+   */
+  readonly streaming: ReadonlyMap<string, number>;
   readonly layer: PatchLayer;
   readonly composed: ComposedDocument;
   readonly t: Translator;
@@ -37,6 +43,10 @@ export function decorateChapter(
     const element = leaf(blockId);
     const source = sources.get(blockId);
     if (patch === undefined || element === null || source === undefined) continue;
+    if (patch.id.startsWith(PROVISIONAL_PREFIX)) {
+      element.classList.add("streaming");
+      continue;
+    }
     const wrapper = document.createElement("div");
     wrapper.className = "rewrite-block";
     wrapper.dataset["author"] = patch.author;
@@ -167,9 +177,10 @@ export function decorateChapter(
     const element = leaf(decoration.blockId);
     const patch = byId.get(decoration.patchId);
     if (element === null || patch === undefined) continue;
+    const provisional = patch.id.startsWith(PROVISIONAL_PREFIX);
     const marks = wrapProjection(element, decoration.range.start, decoration.range.end, () => {
       const mark = document.createElement("mark");
-      mark.className = `patch-mark ${decoration.type}`;
+      mark.className = `patch-mark ${decoration.type}${provisional ? " streaming" : ""}`;
       mark.dataset["author"] = patch.author;
       mark.dataset["patch"] = patch.id;
       return mark;
@@ -177,6 +188,7 @@ export function decorateChapter(
     // A range across elements, such as the cells of a table, is marked in several pieces; the
     // first one is the control that keyboard and assistive technology reach.
     const first = marks[0];
+    if (provisional) continue;
     if (first !== undefined) {
       first.tabIndex = 0;
       first.setAttribute("role", "button");
@@ -278,9 +290,17 @@ export function decorateChapter(
       details.append(control);
     }
     if (patch.operation === "insertBlocks" && state.status === "attached") {
+      const words = view.streaming.get(patch.id);
       for (const block of patch.blocks) {
         const element = leaf(block.id);
-        if (element !== null) {
+        if (element !== null && words !== undefined) {
+          // The place the result needs, from its expected length, is reserved before its first
+          // words arrive; the block grows past it if the result is longer.
+          element.classList.add("inserted-block", "streaming");
+          element.style.minHeight = `calc(var(--fs) * 1.6 * ${String(Math.ceil((words * 6) / 66))} + 22px)`;
+          element.setAttribute("aria-busy", "true");
+          element.setAttribute("aria-label", t("patch.author.agent"));
+        } else if (element !== null) {
           element.classList.add("inserted-block");
           element.append(
             button(t("patch.editDetails"), () => {

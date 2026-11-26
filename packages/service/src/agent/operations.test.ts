@@ -1,0 +1,298 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { indexLeafBlocks, type Patch } from "@interleaf/document";
+import type { OperationRequest, ServerMessage } from "@interleaf/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Parts } from "../api.js";
+import { Documents } from "../documents.js";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import {
+  createParts,
+  createScriptedAgent,
+  SCRIPTED_KEY,
+  type ScriptedAgent,
+} from "../testing/agent.js";
+
+let folder: string;
+let library: Library;
+let installation: Installation;
+let sourceId: string;
+let versionId: string;
+let blockIds: string[];
+let messages: ServerMessage[];
+let agent: ScriptedAgent;
+let parts: Parts;
+
+async function setUp(options: Parameters<typeof createScriptedAgent>[0] = {}): Promise<void> {
+  agent = await createScriptedAgent(options);
+  parts = createParts(library, installation, (message) => messages.push(message), agent);
+}
+
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "interleaf-operations-"));
+  installation = await Installation.open(folder);
+  const storage = new FileStorage(installation.settings.library, installation.writerId);
+  await storage.initialize();
+  library = new Library({ storage, installation, clock: new HybridClock() });
+  const input = join(folder, "source.txt");
+  await writeFile(input, "The ledger was balanced.\n\nCapital moved abroad in search of returns.");
+  const imported = await library.import({ kind: "path", path: input });
+  if (!imported.ok) throw new Error("Fixture import failed.");
+  sourceId = imported.source.id;
+  versionId = imported.source.versionId;
+  blockIds = [...indexLeafBlocks(await library.source(sourceId, versionId)).keys()];
+  messages = [];
+  await setUp();
+});
+
+afterEach(async () => {
+  await parts.operations.settled();
+  await rm(folder, { recursive: true, force: true });
+});
+
+function request(overrides: Partial<OperationRequest> = {}): OperationRequest {
+  return {
+    versionId,
+    transactionId: "client-transaction",
+    action: "background",
+    selection: {
+      kind: "prose",
+      anchor: { blockId: blockIds[1] ?? "", quote: "Capital moved abroad" },
+      text: "Capital moved abroad",
+    },
+    readerLanguage: "en",
+    ...overrides,
+  };
+}
+
+function ended(): ServerMessage | undefined {
+  return messages.find((message) => message.type === "operationEnded");
+}
+
+async function usageRecords(): Promise<Record<string, unknown>[]> {
+  const usage = join(installation.settings.library, "usage");
+  const files = await readdir(usage);
+  const text = await readFile(join(usage, files[0] ?? ""), "utf8");
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+describe("operations on a selection", () => {
+  it("streams an answer, commits it as an agent patch, and records the call's usage", async () => {
+    agent.script([fauxAssistantMessage(fauxText("Investors sought **higher** yields abroad."))]);
+    const started = await parts.operations.start(sourceId, request());
+    expect(started.status).toBe(200);
+    await parts.operations.settled();
+
+    const types = messages.map((message) => message.type);
+    expect(types[0]).toBe("operationStarted");
+    expect(types).toContain("operationOutput");
+    expect(types.slice(-2)).toEqual(["layerTransaction", "operationEnded"]);
+    const streamed = messages
+      .filter((message) => message.type === "operationOutput")
+      .map((message) => message.text)
+      .join("");
+    expect(streamed).toBe("Investors sought **higher** yields abroad.");
+    expect(ended()).toMatchObject({ outcome: { kind: "committed", sequence: 1 } });
+
+    const layer = await library.loadLayer(sourceId, versionId);
+    expect(layer.patches).toHaveLength(1);
+    expect(layer.patches[0]).toMatchObject({
+      author: "agent",
+      operation: "insertBlocks",
+      trigger: { kind: "readerAction" },
+      anchor: { blockId: blockIds[1], quote: "Capital moved abroad" },
+    });
+
+    const [record] = await usageRecords();
+    expect(record).toMatchObject({
+      kind: "usage",
+      provider: "scripted",
+      model: "scripted-reader",
+      operation: "background",
+      sourceId,
+    });
+    const prompt = ["input", "cacheRead", "cacheWrite"].map((key) => Number(record?.[key]));
+    expect(prompt.reduce((sum, value) => sum + value)).toBeGreaterThan(0);
+    expect(record?.["output"]).toBeGreaterThan(0);
+    expect(typeof record?.["cost"]).toBe("number");
+    expect(JSON.stringify(record)).not.toContain("Capital");
+  });
+
+  it("gives a client that subscribes during the stream the output from its beginning", async () => {
+    await setUp({ tokensPerSecond: 40 });
+    const answer = "A long explanation that arrives in several portions over time.";
+    agent.script([fauxAssistantMessage(fauxText(answer))]);
+    await parts.operations.start(sourceId, request());
+    while (!messages.some((message) => message.type === "operationOutput")) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const late: ServerMessage[] = [];
+    const lateDocuments: Documents = parts.documents;
+    await lateDocuments.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+      late.push(message),
+    );
+    await parts.operations.settled();
+    const replayed = late.filter((message) => message.type !== "layerSnapshot");
+    expect(replayed[0]).toMatchObject({ type: "operationStarted", form: "insertBlocks" });
+    expect(replayed[1]).toMatchObject({ type: "operationOutput", offset: 0 });
+    const replayedText = replayed[1]?.type === "operationOutput" ? replayed[1].text : "";
+    expect(answer.startsWith(replayedText)).toBe(true);
+  });
+
+  it("anchors a result on rewritten text to the transform that produced it", async () => {
+    const rewrite: Patch = {
+      id: "plain",
+      kind: "transform",
+      operation: "rewrite",
+      anchor: { blockId: blockIds[1] ?? "", quote: "Capital moved abroad in search of returns." },
+      author: "agent",
+      trigger: { kind: "readerAction" },
+      pinned: false,
+      enabled: true,
+      createdAt: 1,
+      replacement: [{ type: "text", text: "Money left the country to earn more." }],
+    };
+    await parts.documents.submit(sourceId, {
+      versionId,
+      transactionId: "rewrite",
+      transaction: { operations: [{ type: "add", patch: rewrite }] },
+    });
+    agent.script([fauxAssistantMessage(fauxText("It means investors sent funds overseas."))]);
+    const anchor = { blockId: blockIds[1] ?? "", transformId: "plain", quote: "Money left" };
+    await parts.operations.start(
+      sourceId,
+      request({ action: "example", selection: { kind: "prose", anchor, text: "Money left" } }),
+    );
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({ outcome: { kind: "committed" } });
+    const layer = await library.loadLayer(sourceId, versionId);
+    expect(layer.patches.find((patch) => patch.id !== "plain")?.anchor).toEqual(anchor);
+  });
+
+  it("keeps a popover until it is pinned, and a pinned popover is a patch after a restart", async () => {
+    agent.script([
+      fauxAssistantMessage(fauxText("Recorded in balance.")),
+      fauxAssistantMessage(fauxText("Dismissed meaning.")),
+    ]);
+    const anchor = { blockId: blockIds[0] ?? "", quote: "ledger" };
+    const meaning = request({
+      action: "meaning",
+      selection: { kind: "word", anchor, text: "ledger" },
+    });
+    const kept = await parts.operations.start(sourceId, meaning);
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({ outcome: { kind: "popover" } });
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+
+    const keptId = kept.status === 200 ? (kept.body?.operationId ?? "") : "";
+    expect((await parts.operations.pin(keptId, "pin-transaction")).status).toBe(200);
+
+    messages.length = 0;
+    const dismissed = await parts.operations.start(sourceId, meaning);
+    await parts.operations.settled();
+    const dismissedId = dismissed.status === 200 ? (dismissed.body?.operationId ?? "") : "";
+    expect(parts.operations.dismiss(dismissedId).status).toBe(204);
+    expect(parts.operations.dismiss(dismissedId).status).toBe(404);
+
+    // A new service loads the layer from the library.
+    const restarted = new Documents(library, () => undefined);
+    const layer = (await restarted.current(sourceId))?.layer;
+    expect(layer?.patches).toHaveLength(1);
+    expect(layer?.patches[0]).toMatchObject({
+      operation: "popover",
+      pinned: true,
+      author: "agent",
+    });
+    const libraryText = await readFile(
+      join(
+        installation.settings.library,
+        "sources",
+        sourceId,
+        "records",
+        `${installation.writerId}.jsonl`,
+      ),
+      "utf8",
+    );
+    expect(libraryText).not.toContain("Dismissed meaning");
+  });
+
+  it("commits nothing when the reader cancels", async () => {
+    await setUp({ tokensPerSecond: 20 });
+    agent.script([fauxAssistantMessage(fauxText("An answer that is cancelled before it ends."))]);
+    const started = await parts.operations.start(sourceId, request());
+    const operationId = started.status === 200 ? (started.body?.operationId ?? "") : "";
+    while (!messages.some((message) => message.type === "operationOutput")) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(parts.operations.cancel(operationId).status).toBe(204);
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({ outcome: { kind: "cancelled" } });
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+    expect(parts.operations.cancel(operationId).status).toBe(404);
+  });
+
+  it("reports a provider's error without the credential and commits nothing", async () => {
+    agent.script([
+      fauxAssistantMessage([], {
+        stopReason: "error",
+        errorMessage: `401 Incorrect API key provided: ${SCRIPTED_KEY.slice(0, 8)}****${SCRIPTED_KEY.slice(-4)}`,
+      }),
+    ]);
+    await parts.operations.start(sourceId, request());
+    await parts.operations.settled();
+    const outcome = ended();
+    expect(outcome).toMatchObject({ outcome: { kind: "failed", reason: "provider" } });
+    const text = JSON.stringify(messages);
+    expect(text).toContain("Incorrect API key provided");
+    expect(text).not.toContain(SCRIPTED_KEY.slice(-4));
+    expect(text).not.toContain(SCRIPTED_KEY.slice(0, 8));
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  });
+
+  it("refuses an operation before any model call when no provider has a credential", async () => {
+    await setUp({ withCredential: false });
+    let called = false;
+    agent.script([
+      () => {
+        called = true;
+        return fauxAssistantMessage(fauxText("unexpected"));
+      },
+    ]);
+    const started = await parts.operations.start(sourceId, request());
+    expect(started).toEqual({ status: 409, body: { error: "noCredential" } });
+    expect(called).toBe(false);
+    expect(messages).toEqual([]);
+  });
+
+  it("makes no model call when the credential is removed after the operation started", async () => {
+    let called = false;
+    agent.script([
+      () => {
+        called = true;
+        return fauxAssistantMessage(fauxText("unexpected"));
+      },
+    ]);
+    const started = parts.operations.start(sourceId, request());
+    agent.credentials.replace({ keys: {}, agreed: [], endpoints: [], refused: [] });
+    expect(await started).toMatchObject({ status: 200 });
+    await parts.operations.settled();
+    expect(ended()).toMatchObject({
+      outcome: { kind: "failed", reason: "provider", message: "No API key is set for scripted." },
+    });
+    expect(called).toBe(false);
+    expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  });
+
+  it("refuses an action the selection bar does not offer for the kind of selection", async () => {
+    const started = await parts.operations.start(sourceId, request({ action: "walkthrough" }));
+    expect(started).toEqual({ status: 422, body: { error: "actionNotOffered" } });
+  });
+});
