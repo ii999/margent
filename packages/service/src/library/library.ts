@@ -39,6 +39,7 @@ import { compareStamped, type HybridClock } from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
+import { ReaderMemory } from "./reader-memory.js";
 import type {
   ConversationDeletion,
   LibraryStorage,
@@ -82,7 +83,14 @@ interface ObservedDeletion {
   erasing?: Promise<void>;
 }
 
+interface ConversationRead {
+  readonly id: string;
+  readonly records: readonly StampedConversationRecord[];
+  readonly starting: boolean;
+}
+
 export class Library {
+  readonly readerMemory: ReaderMemory;
   readonly #storage: LibraryStorage;
   readonly #installation: Installation;
   readonly #clock: HybridClock;
@@ -108,6 +116,7 @@ export class Library {
     this.#clock = options.clock;
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
+    this.readerMemory = new ReaderMemory(options.storage, options.clock, options.installation);
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {
@@ -136,8 +145,9 @@ export class Library {
   ): Promise<StoredConversation | undefined> {
     const log = await this.#conversationLog(sourceId, id);
     const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
-    const conversation = this.#readConversation(sourceId, log, layer);
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    const maintain = options?.maintain !== false;
+    const conversation = await this.#readConversation(sourceId, log, layer, maintain);
+    if (maintain) await this.#maintainConversationDeletions(sourceId);
     return this.isConversationDeleted(sourceId, id) ? undefined : conversation;
   }
 
@@ -148,8 +158,11 @@ export class Library {
     const ids = await this.#storage.conversationIds(sourceId);
     const logs = await Promise.all(ids.map((id) => this.#conversationLog(sourceId, id)));
     const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
-    const conversations = logs.map((log) => this.#readConversation(sourceId, log, layer));
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    const maintain = options?.maintain !== false;
+    const conversations = await Promise.all(
+      logs.map((log) => this.#readConversation(sourceId, log, layer, maintain)),
+    );
+    if (maintain) await this.#maintainConversationDeletions(sourceId);
     return conversations
       .filter(
         (conversation): conversation is StoredConversation =>
@@ -159,7 +172,7 @@ export class Library {
       .sort((a, b) => compareStamped(b.created, a.created));
   }
 
-  async #conversationLog(sourceId: string, id: string) {
+  async #conversationLog(sourceId: string, id: string): Promise<ConversationRead> {
     let starting = this.#startingPassages.has(id);
     const records = await this.#storage.readConversation(sourceId, id, {
       maintain: false,
@@ -171,37 +184,46 @@ export class Library {
     return { id, records, starting };
   }
 
-  #readConversation(
+  async #readConversation(
     sourceId: string,
-    {
-      id,
-      records,
-      starting,
-    }: { id: string; records: readonly StampedConversationRecord[]; starting: boolean },
+    { id, records, starting }: ConversationRead,
     layer: ReturnType<typeof conversationLayer>,
-  ): StoredConversation | undefined {
+    maintain: boolean,
+  ): Promise<StoredConversation | undefined> {
     if (this.isConversationDeleted(sourceId, id)) return;
     const conversation = conversationOf(id, records);
     if (conversation === undefined) return;
     const { patchId, passagePending, scope } = conversation.summary;
-    if (patchId !== undefined && layer.removed.has(patchId)) {
+    const removed = patchId !== undefined && layer.removed.has(patchId);
+    if (removed && !passagePending) {
       this.#observeDeletion(sourceId, id);
       return;
     }
-    if (passagePending && conversation.created.writer === this.#installation.writerId) {
-      if (!starting) this.#observeDeletion(sourceId, id);
-      return;
-    }
-    if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
+    if (passagePending && starting) return;
+    if (scope === "passage" && (removed || patchId === undefined || !layer.present.has(patchId)))
       return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };
+    if (passagePending && maintain && conversation.created.writer === this.#installation.writerId) {
+      if (!(await this.#confirmPassage(sourceId, id))) return;
+      const summary = { ...conversation.summary };
+      delete summary.passagePending;
+      return { ...conversation, summary };
+    }
     return conversation;
   }
 
-  /** Keeps concurrent readers from treating a passage start in progress as interrupted. */
-  async startPassage<T>(sourceId: string, id: string, write: () => Promise<T>): Promise<T> {
+  #confirmPassage(sourceId: string, id: string): Promise<boolean> {
+    return this.recordConversation(sourceId, id, [{ kind: "anchored" }]);
+  }
+
+  /** Keeps a pending passage hidden locally until its start commits or fails. */
+  async startPassage<T>(
+    sourceId: string,
+    id: string,
+    write: (confirm: () => Promise<boolean>) => Promise<T>,
+  ): Promise<T> {
     this.#startingPassages.add(id);
     try {
-      return await write();
+      return await write(() => this.#confirmPassage(sourceId, id));
     } catch (error) {
       this.#startingPassages.delete(id);
       try {
@@ -380,6 +402,23 @@ export class Library {
   /** The block tree of a source version. */
   source(sourceId: string, versionId: string): Promise<SourceVersion> {
     return this.#version(sourceId, versionId);
+  }
+
+  /** The title of an exact version, or undefined when it is missing. */
+  async versionTitle(sourceId: string, versionId: string): Promise<string | undefined> {
+    const source = await this.#storage.readSource(sourceId);
+    return source?.versions.find(({ id }) => id === versionId)?.metadata.title;
+  }
+
+  /** Whether an exact version contains the block, or undefined when the version is missing. */
+  async hasVersionBlock(
+    sourceId: string,
+    versionId: string,
+    blockId: string,
+  ): Promise<boolean | undefined> {
+    if ((await this.versionTitle(sourceId, versionId)) === undefined) return undefined;
+    const source = await this.source(sourceId, versionId);
+    return source.chapters.some((chapter) => containsBlock(chapter.blocks, blockId));
   }
 
   /** The summary of a source, or undefined for an unknown source. */

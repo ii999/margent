@@ -2,6 +2,7 @@
 // trusted source contains, and the indexes of the protected material.
 
 import type { Library } from "../library/library.js";
+import type { ReaderMemorySnapshot } from "../library/reader-memory.js";
 import {
   addressesIn,
   canonicalAddress,
@@ -84,11 +85,17 @@ interface ConversationInputs {
   readonly agent: WinnowIndex;
 }
 
+interface MemoryInputs {
+  readonly addresses: readonly string[];
+  readonly material: readonly PolicyMaterial[];
+}
+
 export class GateInputs {
   readonly #library: Library;
   /** The derived inputs of each source version, which never changes, by `source/version`. */
   readonly #versions = new Map<string, VersionInputs>();
   readonly #conversations = new Map<string, ConversationInputs>();
+  readonly #memory = new WeakMap<ReaderMemorySnapshot, MemoryInputs>();
 
   constructor(library: Library) {
     this.#library = library;
@@ -102,7 +109,10 @@ export class GateInputs {
    * The policy inputs for agent output whose context held the sources `inContext`. Their text is
    * not protected material, because the agent read it; every other source's text is.
    */
-  async inputs(inContext: ReadonlySet<string>): Promise<PolicyInputs> {
+  async inputs(
+    inContext: ReadonlySet<string>,
+    memoryInContext?: ReaderMemorySnapshot,
+  ): Promise<PolicyInputs> {
     const allowed = new Set<string>();
     const allow = (address: string) => {
       const canonical = canonicalAddress(address);
@@ -139,12 +149,45 @@ export class GateInputs {
     for (const sourceId of this.#conversations.keys()) {
       if (!sources.has(sourceId)) this.#conversations.delete(sourceId);
     }
+    const currentMemory = await this.#library.readerMemory.snapshot();
+    const memory = this.#readerMemory(currentMemory);
+    memory.addresses.forEach(allow);
     const material: PolicyMaterial[] = [
       { kind: "notes", index: new ExactIndex(notes, PRIVATE_RUN) },
+      ...memory.material,
+      ...(memoryInContext === undefined || memoryInContext === currentMemory
+        ? []
+        : this.#readerMemory(memoryInContext).material),
       ...conversations,
       ...documents.map((index) => ({ kind: "otherDocument" as const, index })),
     ];
     return { allowed, material };
+  }
+
+  #readerMemory(snapshot: ReaderMemorySnapshot): MemoryInputs {
+    const cached = this.#memory.get(snapshot);
+    if (cached !== undefined) return cached;
+    const { profile, history } = snapshot;
+    const explanations = history.filter((event) => event.kind === "explained");
+    const exact = [...profile.map(({ text }) => text), ...explanations.map(({ term }) => term)];
+    const inputs: MemoryInputs = {
+      addresses: profile
+        .filter(({ origin }) => origin === "stated")
+        .flatMap(({ text }) => addressesIn(text)),
+      material: [
+        { kind: "memory", index: new ExactIndex(exact, PRIVATE_RUN) },
+        {
+          kind: "memory",
+          index: new WinnowIndex(
+            explanations.map(({ text }) => text),
+            WINDOW,
+            DOCUMENT_RUN - WINDOW + 1,
+          ),
+        },
+      ],
+    };
+    this.#memory.set(snapshot, inputs);
+    return inputs;
   }
 
   async #conversation(sourceId: string): Promise<ConversationInputs> {

@@ -16,6 +16,8 @@ import {
   type Selection,
 } from "@interleaf/document";
 import katex from "katex";
+import type { ExplainedTerm } from "@interleaf/protocol";
+import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { HeightEstimator } from "./estimate.js";
 import { lineTopAt, selectionOffsets } from "./position.js";
 import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
@@ -39,7 +41,8 @@ export interface SurfaceOptions {
   readonly onPreview: (blockId: string, link: HTMLAnchorElement) => void;
   readonly openExternal: (url: string) => void;
   readonly onBlocked?: (blocked: BlockedChip) => void;
-  readonly onSelection?: (selection: Selection | undefined) => void;
+  readonly onSelection?: (selection: Selection | undefined, marker?: TermMarker) => void;
+  readonly onMarker?: (marker: TermMarker | undefined) => void;
 }
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
@@ -47,6 +50,7 @@ const TOP_INSET = 4;
 
 export class DocumentSurface {
   readonly #options: SurfaceOptions;
+  readonly #markers = new TermMarkers();
   readonly #estimator = new HeightEstimator();
   readonly #resizeObserver: ResizeObserver;
   readonly #mathObserver: IntersectionObserver;
@@ -102,6 +106,7 @@ export class DocumentSurface {
       { root: options.container, rootMargin: "1500px 0px" },
     );
     options.container.addEventListener("scroll", this.#onScroll, { passive: true });
+    options.host.addEventListener("click", this.#onMarkerClick, true);
     options.host.addEventListener("click", this.#onClick);
     document.addEventListener("selectionchange", this.#onSelection);
     options.host.addEventListener("pointerdown", this.#onFocus);
@@ -109,6 +114,12 @@ export class DocumentSurface {
 
   get fontSize(): number {
     return this.#fontSize;
+  }
+
+  setExplainedTerms(terms: readonly ExplainedTerm[], sourceId: string, versionId: string): void {
+    this.#markers.setTerms(terms, sourceId, versionId);
+    if (this.#article) this.#markers.render(this.#article, this.#leafText);
+    this.#onSelection();
   }
 
   /** Displays a chapter at its start. */
@@ -131,6 +142,7 @@ export class DocumentSurface {
       this.#decorationCleanup = decorateChapter(this.#article, context, patchView, this.#leafText);
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
     this.#options.host.replaceChildren(this.#article);
+    this.#markers.render(this.#article, this.#leafText);
     for (const element of this.#article.querySelectorAll(".math")) {
       this.#mathObserver.observe(element);
     }
@@ -433,6 +445,7 @@ export class DocumentSurface {
     this.#resizeObserver.disconnect();
     this.#mathObserver.disconnect();
     this.#options.container.removeEventListener("scroll", this.#onScroll);
+    this.#options.host.removeEventListener("click", this.#onMarkerClick, true);
     this.#options.host.removeEventListener("click", this.#onClick);
     document.removeEventListener("selectionchange", this.#onSelection);
     this.#options.host.removeEventListener("pointerdown", this.#onFocus);
@@ -479,19 +492,27 @@ export class DocumentSurface {
       start === null ||
       start !== end ||
       blockId === undefined ||
-      !this.#article?.contains(start) ||
-      !this.#patchView?.composed.mappings.has(blockId)
+      !this.#article?.contains(start)
     ) {
       this.#options.onSelection?.(undefined);
       return;
     }
+    const offsets = selectionOffsets(start, range);
+    const marker = this.#markers.selected(start, offsets.start, offsets.end);
+    if (!this.#patchView?.composed.mappings.has(blockId)) {
+      this.#options.onSelection?.(undefined, marker);
+      return;
+    }
     const transformId = this.#patchView.composed.mappings.get(blockId)?.edits.at(-1)?.patchId;
     this.#focusedBlock = blockId;
-    this.#options.onSelection?.({
-      blockId,
-      ...selectionOffsets(start, range),
-      ...(transformId === undefined ? {} : { transformId }),
-    });
+    this.#options.onSelection?.(
+      {
+        blockId,
+        ...offsets,
+        ...(transformId === undefined ? {} : { transformId }),
+      },
+      marker,
+    );
   };
 
   /**
@@ -618,6 +639,20 @@ export class DocumentSurface {
     }
   }
 
+  // Handle a marked term before a patch or link over the same characters handles the click.
+  readonly #onMarkerClick = (event: MouseEvent): void => {
+    const leaf =
+      event.target instanceof Element && event.target.closest<HTMLElement>("[data-leaf]");
+    if (!leaf || event.detail === 0) return;
+    const marker = this.#markers.atPoint(leaf, event.clientX, event.clientY);
+    if (marker) {
+      event.preventDefault();
+      event.stopPropagation();
+      // The first click of a double-click opened the card. A word selection uses the toolbar.
+      this.#options.onMarker?.(window.getSelection()?.isCollapsed ? marker : undefined);
+    }
+  };
+
   readonly #onClick = (event: MouseEvent): void => {
     const blocked = event.target instanceof Element ? readBlockedChip(event.target) : undefined;
     if (blocked !== undefined) {
@@ -656,6 +691,7 @@ export class DocumentSurface {
   }
 
   #clear(): void {
+    this.#markers.clear();
     this.#decorationCleanup?.();
     this.#decorationCleanup = undefined;
     cancelAnimationFrame(this.#transitionFrame);

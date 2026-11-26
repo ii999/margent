@@ -29,6 +29,16 @@ import {
 } from "./conversation.js";
 import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
 import {
+  ExplainedTermsResponse,
+  HistoryResponse,
+  MemoryId,
+  MemoryRejection,
+  PauseRequest,
+  ProfileEntryRequest,
+  ProfileEntryResponse,
+  ProfileResponse,
+} from "./memory.js";
+import {
   ConversationId,
   Id,
   ImportRequest,
@@ -94,6 +104,9 @@ const ConversationMessageParams = Type.Object({
   conversationId: ConversationId,
   messageId: ConversationMessageId,
 });
+const VersionParams = Type.Object({ sourceId: Id, versionId: Id });
+const ProfileEntryParams = Type.Object({ entryId: MemoryId });
+const HistoryRecordParams = Type.Object({ recordId: MemoryId });
 const CONVERSATIONS_PATH = "/api/sources/:sourceId/conversations";
 const CONVERSATION_PATH = `${CONVERSATIONS_PATH}/:conversationId`;
 
@@ -271,6 +284,68 @@ export const routes = {
     SourceParams,
     NoBody,
   ),
+  readerProfile: route<"GET", typeof NoParams, typeof NoBody, ProfileResponse>(
+    "GET",
+    "/api/reader/profile",
+    NoParams,
+    NoBody,
+  ),
+  /**
+   * Adds a stated entry, answered with it, or with the existing entry whose text has the same
+   * normal form; 409 `profileFull` when the profile holds `PROFILE_LIMIT` entries.
+   */
+  addProfileEntry: route<"POST", typeof NoParams, typeof ProfileEntryRequest, ProfileEntryResponse>(
+    "POST",
+    "/api/reader/profile",
+    NoParams,
+    ProfileEntryRequest,
+  ),
+  /** Replaces an entry's category and text, which makes it `stated`. */
+  updateProfileEntry: route<
+    "PUT",
+    typeof ProfileEntryParams,
+    typeof ProfileEntryRequest,
+    ProfileEntryResponse
+  >("PUT", "/api/reader/profile/:entryId", ProfileEntryParams, ProfileEntryRequest),
+  deleteProfileEntry: route<"DELETE", typeof ProfileEntryParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/reader/profile/:entryId",
+    ProfileEntryParams,
+    NoBody,
+  ),
+  readingHistory: route<"GET", typeof NoParams, typeof NoBody, HistoryResponse>(
+    "GET",
+    "/api/reader/history",
+    NoParams,
+    NoBody,
+  ),
+  deleteHistoryRecord: route<"DELETE", typeof HistoryRecordParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/reader/history/:recordId",
+    HistoryRecordParams,
+    NoBody,
+  ),
+  /** Removes every record of the reading history. */
+  clearHistory: route<"DELETE", typeof NoParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/reader/history",
+    NoParams,
+    NoBody,
+  ),
+  /** The terms explained in any source, for the markers in a version of this source. */
+  explainedTerms: route<"GET", typeof VersionParams, typeof NoBody, ExplainedTermsResponse>(
+    "GET",
+    "/api/sources/:sourceId/versions/:versionId/explained",
+    VersionParams,
+    NoBody,
+  ),
+  /** Records that the reader stayed at a block; 422 `blockNotFound` for a block not in the version. */
+  reportPause: route<"POST", typeof SourceParams, typeof PauseRequest, null>(
+    "POST",
+    "/api/sources/:sourceId/history/pauses",
+    SourceParams,
+    PauseRequest,
+  ),
   agent: route<"GET", typeof NoParams, typeof NoBody, AgentStatus>(
     "GET",
     "/api/agent",
@@ -349,5 +424,6 @@ export const ErrorResponse = Type.Union([
   ...ConversationRejection.anyOf,
   ...AllowRejection.anyOf,
   ...ScanRejection.anyOf,
+  ...MemoryRejection.anyOf,
 ]);
 export type ErrorResponse = Static<typeof ErrorResponse>;

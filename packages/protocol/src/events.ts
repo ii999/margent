@@ -6,6 +6,7 @@ import { Type, type Static } from "typebox";
 import { OperationMessage } from "./agent.js";
 import { ConversationEvent } from "./conversation.js";
 import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
+import { ReaderMemoryEvent } from "./memory.js";
 
 export const EVENTS_PATH = "/events";
 
@@ -22,6 +23,8 @@ export const ServerMessage = Type.Union([
   ...LayerMessage.anyOf,
   ...OperationMessage.anyOf,
   ...ConversationEvent.anyOf,
+  /** The reader profile or the reading history changed. */
+  ReaderMemoryEvent,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
 

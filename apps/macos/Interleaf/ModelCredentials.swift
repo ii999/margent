@@ -18,9 +18,9 @@ struct ModelProvider: Decodable, Sendable, Equatable, Identifiable {
 enum ModelCredentials {
     static let didChange = Notification.Name("ModelCredentialsDidChange")
 
-    private static let service = "Interleaf model credential"
+    nonisolated private static let service = "Interleaf model credential"
     private static let agreedKey = "agreedModelProviders"
-    private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
+    nonisolated private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
 
     /// The providers the reader agreed to the notice for.
     static var agreed: Set<String> {
@@ -47,13 +47,17 @@ enum ModelCredentials {
     }
 
     /// The longest key the service takes, in UTF-16 code units.
-    static let maximumKeyLength = 4096
+    nonisolated static let maximumKeyLength = 4096
 
     /// What the service receives: the keys of the agreed providers and endpoints, the agreed
     /// providers and endpoints, and the endpoint definitions. The service refuses a line whose
     /// structure breaks its rules as a whole, so anything that would break one, which only an
     /// outside change of the user defaults or the Keychain can cause, is left out and logged.
-    static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
+    ///
+    /// Reading a key can wait on the Keychain's access prompt, which macOS shows when the build's
+    /// code signature differs from the one the reader allowed, so the keys are read away from the
+    /// main actor and the windows keep responding while the prompt waits.
+    static func handover() async -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
         // The first stored endpoint with an ID owns it, even when it breaks another rule, as in
         // the service and in `ModelEndpoints.agreed()`.
         let stored = ModelEndpoints.snapshot()
@@ -69,20 +73,32 @@ enum ModelCredentials {
         let endpointIDs = Set(endpoints.map(\.id))
         let builtIn = agreed.filter { $0.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,49}/) != nil }
         let agreed = builtIn.union(stored.agreed.intersection(endpointIDs))
-        var credentials: [String: String] = [:]
+        var keyAccounts: [String: String] = [:]
         let accounts = providersWithCredential()
         for provider in agreed {
             // An endpoint whose key was replaced together with its origin keeps it in an item of
             // its own; every other key is stored under the provider's or endpoint's ID.
             let account = endpointIDs.contains(provider) ? stored.keyAccounts[provider] ?? provider : provider
-            guard accounts.contains(account), let key = key(for: account) else { continue }
+            if accounts.contains(account) { keyAccounts[provider] = account }
+        }
+        let credentials = await keys(for: keyAccounts)
+        return (credentials, agreed, Array(endpoints))
+    }
+
+    /// Reads the key stored under each account and returns it under the provider it belongs to,
+    /// leaving out keys the service does not take.
+    @concurrent
+    nonisolated private static func keys(for accounts: [String: String]) async -> [String: String] {
+        var credentials: [String: String] = [:]
+        for (provider, account) in accounts {
+            guard let key = key(for: account) else { continue }
             guard !key.isEmpty, key.utf16.count <= maximumKeyLength else {
                 logger.error("A stored model credential is longer than the service takes and is not used")
                 continue
             }
             credentials[provider] = key
         }
-        return (credentials, agreed, Array(endpoints))
+        return credentials
     }
 
     /// Stores a credential after the reader agreed to the provider's notice. The agreement is
@@ -132,7 +148,7 @@ enum ModelCredentials {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
-    private static func key(for provider: String) -> String? {
+    nonisolated private static func key(for provider: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -17,6 +17,7 @@ import {
   type PatchLayer,
   type SourceVersion,
 } from "@interleaf/document";
+import { ProfileEntryRequest } from "@interleaf/protocol";
 import { Type, type Static, type TSchema } from "typebox";
 import { renderLeaf } from "./context.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
@@ -24,6 +25,7 @@ import type { ReadingTool, ToolResult } from "./runtime.js";
 
 const MAX_READ_BLOCKS = 50;
 const MAX_SEARCH_RESULTS = 20;
+export const REMEMBER_ABOUT_READER = "remember_about_reader";
 
 /** What the tools of one session work on. */
 export interface ToolContext {
@@ -51,6 +53,7 @@ export interface ToolContext {
   /** Shows a temporary popover to the reader. */
   readonly showPopover: (anchor: Anchor, body: readonly Block[], text: string) => boolean;
   readonly navigate?: (kind: "preview" | "jump", blockId: string) => boolean;
+  readonly remember?: (request: ProfileEntryRequest) => Promise<ToolResult>;
   readonly now: () => number;
 }
 
@@ -98,6 +101,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
   const leaves = indexLeafBlocks(context.source);
   const order = () => [...leaves.keys()].filter((id) => context.visible(id));
   const hasLocation = (id: string) => context.visible(id);
+  const remember = context.remember;
   const navigation = (name: string, label: string, description: string, kind: "preview" | "jump") =>
     tool(
       name,
@@ -375,6 +379,17 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             "Jump to location",
             "Move the reader's view to a block.",
             "jump",
+          ),
+        ]),
+    ...(remember === undefined
+      ? []
+      : [
+          tool(
+            REMEMBER_ABOUT_READER,
+            "Remember about the reader",
+            "Record a durable fact the reader stated about their knowledge, preferences, or environment. Return the profile entry ID.",
+            ProfileEntryRequest,
+            remember,
           ),
         ]),
   ];

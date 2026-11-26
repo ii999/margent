@@ -10,6 +10,7 @@
 //   sources/<source>/conversations/<id>/<writer>.jsonl
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
 //   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
+//   reader/{profile,history}/<writer>.jsonl       Reader memory
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
@@ -31,7 +32,9 @@ import type { SourceVersion } from "@interleaf/document";
 import {
   ConversationId,
   ConversationRecord,
+  HistoryRecord,
   InputKind,
+  ProfileRecord,
   SourceOrigin,
   PatchSchema,
 } from "@interleaf/protocol";
@@ -46,6 +49,8 @@ import type {
   NewVersion,
   SourceRecord,
   StampedConversationRecord,
+  StampedHistoryRecord,
+  StampedProfileRecord,
   StoredFile,
   StoredPosition,
   StoredSource,
@@ -54,6 +59,7 @@ import type {
   VersionMetadata,
 } from "./storage.js";
 import { compareStamped, type Stamped } from "./clock.js";
+import { supersededHistoryRecord, supersededProfileRecord } from "./memory-records.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
@@ -94,6 +100,41 @@ const conversationLine = Compile(
     ),
   ),
 );
+const profileLine = Compile(
+  Type.Union(
+    ProfileRecord.anyOf.map((record) =>
+      Type.Object({ ...record.properties, ...Stamp }, { additionalProperties: false }),
+    ),
+  ),
+);
+const historyLine = Compile(
+  Type.Union(
+    HistoryRecord.anyOf.map((record) =>
+      Type.Object({ ...record.properties, ...Stamp }, { additionalProperties: false }),
+    ),
+  ),
+);
+
+interface MemoryLogFile<Record> {
+  readonly signature: string;
+  readonly records: readonly Record[];
+  readonly unfinished: boolean;
+}
+
+interface MemoryLog<Record> {
+  readonly check: (value: unknown) => value is Record;
+  readonly superseded: (records: readonly Record[], writer: string) => (record: Record) => boolean;
+  files: Map<string, MemoryLogFile<Record>>;
+  records: readonly Record[];
+  maintained?: readonly Record[];
+}
+
+function memoryLog<Record>(
+  check: (value: unknown) => value is Record,
+  superseded: MemoryLog<Record>["superseded"],
+): MemoryLog<Record> {
+  return { check, superseded, files: new Map(), records: [] };
+}
 
 function readConversationLine(line: string): StampedConversationRecord | undefined {
   let value: unknown;
@@ -108,6 +149,7 @@ function readConversationLine(line: string): StampedConversationRecord | undefin
 interface ConversationLog {
   readonly records: readonly StampedConversationRecord[];
   readonly erased: boolean;
+  readonly tail: string;
 }
 
 const RecordLine = Compile(
@@ -179,6 +221,14 @@ export class FileStorage implements LibraryStorage {
   readonly #writes = new Map<string, Promise<unknown>>();
   /** Folders whose logs this writer erased but whose removal may need to be retried. */
   readonly #pendingConversationFolderRemovals = new Set<string>();
+  readonly #profile = memoryLog<StampedProfileRecord>(
+    (value): value is StampedProfileRecord => profileLine.Check(value),
+    supersededProfileRecord,
+  );
+  readonly #history = memoryLog<StampedHistoryRecord>(
+    (value): value is StampedHistoryRecord => historyLine.Check(value),
+    supersededHistoryRecord,
+  );
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -372,11 +422,7 @@ export class FileStorage implements LibraryStorage {
         await this.#rewriteLog(file, erasuresOf([record]), deletedConversations([record]), record);
         return;
       }
-      // An append that was interrupted, or a copy by a synchronization tool, can leave the last
-      // line without its newline. Ending that line first keeps the new record on a line of its
-      // own; the incomplete line stays unreadable, as it was.
-      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
-      await appendFile(file, `${prefix}${JSON.stringify(record)}\n`);
+      await appendLog(file, [record]);
     });
   }
 
@@ -384,8 +430,138 @@ export class FileStorage implements LibraryStorage {
     const file = join(this.#root, "usage", `${this.#writer}.jsonl`);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
-      const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
-      await appendFile(file, `${prefix}${JSON.stringify(record)}\n`);
+      await appendLog(file, [record]);
+    });
+  }
+
+  readProfileRecords(): Promise<readonly StampedProfileRecord[]> {
+    return this.#readMemoryRecords("profile", this.#profile);
+  }
+
+  async writeProfileRecords(
+    records: readonly StampedProfileRecord[],
+    erases = false,
+  ): Promise<void> {
+    await this.#writeMemoryRecords("profile", this.#profile, records, erases);
+  }
+
+  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
+    return this.#readMemoryRecords("history", this.#history);
+  }
+
+  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
+    return this.#writeMemoryRecords(
+      "history",
+      this.#history,
+      records,
+      records.some((record) => record.kind === "removed" || record.kind === "cleared"),
+      (stored) => {
+        if (!records.some((record) => record.kind === "paused")) return records;
+        const ids = new Set(stored.flatMap((record) => ("id" in record ? [record.id] : [])));
+        return records.filter((record) => {
+          if (record.kind === "paused" && ids.has(record.id)) return false;
+          if ("id" in record) ids.add(record.id);
+          return true;
+        });
+      },
+    );
+  }
+
+  async #readMemoryRecords<Record extends Stamped>(
+    part: "profile" | "history",
+    log: MemoryLog<Record>,
+  ): Promise<readonly Record[]> {
+    const folder = join(this.#root, "reader", part);
+    const file = join(folder, `${this.#writer}.jsonl`);
+    return this.#serialized(file, async () => {
+      await this.#removeAbandonedLogCopies(folder);
+      const records = await this.#loadMemoryRecords(folder, log);
+      if (records === log.maintained) return records;
+      const superseded = log.superseded(records, this.#writer);
+      const own = log.files.get(file)?.records;
+      const rewrite =
+        own !== undefined &&
+        (own.some(superseded) || records.some((record) => record.writer !== this.#writer));
+      if (rewrite) await this.#rewriteMemoryLog(file, log, superseded, []);
+      log.maintained = records;
+      return rewrite ? this.#loadMemoryRecords(folder, log) : records;
+    });
+  }
+
+  async #writeMemoryRecords<Record extends Stamped>(
+    part: "profile" | "history",
+    log: MemoryLog<Record>,
+    requested: readonly Record[],
+    erases: boolean,
+    selectAdded?: (stored: readonly Record[]) => readonly Record[],
+  ): Promise<boolean> {
+    const folder = join(this.#root, "reader", part);
+    const file = join(folder, `${this.#writer}.jsonl`);
+    return this.#serialized(file, async () => {
+      await this.#removeAbandonedLogCopies(folder);
+      const records = await this.#loadMemoryRecords(folder, log);
+      const added = selectAdded?.(records) ?? requested;
+      if (added.length === 0) return false;
+      const superseded = log.superseded([...records, ...added], this.#writer);
+      const own = log.files.get(file);
+      const kept = added.filter((record) => !superseded(record));
+      if (erases || own?.unfinished || own?.records.some(superseded)) {
+        await this.#rewriteMemoryLog(file, log, superseded, kept);
+      } else if (kept.length > 0) {
+        await mkdir(folder, { recursive: true });
+        await appendLog(file, kept);
+      }
+      return kept.length > 0;
+    });
+  }
+
+  async #loadMemoryRecords<Record extends Stamped>(
+    folder: string,
+    log: MemoryLog<Record>,
+  ): Promise<readonly Record[]> {
+    const files = new Map<string, MemoryLogFile<Record>>();
+    let changed = false;
+    for (const name of await listFolder(folder)) {
+      if (!name.endsWith(".jsonl")) continue;
+      const writer = name.slice(0, -6);
+      if (!ID_PATTERN.test(writer)) continue;
+      const file = join(folder, name);
+      try {
+        const { size, mtimeMs, ctimeMs, ino } = await stat(file);
+        const signature = [size, mtimeMs, ctimeMs, ino].join(":");
+        const cached = log.files.get(file);
+        if (cached?.signature === signature) {
+          files.set(file, cached);
+          continue;
+        }
+        const text = await readFile(file, "utf8");
+        const records: Record[] = [];
+        for (const line of text.split("\n")) {
+          const value = parseJsonLine(line);
+          if (log.check(value) && value.writer === writer) records.push(value);
+        }
+        files.set(file, { signature, records, unfinished: text !== "" && !text.endsWith("\n") });
+        changed = true;
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    }
+    if (changed || files.size !== log.files.size) {
+      log.files = files;
+      log.records = [...files.values()].flatMap(({ records }) => records);
+    }
+    return log.records;
+  }
+
+  #rewriteMemoryLog<Record extends Stamped>(
+    file: string,
+    log: MemoryLog<Record>,
+    superseded: (record: Record) => boolean,
+    added: readonly Record[],
+  ): Promise<void> {
+    return this.#rewriteWriterLog(file, added, (line, value, tail) => {
+      if (!log.check(value)) return tail ? undefined : line;
+      return superseded(value) ? undefined : line;
     });
   }
 
@@ -408,7 +584,7 @@ export class FileStorage implements LibraryStorage {
       const text = await readTextIfExists(join(folder, name));
       if (text === undefined) continue;
       const lines = text.split("\n");
-      const tail = lines.pop();
+      const tail = lines.pop() ?? "";
       const records = lines.flatMap((line) => {
         const record = readConversationLine(line);
         if (record?.writer !== writer) return [];
@@ -416,7 +592,7 @@ export class FileStorage implements LibraryStorage {
         return [record];
       });
       const erased = tail === "" && lines.length === 1 && records[0]?.kind === "deleted";
-      logs.set(writer, { records, erased });
+      logs.set(writer, { records, erased, tail });
     }
     return logs;
   }
@@ -465,6 +641,7 @@ export class FileStorage implements LibraryStorage {
         try {
           if (options?.canAppend() === false) return false;
           await handle.appendFile(prefix + lines);
+          if (records.some((record) => record.kind === "anchored")) await handle.sync();
         } finally {
           await handle.close();
         }
@@ -503,7 +680,7 @@ export class FileStorage implements LibraryStorage {
         join(folder, `${this.#writer}.jsonl`),
         `${JSON.stringify(tombstone)}\n`,
       );
-      logs.set(this.#writer, { records: [tombstone], erased: true });
+      logs.set(this.#writer, { records: [tombstone], erased: true, tail: "" });
     }
     const allErased = [...logs.values()].every(({ erased }) => erased);
     if (replacesLiveLog && allErased) this.#pendingConversationFolderRemovals.add(folder);
@@ -576,57 +753,47 @@ export class FileStorage implements LibraryStorage {
     conversations: ReadonlySet<string>,
     append?: SourceRecord,
   ): Promise<void> {
-    const text = (await readTextIfExists(file)) ?? "";
-    const lines = text.split("\n");
-    // The text after the last newline: empty, or a line that an interrupted append left incomplete.
+    await this.#rewriteWriterLog(
+      file,
+      append === undefined ? [] : [append],
+      (line, value, tail) => {
+        if (!RecordLine.Check(value)) return tail ? undefined : line;
+        const record = value;
+        if (record.kind !== "patches") return line;
+        const states = record.states.filter((state) => {
+          if (
+            state.patch?.operation === "conversation" &&
+            conversations.has(state.patch.conversationId)
+          )
+            return false;
+          const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
+          return erasure === undefined || compareStamped(erasure, record) <= 0;
+        });
+        if (states.length === record.states.length) return line;
+        return states.length === 0 ? undefined : JSON.stringify({ ...record, states });
+      },
+    );
+  }
+
+  async #rewriteWriterLog(
+    file: string,
+    added: readonly Stamped[],
+    keep: (line: string, value: unknown, tail: boolean) => string | undefined,
+  ): Promise<void> {
+    const lines = ((await readTextIfExists(file)) ?? "").split("\n");
     const tail = lines.pop() ?? "";
-    if (tail !== "") {
-      lines.push(tail);
-    }
-    let changed = false;
+    if (tail !== "") lines.push(tail);
+    let changed = tail !== "" || added.length > 0;
     const kept: string[] = [];
     for (const [index, line] of lines.entries()) {
+      const value = parseJsonLine(line);
       const incomplete = tail !== "" && index === lines.length - 1;
-      if (incomplete) {
-        changed = true;
-      }
-      if (!isJson(line)) {
-        changed = true;
-        continue;
-      }
-      const record = parseRecord(line);
-      if (record === undefined) {
-        if (!incomplete) {
-          kept.push(line);
-        }
-        continue;
-      }
-      if (record.kind !== "patches") {
-        kept.push(line);
-        continue;
-      }
-      const states = record.states.filter((state) => {
-        if (
-          state.patch?.operation === "conversation" &&
-          conversations.has(state.patch.conversationId)
-        )
-          return false;
-        const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
-        return erasure === undefined || compareStamped(erasure, record) <= 0;
-      });
-      if (states.length === record.states.length) {
-        kept.push(line);
-      } else {
-        changed = true;
-        if (states.length > 0) {
-          kept.push(JSON.stringify({ ...record, states }));
-        }
-      }
+      const next = value === undefined ? undefined : keep(line, value, incomplete);
+      if (next !== line) changed = true;
+      if (next !== undefined) kept.push(next);
     }
-    if (append !== undefined) {
-      kept.push(JSON.stringify(append));
-    }
-    if (changed || append !== undefined) {
+    if (changed) {
+      kept.push(...added.map((record) => JSON.stringify(record)));
       await writeFileAtomic(
         file,
         kept.length > 0 ? `${kept.join("\n")}\n` : "",
@@ -750,6 +917,15 @@ async function endsWithoutNewline(file: string): Promise<boolean> {
   }
 }
 
+async function appendLog(file: string, records: readonly Stamped[]): Promise<void> {
+  // End a line left by an interrupted append so the new record starts on a line of its own.
+  const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+  await appendFile(
+    file,
+    `${prefix}${records.map((record) => JSON.stringify(record)).join("\n")}\n`,
+  );
+}
+
 async function exists(file: string): Promise<boolean> {
   try {
     await stat(file);
@@ -813,22 +989,16 @@ async function readVersionMetadata(file: string): Promise<VersionMetadata | unde
   return normalized;
 }
 
-function isJson(line: string): boolean {
+function parseJsonLine(line: string): unknown {
   try {
-    JSON.parse(line);
-    return true;
+    return JSON.parse(line) as unknown;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
 function parseRecord(line: string): SourceRecord | undefined {
-  let value: unknown;
-  try {
-    value = JSON.parse(line);
-  } catch {
-    return undefined;
-  }
+  const value = parseJsonLine(line);
   // Records of a kind that this version does not know, written by a newer version on another
   // computer, are left in place and do not take effect here.
   return RecordLine.Check(value) ? value : undefined;

@@ -186,10 +186,11 @@ export function Blocks({
 }: {
   blocks: readonly Block[];
   context: RenderContext;
-  onLink: (link: HTMLAnchorElement) => void;
+  onLink: ((link: HTMLAnchorElement) => void) | undefined;
   onBlocked?: (chip: BlockedChip) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const linksEnabled = onLink !== undefined;
   useLayoutEffect(() => {
     const rendered = renderChapter({ id: "", title: "", blocks }, context).element;
     for (const node of rendered.querySelectorAll("[data-block], [data-leaf]")) {
@@ -197,8 +198,11 @@ export function Blocks({
       node.removeAttribute("data-leaf");
     }
     for (const element of rendered.querySelectorAll<HTMLElement>(".math")) renderMath(element);
+    if (!linksEnabled) {
+      for (const link of rendered.querySelectorAll("a")) link.replaceWith(...link.childNodes);
+    }
     ref.current?.replaceChildren(...rendered.childNodes);
-  }, [context, blocks]);
+  }, [context, blocks, linksEnabled]);
   return (
     <div
       className="patch-content"
@@ -211,7 +215,7 @@ export function Blocks({
         event.preventDefault();
         event.stopPropagation();
         if (chip) onBlocked?.(chip);
-        else if (link) onLink(link);
+        else if (link) onLink?.(link);
       }}
     />
   );

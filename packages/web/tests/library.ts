@@ -15,6 +15,7 @@ import {
   type Transaction,
 } from "@interleaf/document";
 import type { BrowserContext, WebSocketRoute } from "@playwright/test";
+import { termKey } from "@interleaf/protocol";
 import type {
   AllowPatchItemRequest,
   AllowPopoverItemRequest,
@@ -28,6 +29,11 @@ import type {
   SendConversationMessageRequest,
   FlaggedPassage,
   GateSettings,
+  ExplainedSummary,
+  HistoryResponse,
+  PauseRequest,
+  ProfileEntry,
+  ProfileEntryRequest,
   NumberedTransaction,
   OperationMessage,
   OperationOutcome,
@@ -310,10 +316,18 @@ export async function library(
     readonly otherChapters?: readonly Chapter[];
     readonly flagged?: readonly FlaggedPassage[];
     readonly scan?: ScanStatus;
+    readonly profile?: readonly ProfileEntry[];
+    readonly history?: HistoryResponse;
+    readonly dropFirstPauseResponse?: boolean;
   } = {},
 ) {
   const fixtureChapter = options.chapter ?? chapter;
   const chapters = [fixtureChapter, ...(options.otherChapters ?? [])];
+  const profile = new Map(options.profile?.map((entry) => [entry.id, entry]));
+  let explained = [...(options.history?.explained ?? [])];
+  let passages = options.history?.passages ?? 0;
+  const pauses: PauseRequest[] = [];
+  let dropPauseResponse = options.dropFirstPauseResponse;
   const created = createLayer(patches);
   if (!created.ok) throw new Error("Invalid fixture layer");
   let layer: PatchLayer = created.value;
@@ -588,6 +602,72 @@ export async function library(
       await route.fulfill({ status: 204 });
     } else if (path.startsWith(conversationsPath + "/")) {
       await route.fulfill({ status: 404, json: { error: "notFound" } });
+    } else if (path === "/api/reader/profile" && method === "GET") {
+      await route.fulfill({ json: { entries: [...profile.values()] } });
+    } else if (path === "/api/reader/profile" || path.startsWith("/api/reader/profile/")) {
+      const id =
+        method === "POST" ? crypto.randomUUID() : path.slice("/api/reader/profile/".length);
+      if (method === "DELETE") {
+        profile.delete(id);
+        await route.fulfill({ status: 204 });
+      } else {
+        const draft = route.request().postDataJSON() as ProfileEntryRequest;
+        const now = Date.now();
+        const entry: ProfileEntry = {
+          ...draft,
+          id,
+          origin: "stated",
+          createdAt: profile.get(id)?.createdAt ?? now,
+          updatedAt: now,
+        };
+        profile.set(id, entry);
+        await route.fulfill({ json: { entry } });
+      }
+      broadcast({ type: "readerMemoryChanged", part: "profile" });
+    } else if (path === "/api/reader/history" && method === "GET") {
+      await route.fulfill({ json: { explained, passages } });
+    } else if (
+      (path === "/api/reader/history" || path.startsWith("/api/reader/history/")) &&
+      method === "DELETE"
+    ) {
+      if (path === "/api/reader/history") {
+        explained = [];
+        passages = 0;
+        pauses.length = 0;
+      } else explained = explained.filter((record) => record.id !== path.split("/").at(-1));
+      broadcast({ type: "readerMemoryChanged", part: "history" });
+      await route.fulfill({ status: 204 });
+    } else if (path === `/api/sources/${sourceId}/versions/${versionId}/explained`) {
+      const groups = new Map<string, { term: string; explanations: ExplainedSummary[] }>();
+      for (const item of explained) {
+        const key = termKey(item.term);
+        const group = groups.get(key) ?? { term: item.term, explanations: [] };
+        if (
+          group.explanations.length < 3 ||
+          (item.sourceId === sourceId && item.versionId === versionId)
+        )
+          group.explanations.push(item);
+        groups.set(key, group);
+      }
+      await route.fulfill({
+        json: {
+          terms: [...groups.values()],
+        },
+      });
+    } else if (path === `/api/sources/${sourceId}/history/pauses` && method === "POST") {
+      const pause = route.request().postDataJSON() as PauseRequest;
+      if (!pauses.some(({ id }) => id === pause.id)) {
+        if (!pauses.some((p) => p.versionId === pause.versionId && p.blockId === pause.blockId))
+          passages += 1;
+        pauses.push(pause);
+        broadcast({ type: "readerMemoryChanged", part: "history" });
+      }
+      if (dropPauseResponse) {
+        dropPauseResponse = false;
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
       await route.fulfill({ json: { sources: [sourceSummary] } });
     } else if (path === "/api/settings" && method === "GET") {
@@ -750,6 +830,17 @@ export async function library(
   });
   return {
     apply,
+    pauses,
+    async disconnect() {
+      const closing = Array.from(eventSockets, (socket) => socket.close());
+      eventSockets.clear();
+      sockets.clear();
+      await Promise.all(closing);
+    },
+    explain(item: ExplainedSummary) {
+      explained.unshift(item);
+      broadcast({ type: "readerMemoryChanged", part: "history" });
+    },
     submissions,
     operationRequests,
     chatRequests,

@@ -5,7 +5,14 @@
 // writes the on-disk format described in docs/architecture.md.
 
 import type { Patch, SourceVersion } from "@interleaf/document";
-import type { ConversationRecord, InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
+import type {
+  ConversationRecord,
+  HistoryRecord,
+  InputKind,
+  ProfileRecord,
+  SourceOrigin,
+  TrustLevel,
+} from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
 
 /** The description of a source version, written once with it. */
@@ -144,6 +151,11 @@ interface ReadLogOptions<Record> {
 }
 
 export interface LibraryStorage {
+  readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
+  writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
+  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
+  /** Skips pauses whose ID is already in any writer's log. Returns whether it wrote a record. */
+  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
   readConversation(
     sourceId: string,
@@ -211,3 +223,5 @@ export interface LibraryStorage {
   deleteFetched(sourceId: string, name: string): Promise<void>;
 }
 export type StampedConversationRecord = ConversationRecord & Stamped;
+export type StampedProfileRecord = ProfileRecord & Stamped;
+export type StampedHistoryRecord = HistoryRecord & Stamped;

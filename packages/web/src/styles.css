@@ -681,6 +681,10 @@ body {
   }
 }
 
+::highlight(explained-term) {
+  text-decoration: underline dotted color-mix(in srgb, var(--agent-line) 65%, transparent);
+}
+
 /* Operations on a selection while the model writes. */
 .answer-popover {
   z-index: 40;
