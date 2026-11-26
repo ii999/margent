@@ -48,6 +48,27 @@ export const SourceOrigin = Type.Union([
 ]);
 export type SourceOrigin = Static<typeof SourceOrigin>;
 
+/**
+ * Whether the latest version of a source was scanned for passages that address an AI agent. A
+ * trusted source needs no scan. An untrusted source that was not scanned says why: the budget mode
+ * switched the scan off, no model had a credential, or it was imported before the scan existed.
+ */
+export const ScanStatus = Type.Union([
+  Type.Object({ state: Type.Literal("notNeeded") }),
+  Type.Object({ state: Type.Literal("running") }),
+  Type.Object({ state: Type.Literal("complete"), flagged: Type.Integer({ minimum: 0 }) }),
+  Type.Object({ state: Type.Literal("failed") }),
+  Type.Object({
+    state: Type.Literal("notScanned"),
+    reason: Type.Union([
+      Type.Literal("budget"),
+      Type.Literal("noCredential"),
+      Type.Literal("notRun"),
+    ]),
+  }),
+]);
+export type ScanStatus = Static<typeof ScanStatus>;
+
 /** A source as the library lists it, described by its latest version. */
 export const SourceSummary = Type.Object({
   id: Id,
@@ -68,6 +89,7 @@ export const SourceSummary = Type.Object({
   fiction: Type.Boolean(),
   /** Whether the reader set `fiction` or it is the importer's suggestion. */
   fictionBasis: Type.Union([Type.Literal("source"), Type.Literal("importer")]),
+  scan: ScanStatus,
 });
 export type SourceSummary = Static<typeof SourceSummary>;
 

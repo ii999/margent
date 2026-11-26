@@ -56,8 +56,9 @@ enum ModelCredentials {
     static func handover() -> (credentials: [String: String], agreed: Set<String>, endpoints: [ModelEndpoint]) {
         // The first stored endpoint with an ID owns it, even when it breaks another rule, as in
         // the service and in `ModelEndpoints.agreed()`.
+        let stored = ModelEndpoints.snapshot()
         var seen = Set<String>()
-        let endpoints = ModelEndpoints.all().filter { endpoint in
+        let endpoints = stored.endpoints.filter { endpoint in
             let first = seen.insert(endpoint.id).inserted
             let valid = first && endpoint.problems().isEmpty
             if !valid {
@@ -67,10 +68,14 @@ enum ModelCredentials {
         }.prefix(ModelEndpoints.limit)
         let endpointIDs = Set(endpoints.map(\.id))
         let builtIn = agreed.filter { $0.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,49}/) != nil }
-        let agreed = builtIn.union(ModelEndpoints.agreed().intersection(endpointIDs))
+        let agreed = builtIn.union(stored.agreed.intersection(endpointIDs))
         var credentials: [String: String] = [:]
-        for provider in providersWithCredential().intersection(agreed) {
-            guard let key = key(for: provider) else { continue }
+        let accounts = providersWithCredential()
+        for provider in agreed {
+            // An endpoint whose key was replaced together with its origin keeps it in an item of
+            // its own; every other key is stored under the provider's or endpoint's ID.
+            let account = endpointIDs.contains(provider) ? stored.keyAccounts[provider] ?? provider : provider
+            guard accounts.contains(account), let key = key(for: account) else { continue }
             guard !key.isEmpty, key.utf16.count <= maximumKeyLength else {
                 logger.error("A stored model credential is longer than the service takes and is not used")
                 continue
@@ -89,19 +94,23 @@ enum ModelCredentials {
         try store(key, for: provider)
     }
 
-    /// Stores a credential under `account`, replacing any earlier one. The caller has recorded
-    /// the reader's agreement.
+    /// Stores a credential under `account`, replacing any earlier one in place, so that a
+    /// replacement the Keychain refuses leaves the earlier credential as it was. The caller has
+    /// recorded the reader's agreement.
     static func store(_ key: String, for account: String) throws(CredentialError) {
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(item as CFDictionary)
-        var attributes = item
-        attributes[kSecValueData as String] = Data(key.utf8)
-        attributes[kSecAttrLabel as String] = "Interleaf: \(account)"
-        let status = SecItemAdd(attributes as CFDictionary, nil)
+        let value: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrLabel as String: "Interleaf: \(account)",
+        ]
+        var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(item.merging(value) { _, new in new } as CFDictionary, nil)
+        }
         guard status == errSecSuccess else {
             logger.error("Storing a model credential failed with status \(status, privacy: .public)")
             throw .keychain(status)

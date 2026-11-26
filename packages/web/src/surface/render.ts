@@ -10,20 +10,41 @@
 
 import {
   blockText,
+  inlineText,
   isLeafBlock,
   type Block,
+  type Blocked,
+  type BlockedReason,
   type Chapter,
   type Inline,
   type LeafBlock,
+  type MaterialEncoding,
+  type ProtectedMaterial,
 } from "@interleaf/document";
 
 export interface RenderContext {
   /** The address of an asset of the source version. */
   readonly assetUrl: (name: string) => string;
+  /** The address of an image that the service fetched for agent output. */
+  readonly fetchedUrl?: (asset: string) => string;
   /** The label of a code listing's language, such as "Rust". */
   readonly languageLabel: (language: string) => string;
+  /** The label of a chip for a blocked outside link. */
+  readonly blockedLinkLabel?: string;
+  /** The label of a chip for a blocked outside image. */
+  readonly blockedImageLabel?: string;
   /** The BCP 47 language of the source, when it declares one. */
   readonly language?: string;
+}
+
+/** A blocked outside link or image chip in the rendered document or a popover. */
+export interface BlockedChip {
+  readonly element: HTMLElement;
+  readonly kind: "link" | "image";
+  readonly itemId: string;
+  readonly address: string;
+  readonly reason: BlockedReason;
+  readonly patchId?: string;
 }
 
 export interface RenderedChapter {
@@ -131,12 +152,38 @@ class Renderer {
       }
       case "figure": {
         const element = document.createElement("figure");
-        const image = document.createElement("img");
-        image.src = this.#context.assetUrl(block.asset);
-        image.alt = block.alt;
-        image.loading = "lazy";
-        image.decoding = "async";
-        element.append(image);
+        if (block.blocked !== undefined) {
+          const box = document.createElement("div");
+          box.className = "blocked-figure";
+          box.dataset["len"] = "0";
+          box.append(
+            blockedChip(
+              "image",
+              block.blocked,
+              block.fetchedFrom ?? "",
+              this.#context.blockedImageLabel ?? "Outside image · blocked",
+              0,
+              block,
+            ),
+          );
+          if (block.alt !== "") {
+            const alt = document.createElement("span");
+            alt.className = "blocked-figure-alt";
+            alt.textContent = block.alt;
+            box.append(alt);
+          }
+          element.append(box);
+        } else {
+          const image = document.createElement("img");
+          image.src =
+            block.fetchedFrom !== undefined && block.asset !== ""
+              ? (this.#context.fetchedUrl ?? this.#context.assetUrl)(block.asset)
+              : this.#context.assetUrl(block.asset);
+          image.alt = block.alt;
+          image.loading = "lazy";
+          image.decoding = "async";
+          element.append(image);
+        }
         if (block.caption.length > 0) {
           const caption = document.createElement("figcaption");
           this.#inlines(caption, block.caption);
@@ -257,6 +304,16 @@ class Renderer {
         return element;
       }
       case "link": {
+        if (node.target.kind === "external" && node.target.blocked !== undefined) {
+          return blockedChip(
+            "link",
+            node.target.blocked,
+            node.target.href,
+            this.#context.blockedLinkLabel ?? "Outside link · blocked",
+            inlineText(node.children).length,
+            node,
+          );
+        }
         const element = document.createElement("a");
         if (node.target.kind === "external") {
           element.href = node.target.href;
@@ -323,4 +380,104 @@ function separator(length: number): HTMLElement {
   element.dataset["len"] = String(length);
   element.hidden = true;
   return element;
+}
+
+function blockedChip(
+  kind: "link" | "image",
+  blocked: Blocked,
+  address: string,
+  labelText: string,
+  projectionLength: number,
+  originNode: object,
+): HTMLButtonElement {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "blocked-chip";
+  chip.dataset["len"] = String(projectionLength);
+  chip.dataset["blockedKind"] = kind;
+  chip.dataset["blockedId"] = blocked.id;
+  chip.dataset["blockedAddress"] = address;
+  chip.dataset["blockedBy"] = blocked.reason.by;
+  if (blocked.reason.by === "policy") {
+    chip.dataset["blockedMaterial"] = blocked.reason.material;
+    chip.dataset["blockedEncoding"] = blocked.reason.encoding;
+  } else if (blocked.reason.by === "reviewer") {
+    chip.dataset["blockedExplanation"] = blocked.reason.explanation;
+  }
+  markOrigin(chip, originNode);
+  chip.append(lockIcon(), document.createTextNode(labelText));
+  return chip;
+}
+
+function lockIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const rect = document.createElementNS(ns, "rect");
+  rect.setAttribute("width", "18");
+  rect.setAttribute("height", "11");
+  rect.setAttribute("x", "3");
+  rect.setAttribute("y", "11");
+  rect.setAttribute("rx", "2");
+  rect.setAttribute("ry", "2");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M7 11V7a5 5 0 0 1 10 0v4");
+  svg.append(rect, path);
+  return svg;
+}
+
+function isProtectedMaterial(value: string | undefined): value is ProtectedMaterial {
+  return (
+    value === "notes" || value === "otherDocument" || value === "conversation" || value === "memory"
+  );
+}
+
+function isMaterialEncoding(value: string | undefined): value is MaterialEncoding {
+  return value === "plain" || value === "percent" || value === "base64" || value === "hex";
+}
+
+export function readBlockedChip(target: Element): BlockedChip | undefined {
+  const chip =
+    target.closest<HTMLElement>(".blocked-chip") ??
+    target.closest<HTMLElement>(".blocked-figure")?.querySelector<HTMLElement>(".blocked-chip") ??
+    null;
+  if (chip === null) return undefined;
+  const kind = chip.dataset["blockedKind"];
+  const itemId = chip.dataset["blockedId"];
+  const address = chip.dataset["blockedAddress"];
+  const by = chip.dataset["blockedBy"];
+  if ((kind !== "link" && kind !== "image") || itemId === undefined || address === undefined) {
+    return undefined;
+  }
+  let reason: BlockedReason;
+  if (by === "policy") {
+    const material = chip.dataset["blockedMaterial"];
+    const encoding = chip.dataset["blockedEncoding"];
+    if (!isProtectedMaterial(material) || !isMaterialEncoding(encoding)) return undefined;
+    reason = { by: "policy", material, encoding };
+  } else if (by === "reviewer") {
+    reason = { by: "reviewer", explanation: chip.dataset["blockedExplanation"] ?? "" };
+  } else if (by === "reviewUnavailable") {
+    reason = { by: "reviewUnavailable" };
+  } else {
+    return undefined;
+  }
+  const patchId =
+    chip.dataset["patch"] ?? chip.closest<HTMLElement>("[data-patch]")?.dataset["patch"];
+  return {
+    element: chip,
+    kind,
+    itemId,
+    address,
+    reason,
+    ...(patchId === undefined ? {} : { patchId }),
+  };
 }

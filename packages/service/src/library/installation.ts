@@ -2,14 +2,15 @@
 //
 // The data folder holds `writer.toml`, which names this installation as a writer of the library,
 // and `settings.toml`, which holds the settings that describe this installation: the location of
-// the library and the folders marked as the reader's own writing. Neither belongs in the library
-// folder, which may be copied to or synchronized with another computer.
+// the library, the folders marked as the reader's own writing, the model the reader chose, the
+// budget mode, and the checks of the gate. Neither belongs in the library folder, which may be
+// copied to or synchronized with another computer.
 
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
-import type { Settings } from "@interleaf/protocol";
+import type { BudgetSettings, GateSettings, Settings } from "@interleaf/protocol";
 import { createFileExclusively, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import { DiagnosticError } from "../diagnostics.js";
@@ -27,8 +28,28 @@ const SettingsFile = Compile(
     model: Type.Optional(
       Type.Object({ provider: Type.String({ minLength: 1 }), id: Type.String({ minLength: 1 }) }),
     ),
+    budget: Type.Optional(Type.Union([Type.Literal("high"), Type.Literal("low")])),
+    lowBudget: Type.Optional(
+      Type.Object({
+        importScan: Type.Optional(Type.Boolean()),
+        rulesAhead: Type.Optional(Type.Boolean()),
+      }),
+    ),
+    gate: Type.Optional(
+      Type.Object({ link: Type.Optional(Type.Boolean()), image: Type.Optional(Type.Boolean()) }),
+    ),
   }),
 );
+
+/**
+ * A new installation starts in the high-budget mode, with the calls of the low-budget mode
+ * switched off, and with every check of the gate on.
+ */
+const DEFAULT_BUDGET: BudgetSettings = {
+  mode: "high",
+  lowBudget: { importScan: false, rulesAhead: false },
+};
+const DEFAULT_GATE: GateSettings = { link: true, image: true };
 
 /** A model of a provider, as the reader chose it. */
 export interface ModelSetting {
@@ -94,6 +115,26 @@ export class Installation {
     });
   }
 
+  async setBudget(budget: BudgetSettings): Promise<Settings> {
+    await this.#write(() => {
+      this.#settings = { ...this.#settings, budget };
+    });
+    return this.#settings;
+  }
+
+  async setGate(gate: GateSettings): Promise<Settings> {
+    await this.#write(() => {
+      this.#settings = { ...this.#settings, gate };
+    });
+    return this.#settings;
+  }
+
+  /** Whether the import scan runs for a source imported now, under the budget mode. */
+  get scansImports(): boolean {
+    const { budget } = this.#settings;
+    return budget.mode === "high" || budget.lowBudget.importScan;
+  }
+
   /**
    * Applies `change` and writes the settings file. Writes run one at a time, so the file ends with
    * the last change; a failed write is reported to its own caller, and the writes queued after it
@@ -110,6 +151,9 @@ export class Installation {
             library: this.#settings.library,
             ownWriting: [...this.#settings.ownWriting],
             ...(this.#model === null ? {} : { model: { ...this.#model } }),
+            budget: this.#settings.budget.mode,
+            lowBudget: { ...this.#settings.budget.lowBudget },
+            gate: { ...this.#settings.gate },
           }),
         );
       } catch (error) {
@@ -151,7 +195,7 @@ async function readSettings(
   const value = text === undefined ? {} : parseToml(text, file);
   if (!SettingsFile.Check(value)) {
     throw new InstallationError(
-      `${file} is not valid: \`library\` must be a path, \`ownWriting\` a list of paths, and \`model\` a table with \`provider\` and \`id\`.`,
+      `${file} is not valid: \`library\` must be a path, \`ownWriting\` a list of paths, \`model\` a table with \`provider\` and \`id\`, \`budget\` "high" or "low", and \`lowBudget\` and \`gate\` tables of switches.`,
     );
   }
   const library = value.library ?? join(dataFolder, DEFAULT_LIBRARY_FOLDER);
@@ -159,7 +203,15 @@ async function readSettings(
     throw new InstallationError(`The library location in ${file} must be an absolute path.`);
   }
   return {
-    settings: { library, ownWriting: value.ownWriting ?? [] },
+    settings: {
+      library,
+      ownWriting: value.ownWriting ?? [],
+      budget: {
+        mode: value.budget ?? DEFAULT_BUDGET.mode,
+        lowBudget: { ...DEFAULT_BUDGET.lowBudget, ...value.lowBudget },
+      },
+      gate: { ...DEFAULT_GATE, ...value.gate },
+    },
     model: value.model ?? null,
   };
 }

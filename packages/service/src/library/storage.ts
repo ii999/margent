@@ -50,7 +50,7 @@ export interface StoredSource {
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = PatchRecord | TrustRecord | FictionRecord;
+export type SourceRecord = PatchRecord | TrustRecord | FictionRecord | ScanRecord;
 
 export interface PatchRecord extends Stamped {
   readonly kind: "patches";
@@ -72,6 +72,24 @@ export type FictionRecord = Stamped & {
   readonly kind: "fiction";
   /** Whether the reader marked the source as fiction, or null to return to the importer's suggestion. */
   readonly fiction: boolean | null;
+};
+
+/** A passage that the import scan flagged: a quotation in a leaf block, or the whole block. */
+export interface FlaggedRecord {
+  readonly blockId: string;
+  readonly quote?: string;
+}
+
+/**
+ * The outcome of the import scan of a source version: the passages it flagged, a scan that failed,
+ * or a scan that did not run because the budget mode switched it off or no model had a credential.
+ */
+export type ScanRecord = Stamped & {
+  readonly kind: "scan";
+  readonly versionId: string;
+  readonly outcome: "complete" | "failed" | "skipped";
+  readonly reason?: "budget" | "noCredential";
+  readonly flagged: readonly FlaggedRecord[];
 };
 
 /**
@@ -106,6 +124,12 @@ export interface StoredPosition {
   readonly updatedAt: number;
 }
 
+export interface FetchedFiles {
+  readonly published: readonly string[];
+  /** Staging entries without the private filename prefix. */
+  readonly staged: readonly string[];
+}
+
 export interface LibraryStorage {
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
@@ -118,11 +142,37 @@ export interface LibraryStorage {
   readAsset(sourceId: string, versionId: string, name: string): Promise<Uint8Array | undefined>;
   /** Appends a record to this writer's log of the source. */
   appendRecord(sourceId: string, record: SourceRecord): Promise<void>;
-  /** The records of every writer's log of the source, in no particular order. */
-  readRecords(sourceId: string): Promise<SourceRecord[]>;
+  /**
+   * The records of every writer's log of the source, in no particular order. A read also removes
+   * this writer's records that another writer's erasure superseded, unless `maintain` is false.
+   */
+  readRecords(sourceId: string, options?: { readonly maintain?: boolean }): Promise<SourceRecord[]>;
   /** The reading positions of the devices this writer serves, by device. */
   readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>>;
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
   /** Appends a record to this writer's usage log. */
   appendUsage(record: UsageRecord): Promise<void>;
+  /**
+   * Stores an image that this writer fetched for agent output in a source, named by its content.
+   * Returns whether it created the file. Writing a name that exists leaves the file as it is.
+   */
+  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean>;
+  /** Writes a retained image under a private staging name in this writer's fetched folder. */
+  stageFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void>;
+  /** Renames a staged image into place after its patch record is stored. */
+  publishFetched(sourceId: string, name: string): Promise<void>;
+  /** Deletes a staging entry when no restore of the source is in progress. */
+  deleteStagedFetched(sourceId: string, name: string): Promise<void>;
+  /** The bytes of a fetched image of any writer, or undefined when there is none. */
+  readFetched(sourceId: string, writer: string, name: string): Promise<Uint8Array | undefined>;
+  /** The bytes of a staged restore of any writer, or undefined when there is none. */
+  readStagedFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined>;
+  /** The published names and private staging entries of this writer's fetched files. */
+  listFetched(sourceId: string): Promise<FetchedFiles>;
+  /** Deletes an image this writer fetched for a source. */
+  deleteFetched(sourceId: string, name: string): Promise<void>;
 }

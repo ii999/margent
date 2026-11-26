@@ -1,4 +1,5 @@
-// The library: its sources, their import, their trust, and the reading positions of each device.
+// The library: its sources, their import, their trust, the scan of untrusted sources, the images
+// fetched for agent output, and the reading positions of each device.
 
 import {
   createLayer,
@@ -14,27 +15,40 @@ import {
   type Chapter,
   type SourceVersion,
 } from "@interleaf/document";
-import type {
-  ChapterResponse,
-  DocumentResponse,
-  ImportInput,
-  ImportResponse,
-  OutlineChapter,
-  OutlineHeading,
-  SourcePosition,
-  SourceSummary,
-  TrustBasis,
-  TrustLevel,
+import {
+  FetchedName,
+  type ChapterResponse,
+  type DocumentResponse,
+  type FlaggedPassage,
+  type ImportInput,
+  type ImportResponse,
+  type OutlineChapter,
+  type OutlineHeading,
+  type ScanStatus,
+  type SourcePosition,
+  type SourceSummary,
+  type TrustBasis,
+  type TrustLevel,
 } from "@interleaf/protocol";
+import { Compile } from "typebox/compile";
+import { describeError, DiagnosticError } from "../diagnostics.js";
+import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
-import type { LibraryStorage, SourceRecord, StoredSource, StoredVersion } from "./storage.js";
+import type {
+  LibraryStorage,
+  ScanRecord,
+  SourceRecord,
+  StoredSource,
+  StoredVersion,
+} from "./storage.js";
 import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
 const OPEN_VERSIONS = 4;
+const DELETED_FETCHED_BYTES = 256 * 1024 * 1024;
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -44,6 +58,7 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   avif: "image/avif",
   svg: "image/svg+xml",
 };
+const fetchedName = Compile(FetchedName);
 
 export interface LibraryOptions {
   readonly storage: LibraryStorage;
@@ -64,6 +79,15 @@ export class Library {
   readonly #now: () => number;
   /** Recently opened block trees by `source/version`, the most recent last. */
   readonly #versions = new Map<string, Promise<SourceVersion>>();
+  /** The source versions whose scan is running, by `source/version`. */
+  readonly #scanning = new Set<string>();
+  /** Images deleted from disk whose bytes may still be needed by undo or redo, most recent last. */
+  readonly #deletedFetched = new Map<string, Uint8Array>();
+  #deletedFetchedBytes = 0;
+  /** Newly fetched files that have yet to appear in a committed patch. */
+  readonly #provisionalFetched = new Set<string>();
+  /** Committed stages and removed references whose files may still be staged, by source. */
+  readonly #committedStaged = new Map<string, Set<string>>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -79,24 +103,14 @@ export class Library {
   }
 
   async loadLayer(sourceId: string, versionId: string): Promise<PatchLayer> {
-    const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
-    const patches = new Map<string, Patch>();
-    for (const record of records) {
-      if (record.kind !== "patches" || record.versionId !== versionId) continue;
-      for (const state of record.states) {
-        if (state.patch === null) patches.delete(state.patchId);
-        else patches.set(state.patchId, state.patch);
-      }
-    }
-    const layer = createLayer([...patches.values()]);
-    if (!layer.ok) throw new Error("The stored layer has duplicate patch IDs.");
-    return layer.value;
+    return layerOf(await this.#observeRecords(sourceId), versionId);
   }
 
   async persistTransaction(
     sourceId: string,
     versionId: string,
     transaction: Transaction,
+    previous: PatchLayer,
     layer: PatchLayer,
   ): Promise<void> {
     const touched = new Map<string, boolean>();
@@ -110,6 +124,13 @@ export class Library {
         touched.get(id) === true || operation.type === "remove" || operation.type === "replace",
       );
     }
+    // A transaction can remove a restored image left staged by a previous run of the service.
+    const ownPrefix = `${this.#installation.writerId}/`;
+    const removedReferences = previous.patches
+      .filter((patch) => touched.get(patch.id) === true)
+      .flatMap(fetchedAssets)
+      .filter((asset) => asset.startsWith(ownPrefix))
+      .map((asset) => asset.slice(ownPrefix.length));
     await this.#storage.appendRecord(sourceId, {
       kind: "patches",
       versionId,
@@ -121,6 +142,22 @@ export class Library {
         patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
       })),
     });
+    if (removedReferences.length > 0) this.#rememberCommittedStages(sourceId, removedReferences);
+  }
+
+  /** The latest state of every patch the reader authored in any version of a source. */
+  async readerPatches(sourceId: string): Promise<Patch[]> {
+    const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
+    const patches = new Map<string, Patch>();
+    for (const record of records) {
+      if (record.kind !== "patches") continue;
+      for (const state of record.states) {
+        const key = `${record.versionId}/${state.patchId}`;
+        if (state.patch?.author !== "reader") patches.delete(key);
+        else patches.set(key, state.patch);
+      }
+    }
+    return [...patches.values()];
   }
 
   /** The block tree of a source version. */
@@ -252,7 +289,284 @@ export class Library {
       source: await this.#summarize(source),
       chapters: document.chapters.map(outlineOf),
       ...(position === undefined ? {} : { position }),
+      flagged: await this.flagged(sourceId, latest.id),
     };
+  }
+
+  /** The passages of a source version that its latest complete scan flagged. */
+  async flagged(sourceId: string, versionId: string): Promise<FlaggedPassage[]> {
+    const scan = latestScan(await this.#observeRecords(sourceId), versionId);
+    return scan?.outcome === "complete" ? scan.flagged.map((passage) => ({ ...passage })) : [];
+  }
+
+  /** Marks the scan of a source version as running or ended, for the scan status. */
+  setScanning(sourceId: string, versionId: string, running: boolean): void {
+    const key = `${sourceId}/${versionId}`;
+    if (running) this.#scanning.add(key);
+    else this.#scanning.delete(key);
+  }
+
+  /** Records the outcome of the scan of a source version in this writer's log. */
+  async recordScan(
+    sourceId: string,
+    versionId: string,
+    scan: Pick<ScanRecord, "outcome" | "reason" | "flagged">,
+  ): Promise<void> {
+    await this.#observeRecords(sourceId);
+    await this.#storage.appendRecord(sourceId, {
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+      kind: "scan",
+      versionId,
+      outcome: scan.outcome,
+      ...(scan.reason === undefined ? {} : { reason: scan.reason }),
+      flagged: scan.flagged,
+    });
+  }
+
+  /** The IDs of the sources in the library, with the ID of each one's latest version. */
+  async versions(): Promise<{ sourceId: string; versionId: string }[]> {
+    return (await this.#storage.listSources()).map((source) => ({
+      sourceId: source.id,
+      versionId: latestVersion(source).id,
+    }));
+  }
+
+  /** Stores an image fetched for agent output in a source; `name` is derived from its content. */
+  async storeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<string> {
+    const asset = `${this.#installation.writerId}/${name}`;
+    if (await this.#storage.writeFetched(sourceId, name, bytes)) {
+      this.#provisionalFetched.add(`${sourceId}/${asset}`);
+    }
+    return asset;
+  }
+
+  /** Records that these patches committed their fetched images. */
+  trackCommittedFetched(sourceId: string, patches: Iterable<Patch>): void {
+    for (const patch of patches) {
+      for (const asset of fetchedAssets(patch))
+        this.#provisionalFetched.delete(`${sourceId}/${asset}`);
+    }
+  }
+
+  async fetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<{ bytes: Uint8Array; mediaType: string } | undefined> {
+    const mediaType = MEDIA_TYPES[name.slice(name.lastIndexOf(".") + 1)];
+    if (mediaType === undefined) {
+      return undefined;
+    }
+    const bytes = await this.#storage.readFetched(sourceId, writer, name);
+    if (bytes !== undefined) return { bytes, mediaType };
+    const staged = await this.#storage.readStagedFetched(sourceId, writer, name);
+    if (staged !== undefined) {
+      // Serving reads the records without the log maintenance that writes, so that a failing
+      // write elsewhere in the source cannot hide a committed image.
+      const committed = await this.#committedFetched(sourceId, { maintain: false });
+      return committed.has(`${writer}/${name}`) ? { bytes: staged, mediaType } : undefined;
+    }
+    // The atomic rename may have moved the file between the two reads.
+    const published = await this.#storage.readFetched(sourceId, writer, name);
+    return published === undefined ? undefined : { bytes: published, mediaType };
+  }
+
+  /** Stages missing files of this writer from memory for patches being added or replaced. */
+  async stageRestoredFetched(
+    sourceId: string,
+    changes: Iterable<{ readonly patch: Patch; readonly operationIndex: number }>,
+    staged: Set<string>,
+  ): Promise<{ operationIndex: number; asset: string } | undefined> {
+    const prefix = `${this.#installation.writerId}/`;
+    const assets = new Map<string, number>();
+    for (const { patch, operationIndex } of changes) {
+      for (const asset of fetchedAssets(patch)) {
+        if (asset.startsWith(prefix) && !assets.has(asset)) assets.set(asset, operationIndex);
+      }
+    }
+    if (assets.size === 0) return undefined;
+    const { published, staged: staging } = await this.#storage.listFetched(sourceId);
+    const present = new Set(published);
+    const pending = new Set(staging);
+    let committed: ReadonlySet<string> | undefined;
+    const restore = new Map<string, Uint8Array>();
+    for (const [asset, operationIndex] of assets) {
+      const name = asset.slice(prefix.length);
+      if (!fetchedName.Check(name)) return { operationIndex, asset };
+      if (present.has(name)) continue;
+      if (pending.has(name)) {
+        committed ??= await this.#committedFetched(sourceId);
+        if (committed.has(asset)) continue;
+        // A stage that a stored patch referred to keeps its bytes until cleanup moves them to
+        // memory, so a restore before that cleanup takes them from the stage.
+        if (this.#committedStaged.get(sourceId)?.has(name) === true) {
+          const bytes = await this.#storage.readStagedFetched(
+            sourceId,
+            this.#installation.writerId,
+            name,
+          );
+          if (bytes !== undefined && name.startsWith(`${assetDigest(bytes)}.`)) {
+            staged.add(name);
+            continue;
+          }
+        }
+      }
+      const bytes = this.#deletedFetched.get(`${sourceId}/${asset}`);
+      if (bytes === undefined || !name.startsWith(`${assetDigest(bytes)}.`)) {
+        return { operationIndex, asset };
+      }
+      restore.set(name, bytes);
+    }
+    for (const [name, bytes] of restore) {
+      staged.add(name);
+      await this.#storage.stageFetched(sourceId, name, bytes);
+    }
+    return undefined;
+  }
+
+  /** Publishes stages created by a transaction whose patch record has been stored. */
+  async publishRestoredFetched(sourceId: string, staged: ReadonlySet<string>): Promise<void> {
+    if (staged.size === 0) return;
+    const remembered = this.#rememberCommittedStages(sourceId, staged);
+    for (const name of staged) {
+      await this.#storage.publishFetched(sourceId, name);
+      remembered.delete(name);
+    }
+    if (remembered.size === 0) this.#committedStaged.delete(sourceId);
+  }
+
+  #rememberCommittedStages(sourceId: string, names: Iterable<string>): Set<string> {
+    const remembered = this.#committedStaged.get(sourceId) ?? new Set<string>();
+    for (const name of names) remembered.add(name);
+    this.#committedStaged.set(sourceId, remembered);
+    return remembered;
+  }
+
+  /** Discards stages left by failed submissions while preserving earlier committed restores. */
+  async discardUncommittedStagedFetched(sourceId: string): Promise<void> {
+    const { staged } = await this.#storage.listFetched(sourceId);
+    if (staged.length === 0) {
+      this.#committedStaged.delete(sourceId);
+      return;
+    }
+    await this.#reconcileStagedFetched(sourceId, staged, await this.#committedFetched(sourceId));
+  }
+
+  /**
+   * Finishes committed restores and removes fetched images that no stored patch or kept popover
+   * refers to. A staged image needs a stored patch reference to reach its final path.
+   */
+  async removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
+    const { published, staged } = await this.#storage.listFetched(sourceId);
+    if (staged.length === 0) this.#committedStaged.delete(sourceId);
+    if (published.length === 0 && staged.length === 0) return;
+    const committed = await this.#committedFetched(sourceId);
+    // A stage that cannot be finished or removed does not keep unrelated images on disk.
+    const failures: unknown[] = [];
+    if (staged.length > 0) {
+      try {
+        await this.#reconcileStagedFetched(sourceId, staged, committed, new Set(published));
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    const writer = this.#installation.writerId;
+    for (const name of published) {
+      const asset = `${writer}/${name}`;
+      if (committed.has(asset) || kept.has(asset)) continue;
+      const key = `${sourceId}/${asset}`;
+      try {
+        const bytes = this.#provisionalFetched.has(key)
+          ? undefined
+          : await this.#storage.readFetched(sourceId, writer, name);
+        await this.#storage.deleteFetched(sourceId, name);
+        if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
+        this.#provisionalFetched.delete(key);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      throw new DiagnosticError(
+        `Image cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
+        { cause: new AggregateError(failures) },
+      );
+    }
+  }
+
+  /** With a published inventory, also finishes restores whose final file is missing. */
+  async #reconcileStagedFetched(
+    sourceId: string,
+    staged: readonly string[],
+    committed: ReadonlySet<string>,
+    published?: ReadonlySet<string>,
+  ): Promise<void> {
+    const writer = this.#installation.writerId;
+    const remembered = this.#committedStaged.get(sourceId);
+    const pending = new Set<string>();
+    const failures: unknown[] = [];
+    for (const name of staged) {
+      const asset = `${writer}/${name}`;
+      const key = `${sourceId}/${asset}`;
+      const referenced = fetchedName.Check(name) && committed.has(asset);
+      const wasCommitted = referenced || remembered?.has(name) === true;
+      try {
+        if (referenced) {
+          if (published === undefined || published.has(name)) pending.add(name);
+          else await this.#storage.publishFetched(sourceId, name);
+        } else {
+          const bytes = wasCommitted
+            ? await this.#storage.readStagedFetched(sourceId, writer, name)
+            : undefined;
+          await this.#storage.deleteStagedFetched(sourceId, name);
+          if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
+        }
+      } catch (error) {
+        if (wasCommitted) pending.add(name);
+        failures.push(error);
+      }
+    }
+    if (pending.size === 0) this.#committedStaged.delete(sourceId);
+    else this.#committedStaged.set(sourceId, pending);
+    if (failures.length > 0) {
+      throw new DiagnosticError(
+        `Image staging cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
+        { cause: new AggregateError(failures) },
+      );
+    }
+  }
+
+  #keepDeletedFetched(key: string, bytes: Uint8Array): void {
+    const previous = this.#deletedFetched.get(key);
+    if (previous !== undefined) {
+      this.#deletedFetched.delete(key);
+      this.#deletedFetchedBytes -= previous.byteLength;
+    }
+    this.#deletedFetched.set(key, bytes);
+    this.#deletedFetchedBytes += bytes.byteLength;
+    for (const [oldest, value] of this.#deletedFetched) {
+      if (this.#deletedFetchedBytes <= DELETED_FETCHED_BYTES) break;
+      this.#deletedFetched.delete(oldest);
+      this.#deletedFetchedBytes -= value.byteLength;
+    }
+  }
+
+  async #committedFetched(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<ReadonlySet<string>> {
+    const source = await this.#storage.readSource(sourceId);
+    const used = new Set<string>();
+    if (source === undefined) return used;
+    const records = await this.#observeRecords(sourceId, options);
+    for (const version of source.versions) {
+      for (const patch of layerOf(records, version.id).patches) {
+        for (const asset of fetchedAssets(patch)) used.add(asset);
+      }
+    }
+    return used;
   }
 
   async chapter(sourceId: string, chapterId: string): Promise<ChapterResponse | undefined> {
@@ -349,7 +663,29 @@ export class Library {
       trustBasis: basis,
       fiction: fictionMark ?? metadata.fiction ?? false,
       fictionBasis: fictionMark == null ? "importer" : "source",
+      scan: this.#scanStatus(source.id, latest.id, trust, records),
     };
+  }
+
+  #scanStatus(
+    sourceId: string,
+    versionId: string,
+    trust: TrustLevel,
+    records: readonly SourceRecord[],
+  ): ScanStatus {
+    if (trust === "ownWriting") return { state: "notNeeded" };
+    if (this.#scanning.has(`${sourceId}/${versionId}`)) return { state: "running" };
+    const scan = latestScan(records, versionId);
+    switch (scan?.outcome) {
+      case undefined:
+        return { state: "notScanned", reason: "notRun" };
+      case "complete":
+        return { state: "complete", flagged: scan.flagged.length };
+      case "failed":
+        return { state: "failed" };
+      case "skipped":
+        return { state: "notScanned", reason: scan.reason ?? "notRun" };
+    }
   }
 
   async #trustOf(
@@ -374,8 +710,11 @@ export class Library {
   }
 
   /** Reads every writer's records of a source and advances the clock past them. */
-  async #observeRecords(sourceId: string): Promise<SourceRecord[]> {
-    const records = await this.#storage.readRecords(sourceId);
+  async #observeRecords(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<SourceRecord[]> {
+    const records = await this.#storage.readRecords(sourceId, options);
     for (const record of records) {
       this.#clock.observe(record);
     }
@@ -402,6 +741,40 @@ export class Library {
     }
     return loading;
   }
+}
+
+function latestScan(records: readonly SourceRecord[], versionId: string): ScanRecord | undefined {
+  return records
+    .filter(
+      (record): record is ScanRecord => record.kind === "scan" && record.versionId === versionId,
+    )
+    .sort(compareStamped)
+    .at(-1);
+}
+
+/** The fetched images a patch refers to, as `<writer>/<name>`. */
+export function fetchedAssets(value: unknown): string[] {
+  const assets: string[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    const record = node as Record<string, unknown>;
+    if (
+      record["type"] === "figure" &&
+      record["blocked"] === undefined &&
+      typeof record["fetchedFrom"] === "string" &&
+      typeof record["asset"] === "string" &&
+      record["asset"] !== ""
+    ) {
+      assets.push(record["asset"]);
+    }
+    for (const child of Object.values(record)) visit(child);
+  };
+  visit(value);
+  return assets;
 }
 
 function latestVersion(source: StoredSource): StoredVersion {
@@ -432,4 +805,19 @@ function containsBlock(blocks: readonly Block[], blockId: string): boolean {
     (block) =>
       block.id === blockId || (!isLeafBlock(block) && containsBlock(childBlocks(block), blockId)),
   );
+}
+
+/** The patch layer of a source version that `records` store. */
+function layerOf(records: readonly SourceRecord[], versionId: string): PatchLayer {
+  const patches = new Map<string, Patch>();
+  for (const record of [...records].sort(compareStamped)) {
+    if (record.kind !== "patches" || record.versionId !== versionId) continue;
+    for (const state of record.states) {
+      if (state.patch === null) patches.delete(state.patchId);
+      else patches.set(state.patchId, state.patch);
+    }
+  }
+  const layer = createLayer([...patches.values()]);
+  if (!layer.ok) throw new Error("The stored layer has duplicate patch IDs.");
+  return layer.value;
 }

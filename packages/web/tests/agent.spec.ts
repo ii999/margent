@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Patch } from "@interleaf/document";
-import { library, sourceId } from "./library.js";
+import { chapter, library, sourceId } from "./library.js";
 
 async function open(page: Page) {
   await page.goto(`/#/read/${sourceId}`);
@@ -183,6 +183,31 @@ test("a popover streams into its card and leaves nothing when dismissed", async 
   await card.getByRole("button", { name: "Dismiss" }).click();
   await expect(card).toHaveCount(0);
   expect(peer.layer.patches).toEqual([]);
+});
+
+test("selecting a rendered formula sends its original TeX to the selected action", async ({
+  page,
+  context,
+}) => {
+  const tex = "a^2 + b^2 = c^2";
+  const peer = await library(context, [], {
+    chapter: { ...chapter, blocks: [{ type: "formula", id: "formula", tex }, ...chapter.blocks] },
+  });
+  await open(page);
+  await page.locator('[data-block="formula"] .katex-html').evaluate((formula) => {
+    const range = document.createRange();
+    range.selectNodeContents(formula);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await page.getByRole("button", { name: "Derivation", exact: true }).click();
+  await expect
+    .poll(() => peer.operationRequests[0])
+    .toMatchObject({
+      action: "derivation",
+      selection: { kind: "formula", text: tex, anchor: { blockId: "formula", quote: tex } },
+    });
 });
 
 test("a failed or cancelled operation says what happened and leaves nothing", async ({

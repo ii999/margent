@@ -14,6 +14,8 @@ import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
 import { createHandlers } from "./api.js";
 import { Documents } from "./documents.js";
+import { Gate } from "./gate/gate.js";
+import { Scanner } from "./gate/scan.js";
 import { announce, REFUSED_EXIT_STATUS, ShellChannel } from "./launch.js";
 import { HybridClock } from "./library/clock.js";
 import { FileStorage } from "./library/file-storage.js";
@@ -57,28 +59,41 @@ async function run(): Promise<void> {
     installation,
   });
   let operations: Operations | undefined;
+  let scanner: Scanner | undefined;
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
     ...(config.port === undefined ? {} : { port: config.port }),
     log,
     handlers: (broadcast) => {
-      const documents = new Documents(library, broadcast);
+      const documents = new Documents(library, broadcast, log);
+      const gate = new Gate({ library, documents, installation, runtime, log });
       operations = new Operations({
         library,
         documents,
         runtime,
         settings: agent,
         credentials,
+        gate,
         broadcast,
         log,
       });
+      scanner = new Scanner({ library, installation, runtime, settings: agent, broadcast, log });
       credentials.onChange(() => {
         broadcast({ type: "agentChanged" });
       });
-      return createHandlers({ library, installation, documents, agent, operations, broadcast });
+      return createHandlers({
+        library,
+        installation,
+        documents,
+        agent,
+        operations,
+        scanner,
+        broadcast,
+      });
     },
     asset: (sourceId, versionId, name) => library.asset(sourceId, versionId, name),
+    fetched: (sourceId, writer, name) => library.fetched(sourceId, writer, name),
   });
   channel.listen(
     (message) => {
@@ -112,6 +127,7 @@ async function run(): Promise<void> {
     stopping = true;
     log(`shutting down: ${cause}`);
     operations?.cancelAll();
+    scanner?.cancelAll();
     transport
       .close()
       .then(() => lock.release())

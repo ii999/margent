@@ -18,13 +18,15 @@ export class ServiceError extends Error {
   override readonly name = "ServiceError";
   readonly status: number;
   readonly code: string | undefined;
+  readonly reason: string | undefined;
 
-  constructor(status: number, code: string | undefined) {
+  constructor(status: number, code: string | undefined, reason?: string) {
     super(
       `The service answered with status ${String(status)}${code === undefined ? "" : ` (${code})`}.`,
     );
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -53,7 +55,14 @@ export async function call<Name extends RouteName>(
       typeof value.error === "string"
         ? value.error
         : undefined;
-    throw new ServiceError(response.status, code);
+    const reason =
+      typeof value === "object" &&
+      value !== null &&
+      "reason" in value &&
+      typeof value.reason === "string"
+        ? value.reason
+        : undefined;
+    throw new ServiceError(response.status, code, reason);
   }
   return value as RouteResponse<Name>;
 }

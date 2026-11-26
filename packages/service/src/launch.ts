@@ -56,7 +56,7 @@ export const REFUSED_EXIT_STATUS = 3;
 
 const SECRET_PATTERN = /^[0-9a-f]{64}$/;
 /** Room for the largest valid credentials line: 50 endpoints of 50 models and their keys. */
-const MAX_CONFIG_LINE_LENGTH = 1024 * 1024;
+const MAX_CONFIG_LINE_LENGTH = 4 * 1024 * 1024;
 
 export class LaunchConfigError extends DiagnosticError {
   override readonly name = "LaunchConfigError";

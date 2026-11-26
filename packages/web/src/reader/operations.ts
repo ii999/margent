@@ -158,6 +158,13 @@ export class OperationTracker {
     this.#notify();
   }
 
+  /** Updates the body of an open popover after a blocked item in it was allowed. */
+  setPopoverBody(operationId: string, body: readonly Block[]): void {
+    if (this.popover?.operationId !== operationId) return;
+    this.popover = { ...this.popover, body };
+    this.#notify();
+  }
+
   dismissReport(): void {
     this.report = undefined;
     this.#notify();

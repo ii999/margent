@@ -1,13 +1,16 @@
 // The conversion of a model's answer into the content of a patch.
 //
-// An answer is Markdown. It passes through the importer's converter, which drops scripts, styles,
-// and every reference to a remote resource. Links to outside addresses become their text, so that
-// nothing in agent output leads outside the library until the gate on outside addresses exists.
+// An answer is Markdown. It passes through the importer's converter, which drops scripts and
+// styles. Links to `http` and `https` addresses stay links, and images at such addresses become
+// figures whose asset names the address after `OUTSIDE_IMAGE`; the gate decides on both before the
+// content is committed or shown. Links and images of other kinds become their text.
 
 import type { Block, Inline, InsertedBlock, LeafBlock } from "@interleaf/document";
 import { convertDocuments } from "../import/html/convert.js";
 import { IdAllocator } from "../import/ids.js";
 import { parseMarkdown } from "../import/markdown.js";
+import { OUTSIDE_IMAGE } from "../gate/gate.js";
+import { canonicalAddress } from "../gate/material.js";
 
 /** The blocks of an answer. Block IDs are derived from `idPrefix`, which is unique per patch. */
 export function answerBlocks(markdown: string, idPrefix: string): Block[] {
@@ -16,8 +19,18 @@ export function answerBlocks(markdown: string, idPrefix: string): Block[] {
       {
         key: "answer",
         body: parseMarkdown(markdown).body,
-        resolveLink: () => ({ kind: "unresolved" }),
-        image: () => ({ ok: false, reason: "Agent output loads no images." }),
+        resolveLink: (href) => {
+          const address = canonicalAddress(href);
+          return address === undefined
+            ? { kind: "unresolved" }
+            : { kind: "external", href: address };
+        },
+        image: (src) => {
+          const address = canonicalAddress(src);
+          return address === undefined
+            ? { ok: false, reason: "Agent output shows only images at http and https addresses." }
+            : { ok: true, asset: `${OUTSIDE_IMAGE}${address}` };
+        },
       },
     ],
     new IdAllocator(idPrefix),

@@ -8,6 +8,7 @@
 //     original/<path>                             The files the content was read from
 //   sources/<source>/records/<writer>.jsonl       Records of changes, one JSON object per line
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
+//   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
@@ -21,6 +22,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -32,6 +34,7 @@ import { Compile } from "typebox/compile";
 import { isNotFound, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import type {
+  FetchedFiles,
   LibraryStorage,
   NewVersion,
   SourceRecord,
@@ -47,6 +50,8 @@ import { DiagnosticError } from "../diagnostics.js";
 
 /** The version of the on-disk format that this service writes and reads. */
 export const LIBRARY_FORMAT = 1;
+
+const RESTORING_PREFIX = ".restoring-";
 
 export class LibraryFormatError extends DiagnosticError {
   override readonly name = "LibraryFormatError";
@@ -87,6 +92,23 @@ const RecordLine = Compile(
     }),
     Type.Object({
       ...Stamp,
+      kind: Type.Literal("scan"),
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
+      outcome: Type.Union([
+        Type.Literal("complete"),
+        Type.Literal("failed"),
+        Type.Literal("skipped"),
+      ]),
+      reason: Type.Optional(Type.Union([Type.Literal("budget"), Type.Literal("noCredential")])),
+      flagged: Type.Array(
+        Type.Object({
+          blockId: Type.String({ minLength: 1 }),
+          quote: Type.Optional(Type.String({ minLength: 1 })),
+        }),
+      ),
+    }),
+    Type.Object({
+      ...Stamp,
       kind: Type.Literal("patches"),
       versionId: Type.String({ pattern: ID_PATTERN.source }),
       states: Type.Array(
@@ -117,7 +139,7 @@ export class FileStorage implements LibraryStorage {
   readonly #root: string;
   readonly #writer: string;
   /** The latest change to each file of this writer, which the next change waits for. */
-  readonly #writes = new Map<string, Promise<void>>();
+  readonly #writes = new Map<string, Promise<unknown>>();
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -231,6 +253,74 @@ export class FileStorage implements LibraryStorage {
     }
   }
 
+  writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean> {
+    const file = join(this.#fetchedFolder(sourceId, this.#writer), name);
+    return this.#serialized(file, async () => {
+      if (await exists(file)) return false;
+      await mkdir(dirname(file), { recursive: true });
+      await writeFileAtomic(file, bytes);
+      return true;
+    });
+  }
+
+  stageFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void> {
+    const file = join(this.#fetchedFolder(sourceId, this.#writer), `${RESTORING_PREFIX}${name}`);
+    return writeFileAtomic(file, bytes, RESTORING_PREFIX.slice(1));
+  }
+
+  async publishFetched(sourceId: string, name: string): Promise<void> {
+    const folder = this.#fetchedFolder(sourceId, this.#writer);
+    await rename(join(folder, `${RESTORING_PREFIX}${name}`), join(folder, name));
+  }
+
+  deleteStagedFetched(sourceId: string, name: string): Promise<void> {
+    return this.deleteFetched(sourceId, `${RESTORING_PREFIX}${name}`);
+  }
+
+  readStagedFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined> {
+    return this.readFetched(sourceId, writer, `${RESTORING_PREFIX}${name}`);
+  }
+
+  async readFetched(
+    sourceId: string,
+    writer: string,
+    name: string,
+  ): Promise<Uint8Array | undefined> {
+    try {
+      return await readFile(join(this.#fetchedFolder(sourceId, writer), name));
+    } catch (error) {
+      if (isNotFound(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async listFetched(sourceId: string): Promise<FetchedFiles> {
+    const names = await listFolder(this.#fetchedFolder(sourceId, this.#writer));
+    return {
+      published: names.filter((name) => !name.startsWith(".")),
+      staged: names
+        .filter((name) => name.startsWith(RESTORING_PREFIX))
+        .map((name) => name.slice(RESTORING_PREFIX.length)),
+    };
+  }
+
+  async deleteFetched(sourceId: string, name: string): Promise<void> {
+    const file = join(this.#fetchedFolder(sourceId, this.#writer), name);
+    await this.#serialized(file, async () => {
+      await rm(file, { force: true });
+    });
+  }
+
+  #fetchedFolder(sourceId: string, writer: string): string {
+    return join(this.#sourceFolder(sourceId), "fetched", writer);
+  }
+
   async appendRecord(sourceId: string, record: SourceRecord): Promise<void> {
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
@@ -257,7 +347,10 @@ export class FileStorage implements LibraryStorage {
     });
   }
 
-  async readRecords(sourceId: string): Promise<SourceRecord[]> {
+  async readRecords(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<SourceRecord[]> {
     const folder = join(this.#sourceFolder(sourceId), "records");
     const records: SourceRecord[] = [];
     for (const name of await listFolder(folder)) {
@@ -275,6 +368,7 @@ export class FileStorage implements LibraryStorage {
         }
       }
     }
+    if (options?.maintain === false) return records;
     // Records of this writer that a later erasure in any writer's log superseded hold content the
     // reader deleted, and leave this writer's log now.
     const erasures = erasuresOf(records);
@@ -417,13 +511,13 @@ export class FileStorage implements LibraryStorage {
   }
 
   /** Runs the changes to one file of this writer one after another. */
-  async #serialized(file: string, change: () => Promise<void>): Promise<void> {
+  async #serialized<T>(file: string, change: () => Promise<T>): Promise<T> {
     const next = (this.#writes.get(file) ?? Promise.resolve()).then(change);
     this.#writes.set(
       file,
       next.catch(() => undefined),
     );
-    await next;
+    return next;
   }
 
   #sourceFolder(sourceId: string): string {
@@ -473,6 +567,16 @@ async function endsWithoutNewline(file: string): Promise<boolean> {
     return last[0] !== 0x0a;
   } finally {
     await handle.close();
+  }
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return true;
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
   }
 }
 

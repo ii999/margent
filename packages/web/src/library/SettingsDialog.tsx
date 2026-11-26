@@ -1,4 +1,4 @@
-import type { Settings } from "@interleaf/protocol";
+import type { BudgetSettings, GateSettings, Settings } from "@interleaf/protocol";
 import { FolderPlusIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";
@@ -61,24 +61,19 @@ export function SettingsDialog({
     [app.connection, load],
   );
 
-  /** Shows the changed list at once and saves it after the saves before it. */
-  const changeOwnWriting = (change: (current: readonly string[]) => string[]): void => {
-    const current = shown.current;
-    if (current === undefined) {
-      return;
-    }
-    const ownWriting = change(current.ownWriting);
-    show({ ...current, ownWriting });
+  /** Shows a changed setting at once and saves it after the saves before it. */
+  const saveSetting = (next: Settings, request: () => Promise<Settings | null>): void => {
+    show(next);
     const state = saves.current;
     state.pending += 1;
     state.queue = state.queue.then(async () => {
-      const saved = await call("setOwnWriting", {}, { ownWriting }).then(
+      const saved = await request().then(
         (value) => value ?? undefined,
         () => undefined,
       );
       state.pending -= 1;
       if (state.pending === 0) {
-        // After a failed save, the list shown is the one the service kept.
+        // After a failed save, the setting shown is the one the service kept.
         if (saved === undefined) {
           load();
         } else {
@@ -86,6 +81,30 @@ export function SettingsDialog({
         }
       }
     });
+  };
+  const changeOwnWriting = (change: (current: readonly string[]) => string[]): void => {
+    const current = shown.current;
+    if (current === undefined) {
+      return;
+    }
+    const ownWriting = change(current.ownWriting);
+    saveSetting({ ...current, ownWriting }, () => call("setOwnWriting", {}, { ownWriting }));
+  };
+  const changeBudget = (change: (current: BudgetSettings) => BudgetSettings): void => {
+    const current = shown.current;
+    if (current === undefined) {
+      return;
+    }
+    const budget = change(current.budget);
+    saveSetting({ ...current, budget }, () => call("setBudget", {}, budget));
+  };
+  const changeGate = (change: (current: GateSettings) => GateSettings): void => {
+    const current = shown.current;
+    if (current === undefined) {
+      return;
+    }
+    const gate = change(current.gate);
+    saveSetting({ ...current, gate }, () => call("setGate", {}, gate));
   };
   const addFolders = async (): Promise<void> => {
     const paths = await shell.chooseFolder();
@@ -138,6 +157,111 @@ export function SettingsDialog({
         </section>
 
         <AgentSettings app={app} open={open} />
+
+        <section className="grid gap-2">
+          <h3 className="m-0 text-[13px] font-semibold">{t("settings.budget")}</h3>
+          <p className="m-0 text-xs text-ink2">{t("settings.budget.description")}</p>
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="radiogroup"
+            aria-label={t("settings.budget")}
+          >
+            {(["high", "low"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={settings?.budget.mode === mode}
+                disabled={settings === undefined}
+                className={cn(
+                  "h-7 rounded-md border border-line px-2.5 text-[13px]",
+                  settings?.budget.mode === mode
+                    ? "border-ink bg-ink text-paper"
+                    : "bg-surface hover:border-ink3",
+                )}
+                onClick={() => {
+                  changeBudget((current) => ({ ...current, mode }));
+                }}
+              >
+                {t(`settings.budget.${mode}`)}
+              </button>
+            ))}
+          </div>
+          {settings?.budget.mode === "low" && (
+            <div className="grid gap-1.5">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={t("settings.budget.importScan")}
+                  className="mt-0.5 accent-ink"
+                  checked={settings.budget.lowBudget.importScan}
+                  onChange={(event) => {
+                    const importScan = event.target.checked;
+                    changeBudget((current) => ({
+                      ...current,
+                      lowBudget: { ...current.lowBudget, importScan },
+                    }));
+                  }}
+                />
+                <span className="grid gap-0.5 text-xs">
+                  <span className="font-medium text-ink">{t("settings.budget.importScan")}</span>
+                  <span className="text-ink2">{t("settings.budget.importScan.description")}</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={t("settings.budget.rulesAhead")}
+                  className="mt-0.5 accent-ink"
+                  checked={settings.budget.lowBudget.rulesAhead}
+                  onChange={(event) => {
+                    const rulesAhead = event.target.checked;
+                    changeBudget((current) => ({
+                      ...current,
+                      lowBudget: { ...current.lowBudget, rulesAhead },
+                    }));
+                  }}
+                />
+                <span className="grid gap-0.5 text-xs">
+                  <span className="font-medium text-ink">{t("settings.budget.rulesAhead")}</span>
+                  <span className="text-ink2">{t("settings.budget.rulesAhead.description")}</span>
+                </span>
+              </label>
+            </div>
+          )}
+        </section>
+
+        <section id="settings-gate" className="grid gap-2">
+          <h3 className="m-0 text-[13px] font-semibold">{t("settings.gate")}</h3>
+          <p className="m-0 text-xs text-ink2">{t("settings.gate.description")}</p>
+          <div className="grid gap-1.5">
+            {(["link", "image"] as const).map((kind) => (
+              <label
+                key={kind}
+                className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2"
+              >
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={t(`settings.gate.${kind}`)}
+                  className="mt-0.5 accent-ink"
+                  disabled={settings === undefined}
+                  checked={settings?.gate[kind] ?? true}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    changeGate((current) => ({ ...current, [kind]: enabled }));
+                  }}
+                />
+                <span className="grid gap-0.5 text-xs">
+                  <span className="font-medium text-ink">{t(`settings.gate.${kind}`)}</span>
+                  <span className="text-ink2">{t(`settings.gate.${kind}.consequence`)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </section>
 
         <section className="grid gap-2">
           <h3 className="m-0 text-[13px] font-semibold">{t("settings.ownWriting")}</h3>

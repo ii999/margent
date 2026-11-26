@@ -88,6 +88,7 @@ describe("agent sessions", () => {
         return Promise.resolve({ ok: true });
       },
       showPopover: () => undefined,
+      gate: (content) => Promise.resolve(content),
       now: () => 1,
     });
     const usages: unknown[] = [];
@@ -173,6 +174,7 @@ describe("agent sessions", () => {
       view: () => ({}),
       commit: () => Promise.resolve({ ok: true }),
       showPopover: () => undefined,
+      gate: (content) => Promise.resolve(content),
       now: () => 1,
     });
     const session = await agent.runtime.startSession({

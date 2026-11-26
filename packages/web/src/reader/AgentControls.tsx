@@ -4,10 +4,11 @@
  * complete.
  */
 
-import type { Anchor } from "@interleaf/document";
+import type { Anchor, BlockedReason } from "@interleaf/document";
 import { SELECTION_ACTIONS, type Action, type SelectionKind } from "@interleaf/protocol";
 import { ChevronDownIcon, SparklesIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ServiceError } from "../api.js";
 import { Button } from "../components/ui/button.js";
 import {
   DropdownMenu,
@@ -17,7 +18,12 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { useT, type Translator } from "../i18n/i18n.js";
 import { shell } from "../shell.js";
-import { renderChapter, type RenderContext } from "../surface/render.js";
+import {
+  readBlockedChip,
+  renderChapter,
+  type BlockedChip,
+  type RenderContext,
+} from "../surface/render.js";
 import type { OperationTracker, PopoverState, Report } from "./operations.js";
 
 /** The languages offered for the translation of code. */
@@ -167,11 +173,15 @@ export function AnswerPopover({
   context,
   onPin,
   onDismiss,
+  onBlocked,
+  onLink,
 }: {
   popover: PopoverState;
   context: RenderContext;
   onPin: () => void;
   onDismiss: () => void;
+  onBlocked?: (blocked: BlockedChip, operationId: string) => void;
+  onLink?: (link: HTMLAnchorElement) => void;
 }) {
   const t = useT();
   const content = useRef<HTMLDivElement>(null);
@@ -194,19 +204,7 @@ export function AnswerPopover({
   useLayoutEffect(() => {
     const element = card.current;
     if (element === null) return;
-    const rect = popover.rect;
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const left = Math.max(
-      12,
-      Math.min(rect?.left ?? window.innerWidth, window.innerWidth - width - 12),
-    );
-    const below = (rect?.bottom ?? 0) + 8;
-    const above = (rect?.top ?? window.innerHeight) - height - 8;
-    const preferred = below + height + 12 <= window.innerHeight ? below : above;
-    // The card stays within the window, even when the selection has scrolled out of view.
-    const top = Math.max(12, Math.min(preferred, window.innerHeight - height - 12));
-    setPosition({ left, top });
+    setPosition(placeCard(element, popover.rect));
   }, [popover.rect, popover.text, popover.body]);
   return (
     <div
@@ -225,7 +223,23 @@ export function AnswerPopover({
           {popover.text === "" ? t("agent.waiting") : popover.text}
         </p>
       ) : (
-        <div ref={content} />
+        <div
+          ref={content}
+          onClick={(event) => {
+            if (!(event.target instanceof Element)) return;
+            const blocked = readBlockedChip(event.target);
+            if (blocked !== undefined) {
+              event.preventDefault();
+              onBlocked?.(blocked, popover.operationId);
+              return;
+            }
+            const link = event.target.closest("a");
+            if (link !== null) {
+              event.preventDefault();
+              onLink?.(link);
+            }
+          }}
+        />
       )}
       <div className="flex gap-2">
         <Button size="sm" disabled={popover.body === undefined} onClick={onPin}>
@@ -237,6 +251,149 @@ export function AnswerPopover({
       </div>
     </div>
   );
+}
+
+/** A blocked outside link or image whose details card is open. */
+export interface ActiveBlockedItem {
+  readonly kind: "link" | "image";
+  readonly itemId: string;
+  readonly address: string;
+  readonly reason: BlockedReason;
+  readonly target:
+    | { readonly kind: "patch"; readonly patchId: string }
+    | { readonly kind: "popover"; readonly operationId: string };
+  readonly rect: { readonly left: number; readonly top: number; readonly bottom: number };
+}
+
+export function describeAllowError(t: Translator, error: unknown): string {
+  const code = error instanceof ServiceError ? error.code : undefined;
+  switch (code) {
+    case "notFound":
+      return t("gate.error.notFound");
+    case "versionMismatch":
+      return t("gate.error.versionMismatch");
+    case "rejected":
+      return t("gate.error.rejected");
+    case "fetchFailed": {
+      const reason = error instanceof ServiceError ? error.reason : undefined;
+      return reason !== undefined && reason !== ""
+        ? t("gate.error.fetchFailed", { reason })
+        : t("gate.error.fetchFailedWithoutReason");
+    }
+    default:
+      return t("gate.error.unavailable");
+  }
+}
+
+export function BlockedActionCard({
+  item,
+  error,
+  allowing,
+  onAllow,
+  onOpenSettings,
+  onDismiss,
+}: {
+  item: ActiveBlockedItem;
+  error: string | undefined;
+  allowing: boolean;
+  onAllow: () => void;
+  onOpenSettings: () => void;
+  onDismiss: () => void;
+}) {
+  const t = useT();
+  const card = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | undefined>();
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (element === null) return;
+    setPosition(placeCard(element, item.rect));
+  }, [item, error]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") onDismiss();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onDismiss]);
+
+  const title = t(item.kind === "link" ? "gate.blockedLink" : "gate.blockedImage");
+  return (
+    <div
+      ref={card}
+      role="dialog"
+      aria-label={title}
+      className="patch-popover answer-popover"
+      style={position ?? { visibility: "hidden" }}
+    >
+      <strong>{title}</strong>
+      {item.reason.by === "policy" && (
+        <p className="m-0 text-[13px] text-ink">
+          {t("gate.reason.policy", {
+            material: t(`gate.material.${item.reason.material}`),
+            encoding: t(`gate.encoding.${item.reason.encoding}`),
+          })}
+        </p>
+      )}
+      {item.reason.by === "reviewer" && (
+        <div className="grid gap-1.5">
+          <p className="m-0 text-[13px] text-ink">{t("gate.reason.reviewer")}</p>
+          <p className="m-0 rounded-md border border-line bg-chrome px-2.5 py-1.5 text-xs text-ink2">
+            {item.reason.explanation}
+          </p>
+        </div>
+      )}
+      {item.reason.by === "reviewUnavailable" && (
+        <p className="m-0 text-[13px] text-ink">{t("gate.reason.reviewUnavailable")}</p>
+      )}
+      <p className="m-0 break-all rounded-md border border-line bg-chrome px-2.5 py-1.5 font-mono text-xs text-ink">
+        {item.address}
+      </p>
+      {error !== undefined && (
+        <p role="alert" className="m-0 rounded-md bg-warn-tint px-2.5 py-1.5 text-xs text-warn">
+          {error}
+        </p>
+      )}
+      <a
+        href="#settings-gate"
+        className="text-xs underline"
+        style={{ color: "var(--link)" }}
+        onClick={(event) => {
+          event.preventDefault();
+          onOpenSettings();
+        }}
+      >
+        {t(item.kind === "link" ? "gate.settingsLink.link" : "gate.settingsLink.image")}
+      </a>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={allowing} onClick={onAllow}>
+          {t(item.kind === "link" ? "gate.allowLink" : "gate.allowImage")}
+        </Button>
+        <Button size="sm" variant="outline" onClick={onDismiss}>
+          {t("action.dismiss")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function placeCard(
+  element: HTMLElement,
+  rect: PopoverState["rect"],
+): { left: number; top: number } {
+  const width = element.offsetWidth;
+  const height = element.offsetHeight;
+  const left = Math.max(
+    12,
+    Math.min(rect?.left ?? window.innerWidth, window.innerWidth - width - 12),
+  );
+  const below = (rect?.bottom ?? 0) + 8;
+  const above = (rect?.top ?? window.innerHeight) - height - 8;
+  const preferred = below + height + 12 <= window.innerHeight ? below : above;
+  // The card stays within the window, even when the selection has scrolled out of view.
+  const top = Math.max(12, Math.min(preferred, window.innerHeight - height - 12));
+  return { left, top };
 }
 
 /** Where the reader's selection is on screen, for placing the popover of its answer. */

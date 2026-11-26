@@ -1,5 +1,7 @@
 export type {
   Block,
+  Blocked,
+  BlockedReason,
   BlockQuote,
   Callout,
   Chapter,
@@ -23,7 +25,9 @@ export type {
   LinkTarget,
   List,
   ListItem,
+  MaterialEncoding,
   Paragraph,
+  ProtectedMaterial,
   SourceVersion,
   Strong,
   Table,

@@ -43,6 +43,11 @@ export interface ToolContext {
   };
   /** Commits a patch as one transaction, or returns why the layer rejected it. */
   readonly commit: (patch: Patch) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /**
+   * Applies the gate on untrusted content to content the model wrote, before it is committed or
+   * shown. Every tool that writes the model's Markdown passes it through here.
+   */
+  readonly gate: <T>(content: T) => Promise<T>;
   /** Shows a temporary popover to the reader. */
   readonly showPopover: (anchor: Anchor, body: readonly Block[]) => void;
   readonly now: () => number;
@@ -69,7 +74,7 @@ const LocationParameters = {
 const Location = Type.Object(LocationParameters);
 const WithMarkdown = Type.Object({
   ...LocationParameters,
-  markdown: Type.String({ description: "The content, as Markdown without headings or links." }),
+  markdown: Type.String({ description: "The content, as Markdown without headings." }),
 });
 
 function tool<Schema extends TSchema>(
@@ -231,7 +236,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "insertBlocks",
-            blocks: insertedAnswer(parameters.markdown, base.id),
+            blocks: await context.gate(insertedAnswer(parameters.markdown, base.id)),
           },
           "Inserted.",
         );
@@ -253,7 +258,9 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...header(located.anchor),
             kind: "transform",
             operation: "rewrite",
-            replacement: replacementOf(parameters.replacement, located.leaf.block),
+            replacement: await context.gate(
+              replacementOf(parameters.replacement, located.leaf.block),
+            ),
           },
           "Rewritten.",
         );
@@ -273,7 +280,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "marginNote",
-            note: answerBlocks(parameters.markdown, base.id),
+            note: await context.gate(answerBlocks(parameters.markdown, base.id)),
           },
           "Noted.",
         );
@@ -301,7 +308,10 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       async (parameters) => {
         const located = await locate(parameters);
         if (!located.ok) return located.result;
-        context.showPopover(located.anchor, answerBlocks(parameters.markdown, randomUUID()));
+        context.showPopover(
+          located.anchor,
+          await context.gate(answerBlocks(parameters.markdown, randomUUID())),
+        );
         return { text: "Shown." };
       },
     ),

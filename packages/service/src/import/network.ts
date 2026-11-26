@@ -40,13 +40,15 @@ export async function fetchBytes(
   fetchImpl: typeof globalThis.fetch,
   url: string,
   limits: FetchLimits,
+  signal?: AbortSignal,
 ): Promise<Result<Fetched, FetchFailure>> {
+  const timeout = AbortSignal.timeout(limits.timeoutMs);
   let response: Response;
   try {
     response = await fetchImpl(url, {
       headers: { accept: limits.accept, "user-agent": USER_AGENT },
       redirect: "follow",
-      signal: AbortSignal.timeout(limits.timeoutMs),
+      signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
     });
   } catch (error) {
     return { ok: false, error: { kind: "failed", reason: describeError(error) } };

@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  createAnchor,
   indexLeafBlocks,
   resolveAnchor,
   type Anchor,
@@ -25,8 +26,10 @@ import {
   type ServerMessage,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "../api.js";
+import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
-import type { Library } from "../library/library.js";
+import type { Gate, GateRun } from "../gate/gate.js";
+import { fetchedAssets, type Library } from "../library/library.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
 import { assembleContext } from "./context.js";
@@ -40,6 +43,8 @@ const KEPT_POPOVERS = 100;
 interface RunningOperation {
   readonly id: string;
   readonly sourceId: string;
+  /** How the gate applies to the result. */
+  readonly gate: Omit<GateRun, "signal">;
   readonly versionId: string;
   readonly transactionId: string;
   readonly action: Action;
@@ -47,6 +52,7 @@ interface RunningOperation {
   readonly anchor: Anchor;
   readonly targetWords: number;
   readonly controller: AbortController;
+  cancellable: boolean;
   text: string;
 }
 
@@ -63,6 +69,7 @@ export interface OperationsOptions {
   readonly runtime: AgentRuntime;
   readonly settings: AgentSettings;
   readonly credentials: Credentials;
+  readonly gate: Gate;
   readonly broadcast: (message: ServerMessage) => void;
   readonly log: (message: string) => void;
   readonly now?: () => number;
@@ -74,12 +81,22 @@ export class Operations {
   readonly #popovers = new Map<string, KeptPopover>();
   /** The operations that have not ended, for tests and shutdown. */
   readonly #settled = new Set<Promise<void>>();
+  /**
+   * The number of results and allowed items of each source that may have fetched images not yet
+   * committed or kept, during which no fetched image of the source is deleted.
+   */
+  readonly #landing = new Map<string, number>();
+  /** The running deletion of unused fetched images of each source, which landing waits for. */
+  readonly #cleaning = new Map<string, Promise<void>>();
+  /** Sources that need cleanup after the last result or allowed item lands. */
+  readonly #cleanupAfterLanding = new Set<string>();
 
   constructor(options: OperationsOptions) {
     this.#options = options;
     options.documents.onSubscribed = (sourceId, deliver) => {
       this.#replay(sourceId, deliver);
     };
+    options.documents.keptFetched = (sourceId) => this.#keptFetched(sourceId);
   }
 
   async start(
@@ -105,9 +122,15 @@ export class Operations {
       return { status: 409, body: { error: "versionMismatch", versionId: current.versionId } };
     }
     const source = await library.source(sourceId, current.versionId);
-    if (!resolveAnchor(source, current.layer, selection.anchor).ok) {
+    const range = resolveAnchor(source, current.layer, selection.anchor);
+    if (!range.ok) {
       return { status: 422, body: { error: "anchorUnresolved" } };
     }
+    const exact = createAnchor(source, current.layer, { ...selection.anchor, ...range.value });
+    if (!exact.ok || exact.value.anchor.quote !== selection.text) {
+      return { status: 422, body: { error: "anchorUnresolved" } };
+    }
+    const selectionText = exact.value.anchor.quote;
     const leaves = indexLeafBlocks(source);
     const target = leaves.get(selection.anchor.blockId)?.block;
     if (target === undefined) return { status: 422, body: { error: "anchorUnresolved" } };
@@ -126,17 +149,36 @@ export class Operations {
       ...(positionBlock === undefined ? {} : { positionBlockId: positionBlock }),
       scope: spec.scope,
       contextWindow: model.contextWindow,
+      flagged: new Set(
+        (await library.flagged(sourceId, current.versionId)).map((passage) => passage.blockId),
+      ),
     });
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,
+      gate: {
+        sourceId,
+        inContext: new Set([sourceId]),
+        untrusted: summary.trust === "untrusted",
+        request: {
+          request: spec.instruction(
+            request.language === undefined ? {} : { language: request.language },
+          ),
+          subject: selectionText,
+        },
+        model,
+        onUsage: (usage) => {
+          void this.#recordUsage(usage, "review", sourceId);
+        },
+      },
       versionId: current.versionId,
       transactionId: request.transactionId,
       action,
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
-      targetWords: targetWords(action, selection.text),
+      targetWords: targetWords(action, selectionText),
       controller: new AbortController(),
+      cancellable: true,
       text: "",
     };
     this.#running.set(operation.id, operation);
@@ -147,12 +189,12 @@ export class Operations {
       systemPrompt: systemPrompt(summary.title, context),
       prompt: actionPrompt({
         action,
-        selection: selection.text,
+        selection: selectionText,
         context,
         readerLanguage: request.readerLanguage,
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
-      maxTokens: maxTokens(action, selection.text),
+      maxTokens: maxTokens(action, selectionText),
       cacheKey: context.cacheKey,
     }).finally(() => {
       this.#running.delete(operation.id);
@@ -164,7 +206,9 @@ export class Operations {
 
   cancel(operationId: string): HandlerResult<"cancelOperation"> {
     const operation = this.#running.get(operationId);
-    if (operation === undefined) return { status: 404, body: { error: "notFound" } };
+    if (!operation?.cancellable) {
+      return { status: 404, body: { error: "notFound" } };
+    }
     operation.controller.abort();
     return { status: 204 };
   }
@@ -188,10 +232,148 @@ export class Operations {
     return result;
   }
 
-  dismiss(operationId: string): HandlerResult<"dismissPopover"> {
-    return this.#popovers.delete(operationId)
-      ? { status: 204 }
-      : { status: 404, body: { error: "notFound" } };
+  async dismiss(operationId: string): Promise<HandlerResult<"dismissPopover">> {
+    const popover = this.#popovers.get(operationId);
+    if (popover === undefined) return { status: 404, body: { error: "notFound" } };
+    this.#popovers.delete(operationId);
+    await this.removeUnusedFetched(popover.sourceId);
+    return { status: 204 };
+  }
+
+  /** Allows a blocked link or image of a kept popover and answers its new body. */
+  async allowInPopover(
+    operationId: string,
+    itemId: string,
+  ): Promise<HandlerResult<"allowPopoverItem">> {
+    const popover = this.#popovers.get(operationId);
+    if (popover === undefined) return { status: 404, body: { error: "notFound" } };
+    return this.#holdingFetched(popover.sourceId, async () => {
+      const allowed = await this.#options.gate.allow(popover.body, itemId, popover.sourceId);
+      if (!allowed.ok) {
+        return allowed.error === "notFound"
+          ? { status: 404, body: { error: "notFound" } }
+          : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+      }
+      // The popover may have been dismissed or pinned while the image was fetched.
+      if (this.#popovers.get(operationId) !== popover) {
+        await this.removeUnusedFetched(popover.sourceId);
+        return { status: 409, body: { error: "rejected" } };
+      }
+      this.#popovers.set(operationId, { ...popover, body: allowed.content });
+      return { status: 200, body: { body: [...allowed.content] } };
+    });
+  }
+
+  /**
+   * Allows a blocked link or image of an agent patch and commits the changed patch under
+   * `transactionId`, so that the requesting window can undo it.
+   */
+  async allowInPatch(
+    sourceId: string,
+    patchId: string,
+    request: {
+      readonly versionId: string;
+      readonly transactionId: string;
+      readonly itemId: string;
+    },
+  ): Promise<HandlerResult<"allowPatchItem">> {
+    const { documents, gate } = this.#options;
+    const current = await documents.current(sourceId);
+    if (current === undefined) return { status: 404, body: { error: "notFound" } };
+    if (current.versionId !== request.versionId) {
+      return { status: 409, body: { error: "versionMismatch", versionId: current.versionId } };
+    }
+    const patch = current.layer.patches.find((candidate) => candidate.id === patchId);
+    if (patch === undefined) return { status: 404, body: { error: "notFound" } };
+    return this.#holdingFetched(sourceId, async () => {
+      const allowed = await gate.allow(patch, request.itemId, sourceId);
+      if (!allowed.ok) {
+        return allowed.error === "notFound"
+          ? { status: 404, body: { error: "notFound" } }
+          : { status: 502, body: { error: "fetchFailed", reason: allowed.reason } };
+      }
+      // The replacement applies only to the patch as it was read: a change committed while the
+      // image was fetched rejects it.
+      const result = await documents.submit(sourceId, {
+        versionId: request.versionId,
+        transactionId: request.transactionId,
+        transaction: {
+          operations: [{ type: "replace", patch: allowed.content, expected: patch }],
+        },
+      });
+      if (result.status === 200) return result;
+      await this.removeUnusedFetched(sourceId);
+      return result.status === 409 && result.body.error === "transactionRejected"
+        ? { status: 409, body: { error: "rejected" } }
+        : result;
+    });
+  }
+
+  /**
+   * Deletes this writer's fetched images of a source that nothing refers to any longer. While a
+   * result or an allowed item of the source is landing, the deletion waits until it has landed.
+   */
+  async removeUnusedFetched(sourceId: string): Promise<void> {
+    if ((this.#landing.get(sourceId) ?? 0) > 0) {
+      this.#cleanupAfterLanding.add(sourceId);
+      return;
+    }
+    const previous = this.#cleaning.get(sourceId) ?? Promise.resolve();
+    const run = previous.then(() => this.#removeUnusedFetched(sourceId));
+    this.#cleaning.set(sourceId, run);
+    try {
+      await run;
+    } finally {
+      if (this.#cleaning.get(sourceId) === run) this.#cleaning.delete(sourceId);
+    }
+  }
+
+  /**
+   * Runs `work`, which may fetch images for `sourceId` and commit or keep the content that refers
+   * to them, while no unused fetched image of the source is deleted.
+   */
+  async #holdingFetched<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+    for (
+      let cleaning = this.#cleaning.get(sourceId);
+      cleaning !== undefined;
+      cleaning = this.#cleaning.get(sourceId)
+    ) {
+      await cleaning.catch(() => undefined);
+    }
+    this.#landing.set(sourceId, (this.#landing.get(sourceId) ?? 0) + 1);
+    try {
+      return await work();
+    } catch (error) {
+      await this.removeUnusedFetched(sourceId);
+      throw error;
+    } finally {
+      const left = (this.#landing.get(sourceId) ?? 1) - 1;
+      if (left > 0) {
+        this.#landing.set(sourceId, left);
+      } else {
+        this.#landing.delete(sourceId);
+        if (this.#cleanupAfterLanding.delete(sourceId)) await this.removeUnusedFetched(sourceId);
+      }
+    }
+  }
+
+  #keptFetched(sourceId: string): ReadonlySet<string> {
+    const kept = new Set<string>();
+    for (const popover of this.#popovers.values()) {
+      if (popover.sourceId === sourceId)
+        for (const asset of fetchedAssets(popover.body)) kept.add(asset);
+    }
+    return kept;
+  }
+
+  async #removeUnusedFetched(sourceId: string): Promise<void> {
+    try {
+      await this.#options.documents.removeUnusedFetched(sourceId);
+    } catch (error) {
+      this.#options.log(
+        `unused fetched images were not removed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** Resolves when every operation that has started has ended. */
@@ -232,7 +414,9 @@ export class Operations {
           });
         },
       });
-      if (completion.usage !== undefined) await this.#recordUsage(completion.usage, operation);
+      if (completion.usage !== undefined) {
+        await this.#recordUsage(completion.usage, operation.action, operation.sourceId);
+      }
       if (completion.kind === "cancelled" || operation.controller.signal.aborted) {
         outcome = { kind: "cancelled" };
       } else if (completion.kind === "failed") {
@@ -244,13 +428,16 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
-        outcome = await this.#land(operation, target, completion.text);
+        outcome = await this.#holdingFetched(operation.sourceId, () =>
+          this.#land(operation, target, completion.text),
+        );
       }
     } catch (error) {
-      this.#options.log(
-        `operation ${operation.action} failed: ${error instanceof Error ? error.name : "error"}`,
-      );
-      outcome = { kind: "failed", reason: "internal" };
+      const cancelled = operation.controller.signal.aborted;
+      if (!cancelled || error instanceof DiagnosticError) {
+        this.#options.log(`operation ${operation.action} failed: ${describeError(error)}`);
+      }
+      outcome = cancelled ? { kind: "cancelled" } : { kind: "failed", reason: "internal" };
     }
     this.#options.broadcast({
       type: "operationEnded",
@@ -267,10 +454,15 @@ export class Operations {
     text: string,
   ): Promise<OperationOutcome> {
     const header = this.#header(operation.anchor);
+    const signal = operation.controller.signal;
+    const gated = <T>(content: T): Promise<T> =>
+      this.#options.gate.apply(content, { ...operation.gate, signal });
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
-        const body = answerBlocks(text, header.id);
+        const body = await gated(answerBlocks(text, header.id));
+        signal.throwIfAborted();
+        operation.cancellable = false;
         this.#keepPopover(operation.id, {
           sourceId: operation.sourceId,
           versionId: operation.versionId,
@@ -284,7 +476,7 @@ export class Operations {
           ...header,
           kind: "annotation",
           operation: "insertBlocks",
-          blocks: insertedAnswer(text, header.id),
+          blocks: await gated(insertedAnswer(text, header.id)),
         };
         break;
       case "rewrite":
@@ -292,18 +484,34 @@ export class Operations {
           ...header,
           kind: "transform",
           operation: "rewrite",
-          replacement: replacementOf(text, target),
+          replacement: await gated(replacementOf(text, target)),
         };
         break;
     }
-    const result = await this.#options.documents.submit(operation.sourceId, {
-      versionId: operation.versionId,
-      transactionId: operation.transactionId,
-      transaction: { operations: [{ type: "add", patch }] },
-    });
-    return result.status === 200
-      ? { kind: "committed", epoch: result.body?.epoch ?? "", sequence: result.body?.sequence ?? 0 }
-      : { kind: "failed", reason: "rejected" };
+    signal.throwIfAborted();
+    const result = await this.#options.documents.submit(
+      operation.sourceId,
+      {
+        versionId: operation.versionId,
+        transactionId: operation.transactionId,
+        transaction: { operations: [{ type: "add", patch }] },
+      },
+      {
+        signal,
+        startPersistence: () => {
+          operation.cancellable = false;
+        },
+      },
+    );
+    if (result.status !== 200) {
+      await this.removeUnusedFetched(operation.sourceId);
+      return { kind: "failed", reason: "rejected" };
+    }
+    return {
+      kind: "committed",
+      epoch: result.body?.epoch ?? "",
+      sequence: result.body?.sequence ?? 0,
+    };
   }
 
   #header(anchor: Anchor) {
@@ -321,19 +529,20 @@ export class Operations {
   #keepPopover(operationId: string, popover: KeptPopover): void {
     this.#popovers.set(operationId, popover);
     while (this.#popovers.size > KEPT_POPOVERS) {
-      const oldest = this.#popovers.keys().next().value;
+      const oldest = this.#popovers.entries().next().value;
       if (oldest === undefined) break;
-      this.#popovers.delete(oldest);
+      this.#popovers.delete(oldest[0]);
+      void this.removeUnusedFetched(oldest[1].sourceId);
     }
   }
 
-  async #recordUsage(usage: CallUsage, operation: RunningOperation): Promise<void> {
+  async #recordUsage(usage: CallUsage, operation: string, sourceId: string): Promise<void> {
     try {
-      await this.#options.library.recordUsage(usage, operation.action, operation.sourceId);
+      await this.#options.library.recordUsage(usage, operation, sourceId);
     } catch (error) {
       // The result still reaches the reader; the missing record is reported in the log.
       this.#options.log(
-        `usage of operation ${operation.action} was not recorded: ${error instanceof Error ? error.message : String(error)}`,
+        `usage of operation ${operation} was not recorded: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

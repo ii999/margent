@@ -15,6 +15,7 @@ import type {
 import type { AgentSettings } from "./agent/agent.js";
 import type { Operations } from "./agent/operations.js";
 import type { Documents } from "./documents.js";
+import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
 
@@ -26,8 +27,8 @@ export const DESKTOP_DEVICE = "desktop";
 
 export type HandlerResult<Name extends RouteName> =
   | { readonly status: 200; readonly body: RouteResponse<Name> }
-  | { readonly status: 204 }
-  | { readonly status: 404 | 409 | 422; readonly body: ErrorResponse };
+  | { readonly status: 202 | 204 }
+  | { readonly status: 404 | 409 | 422 | 502; readonly body: ErrorResponse };
 
 export type Handlers = {
   readonly subscribeLayer: (
@@ -51,23 +52,36 @@ export interface Parts {
   readonly documents: Documents;
   readonly agent: AgentSettings;
   readonly operations: Operations;
+  readonly scanner: Scanner;
   readonly broadcast: (message: ServerMessage) => void;
 }
 
 export function createHandlers(parts: Parts): Handlers {
-  const { library, installation, documents, agent, operations, broadcast } = parts;
+  const { library, installation, documents, agent, operations, scanner, broadcast } = parts;
   return {
     subscribeLayer: (request, deliver) => documents.subscribe(request, deliver),
     releaseLayer: (sourceId) => {
       documents.release(sourceId);
     },
-    submitTransaction: (params, body) => documents.submit(params.sourceId, body),
+    submitTransaction: async (params, body) => {
+      const result = await documents.submit(params.sourceId, body);
+      if (
+        result.status === 200 &&
+        body.transaction.operations.some((operation) => operation.type !== "add")
+      ) {
+        await operations.removeUnusedFetched(params.sourceId);
+      }
+      return result;
+    },
     library: async () => ({ status: 200, body: { sources: await library.list() } }),
 
     importSource: async (_params, body) => {
       const response = await library.import(body.input);
       if (response.ok) {
+        await scanner.afterImport(response.source.id);
         broadcast({ type: "libraryChanged" });
+        const source = await library.summary(response.source.id);
+        return { status: 200, body: { ...response, source: source ?? response.source } };
       }
       return { status: 200, body: response };
     },
@@ -93,7 +107,23 @@ export function createHandlers(parts: Parts): Handlers {
     startOperation: (params, body) => operations.start(params.sourceId, body),
     cancelOperation: (params) => Promise.resolve(operations.cancel(params.operationId)),
     pinPopover: (params, body) => operations.pin(params.operationId, body.transactionId),
-    dismissPopover: (params) => Promise.resolve(operations.dismiss(params.operationId)),
+    dismissPopover: (params) => operations.dismiss(params.operationId),
+    allowPopoverItem: (params, body) => operations.allowInPopover(params.operationId, body.itemId),
+    allowPatchItem: (params, body) =>
+      operations.allowInPatch(params.sourceId, params.patchId, body),
+
+    scanSource: async (params) => {
+      const started = await scanner.start(params.sourceId);
+      switch (started) {
+        case "started":
+          return { status: 202 };
+        case "notFound":
+          return NOT_FOUND;
+        case "notNeeded":
+        case "noCredential":
+          return { status: 409, body: { error: started } };
+      }
+    },
 
     agent: () => Promise.resolve({ status: 200, body: agent.status() }),
 
@@ -107,6 +137,7 @@ export function createHandlers(parts: Parts): Handlers {
 
     document: async (params) => {
       const document = await library.document(params.sourceId, DESKTOP_DEVICE);
+      if (document !== undefined) await operations.removeUnusedFetched(params.sourceId);
       return document === undefined ? NOT_FOUND : { status: 200, body: document };
     },
 
@@ -138,6 +169,18 @@ export function createHandlers(parts: Parts): Handlers {
     },
 
     settings: () => Promise.resolve({ status: 200, body: installation.settings }),
+
+    setBudget: async (_params, body) => {
+      const settings = await installation.setBudget(body);
+      broadcast({ type: "settingsChanged" });
+      return { status: 200, body: settings };
+    },
+
+    setGate: async (_params, body) => {
+      const settings = await installation.setGate(body);
+      broadcast({ type: "settingsChanged" });
+      return { status: 200, body: settings };
+    },
 
     setOwnWriting: async (_params, body) => {
       const settings = await installation.setOwnWriting(body.ownWriting);

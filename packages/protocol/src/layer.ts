@@ -38,6 +38,29 @@ function object<Properties extends Record<string, TSchema>>(properties: Properti
 const inlineChildren = Type.Array(Type.Ref("Inline"));
 const blockChildren = Type.Array(Type.Ref("Block"));
 
+const BlockedSchema = object({
+  id: NodeId,
+  reason: Type.Union([
+    object({
+      by: Type.Literal("policy"),
+      material: Type.Union([
+        Type.Literal("notes"),
+        Type.Literal("otherDocument"),
+        Type.Literal("conversation"),
+        Type.Literal("memory"),
+      ]),
+      encoding: Type.Union([
+        Type.Literal("plain"),
+        Type.Literal("percent"),
+        Type.Literal("base64"),
+        Type.Literal("hex"),
+      ]),
+    }),
+    object({ by: Type.Literal("reviewer"), explanation: Type.String({ maxLength: 2000 }) }),
+    object({ by: Type.Literal("reviewUnavailable") }),
+  ]),
+});
+
 /** The definitions of the block model, which refer to one another. */
 const modelDefinitions = {
   Inline: Type.Union([
@@ -48,7 +71,11 @@ const modelDefinitions = {
     object({
       type: Type.Literal("link"),
       target: Type.Union([
-        object({ kind: Type.Literal("external"), href: Type.String() }),
+        object({
+          kind: Type.Literal("external"),
+          href: Type.String(),
+          blocked: Type.Optional(BlockedSchema),
+        }),
         object({ kind: Type.Literal("location"), blockId: NodeId }),
       ]),
       children: inlineChildren,
@@ -64,6 +91,8 @@ const modelDefinitions = {
     asset: Type.String(),
     alt: Type.String(),
     caption: inlineChildren,
+    fetchedFrom: Type.Optional(Type.String()),
+    blocked: Type.Optional(BlockedSchema),
   }),
   Table: object({
     type: Type.Literal("table"),

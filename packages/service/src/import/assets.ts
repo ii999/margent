@@ -182,6 +182,11 @@ function sanitizeSvg(bytes: Uint8Array): Result<Uint8Array, string> {
   return { ok: true, value: new TextEncoder().encode(toXml({ ...tree, children })) };
 }
 
+/** The SHA-256 prefix in the name of an asset, computed from its stored bytes. */
+export function assetDigest(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+}
+
 export class AssetStore {
   private readonly assets = new Map<string, Asset>();
 
@@ -199,8 +204,7 @@ export class AssetStore {
       }
       content = sanitized.value;
     }
-    const digest = createHash("sha256").update(content).digest("hex").slice(0, 32);
-    const name = `${digest}.${format.extension}`;
+    const name = `${assetDigest(content)}.${format.extension}`;
     if (!this.assets.has(name)) {
       this.assets.set(name, { name, mediaType: format.mediaType, bytes: content });
     }

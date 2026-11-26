@@ -41,8 +41,22 @@ const handlers: Handlers = {
   locate: notFound,
   setPosition: notFound,
   submitTransaction: notFound,
-  settings: () => Promise.resolve({ status: 200, body: { library: "/library", ownWriting: [] } }),
+  settings: () =>
+    Promise.resolve({
+      status: 200,
+      body: {
+        library: "/library",
+        ownWriting: [],
+        budget: { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+        gate: { link: true, image: true },
+      },
+    }),
   setOwnWriting: notFound,
+  setBudget: notFound,
+  setGate: notFound,
+  allowPatchItem: notFound,
+  allowPopoverItem: notFound,
+  scanSource: notFound,
 };
 
 let webRoot: string;
@@ -57,6 +71,7 @@ beforeAll(async () => {
     webRoot,
     log: () => undefined,
     handlers: () => handlers,
+    fetched: () => Promise.resolve(undefined),
     asset: (_source, _version, name) =>
       Promise.resolve(
         name === ASSET ? { bytes: new Uint8Array([1, 2, 3]), mediaType: "image/png" } : undefined,

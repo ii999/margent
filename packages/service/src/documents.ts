@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { applyTransaction, type PatchLayer } from "@interleaf/document";
+import { applyTransaction, type Patch, type PatchLayer } from "@interleaf/document";
 import type {
   NumberedTransaction,
   ServerMessage,
@@ -7,6 +7,7 @@ import type {
   SubmitTransactionRequest,
 } from "@interleaf/protocol";
 import type { HandlerResult } from "./api.js";
+import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
 
 interface OpenDocument {
@@ -30,10 +31,13 @@ export class Documents {
    */
   onSubscribed: (sourceId: string, deliver: (message: ServerMessage) => void) => void = () =>
     undefined;
+  /** Provides the current popover references when the source queue checks which files are unused. */
+  keptFetched: (sourceId: string) => ReadonlySet<string> = () => new Set();
 
   constructor(
     readonly library: Library,
     readonly broadcast: (message: ServerMessage) => void,
+    readonly log: (message: string) => void = () => undefined,
   ) {}
 
   /** The current version of a source and its layer, or undefined for an unknown source. */
@@ -74,8 +78,10 @@ export class Documents {
   submit(
     sourceId: string,
     request: SubmitTransactionRequest,
+    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
+      cancellation?.signal.throwIfAborted();
       const document = await this.#load(sourceId);
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
@@ -83,12 +89,65 @@ export class Documents {
       const applied = applyTransaction(document.layer, request.transaction);
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
-      await this.library.persistTransaction(
+      const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
+      for (const [operationIndex, operation] of request.transaction.operations.entries()) {
+        if (operation.type === "add" || operation.type === "replace") {
+          changedContent.set(operation.patch.id, { patch: operation.patch, operationIndex });
+        } else if (operation.type === "remove") {
+          changedContent.delete(operation.patchId);
+        }
+      }
+      const staged = new Set<string>();
+      try {
+        const unavailable = await this.library.stageRestoredFetched(
+          sourceId,
+          changedContent.values(),
+          staged,
+        );
+        cancellation?.signal.throwIfAborted();
+        if (unavailable !== undefined) {
+          return {
+            status: 409,
+            body: {
+              error: "transactionRejected",
+              operationIndex: unavailable.operationIndex,
+              reason: { kind: "fetchedImageUnavailable", asset: unavailable.asset },
+            },
+          };
+        }
+        cancellation?.startPersistence();
+        await this.library.persistTransaction(
+          sourceId,
+          document.versionId,
+          request.transaction,
+          document.layer,
+          applied.value.layer,
+        );
+      } catch (error) {
+        if (staged.size > 0) {
+          try {
+            await this.library.discardUncommittedStagedFetched(sourceId);
+          } catch (discardError) {
+            throw new DiagnosticError(
+              `An error occurred during the transaction (${describeError(error)}). Its staged images could not be removed (${describeError(discardError)}).`,
+              { cause: new AggregateError([error, discardError]) },
+            );
+          }
+        }
+        throw error;
+      }
+
+      this.library.trackCommittedFetched(
         sourceId,
-        document.versionId,
-        request.transaction,
-        applied.value.layer,
+        [...changedContent.values()].map(({ patch }) => patch),
       );
+      try {
+        await this.library.publishRestoredFetched(sourceId, staged);
+      } catch (error) {
+        this.log(
+          `restored images for source ${sourceId} could not be published: ${describeError(error)}`,
+        );
+      }
       document.layer = applied.value.layer;
       const transaction = {
         sequence: ++document.sequence,
@@ -104,8 +163,28 @@ export class Documents {
         epoch: document.epoch,
         transaction,
       });
-      return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
+      return { status: 200, body: { epoch: document.epoch, sequence: transaction.sequence } };
     });
+  }
+
+  /** Serializes new fetches with restores and cleanup for the same source. */
+  storeFetched(
+    sourceId: string,
+    name: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    return this.#run(sourceId, () => {
+      signal?.throwIfAborted();
+      return this.library.storeFetched(sourceId, name, bytes);
+    });
+  }
+
+  /** Runs cleanup without interleaving it with image restoration or a patch commit. */
+  removeUnusedFetched(sourceId: string): Promise<void> {
+    return this.#run(sourceId, () =>
+      this.library.removeUnusedFetched(sourceId, this.keptFetched(sourceId)),
+    );
   }
 
   /**

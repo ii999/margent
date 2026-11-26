@@ -33,6 +33,16 @@ export const SourcePosition = Type.Object({
 export type SourcePosition = Static<typeof SourcePosition>;
 
 /**
+ * A passage that the import scan flagged because it addresses an AI agent and asks it to act: a
+ * quotation within a leaf block, or the whole block when `quote` is absent.
+ */
+export const FlaggedPassage = Type.Object({
+  blockId: Type.String({ minLength: 1 }),
+  quote: Type.Optional(Type.String({ minLength: 1 })),
+});
+export type FlaggedPassage = Static<typeof FlaggedPassage>;
+
+/**
  * The document of a source: its latest version's outline and the reading position of the device.
  * `position` is absent when the document has not been read on this device, or when the stored
  * position no longer resolves in this version.
@@ -41,6 +51,8 @@ export const DocumentResponse = Type.Object({
   source: SourceSummary,
   chapters: Type.Array(OutlineChapter),
   position: Type.Optional(SourcePosition),
+  /** The passages of the version that the import scan flagged. */
+  flagged: Type.Array(FlaggedPassage),
 });
 export type DocumentResponse = Static<typeof DocumentResponse>;
 

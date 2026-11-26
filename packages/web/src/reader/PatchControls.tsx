@@ -13,7 +13,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { useT } from "../i18n/i18n.js";
-import { renderChapter, type RenderContext } from "../surface/render.js";
+import {
+  readBlockedChip,
+  renderChapter,
+  type BlockedChip,
+  type RenderContext,
+} from "../surface/render.js";
 
 export function PatchControls({
   layer,
@@ -25,6 +30,7 @@ export function PatchControls({
   submit,
   context,
   onLink,
+  onBlocked,
   selectionActions,
 }: {
   layer: PatchLayer;
@@ -37,6 +43,7 @@ export function PatchControls({
   context: RenderContext;
   /** Follows a link in patch content; dialogs close first when it leads into the document. */
   onLink: (link: HTMLAnchorElement) => void;
+  onBlocked?: (blocked: BlockedChip) => void;
   /** The agent's actions for the selection, shown after the reader's own. */
   selectionActions?: ReactNode;
 }) {
@@ -164,7 +171,16 @@ export function PatchControls({
                   {t(`patch.author.${entry.author}`)} · {t(`patch.${entry.operation}`)}
                 </h3>
                 <blockquote>{entry.anchor.quote}</blockquote>
-                <PatchContent patch={entry} context={context} onLink={followLink} />
+                <PatchContent
+                  patch={entry}
+                  context={context}
+                  onLink={followLink}
+                  onBlocked={(blocked) => {
+                    setList(undefined);
+                    onInspect(undefined);
+                    onBlocked?.(blocked);
+                  }}
+                />
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
@@ -205,7 +221,15 @@ export function PatchControls({
           {patch !== undefined && (
             <div data-author={patch.author}>
               <p>{t(`patch.author.${patch.author}`)}</p>
-              <PatchContent patch={patch} context={context} onLink={followLink} />
+              <PatchContent
+                patch={patch}
+                context={context}
+                onLink={followLink}
+                onBlocked={(blocked) => {
+                  onInspect(undefined);
+                  onBlocked?.(blocked);
+                }}
+              />
               <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => {
@@ -328,10 +352,12 @@ function PatchContent({
   patch,
   context,
   onLink,
+  onBlocked,
 }: {
   patch: Patch;
   context: RenderContext;
   onLink: (link: HTMLAnchorElement) => void;
+  onBlocked?: (blocked: BlockedChip) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -357,8 +383,16 @@ function PatchContent({
       ref={ref}
       className="patch-content"
       data-author={patch.author}
+      data-patch={patch.id}
       onClick={(event) => {
-        const link = event.target instanceof Element ? event.target.closest("a") : null;
+        if (!(event.target instanceof Element)) return;
+        const blocked = readBlockedChip(event.target);
+        if (blocked !== undefined) {
+          event.preventDefault();
+          onBlocked?.(blocked);
+          return;
+        }
+        const link = event.target.closest("a");
         if (link === null) return;
         event.preventDefault();
         onLink(link);

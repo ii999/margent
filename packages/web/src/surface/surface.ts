@@ -17,8 +17,8 @@ import {
 } from "@interleaf/document";
 import katex from "katex";
 import { HeightEstimator } from "./estimate.js";
-import { lineTopAt, offsetAt } from "./position.js";
-import { renderChapter, type RenderContext } from "./render.js";
+import { lineTopAt, selectionOffsets } from "./position.js";
+import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 
 /** A location in the source text of a leaf block of the displayed chapter. */
@@ -37,6 +37,7 @@ export interface SurfaceOptions {
   /** Called for a link to a block that the displayed chapter does not contain. */
   readonly onNavigate: (blockId: string) => void;
   readonly openExternal: (url: string) => void;
+  readonly onBlocked?: (blocked: BlockedChip) => void;
   readonly onSelection?: (selection: Selection | undefined) => void;
 }
 
@@ -112,9 +113,9 @@ export class DocumentSurface {
     this.#fontSize = fontSize;
     const rendered = renderChapter(chapter, context);
     this.#article = rendered.element;
-    if (patchView !== undefined)
-      this.#decorationCleanup = decorateChapter(this.#article, context, patchView);
     this.#leafText = rendered.leafText;
+    if (patchView !== undefined)
+      this.#decorationCleanup = decorateChapter(this.#article, context, patchView, this.#leafText);
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
     this.#options.host.replaceChildren(this.#article);
     for (const element of this.#article.querySelectorAll(".math")) {
@@ -456,8 +457,7 @@ export class DocumentSurface {
     this.#focusedBlock = blockId;
     this.#options.onSelection?.({
       blockId,
-      start: offsetAt(start, range.startContainer, range.startOffset),
-      end: offsetAt(start, range.endContainer, range.endOffset),
+      ...selectionOffsets(start, range),
       ...(transformId === undefined ? {} : { transformId }),
     });
   };
@@ -586,6 +586,12 @@ export class DocumentSurface {
   }
 
   readonly #onClick = (event: MouseEvent): void => {
+    const blocked = event.target instanceof Element ? readBlockedChip(event.target) : undefined;
+    if (blocked !== undefined) {
+      event.preventDefault();
+      this.#options.onBlocked?.(blocked);
+      return;
+    }
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (link === null) {
       return;
