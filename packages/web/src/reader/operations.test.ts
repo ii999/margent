@@ -83,6 +83,17 @@ describe("operations after a reconnection", () => {
     expect(shown.filter((patch) => patch.id.startsWith(PROVISIONAL_PREFIX))).toEqual([]);
   });
 
+  it("does not notify for a replay that changes nothing, which would display the chapter again", () => {
+    const tracker = new OperationTracker(sourceId);
+    let notified = 0;
+    tracker.onChange(() => {
+      notified += 1;
+    });
+    tracker.receive(resubscribed);
+    tracker.receive(replayed([{ operationId: "another-window", body: answer }]));
+    expect(notified).toBe(0);
+  });
+
   it("keeps an operation that the service still runs, with its text from the replay", () => {
     const tracker = new OperationTracker(sourceId);
     tracker.receive(started("op-1", "t-1", "insertBlocks"));

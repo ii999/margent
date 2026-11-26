@@ -257,22 +257,27 @@ export class OperationTracker {
         break;
       }
       case "operationsReplayed":
-        this.#endReplay(message.popovers);
+        // Most replays change nothing; a notification would display the chapter again.
+        if (!this.#endReplay(message.popovers)) return;
         break;
     }
     this.#notify();
   }
 
-  /** Drops the operations that ended while the window was not subscribed. */
+  /**
+   * Drops the operations that ended while the window was not subscribed. Returns whether it
+   * dropped any.
+   */
   #endReplay(
     kept: readonly { readonly operationId: string; readonly body: readonly Block[] }[],
-  ): void {
+  ): boolean {
     const unconfirmed = this.#unconfirmed;
     this.#unconfirmed = undefined;
-    if (unconfirmed === undefined) return;
-    for (const id of unconfirmed) {
+    let changed = false;
+    for (const id of unconfirmed ?? []) {
       const operation = this.#running.get(id);
       if (operation === undefined) continue;
+      changed = true;
       this.#running.delete(id);
       this.#mine.delete(operation.transactionId);
       this.#rects.delete(operation.transactionId);
@@ -288,6 +293,7 @@ export class OperationTracker {
         this.report = { kind: "lost", action: operation.action };
       }
     }
+    return changed;
   }
 
   #end(operation: RunningOperation, outcome: OperationOutcome): void {
