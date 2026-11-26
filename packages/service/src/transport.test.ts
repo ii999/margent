@@ -56,6 +56,13 @@ const handlers: Handlers = {
   setGate: notFound,
   allowPatchItem: notFound,
   allowPopoverItem: notFound,
+  listConversations: notFound,
+  startConversation: notFound,
+  getConversation: notFound,
+  sendConversationMessage: notFound,
+  cancelConversation: notFound,
+  deleteConversation: notFound,
+  allowConversationItem: notFound,
   scanSource: notFound,
 };
 

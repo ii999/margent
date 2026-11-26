@@ -182,15 +182,17 @@ export function PatchControls({
                   }}
                 />
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      onInspect(entry.id);
-                      setList(undefined);
-                    }}
-                  >
-                    {t("patch.editDetails")}
-                  </Button>
+                  {entry.operation !== "conversation" && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        onInspect(entry.id);
+                        setList(undefined);
+                      }}
+                    >
+                      {t("patch.editDetails")}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     onClick={() => {
@@ -283,18 +285,20 @@ export function PatchControls({
                     {t("patch.edit")}
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    void submit({
-                      operations: [{ type: "remove", patchId: patch.id, expected: patch }],
-                    }).then((success) => {
-                      if (success) onInspect(undefined);
-                    });
-                  }}
-                >
-                  {t("patch.delete")}
-                </Button>
+                {patch.operation !== "conversation" && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      void submit({
+                        operations: [{ type: "remove", patchId: patch.id, expected: patch }],
+                      }).then((success) => {
+                        if (success) onInspect(undefined);
+                      });
+                    }}
+                  >
+                    {t("patch.delete")}
+                  </Button>
+                )}
               </div>
             </div>
           )}

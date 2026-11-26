@@ -7,6 +7,7 @@
 //     assets/<name>                               Local copies of images
 //     original/<path>                             The files the content was read from
 //   sources/<source>/records/<writer>.jsonl       Records of changes, one JSON object per line
+//   sources/<source>/conversations/<id>/<writer>.jsonl
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
 //   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
@@ -27,7 +28,13 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SourceVersion } from "@interleaf/document";
-import { InputKind, SourceOrigin, PatchSchema } from "@interleaf/protocol";
+import {
+  ConversationId,
+  ConversationRecord,
+  InputKind,
+  SourceOrigin,
+  PatchSchema,
+} from "@interleaf/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
@@ -38,6 +45,7 @@ import type {
   LibraryStorage,
   NewVersion,
   SourceRecord,
+  StampedConversationRecord,
   StoredFile,
   StoredPosition,
   StoredSource,
@@ -78,6 +86,30 @@ const Stamp = {
   counter: Type.Integer({ minimum: 0 }),
   writer: Type.String({ pattern: ID_PATTERN.source }),
 };
+const conversationId = Compile(ConversationId);
+const conversationLine = Compile(
+  Type.Union(
+    ConversationRecord.anyOf.map((record) =>
+      Type.Object({ ...record.properties, ...Stamp }, { additionalProperties: false }),
+    ),
+  ),
+);
+
+function readConversationLine(line: string): StampedConversationRecord | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  return conversationLine.Check(value) ? value : undefined;
+}
+
+interface ConversationLog {
+  readonly records: readonly StampedConversationRecord[];
+  readonly erased: boolean;
+}
+
 const RecordLine = Compile(
   Type.Union([
     Type.Object({
@@ -106,6 +138,11 @@ const RecordLine = Compile(
           quote: Type.Optional(Type.String({ minLength: 1 })),
         }),
       ),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("conversationDeleted"),
+      conversationId: ConversationId,
     }),
     Type.Object({
       ...Stamp,
@@ -140,6 +177,8 @@ export class FileStorage implements LibraryStorage {
   readonly #writer: string;
   /** The latest change to each file of this writer, which the next change waits for. */
   readonly #writes = new Map<string, Promise<unknown>>();
+  /** Folders whose logs this writer erased but whose removal may need to be retried. */
+  readonly #pendingConversationFolderRemovals = new Set<string>();
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -326,8 +365,11 @@ export class FileStorage implements LibraryStorage {
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
       await this.#removeAbandonedLogCopies(dirname(file));
-      if (record.kind === "patches" && record.states.some((state) => state.erase)) {
-        await this.#rewriteLog(file, erasuresOf([record]), record);
+      if (
+        record.kind === "conversationDeleted" ||
+        (record.kind === "patches" && record.states.some((state) => state.erase))
+      ) {
+        await this.#rewriteLog(file, erasuresOf([record]), deletedConversations([record]), record);
         return;
       }
       // An append that was interrupted, or a copy by a synchronization tool, can leave the last
@@ -347,9 +389,138 @@ export class FileStorage implements LibraryStorage {
     });
   }
 
+  async conversationIds(sourceId: string): Promise<string[]> {
+    return (await listFolder(this.#conversationFolder(sourceId))).filter((id) =>
+      conversationId.Check(id),
+    );
+  }
+
+  async #conversationLogs(
+    sourceId: string,
+    id: string,
+    observe?: (record: StampedConversationRecord) => void,
+  ): Promise<Map<string, ConversationLog>> {
+    const folder = this.#conversationFolder(sourceId, id);
+    const logs = new Map<string, ConversationLog>();
+    for (const name of await listFolder(folder)) {
+      const writer = name.slice(0, -6);
+      if (!name.endsWith(".jsonl") || !ID_PATTERN.test(writer)) continue;
+      const text = await readTextIfExists(join(folder, name));
+      if (text === undefined) continue;
+      const lines = text.split("\n");
+      const tail = lines.pop();
+      const records = lines.flatMap((line) => {
+        const record = readConversationLine(line);
+        if (record?.writer !== writer) return [];
+        observe?.(record);
+        return [record];
+      });
+      const erased = tail === "" && lines.length === 1 && records[0]?.kind === "deleted";
+      logs.set(writer, { records, erased });
+    }
+    return logs;
+  }
+
+  async readConversation(
+    sourceId: string,
+    id: string,
+    options?: Parameters<LibraryStorage["readConversation"]>[2],
+  ): Promise<StampedConversationRecord[]> {
+    const folder = this.#conversationFolder(sourceId, id);
+    return this.#serialized(folder, async () => {
+      const logs = await this.#conversationLogs(sourceId, id, options?.observe);
+      const records = [...logs.values()].flatMap(({ records }) => records).sort(compareStamped);
+      const deletion = records.find((record) => record.kind === "deleted");
+      if (deletion !== undefined && options?.maintain !== false)
+        await this.#eraseConversation(folder, logs, deletion);
+      return records;
+    });
+  }
+
+  async appendConversation(
+    sourceId: string,
+    id: string,
+    records: readonly StampedConversationRecord[],
+    options?: Parameters<LibraryStorage["appendConversation"]>[3],
+  ): Promise<boolean> {
+    const folder = this.#conversationFolder(sourceId, id);
+    return this.#serialized(folder, async () => {
+      if (options?.canAppend() === false) return false;
+      const logs = await this.#conversationLogs(sourceId, id, options?.observe);
+      const stored = [...logs.values()].flatMap(({ records }) => records);
+      if (stored.some((record) => record.kind === "deleted")) return false;
+      const starting = records[0]?.kind === "started";
+      if (starting === stored.some((record) => record.kind === "started")) return false;
+      if (options?.canAppend() === false) return false;
+      await mkdir(folder, { recursive: true });
+      const file = join(folder, `${this.#writer}.jsonl`);
+      const lines = records.map((record) => `${JSON.stringify(record)}\n`).join("");
+      if (starting) {
+        if (options?.canAppend() === false) return false;
+        await writeFileAtomic(file, lines);
+      } else {
+        const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+        if (options?.canAppend() === false) return false;
+        const handle = await open(file, "a");
+        try {
+          if (options?.canAppend() === false) return false;
+          await handle.appendFile(prefix + lines);
+        } finally {
+          await handle.close();
+        }
+      }
+      return true;
+    });
+  }
+
+  async eraseConversation(
+    sourceId: string,
+    id: string,
+    deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
+    observe?: (record: StampedConversationRecord) => void,
+  ): Promise<void> {
+    const folder = this.#conversationFolder(sourceId, id);
+    await this.#serialized(folder, async () => {
+      const logs = await this.#conversationLogs(sourceId, id, observe);
+      if (logs.size > 0 || this.#pendingConversationFolderRemovals.has(folder))
+        await this.#eraseConversation(folder, logs, deletion);
+    });
+  }
+
+  async #eraseConversation(
+    folder: string,
+    logs: Map<string, ConversationLog>,
+    deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
+  ): Promise<void> {
+    const own = logs.get(this.#writer);
+    const replacesLiveLog = own?.records.some((record) => record.kind !== "deleted") === true;
+    if (
+      (own !== undefined && !own.erased) ||
+      (deletion.writer === this.#writer && own === undefined && logs.size > 0)
+    ) {
+      const tombstone = { ...deletion, writer: this.#writer };
+      await writeFileAtomic(
+        join(folder, `${this.#writer}.jsonl`),
+        `${JSON.stringify(tombstone)}\n`,
+      );
+      logs.set(this.#writer, { records: [tombstone], erased: true });
+    }
+    const allErased = [...logs.values()].every(({ erased }) => erased);
+    if (replacesLiveLog && allErased) this.#pendingConversationFolderRemovals.add(folder);
+    if (this.#pendingConversationFolderRemovals.has(folder)) {
+      if (allErased) await rm(folder, { recursive: true, force: true });
+      this.#pendingConversationFolderRemovals.delete(folder);
+    }
+  }
+
+  #conversationFolder(sourceId: string, id?: string): string {
+    const folder = join(this.#sourceFolder(sourceId), "conversations");
+    return id === undefined ? folder : join(folder, id);
+  }
+
   async readRecords(
     sourceId: string,
-    options?: { readonly maintain?: boolean },
+    options?: Parameters<LibraryStorage["readRecords"]>[1],
   ): Promise<SourceRecord[]> {
     const folder = join(this.#sourceFolder(sourceId), "records");
     const records: SourceRecord[] = [];
@@ -364,6 +535,7 @@ export class FileStorage implements LibraryStorage {
       for (const line of lines) {
         const record = parseRecord(line);
         if (record !== undefined) {
+          options?.observe?.(record);
           records.push(record);
         }
       }
@@ -372,11 +544,12 @@ export class FileStorage implements LibraryStorage {
     // Records of this writer that a later erasure in any writer's log superseded hold content the
     // reader deleted, and leave this writer's log now.
     const erasures = erasuresOf(records);
+    const conversations = deletedConversations(records);
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await this.#removeAbandonedLogCopies(folder);
-      if (erasures.size > 0) {
-        await this.#rewriteLog(file, erasures);
+      if (erasures.size > 0 || conversations.size > 0) {
+        await this.#rewriteLog(file, erasures, conversations);
       }
     });
     return records;
@@ -400,6 +573,7 @@ export class FileStorage implements LibraryStorage {
   async #rewriteLog(
     file: string,
     erasures: ReadonlyMap<string, Stamped>,
+    conversations: ReadonlySet<string>,
     append?: SourceRecord,
   ): Promise<void> {
     const text = (await readTextIfExists(file)) ?? "";
@@ -432,6 +606,11 @@ export class FileStorage implements LibraryStorage {
         continue;
       }
       const states = record.states.filter((state) => {
+        if (
+          state.patch?.operation === "conversation" &&
+          conversations.has(state.patch.conversationId)
+        )
+          return false;
         const erasure = erasures.get(erasureKey(record.versionId, state.patchId));
         return erasure === undefined || compareStamped(erasure, record) <= 0;
       });
@@ -513,10 +692,11 @@ export class FileStorage implements LibraryStorage {
   /** Runs the changes to one file of this writer one after another. */
   async #serialized<T>(file: string, change: () => Promise<T>): Promise<T> {
     const next = (this.#writes.get(file) ?? Promise.resolve()).then(change);
-    this.#writes.set(
-      file,
-      next.catch(() => undefined),
-    );
+    const settled = next.catch(() => undefined);
+    this.#writes.set(file, settled);
+    void settled.then(() => {
+      if (this.#writes.get(file) === settled) this.#writes.delete(file);
+    });
     return next;
   }
 
@@ -689,6 +869,14 @@ function parseToml(text: string, file: string): Record<string, unknown> {
 
 function erasureKey(versionId: string, patchId: string): string {
   return `${versionId}\u0000${patchId}`;
+}
+
+function deletedConversations(records: readonly SourceRecord[]): Set<string> {
+  return new Set(
+    records.flatMap((record) =>
+      record.kind === "conversationDeleted" ? [record.conversationId] : [],
+    ),
+  );
 }
 
 /** The latest erasure of each patch of each version among `records`. */

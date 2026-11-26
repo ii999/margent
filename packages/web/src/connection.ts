@@ -4,7 +4,7 @@
  */
 
 import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@interleaf/protocol";
-import { call } from "./api.js";
+import { call, clientId } from "./api.js";
 import { LayerSession } from "./layer-session.js";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
@@ -74,6 +74,7 @@ export class Connection {
 
   #open(): void {
     const url = new URL(EVENTS_PATH, window.location.href);
+    url.searchParams.set("clientId", clientId);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
     this.#socket = socket;

@@ -1,9 +1,58 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { emptyLayer, type Patch, type PatchLayer } from "./patch.js";
+import { emptyLayer, type ConversationPatch, type Patch, type PatchLayer } from "./patch.js";
 import { sourceAndLayerArb } from "./testing/arbitraries.js";
 import { highlight, rewrite } from "./testing/examples.js";
-import { applyTransaction, type PatchOperation, type Transaction } from "./transaction.js";
+import {
+  applyClientTransaction,
+  applyTransaction,
+  type PatchOperation,
+  type Transaction,
+} from "./transaction.js";
+
+describe("client transactions", () => {
+  it("allows switching conversation patches on or off and reserves other edits for the service", () => {
+    const anchor = { blockId: "b0", quote: "alpha" };
+    const patch: ConversationPatch = {
+      ...highlight("thread", anchor),
+      operation: "conversation",
+      author: "reader",
+      trigger: { kind: "conversation" },
+      conversationId: "chat",
+    };
+    const add: PatchOperation = { type: "add", patch };
+    const remove: PatchOperation = { type: "remove", patchId: patch.id };
+    const rejected = {
+      ok: false,
+      error: { operationIndex: 0, reason: { kind: "conversationPatch", patchId: patch.id } },
+    };
+    expect(applyClientTransaction(emptyLayer, { operations: [add] })).toEqual(rejected);
+    const layer = apply(emptyLayer, add);
+    const edits: PatchOperation[] = [
+      remove,
+      { type: "setPinned", patchId: patch.id, pinned: true },
+      { type: "replace", patch: { ...patch, conversationId: "other" } },
+      { type: "replace", patch: highlight(patch.id, anchor) },
+    ];
+    for (const operation of edits) {
+      expect(applyClientTransaction(layer, { operations: [operation] })).toEqual(rejected);
+    }
+    const highlightLayer = apply(emptyLayer, { type: "add", patch: highlight(patch.id, anchor) });
+    expect(
+      applyClientTransaction(highlightLayer, { operations: [{ type: "replace", patch }] }),
+    ).toEqual(rejected);
+    const off = { ...patch, enabled: false };
+    const toggles: PatchOperation[] = [
+      { type: "setEnabled", patchId: patch.id, enabled: false },
+      { type: "replace", patch: off },
+    ];
+    for (const operation of toggles) {
+      const result = applyClientTransaction(layer, { operations: [operation] });
+      expect(result).toMatchObject({ ok: true, value: { layer: { patches: [off] } } });
+    }
+    expect(apply(layer, remove)).toEqual(emptyLayer);
+  });
+});
 
 function apply(layer: PatchLayer, ...operations: PatchOperation[]): PatchLayer {
   const applied = applyTransaction(layer, { operations });

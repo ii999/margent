@@ -15,8 +15,21 @@ import {
   SetModelRequest,
   SourceFictionRequest,
 } from "./agent.js";
+import {
+  AllowConversationItemRequest,
+  AllowConversationItemResponse,
+  ConversationMessageId,
+  ConversationRejection,
+  ConversationResponse,
+  ListConversationsResponse,
+  SendConversationMessageRequest,
+  SendConversationMessageResponse,
+  StartConversationRequest,
+  StartConversationResponse,
+} from "./conversation.js";
 import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
 import {
+  ConversationId,
   Id,
   ImportRequest,
   ImportResponse,
@@ -38,8 +51,10 @@ import {
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
 
+type RouteMethod = "GET" | "POST" | "PUT" | "DELETE";
+
 export interface Route<
-  Method extends "GET" | "POST" | "PUT",
+  Method extends RouteMethod,
   Params extends TSchema,
   Body extends TSchema,
   Response,
@@ -52,12 +67,12 @@ export interface Route<
   readonly response?: Response;
 }
 
-function route<
-  Method extends "GET" | "POST" | "PUT",
-  Params extends TSchema,
-  Body extends TSchema,
-  Response,
->(method: Method, path: string, params: Params, body: Body): Route<Method, Params, Body, Response> {
+function route<Method extends RouteMethod, Params extends TSchema, Body extends TSchema, Response>(
+  method: Method,
+  path: string,
+  params: Params,
+  body: Body,
+): Route<Method, Params, Body, Response> {
   return { method, path, params, body };
 }
 
@@ -72,6 +87,15 @@ const PatchParams = Type.Object({
   sourceId: Id,
   patchId: Type.String({ minLength: 1, maxLength: 200 }),
 });
+const ConversationParams = Type.Object({ conversationId: ConversationId });
+const SourceConversationParams = Type.Object({ sourceId: Id, conversationId: ConversationId });
+const ConversationMessageParams = Type.Object({
+  sourceId: Id,
+  conversationId: ConversationId,
+  messageId: ConversationMessageId,
+});
+const CONVERSATIONS_PATH = "/api/sources/:sourceId/conversations";
+const CONVERSATION_PATH = `${CONVERSATIONS_PATH}/:conversationId`;
 
 export const routes = {
   library: route<"GET", typeof NoParams, typeof NoBody, LibraryResponse>(
@@ -184,6 +208,58 @@ export const routes = {
     typeof AllowPopoverItemRequest,
     AllowPopoverItemResponse
   >("POST", "/api/operations/:operationId/allow", OperationParams, AllowPopoverItemRequest),
+  listConversations: route<"GET", typeof SourceParams, typeof NoBody, ListConversationsResponse>(
+    "GET",
+    CONVERSATIONS_PATH,
+    SourceParams,
+    NoBody,
+  ),
+  startConversation: route<
+    "POST",
+    typeof SourceParams,
+    typeof StartConversationRequest,
+    StartConversationResponse
+  >("POST", CONVERSATIONS_PATH, SourceParams, StartConversationRequest),
+  getConversation: route<
+    "GET",
+    typeof SourceConversationParams,
+    typeof NoBody,
+    ConversationResponse
+  >("GET", CONVERSATION_PATH, SourceConversationParams, NoBody),
+  sendConversationMessage: route<
+    "POST",
+    typeof SourceConversationParams,
+    typeof SendConversationMessageRequest,
+    SendConversationMessageResponse
+  >(
+    "POST",
+    `${CONVERSATION_PATH}/messages`,
+    SourceConversationParams,
+    SendConversationMessageRequest,
+  ),
+  cancelConversation: route<"POST", typeof ConversationParams, typeof NoBody, null>(
+    "POST",
+    "/api/conversations/:conversationId/cancel",
+    ConversationParams,
+    NoBody,
+  ),
+  deleteConversation: route<"DELETE", typeof SourceConversationParams, typeof NoBody, null>(
+    "DELETE",
+    CONVERSATION_PATH,
+    SourceConversationParams,
+    NoBody,
+  ),
+  allowConversationItem: route<
+    "POST",
+    typeof ConversationMessageParams,
+    typeof AllowConversationItemRequest,
+    AllowConversationItemResponse
+  >(
+    "POST",
+    `${CONVERSATION_PATH}/messages/:messageId/allow`,
+    ConversationMessageParams,
+    AllowConversationItemRequest,
+  ),
   /**
    * Scans the latest version of an untrusted source for passages that address an AI agent. The
    * reader starts it, so the budget mode does not limit it. Answered with status 202 once the scan
@@ -270,6 +346,7 @@ export const ErrorResponse = Type.Union([
   }),
   ...TransactionRejection.anyOf,
   ...OperationRejection.anyOf,
+  ...ConversationRejection.anyOf,
   ...AllowRejection.anyOf,
   ...ScanRejection.anyOf,
 ]);

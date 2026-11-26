@@ -5,7 +5,7 @@
 // writes the on-disk format described in docs/architecture.md.
 
 import type { Patch, SourceVersion } from "@interleaf/document";
-import type { InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
+import type { ConversationRecord, InputKind, SourceOrigin, TrustLevel } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
 
 /** The description of a source version, written once with it. */
@@ -50,7 +50,14 @@ export interface StoredSource {
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order.
  */
-export type SourceRecord = PatchRecord | TrustRecord | FictionRecord | ScanRecord;
+export type SourceRecord =
+  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion;
+
+/** Permanently removes a conversation and its patch, even if either log arrives later. */
+export type ConversationDeletion = Stamped & {
+  readonly kind: "conversationDeleted";
+  readonly conversationId: string;
+};
 
 export interface PatchRecord extends Stamped {
   readonly kind: "patches";
@@ -130,7 +137,34 @@ export interface FetchedFiles {
   readonly staged: readonly string[];
 }
 
+interface ReadLogOptions<Record> {
+  readonly maintain?: boolean;
+  /** Receives records as they are read, before later reads or maintenance can fail. */
+  readonly observe?: (record: Record) => void;
+}
+
 export interface LibraryStorage {
+  conversationIds(sourceId: string): Promise<string[]>;
+  readConversation(
+    sourceId: string,
+    id: string,
+    options?: ReadLogOptions<StampedConversationRecord>,
+  ): Promise<StampedConversationRecord[]>;
+  appendConversation(
+    sourceId: string,
+    id: string,
+    records: readonly StampedConversationRecord[],
+    options?: {
+      readonly observe: (record: StampedConversationRecord) => void;
+      readonly canAppend: () => boolean;
+    },
+  ): Promise<boolean>;
+  eraseConversation(
+    sourceId: string,
+    id: string,
+    deletion: Extract<StampedConversationRecord, { kind: "deleted" }>,
+    observe?: (record: StampedConversationRecord) => void,
+  ): Promise<void>;
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
   listSources(): Promise<StoredSource[]>;
@@ -146,7 +180,7 @@ export interface LibraryStorage {
    * The records of every writer's log of the source, in no particular order. A read also removes
    * this writer's records that another writer's erasure superseded, unless `maintain` is false.
    */
-  readRecords(sourceId: string, options?: { readonly maintain?: boolean }): Promise<SourceRecord[]>;
+  readRecords(sourceId: string, options?: ReadLogOptions<SourceRecord>): Promise<SourceRecord[]>;
   /** The reading positions of the devices this writer serves, by device. */
   readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>>;
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
@@ -176,3 +210,4 @@ export interface LibraryStorage {
   /** Deletes an image this writer fetched for a source. */
   deleteFetched(sourceId: string, name: string): Promise<void>;
 }
+export type StampedConversationRecord = ConversationRecord & Stamped;

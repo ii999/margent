@@ -18,6 +18,7 @@ import {
 import {
   FetchedName,
   type ChapterResponse,
+  type ConversationRecord,
   type DocumentResponse,
   type FlaggedPassage,
   type ImportInput,
@@ -35,12 +36,15 @@ import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
 import { importSource, trustOfPath } from "../import/index.js";
 import { compareStamped, type HybridClock } from "./clock.js";
+import { conversationOf, type StoredConversation } from "./conversation-records.js";
 import { newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import type {
+  ConversationDeletion,
   LibraryStorage,
   ScanRecord,
   SourceRecord,
+  StampedConversationRecord,
   StoredSource,
   StoredVersion,
 } from "./storage.js";
@@ -71,6 +75,13 @@ export interface LibraryOptions {
 
 export type PositionOutcome = "stored" | "notFound" | "unresolved";
 
+type DeletionMarker = Extract<StampedConversationRecord, { kind: "deleted" }>;
+interface ObservedDeletion {
+  record?: ConversationDeletion;
+  marker?: DeletionMarker;
+  erasing?: Promise<void>;
+}
+
 export class Library {
   readonly #storage: LibraryStorage;
   readonly #installation: Installation;
@@ -88,6 +99,8 @@ export class Library {
   readonly #provisionalFetched = new Set<string>();
   /** Committed stages and removed references whose files may still be staged, by source. */
   readonly #committedStaged = new Map<string, Set<string>>();
+  readonly #startingPassages = new Set<string>();
+  readonly #deletedConversations = new Map<string, Map<string, ObservedDeletion>>();
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -103,7 +116,208 @@ export class Library {
   }
 
   async loadLayer(sourceId: string, versionId: string): Promise<PatchLayer> {
-    return layerOf(await this.#observeRecords(sourceId), versionId);
+    return layerOf(
+      await this.#observeRecords(sourceId),
+      versionId,
+      this.#deletedConversations.get(sourceId),
+    );
+  }
+
+  onConversationDeleted: (sourceId: string, id: string) => void = () => undefined;
+
+  isConversationDeleted(sourceId: string, id: string): boolean {
+    return this.#deletedConversations.get(sourceId)?.has(id) ?? false;
+  }
+
+  async conversation(
+    sourceId: string,
+    id: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<StoredConversation | undefined> {
+    const log = await this.#conversationLog(sourceId, id);
+    const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
+    const conversation = this.#readConversation(sourceId, log, layer);
+    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    return this.isConversationDeleted(sourceId, id) ? undefined : conversation;
+  }
+
+  async conversations(
+    sourceId: string,
+    options?: { readonly maintain?: boolean },
+  ): Promise<StoredConversation[]> {
+    const ids = await this.#storage.conversationIds(sourceId);
+    const logs = await Promise.all(ids.map((id) => this.#conversationLog(sourceId, id)));
+    const layer = conversationLayer(await this.#observeRecords(sourceId, { maintain: false }));
+    const conversations = logs.map((log) => this.#readConversation(sourceId, log, layer));
+    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    return conversations
+      .filter(
+        (conversation): conversation is StoredConversation =>
+          conversation !== undefined &&
+          !this.isConversationDeleted(sourceId, conversation.summary.id),
+      )
+      .sort((a, b) => compareStamped(b.created, a.created));
+  }
+
+  async #conversationLog(sourceId: string, id: string) {
+    let starting = this.#startingPassages.has(id);
+    const records = await this.#storage.readConversation(sourceId, id, {
+      maintain: false,
+      observe: (record) => {
+        starting ||= this.#startingPassages.has(id);
+        this.#observeConversationRecord(sourceId, id, record);
+      },
+    });
+    return { id, records, starting };
+  }
+
+  #readConversation(
+    sourceId: string,
+    {
+      id,
+      records,
+      starting,
+    }: { id: string; records: readonly StampedConversationRecord[]; starting: boolean },
+    layer: ReturnType<typeof conversationLayer>,
+  ): StoredConversation | undefined {
+    if (this.isConversationDeleted(sourceId, id)) return;
+    const conversation = conversationOf(id, records);
+    if (conversation === undefined) return;
+    const { patchId, passagePending, scope } = conversation.summary;
+    if (patchId !== undefined && layer.removed.has(patchId)) {
+      this.#observeDeletion(sourceId, id);
+      return;
+    }
+    if (passagePending && conversation.created.writer === this.#installation.writerId) {
+      if (!starting) this.#observeDeletion(sourceId, id);
+      return;
+    }
+    if (scope === "passage" && (patchId === undefined || !layer.present.has(patchId)))
+      return { ...conversation, summary: { ...conversation.summary, passageUnavailable: true } };
+    return conversation;
+  }
+
+  /** Keeps concurrent readers from treating a passage start in progress as interrupted. */
+  async startPassage<T>(sourceId: string, id: string, write: () => Promise<T>): Promise<T> {
+    this.#startingPassages.add(id);
+    try {
+      return await write();
+    } catch (error) {
+      this.#startingPassages.delete(id);
+      try {
+        await this.conversation(sourceId, id);
+      } catch (cleanupError) {
+        throw new DiagnosticError(
+          `The passage conversation could not be started (${describeError(error)}) or reconciled (${describeError(cleanupError)}).`,
+          { cause: new AggregateError([error, cleanupError]) },
+        );
+      }
+      throw error;
+    } finally {
+      this.#startingPassages.delete(id);
+    }
+  }
+
+  async recordConversation(
+    sourceId: string,
+    id: string,
+    records: readonly ConversationRecord[],
+  ): Promise<boolean> {
+    if (this.isConversationDeleted(sourceId, id)) return false;
+    const saved = await this.#storage.appendConversation(
+      sourceId,
+      id,
+      records.map((record) => ({
+        ...record,
+        ...this.#clock.tick(),
+        writer: this.#installation.writerId,
+      })),
+      {
+        canAppend: () => !this.isConversationDeleted(sourceId, id),
+        observe: (record) => {
+          this.#observeConversationRecord(sourceId, id, record);
+        },
+      },
+    );
+    return saved && !this.isConversationDeleted(sourceId, id);
+  }
+
+  async eraseConversation(sourceId: string, id: string): Promise<void> {
+    const record = await this.#persistConversationDeletion(sourceId, id);
+    const deletion = this.#observeDeletion(sourceId, id, { record });
+    await this.#eraseObservedConversation(sourceId, id, deletion);
+  }
+
+  #observeConversationRecord(
+    sourceId: string,
+    id: string,
+    record: StampedConversationRecord,
+  ): void {
+    this.#clock.observe(record);
+    if (record.kind === "deleted") this.#observeDeletion(sourceId, id, { marker: record });
+  }
+
+  #observeDeletion(
+    sourceId: string,
+    id: string,
+    evidence: { record?: ConversationDeletion; marker?: DeletionMarker } = {},
+  ): ObservedDeletion {
+    const deleted = this.#deletedConversations.get(sourceId) ?? new Map<string, ObservedDeletion>();
+    const existing = deleted.get(id);
+    if (existing !== undefined) {
+      Object.assign(existing, evidence);
+      return existing;
+    }
+    const deletion = { ...evidence };
+    deleted.set(id, deletion);
+    this.#deletedConversations.set(sourceId, deleted);
+    this.onConversationDeleted(sourceId, id);
+    return deletion;
+  }
+
+  async #maintainConversationDeletions(sourceId: string): Promise<void> {
+    const deleted = this.#deletedConversations.get(sourceId);
+    if (deleted === undefined) return;
+    const present = new Set(await this.#storage.conversationIds(sourceId));
+    await Promise.all(
+      [...deleted]
+        .filter(([id, deletion]) => deletion.record === undefined || present.has(id))
+        .map(([id, deletion]) => this.#eraseObservedConversation(sourceId, id, deletion)),
+    );
+  }
+
+  #eraseObservedConversation(
+    sourceId: string,
+    id: string,
+    deletion: ObservedDeletion,
+  ): Promise<void> {
+    return (deletion.erasing ??= (async () => {
+      const record = (deletion.record ??= await this.#persistConversationDeletion(sourceId, id));
+      await this.#storage.eraseConversation(
+        sourceId,
+        id,
+        deletion.marker ?? deletionMarker(record),
+        (record) => {
+          this.#observeConversationRecord(sourceId, id, record);
+        },
+      );
+    })().finally(() => {
+      delete deletion.erasing;
+    }));
+  }
+
+  async #persistConversationDeletion(
+    sourceId: string,
+    conversationId: string,
+  ): Promise<ConversationDeletion> {
+    const deletion: ConversationDeletion = {
+      kind: "conversationDeleted",
+      conversationId,
+      ...this.#clock.tick(),
+      writer: this.#installation.writerId,
+    };
+    await this.#storage.appendRecord(sourceId, deletion);
+    return deletion;
   }
 
   async persistTransaction(
@@ -148,6 +362,7 @@ export class Library {
   /** The latest state of every patch the reader authored in any version of a source. */
   async readerPatches(sourceId: string): Promise<Patch[]> {
     const records = (await this.#observeRecords(sourceId)).sort(compareStamped);
+    const deleted = this.#deletedConversations.get(sourceId);
     const patches = new Map<string, Patch>();
     for (const record of records) {
       if (record.kind !== "patches") continue;
@@ -157,7 +372,9 @@ export class Library {
         else patches.set(key, state.patch);
       }
     }
-    return [...patches.values()];
+    return [...patches.values()].filter(
+      (patch) => patch.operation !== "conversation" || !deleted?.has(patch.conversationId),
+    );
   }
 
   /** The block tree of a source version. */
@@ -562,8 +779,16 @@ export class Library {
     if (source === undefined) return used;
     const records = await this.#observeRecords(sourceId, options);
     for (const version of source.versions) {
-      for (const patch of layerOf(records, version.id).patches) {
+      for (const patch of layerOf(records, version.id, this.#deletedConversations.get(sourceId))
+        .patches) {
         for (const asset of fetchedAssets(patch)) used.add(asset);
+      }
+    }
+    for (const { messages } of await this.conversations(sourceId, options)) {
+      for (const message of messages) {
+        if (message.role === "agent") {
+          for (const asset of fetchedAssets(message.body)) used.add(asset);
+        }
       }
     }
     return used;
@@ -714,10 +939,15 @@ export class Library {
     sourceId: string,
     options?: { readonly maintain?: boolean },
   ): Promise<SourceRecord[]> {
-    const records = await this.#storage.readRecords(sourceId, options);
-    for (const record of records) {
-      this.#clock.observe(record);
-    }
+    const records = await this.#storage.readRecords(sourceId, {
+      ...options,
+      observe: (record) => {
+        this.#clock.observe(record);
+        if (record.kind === "conversationDeleted")
+          this.#observeDeletion(sourceId, record.conversationId, { record });
+      },
+    });
+    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
     return records;
   }
 
@@ -807,14 +1037,39 @@ function containsBlock(blocks: readonly Block[], blockId: string): boolean {
   );
 }
 
+function deletionMarker({ writer, time, counter }: ConversationDeletion) {
+  return { kind: "deleted" as const, writer, time, counter };
+}
+
+function conversationLayer(records: readonly SourceRecord[]) {
+  const present = new Set<string>();
+  const removed = new Set<string>();
+  for (const record of records) {
+    if (record.kind !== "patches") continue;
+    for (const state of record.states) {
+      if (state.patch === null) removed.add(state.patchId);
+      else if (state.patch.operation === "conversation") present.add(state.patchId);
+    }
+  }
+  return { present, removed };
+}
+
 /** The patch layer of a source version that `records` store. */
-function layerOf(records: readonly SourceRecord[], versionId: string): PatchLayer {
+function layerOf(
+  records: readonly SourceRecord[],
+  versionId: string,
+  deleted: ReadonlyMap<string, ObservedDeletion> | undefined,
+): PatchLayer {
   const patches = new Map<string, Patch>();
   for (const record of [...records].sort(compareStamped)) {
     if (record.kind !== "patches" || record.versionId !== versionId) continue;
     for (const state of record.states) {
       if (state.patch === null) patches.delete(state.patchId);
-      else patches.set(state.patchId, state.patch);
+      else if (
+        state.patch.operation !== "conversation" ||
+        !deleted?.has(state.patch.conversationId)
+      )
+        patches.set(state.patchId, state.patch);
     }
   }
   const layer = createLayer([...patches.values()]);

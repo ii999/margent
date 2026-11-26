@@ -19,7 +19,9 @@ import {
 import {
   LANDING_FORMS,
   offersAction,
+  selectionKind,
   type Action,
+  type ConversationEvent,
   type LandingForm,
   type OperationOutcome,
   type OperationRequest,
@@ -32,7 +34,7 @@ import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
-import { assembleContext } from "./context.js";
+import { assembleContext, conceptLineage, readableBlocks } from "./context.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
 import { ACTION_SPECS, actionPrompt, maxTokens, systemPrompt, targetWords } from "./prompts.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
@@ -46,6 +48,7 @@ interface RunningOperation {
   /** How the gate applies to the result. */
   readonly gate: Omit<GateRun, "signal">;
   readonly versionId: string;
+  readonly hasLocation: (id: string) => boolean;
   readonly transactionId: string;
   readonly action: Action;
   readonly form: LandingForm;
@@ -61,6 +64,8 @@ interface KeptPopover {
   readonly versionId: string;
   readonly anchor: Anchor;
   readonly body: readonly Block[];
+  readonly text: string;
+  readonly trigger?: "conversation";
 }
 
 export interface OperationsOptions {
@@ -107,10 +112,7 @@ export class Operations {
     const model = settings.model();
     if (model === undefined) return { status: 409, body: { error: "noCredential" } };
     const { action, selection } = request;
-    if (
-      !offersAction(selection.kind, action) ||
-      (action === "translation" && request.language === undefined)
-    ) {
+    if (action === "translation" && request.language === undefined) {
       return { status: 422, body: { error: "actionNotOffered" } };
     }
     const current = await documents.current(sourceId);
@@ -131,6 +133,10 @@ export class Operations {
       return { status: 422, body: { error: "anchorUnresolved" } };
     }
     const selectionText = exact.value.anchor.quote;
+    const kind = selectionKind(source, current.layer, exact.value.anchor, summary.fiction);
+    if (!offersAction(kind, action)) {
+      return { status: 422, body: { error: "actionNotOffered" } };
+    }
     const leaves = indexLeafBlocks(source);
     const target = leaves.get(selection.anchor.blockId)?.block;
     if (target === undefined) return { status: 422, body: { error: "anchorUnresolved" } };
@@ -138,8 +144,16 @@ export class Operations {
       request.position !== undefined && leaves.has(request.position.blockId)
         ? request.position.blockId
         : undefined;
+    const visible = readableBlocks(source, summary.fiction, target.id, positionBlock);
 
     const spec = ACTION_SPECS[action];
+    const flagged = new Set(
+      (await library.flagged(sourceId, current.versionId)).map((passage) => passage.blockId),
+    );
+    const lineage =
+      kind === "word" && (action === "meaning" || action === "background")
+        ? conceptLineage(source, target.id, selectionText, flagged)
+        : undefined;
     const context = assembleContext({
       sourceId,
       source,
@@ -149,9 +163,7 @@ export class Operations {
       ...(positionBlock === undefined ? {} : { positionBlockId: positionBlock }),
       scope: spec.scope,
       contextWindow: model.contextWindow,
-      flagged: new Set(
-        (await library.flagged(sourceId, current.versionId)).map((passage) => passage.blockId),
-      ),
+      flagged,
     });
     const operation: RunningOperation = {
       id: randomUUID(),
@@ -172,6 +184,7 @@ export class Operations {
         },
       },
       versionId: current.versionId,
+      hasLocation: (id) => visible.has(id),
       transactionId: request.transactionId,
       action,
       form: LANDING_FORMS[action],
@@ -192,6 +205,7 @@ export class Operations {
         selection: selectionText,
         context,
         readerLanguage: request.readerLanguage,
+        ...(lineage === undefined ? {} : { lineage }),
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
       maxTokens: maxTokens(action, selectionText),
@@ -217,7 +231,7 @@ export class Operations {
     const popover = this.#popovers.get(operationId);
     if (popover === undefined) return { status: 404, body: { error: "notFound" } };
     const patch: Patch = {
-      ...this.#header(popover.anchor),
+      ...this.#header(popover.anchor, popover.trigger),
       kind: "annotation",
       operation: "popover",
       pinned: true,
@@ -247,7 +261,7 @@ export class Operations {
   ): Promise<HandlerResult<"allowPopoverItem">> {
     const popover = this.#popovers.get(operationId);
     if (popover === undefined) return { status: 404, body: { error: "notFound" } };
-    return this.#holdingFetched(popover.sourceId, async () => {
+    return this.holdingFetched(popover.sourceId, async () => {
       const allowed = await this.#options.gate.allow(popover.body, itemId, popover.sourceId);
       if (!allowed.ok) {
         return allowed.error === "notFound"
@@ -285,7 +299,7 @@ export class Operations {
     }
     const patch = current.layer.patches.find((candidate) => candidate.id === patchId);
     if (patch === undefined) return { status: 404, body: { error: "notFound" } };
-    return this.#holdingFetched(sourceId, async () => {
+    return this.holdingFetched(sourceId, async () => {
       const allowed = await gate.allow(patch, request.itemId, sourceId);
       if (!allowed.ok) {
         return allowed.error === "notFound"
@@ -332,7 +346,7 @@ export class Operations {
    * Runs `work`, which may fetch images for `sourceId` and commit or keep the content that refers
    * to them, while no unused fetched image of the source is deleted.
    */
-  async #holdingFetched<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+  async holdingFetched<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
     for (
       let cleaning = this.#cleaning.get(sourceId);
       cleaning !== undefined;
@@ -428,7 +442,7 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
-        outcome = await this.#holdingFetched(operation.sourceId, () =>
+        outcome = await this.holdingFetched(operation.sourceId, () =>
           this.#land(operation, target, completion.text),
         );
       }
@@ -460,7 +474,7 @@ export class Operations {
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
-        const body = await gated(answerBlocks(text, header.id));
+        const body = await gated(answerBlocks(text, header.id, operation.hasLocation));
         signal.throwIfAborted();
         operation.cancellable = false;
         this.#keepPopover(operation.id, {
@@ -468,6 +482,7 @@ export class Operations {
           versionId: operation.versionId,
           anchor: operation.anchor,
           body,
+          text,
         });
         return { kind: "popover", body };
       }
@@ -476,7 +491,7 @@ export class Operations {
           ...header,
           kind: "annotation",
           operation: "insertBlocks",
-          blocks: await gated(insertedAnswer(text, header.id)),
+          blocks: await gated(insertedAnswer(text, header.id, operation.hasLocation)),
         };
         break;
       case "rewrite":
@@ -484,12 +499,12 @@ export class Operations {
           ...header,
           kind: "transform",
           operation: "rewrite",
-          replacement: await gated(replacementOf(text, target)),
+          replacement: await gated(replacementOf(text, target, operation.hasLocation)),
         };
         break;
     }
     signal.throwIfAborted();
-    const result = await this.#options.documents.submit(
+    const result = await this.#options.documents.commit(
       operation.sourceId,
       {
         versionId: operation.versionId,
@@ -514,12 +529,34 @@ export class Operations {
     };
   }
 
-  #header(anchor: Anchor) {
+  seed(sourceId: string, versionId: string, operationId: string): KeptPopover | undefined {
+    const popover = this.#popovers.get(operationId);
+    return popover?.sourceId === sourceId && popover.versionId === versionId ? popover : undefined;
+  }
+
+  showConversationPopover(
+    popover: KeptPopover,
+    deliver: (event: Extract<ConversationEvent, { type: "conversationPopover" }>) => boolean,
+  ): boolean {
+    const operationId = randomUUID();
+    const delivered = deliver({
+      type: "conversationPopover",
+      operationId,
+      sourceId: popover.sourceId,
+      anchor: popover.anchor,
+      body: [...popover.body],
+    });
+    if (!delivered) return false;
+    this.#keepPopover(operationId, { ...popover, trigger: "conversation" });
+    return true;
+  }
+
+  #header(anchor: Anchor, trigger: "readerAction" | "conversation" = "readerAction") {
     return {
       id: randomUUID(),
       anchor,
       author: "agent",
-      trigger: { kind: "readerAction" },
+      trigger: { kind: trigger },
       pinned: false,
       enabled: true,
       createdAt: (this.#options.now ?? Date.now)(),

@@ -65,12 +65,22 @@ export interface ReadingTool<Parameters = unknown> {
   execute(parameters: Parameters, signal: AbortSignal | undefined): Promise<ToolResult>;
 }
 
+export type HistoryEntry =
+  | { readonly id?: string; readonly role: "reader" | "agent"; readonly text: string }
+  | {
+      readonly role: "summary";
+      readonly text: string;
+      readonly keptFrom?: string;
+      readonly summarizedIds?: readonly string[];
+    };
+
 export interface SessionOptions {
   readonly model: { readonly provider: string; readonly id: string };
   readonly systemPrompt: string;
   readonly tools: readonly ReadingTool[];
+  readonly history: readonly HistoryEntry[];
   /** Called after every model call of the session. */
-  readonly onUsage: (usage: CallUsage) => void;
+  readonly onUsage: (usage: CallUsage, operation: "conversation" | "compaction") => void;
 }
 
 /** An event of a session, for the parts of the service that display it. */
@@ -78,14 +88,20 @@ export type SessionEvent =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "toolCall"; readonly name: string; readonly parameters: unknown }
   | { readonly type: "toolResult"; readonly name: string; readonly result: ToolResult }
+  | { readonly type: "compacted"; readonly summary: string; readonly keptFrom: string }
   | { readonly type: "turnEnded" };
 
 export interface ReadingSession {
   /** Sends the reader's message and resolves when the agent has finished its turn. */
-  prompt(text: string): Promise<void>;
+  prompt(
+    text: string,
+    turn?: { readonly readerId: string; readonly agentId: string; readonly signal: AbortSignal },
+  ): Promise<void>;
   subscribe(listener: (event: SessionEvent) => void): () => void;
   /** The text of the agent's last answer. */
   lastAnswer(): string;
+  /** Completes an isolated request with the model and credential snapshot of the current turn. */
+  complete(request: CompletionRequest): Promise<CompletionOutcome>;
   abort(): Promise<void>;
   dispose(): void;
 }
@@ -98,4 +114,12 @@ export interface AgentRuntime {
   model(providerId: string, modelId: string): ModelInfo | undefined;
   complete(request: CompletionRequest): Promise<CompletionOutcome>;
   startSession(options: SessionOptions): Promise<ReadingSession>;
+}
+
+export class MissingCredentialError extends Error {
+  override name = "MissingCredentialError";
+}
+
+export class ProviderError extends Error {
+  override name = "ProviderError";
 }

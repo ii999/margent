@@ -185,6 +185,46 @@ test("a popover streams into its card and leaves nothing when dismissed", async 
   expect(peer.layer.patches).toEqual([]);
 });
 
+test("a popover follow-up seeds a passage thread and names its passage in the chat panel", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1050, height: 850 });
+  const peer = await library(context);
+  await open(page);
+  await select(page, "p7", 7, 13);
+  await page.getByRole("button", { name: "Meaning", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (!request) throw new Error("Missing operation request");
+  const operation = peer.operation("op1", request);
+  operation.start("popover", 30);
+  operation.end({
+    kind: "popover",
+    body: [
+      { type: "paragraph", id: "result", content: [{ type: "text", text: "A person who reads." }] },
+    ],
+  });
+  await page.getByRole("button", { name: "Ask a follow-up" }).click();
+  await page.getByRole("textbox", { name: "Ask a follow-up" }).fill("In this chapter?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() => peer.chatRequests[0]?.seed)
+    .toEqual({ kind: "operation", operationId: "op1" });
+  const thread = page.locator("[data-thread]");
+  await expect(thread.getByText("A person who reads.")).toBeVisible();
+  await thread.locator("..").locator("summary").click();
+  await expect(thread).toBeHidden();
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "reader In this chapter?" }).click();
+  await expect(thread.getByText("In this chapter?")).toBeVisible();
+  await page.getByRole("button", { name: "Patches", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Switch off" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Inspect patch" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Delete" })).toHaveCount(0);
+});
+
 test("selecting a rendered formula sends its original TeX to the selected action", async ({
   page,
   context,

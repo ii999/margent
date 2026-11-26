@@ -42,6 +42,7 @@ import {
 /** Where a link found in a document leads. */
 export type LinkResolution =
   | { readonly kind: "external"; readonly href: string }
+  | { readonly kind: "location"; readonly blockId: string }
   | { readonly kind: "internal"; readonly document: string; readonly fragment?: string }
   | { readonly kind: "unresolved" };
 
@@ -1687,6 +1688,11 @@ class DocumentConverter {
     if (resolution.kind === "external") {
       const target = { kind: "external" as const, href: resolution.href };
       return [wrapInline((inner) => ({ type: "link", target, children: inner }), children)];
+    }
+    if (resolution.kind === "location") {
+      return [
+        wrapInline((inner) => ({ type: "link", target: resolution, children: inner }), children),
+      ];
     }
     const marker = this.source.pendingLink(
       this.document,

@@ -77,13 +77,25 @@ interface VersionInputs {
   readonly index: WinnowIndex;
 }
 
+interface ConversationInputs {
+  readonly messageIds: readonly string[];
+  readonly addresses: readonly string[];
+  readonly reader: ExactIndex;
+  readonly agent: WinnowIndex;
+}
+
 export class GateInputs {
   readonly #library: Library;
   /** The derived inputs of each source version, which never changes, by `source/version`. */
   readonly #versions = new Map<string, VersionInputs>();
+  readonly #conversations = new Map<string, ConversationInputs>();
 
   constructor(library: Library) {
     this.#library = library;
+  }
+
+  conversationChanged(sourceId: string): void {
+    this.#conversations.delete(sourceId);
   }
 
   /**
@@ -98,11 +110,14 @@ export class GateInputs {
     };
     const notes: string[] = [];
     const documents: WinnowIndex[] = [];
+    const conversations: PolicyMaterial[] = [];
+    const sources = new Set<string>();
     const current = new Set<string>();
     for (const { sourceId, versionId } of await this.#library.versions()) {
       current.add(`${sourceId}/${versionId}`);
       const summary = await this.#library.summary(sourceId);
       if (summary === undefined) continue;
+      sources.add(sourceId);
       const version = await this.#version(sourceId, versionId);
       if (summary.trust === "ownWriting") version.addresses.forEach(allow);
       if (!inContext.has(sourceId)) documents.push(version.index);
@@ -111,15 +126,48 @@ export class GateInputs {
         content.addresses.forEach(allow);
         notes.push(...content.texts.map(withoutAddresses));
       }
+      const conversation = await this.#conversation(sourceId);
+      conversation.addresses.forEach(allow);
+      conversations.push(
+        { kind: "conversation", index: conversation.reader },
+        { kind: "conversation", index: conversation.agent },
+      );
     }
     for (const key of this.#versions.keys()) {
       if (!current.has(key)) this.#versions.delete(key);
     }
+    for (const sourceId of this.#conversations.keys()) {
+      if (!sources.has(sourceId)) this.#conversations.delete(sourceId);
+    }
     const material: PolicyMaterial[] = [
       { kind: "notes", index: new ExactIndex(notes, PRIVATE_RUN) },
+      ...conversations,
       ...documents.map((index) => ({ kind: "otherDocument" as const, index })),
     ];
     return { allowed, material };
+  }
+
+  async #conversation(sourceId: string): Promise<ConversationInputs> {
+    const messages = (await this.#library.conversations(sourceId)).flatMap(
+      ({ messages }) => messages,
+    );
+    const messageIds = messages.map(({ id }) => id);
+    const cached = this.#conversations.get(sourceId);
+    if (
+      cached?.messageIds.length === messageIds.length &&
+      cached.messageIds.every((id, index) => id === messageIds[index])
+    )
+      return cached;
+    const reader = messages.filter(({ role }) => role === "reader").map(({ text }) => text);
+    const agent = messages.filter(({ role }) => role === "agent").map(({ text }) => text);
+    const inputs = {
+      messageIds,
+      addresses: reader.flatMap(addressesIn),
+      reader: new ExactIndex(reader.map(withoutAddresses), PRIVATE_RUN),
+      agent: new WinnowIndex(agent.map(withoutAddresses), WINDOW, DOCUMENT_RUN - WINDOW + 1),
+    };
+    this.#conversations.set(sourceId, inputs);
+    return inputs;
   }
 
   async #version(sourceId: string, versionId: string): Promise<VersionInputs> {

@@ -54,6 +54,7 @@ export type Decoration = {
   | { readonly type: "highlight" }
   | { readonly type: "marginNote"; readonly note: readonly Block<Composed>[] }
   | { readonly type: "popover"; readonly body: readonly Block<Composed>[] }
+  | { readonly type: "conversation"; readonly conversationId: string }
 );
 
 /** A rewrite of `[start, end)` of one version of a block into a text of `length` characters. */
@@ -82,7 +83,7 @@ export interface ComposedChapter {
 export interface ComposedDocument {
   readonly sourceId: string;
   readonly chapters: readonly ComposedChapter[];
-  /** Highlights, margin notes, and popovers, in layer order. */
+  /** Annotations displayed on their ranges, in layer order. */
   readonly decorations: readonly Decoration[];
   /** The state of every patch of the layer, in layer order. */
   readonly patches: ReadonlyMap<string, PatchState>;
@@ -204,6 +205,13 @@ export function compose(
           ...placement,
           type: "popover",
           body: blocksWithOrigin(patch.body, origin),
+        });
+        break;
+      case "conversation":
+        decorations.push({
+          ...placement,
+          type: "conversation",
+          conversationId: patch.conversationId,
         });
         break;
     }

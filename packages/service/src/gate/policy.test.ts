@@ -187,6 +187,22 @@ describe("the policy module", () => {
 });
 
 describe("the winnowing index", () => {
+  it("requires 32 shared characters even when shorter runs have matching fingerprints", () => {
+    const shared = "abcdefghijklmnopqrstuvwxyz123456";
+    const index = new WinnowIndex([`LEFT${shared}RIGHT`], 16, 17);
+    expect(index.shares(`red${shared.slice(0, 31)}ending`)).toBe(false);
+    expect(index.shares(`red${shared}ending`)).toBe(true);
+    expect(index.shares(shared.slice(0, 31))).toBe(false);
+  });
+
+  it("case folds sharp S, sigma and Cherokee while preserving dotless i", () => {
+    expect(normalize("Straße STRAẞE STRASSE")).toBe("strassestrassestrasse");
+    expect(normalize("ΟΣ Οσ Ος")).toBe("οσοσοσ");
+    expect(normalize("Ꭰꭰ I ı İ")).toBe("ᎠᎠiıi");
+    const material = new ExactIndex(["Die Straße entlang"], 16);
+    expect(material.shares(normalize("DIE STRAẞE ENTLANG"))).toBe(true);
+    expect(material.shares("diestrasseentla")).toBe(false);
+  });
   it("finds every shared run of 32 characters", () => {
     const index = new WinnowIndex([OTHER_DOCUMENT], 16, 17);
     const text = normalize(OTHER_DOCUMENT);

@@ -8,15 +8,17 @@
 // least `k + w - 1` characters while storing about 2 / (w + 1) of the windows.
 
 /**
- * The normal form of text for comparison: NFKC, case-folded, letters and digits only. Uppercasing
- * before lowercasing folds the characters whose lowercase forms differ, such as "ß" and "SS" or
- * final and medial sigma, as full case folding does.
+ * The normal form of text for comparison: NFKC, default Unicode case folding, letters and digits.
+ * Uppercase then lowercase expands ligatures and folds variant letters. Default folding preserves
+ * dotless i, uses uppercase Cherokee, expands both forms of sharp S, and uses medial sigma.
  */
 export function normalize(text: string): string {
   return text
     .normalize("NFKC")
-    .toUpperCase()
-    .toLowerCase()
+    .replace(/[^ı\u13a0-\u13ff\uab70-\uabbf]+/gu, (run) =>
+      run.replaceAll("ẞ", "ß").toUpperCase().toLowerCase().replaceAll("ς", "σ"),
+    )
+    .replace(/[\u13a0-\u13ff\uab70-\uabbf]/gu, (letter) => letter.toUpperCase())
     .normalize("NFKC")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
@@ -169,20 +171,25 @@ export class ExactIndex implements MaterialIndex {
 }
 
 /**
- * Finds every shared run of at least `k + w - 1` characters by winnowing. A shorter shared run of
- * at least `k` characters is found when both sides select one of its windows.
+ * Finds every shared run of at least `k + w - 1` characters by winnowing. The fingerprints
+ * identify candidates, and the normalized text confirms the length of the shared run.
  */
 export class WinnowIndex implements MaterialIndex {
   readonly #fingerprints: Float64Array;
   readonly #k: number;
   readonly #w: number;
+  readonly #material: string[] = [];
 
   constructor(texts: Iterable<string>, k: number, w: number) {
     this.#k = k;
     this.#w = w;
     const all: number[] = [];
     for (const text of texts) {
-      for (const hash of winnow(windowHashes(codePoints(normalize(text)), k), w)) all.push(hash);
+      const normalized = normalize(text);
+      const points = codePoints(normalized);
+      if (points.length < k + w - 1) continue;
+      this.#material.push(normalized);
+      for (const hash of winnow(windowHashes(points, k), w)) all.push(hash);
     }
     this.#fingerprints = sortedUnique(all);
   }
@@ -193,8 +200,19 @@ export class WinnowIndex implements MaterialIndex {
 
   shares(normalized: string): boolean {
     if (this.#fingerprints.length === 0) return false;
-    return winnow(windowHashes(codePoints(normalized), this.#k), this.#w).some((hash) =>
-      contains(this.#fingerprints, hash),
-    );
+    const points = codePoints(normalized);
+    const threshold = this.#k + this.#w - 1;
+    if (points.length < threshold) return false;
+    if (
+      !winnow(windowHashes(points, this.#k), this.#w).some((hash) =>
+        contains(this.#fingerprints, hash),
+      )
+    )
+      return false;
+    for (let index = 0; index + threshold <= points.length; index++) {
+      const run = String.fromCodePoint(...points.subarray(index, index + threshold));
+      if (this.#material.some((text) => text.includes(run))) return true;
+    }
+    return false;
   }
 }

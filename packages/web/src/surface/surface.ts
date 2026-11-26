@@ -36,6 +36,7 @@ export interface SurfaceOptions {
   readonly onPosition: (position: ViewPosition) => void;
   /** Called for a link to a block that the displayed chapter does not contain. */
   readonly onNavigate: (blockId: string) => void;
+  readonly onPreview: (blockId: string, link: HTMLAnchorElement) => void;
   readonly openExternal: (url: string) => void;
   readonly onBlocked?: (blocked: BlockedChip) => void;
   readonly onSelection?: (selection: Selection | undefined) => void;
@@ -54,6 +55,8 @@ export class DocumentSurface {
   #leafText: ReadonlyMap<string, string> = new Map();
   #fontSize = 18;
   #width = 0;
+  #containerWidth = 0;
+  #estimateFrame = 0;
   /** The block at the top of the view and its distance from the container's top edge. */
   #anchor: { element: Element; top: number } | undefined;
   #lastReported: ViewPosition | undefined;
@@ -73,10 +76,20 @@ export class DocumentSurface {
     this.#options = options;
     this.#resizeObserver = new ResizeObserver(() => {
       this.#keepAnchor();
-      if (this.#article !== undefined && this.#article.clientWidth !== this.#width) {
-        this.#estimate();
+      if (
+        this.#article &&
+        !this.#estimateFrame &&
+        (this.#article.clientWidth !== this.#width ||
+          options.container.clientWidth !== this.#containerWidth)
+      ) {
+        // Changing a margin disclosure resizes the observed chapter.
+        this.#estimateFrame = requestAnimationFrame(() => {
+          this.#estimateFrame = 0;
+          this.#estimate();
+        });
       }
     });
+    this.#resizeObserver.observe(options.container);
     this.#mathObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -323,6 +336,25 @@ export class DocumentSurface {
     }
   }
 
+  screenOffset(position: ViewPosition): number | undefined {
+    const mapped = this.#patchView && toDisplayPosition(this.#patchView.composed, position);
+    if (mapped?.ok) position = mapped.value;
+    const element = this.#element(position.blockId);
+    return (
+      element &&
+      ((position.offset > 0 ? lineTopAt(element, position.offset) : undefined) ??
+        element.getBoundingClientRect().top) - this.#options.container.getBoundingClientRect().top
+    );
+  }
+
+  restoreOffset(position: ViewPosition, offset: number): void {
+    const current = this.screenOffset(position);
+    if (current !== undefined) {
+      this.#setScroll(this.#options.container.scrollTop + current - offset);
+      this.#captureAnchor();
+    }
+  }
+
   /** Whether the displayed chapter contains the block. */
   contains(blockId: string): boolean {
     return this.#element(blockId) !== undefined;
@@ -497,6 +529,7 @@ export class DocumentSurface {
       return;
     }
     this.#width = article.clientWidth;
+    this.#containerWidth = this.#options.container.clientWidth;
     for (const note of article.querySelectorAll<HTMLDetailsElement>(".margin-note")) {
       const layout = this.#options.container.clientWidth >= 980 ? "wide" : "narrow";
       if (note.dataset["layout"] !== layout) {
@@ -604,13 +637,17 @@ export class DocumentSurface {
    * Follows a link that the renderer produced, wherever it is displayed: an outside address opens
    * in the browser, and a link into the document goes to its block.
    */
-  followLink(link: HTMLAnchorElement): void {
+  followLink(link: HTMLAnchorElement, preview = true): void {
     if (link.dataset["external"] !== undefined) {
       this.#options.openExternal(link.href);
       return;
     }
     const target = link.dataset["target"];
     if (target === undefined) {
+      return;
+    }
+    if (preview && link.hasAttribute("data-location")) {
+      this.#options.onPreview(target, link);
       return;
     }
     if (!this.scrollTo({ blockId: target, offset: 0 }, { flash: true })) {
@@ -622,6 +659,8 @@ export class DocumentSurface {
     this.#decorationCleanup?.();
     this.#decorationCleanup = undefined;
     cancelAnimationFrame(this.#transitionFrame);
+    cancelAnimationFrame(this.#estimateFrame);
+    this.#estimateFrame = 0;
     cancelAnimationFrame(this.#frame);
     this.#frame = 0;
     for (const animation of this.#animations) animation.finish();
@@ -666,7 +705,7 @@ function firstBelow(elements: readonly Element[], y: number): number {
   return low;
 }
 
-function renderMath(element: HTMLElement): void {
+export function renderMath(element: HTMLElement): void {
   const tex = element.dataset["tex"];
   if (tex === undefined) {
     return;

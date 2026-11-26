@@ -323,6 +323,7 @@ class Renderer {
         } else {
           element.href = `#${node.target.blockId}`;
           element.dataset["target"] = node.target.blockId;
+          element.dataset["location"] = "";
         }
         this.#inlines(element, node.children);
         return element;

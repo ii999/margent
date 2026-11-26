@@ -69,8 +69,18 @@ export interface PopoverPatch extends PatchHeader {
   readonly body: readonly Block[];
 }
 
+/** Anchors a conversation to a passage. Its messages are stored separately. */
+export interface ConversationPatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "conversation";
+  readonly author: "reader";
+  readonly trigger: { readonly kind: "conversation" };
+  readonly conversationId: string;
+}
+
 export type TransformPatch = RewritePatch;
-export type AnnotationPatch = HighlightPatch | MarginNotePatch | InsertBlocksPatch | PopoverPatch;
+export type AnnotationPatch =
+  HighlightPatch | MarginNotePatch | InsertBlocksPatch | PopoverPatch | ConversationPatch;
 export type Patch = TransformPatch | AnnotationPatch;
 
 /**

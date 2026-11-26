@@ -78,9 +78,14 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
         case id, name, baseUrl, models
     }
 
+    /// Whether `id` has the form that `newID` makes.
+    static func isValidID(_ id: String) -> Bool {
+        id.wholeMatch(of: /endpoint-[0-9a-f]{12}/) != nil
+    }
+
     func problems() -> Set<Problem> {
         var problems = Set<Problem>()
-        if id.wholeMatch(of: /endpoint-[0-9a-f]{12}/) == nil {
+        if !Self.isValidID(id) {
             problems.insert(.id)
         }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,7 +322,15 @@ enum ModelEndpoints {
         let defaults = UserDefaults.standard
         do {
             if let data = defaults.data(forKey: settingsKey) {
-                return try JSONDecoder().decode(Settings.self, from: data)
+                var settings = withValidIDs(try JSONDecoder().decode(Settings.self, from: data))
+                // An endpoint's key account is its ID, or its ID with a suffix; any other account,
+                // which only an outside change of the user defaults can store, could name another
+                // provider's key. Such an endpoint gets an account without a key instead.
+                for (id, account) in settings.keyAccounts where !ownsAccount(id, account) {
+                    logger.error("A stored endpoint names a key account that is not its own; its key is not used")
+                    settings.keyAccounts[id] = "\(id).unbound"
+                }
+                return settings
             }
             var settings = Settings()
             if let data = defaults.data(forKey: earlierKeys.endpoints) {
@@ -332,11 +345,37 @@ enum ModelEndpoints {
             for id in earlierAccounts.keys {
                 settings.keyAccounts[id] = "\(id).unbound"
             }
-            return settings
+            return withValidIDs(settings)
         } catch {
             logger.error("The stored model endpoints could not be read: \(error.localizedDescription, privacy: .public)")
             throw .endpoints
         }
+    }
+
+    /// The settings without the endpoints, agreements, and key accounts whose endpoint ID is not
+    /// one that `ModelEndpoint.newID` makes. Only an outside change of the user defaults can store
+    /// such an ID, and an endpoint's key account derives from it, so an ID such as a built-in
+    /// provider's would let removing the endpoint remove that provider's key. Dropping the entry
+    /// removes it with the next save and touches no Keychain item.
+    private static func withValidIDs(_ settings: Settings) -> Settings {
+        var valid = settings
+        valid.endpoints.removeAll { !ModelEndpoint.isValidID($0.id) }
+        valid.agreements = settings.agreements.filter { ModelEndpoint.isValidID($0.key) }
+        valid.keyAccounts = settings.keyAccounts.filter { ModelEndpoint.isValidID($0.key) }
+        if valid.endpoints.count != settings.endpoints.count || valid.agreements.count != settings.agreements.count
+            || valid.keyAccounts.count != settings.keyAccounts.count {
+            logger.error("Stored model endpoints with an invalid ID are ignored")
+        }
+        return valid
+    }
+
+    /// Whether `account` is one the endpoint `id` can own: its ID, a replacement item named after
+    /// it, or the account without a key that earlier storage leads to.
+    private static func ownsAccount(_ id: String, _ account: String) -> Bool {
+        guard account.hasPrefix(id) else { return false }
+        let suffix = account.dropFirst(id.count)
+        return suffix.isEmpty || suffix == ".unbound"
+            || suffix.wholeMatch(of: /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil
     }
 
     private static func write(_ settings: Settings) throws(CredentialError) {

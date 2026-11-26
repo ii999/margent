@@ -2,14 +2,23 @@
 // call at the endpoint's address, against a local server that answers as such an endpoint does.
 
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LaunchConfigError, parseShellMessage } from "../launch.js";
 import { Credentials } from "./credentials.js";
 import { PiRuntime } from "./pi.js";
 import { OFFERED_PROVIDERS, type Endpoint } from "./providers.js";
 import { AgentSettings } from "./agent.js";
-import type { Installation } from "../library/installation.js";
+import { createHandlers } from "../api.js";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import { createParts } from "../testing/agent.js";
 
 const ID = "endpoint-0123456789ab";
 const KEY = "sk-gateway-5d1f0e9c8b7a6f5e";
@@ -23,25 +32,50 @@ interface Received {
 let server: Server;
 let address: string;
 let received: Received[];
+let requestTool: boolean;
+let answerRequest: ((request: Received) => string) | undefined;
 
 beforeEach(async () => {
   received = [];
+  requestTool = false;
+  answerRequest = undefined;
   server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
     request.on("end", () => {
-      received.push({
+      const recorded = {
         url: request.url,
         headers: request.headers,
         body: JSON.parse(body) as Record<string, unknown>,
-      });
+      };
+      received.push(recorded);
       response.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = (choice: object, usage?: object) =>
         `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, ...choice }], ...(usage === undefined ? {} : { usage }) })}\n\n`;
-      response.write(
-        chunk({ delta: { role: "assistant", content: "An answer " }, finish_reason: null }),
-      );
-      response.write(chunk({ delta: { content: "from the endpoint." }, finish_reason: null }));
+      if (requestTool) {
+        requestTool = false;
+        response.write(
+          chunk({
+            delta: {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "test-tool",
+                  type: "function",
+                  function: { name: "read_blocks", arguments: "{}" },
+                },
+              ],
+            },
+            finish_reason: null,
+          }),
+        );
+        response.write(chunk({ delta: {}, finish_reason: "tool_calls" }));
+        response.end("data: [DONE]\n\n");
+        return;
+      }
+      const answer = answerRequest?.(recorded) ?? "An answer from the endpoint.";
+      response.write(chunk({ delta: { role: "assistant", content: answer }, finish_reason: null }));
       response.write(
         chunk(
           { delta: {}, finish_reason: "stop" },
@@ -172,6 +206,7 @@ describe("OpenAI-compatible endpoints", () => {
       model: { provider: ID, id: "qwen-reader" },
       systemPrompt: "You help the reader.",
       tools: [],
+      history: [],
       onUsage: () => undefined,
     });
     await session.prompt("First question.");
@@ -196,6 +231,139 @@ describe("OpenAI-compatible endpoints", () => {
       "/v1/chat/completions",
       "/v2/chat/completions",
     ]);
+  });
+
+  it("keeps the key and address through tool calls when the endpoint is edited mid-turn", async () => {
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    const replacementKey = "sk-edited-endpoint-test-key";
+    const configure = (key: string, baseUrl: string) => {
+      credentials.replace({
+        keys: { [ID]: key },
+        agreed: [ID],
+        endpoints: [endpoint(baseUrl)],
+        refused: [],
+      });
+    };
+    configure(KEY, address);
+    const session = await runtime.startSession({
+      model: { provider: ID, id: "qwen-reader" },
+      systemPrompt: "Help the reader.",
+      tools: [
+        {
+          name: "read_blocks",
+          label: "Read blocks",
+          description: "Read a passage.",
+          parameters: Type.Object({}),
+          execute: () => {
+            configure(replacementKey, address.replace(/\/v1$/u, "/v2"));
+            return Promise.resolve({ text: "A passage." });
+          },
+        },
+      ],
+      history: [],
+      onUsage: () => undefined,
+    });
+    try {
+      requestTool = true;
+      await session.prompt("Read the passage.");
+      await session.prompt("Now explain it.");
+    } finally {
+      session.dispose();
+    }
+    expect(received.map(({ url, headers }) => [url, headers.authorization])).toEqual([
+      ["/v1/chat/completions", `Bearer ${KEY}`],
+      ["/v1/chat/completions", `Bearer ${KEY}`],
+      ["/v2/chat/completions", `Bearer ${replacementKey}`],
+    ]);
+  });
+
+  it("runs the conversation reviewer on the endpoint revision and key of the reading turn", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "interleaf-endpoint-review-"));
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    const configure = (key: string, baseUrl: string) => {
+      credentials.replace({
+        keys: { [ID]: key },
+        agreed: [ID],
+        endpoints: [endpoint(baseUrl)],
+        refused: [],
+      });
+    };
+    const replacementKey = "sk-edited-review-test-key";
+    configure(KEY, address);
+    const sourceId = "source0001";
+    const versionId = "version001";
+    try {
+      const installation = await Installation.open(folder);
+      const storage = new FileStorage(installation.settings.library, installation.writerId);
+      await storage.initialize();
+      await storage.writeVersion(sourceId, versionId, {
+        metadata: {
+          kind: "markdown",
+          title: "The study",
+          authors: [],
+          importedAt: 1,
+          origin: { kind: "path", path: join(folder, "study.md") },
+        },
+        document: {
+          id: versionId,
+          chapters: [
+            {
+              id: "chapter",
+              title: "Chapter",
+              blocks: [
+                {
+                  id: "p1",
+                  type: "paragraph",
+                  content: [{ type: "text", text: "The sample was randomized." }],
+                },
+              ],
+            },
+          ],
+        },
+        assets: [],
+        originals: [],
+      });
+      const library = new Library({ storage, installation, clock: new HybridClock() });
+      await library.setTrust(sourceId, "untrusted");
+      const parts = createParts(library, installation, () => undefined, { credentials, runtime });
+      const handlers = createHandlers(parts);
+      answerRequest = () => {
+        if (received.length === 1) {
+          configure(replacementKey, address.replace(/\/v1$/u, "/v2"));
+          return "Read [the study](https://example.org/study).";
+        }
+        return received.length === 2 ? '{"decisions":[]}' : "A follow-up answer.";
+      };
+      const first = await handlers.startConversation(
+        { sourceId },
+        { versionId, scope: { kind: "global" }, message: "Find a study." },
+      );
+      if (first.status !== 200 || first.body === null) throw new Error("Expected a conversation.");
+      await parts.conversations.settled();
+      const reviewMessages = received[1]?.body["messages"] as { role: string; content: string }[];
+      expect(reviewMessages.map(({ role }) => role)).toEqual(["system", "user"]);
+      expect(reviewMessages[1]?.content).toContain("https://example.org/study");
+      expect(reviewMessages[1]?.content).not.toContain("The sample was randomized.");
+      expect(
+        (
+          await handlers.sendConversationMessage(
+            { sourceId, conversationId: first.body.conversationId },
+            { versionId, message: "Tell me more." },
+          )
+        ).status,
+      ).toBe(200);
+      await parts.conversations.settled();
+      expect(received.map(({ url, headers }) => [url, headers.authorization])).toEqual([
+        ["/v1/chat/completions", `Bearer ${KEY}`],
+        ["/v1/chat/completions", `Bearer ${KEY}`],
+        ["/v2/chat/completions", `Bearer ${replacementKey}`],
+      ]);
+      parts.conversations.cancelAll();
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 
   it("take no key for an endpoint whose notice the reader has not agreed to", async () => {

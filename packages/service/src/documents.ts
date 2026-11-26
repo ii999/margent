@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { applyTransaction, type Patch, type PatchLayer } from "@interleaf/document";
+import {
+  applyClientTransaction,
+  applyTransaction,
+  type Patch,
+  type PatchLayer,
+} from "@interleaf/document";
 import type {
   NumberedTransaction,
   ServerMessage,
@@ -22,6 +27,7 @@ interface OpenDocument {
 export class Documents {
   readonly #open = new Map<string, OpenDocument>();
   readonly #queues = new Map<string, Promise<unknown>>();
+  readonly #deletedConversations = new Map<string, Set<string>>();
   /** The sources that at least one client subscribes to. */
   readonly #subscribed = new Set<string>();
   /**
@@ -41,8 +47,12 @@ export class Documents {
   ) {}
 
   /** The current version of a source and its layer, or undefined for an unknown source. */
-  current(sourceId: string): Promise<{ versionId: string; layer: PatchLayer } | undefined> {
+  current(
+    sourceId: string,
+    refreshClosed = false,
+  ): Promise<{ versionId: string; layer: PatchLayer } | undefined> {
     return this.#run(sourceId, async () => {
+      if (refreshClosed && !this.#subscribed.has(sourceId)) this.#open.delete(sourceId);
       const document = await this.#load(sourceId);
       return document === undefined
         ? undefined
@@ -50,7 +60,7 @@ export class Documents {
     });
   }
 
-  #run<T>(sourceId: string, action: () => Promise<T>): Promise<T> {
+  #run<T>(sourceId: string, action: () => T | Promise<T>): Promise<T> {
     const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
     this.#queues.set(
       sourceId,
@@ -64,11 +74,12 @@ export class Documents {
     if (versionId === undefined) return undefined;
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
+    const layer = await this.library.loadLayer(sourceId, versionId);
     const document = {
       versionId,
       epoch: randomUUID(),
       sequence: 0,
-      layer: await this.library.loadLayer(sourceId, versionId),
+      layer: this.#withoutDeletedConversations(sourceId, layer)?.layer ?? layer,
       recent: [],
     };
     this.#open.set(sourceId, document);
@@ -78,6 +89,22 @@ export class Documents {
   submit(
     sourceId: string,
     request: SubmitTransactionRequest,
+  ): Promise<HandlerResult<"submitTransaction">> {
+    return this.#submit(sourceId, request, applyClientTransaction);
+  }
+
+  commit(
+    sourceId: string,
+    request: SubmitTransactionRequest,
+    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
+  ): Promise<HandlerResult<"submitTransaction">> {
+    return this.#submit(sourceId, request, applyTransaction, cancellation);
+  }
+
+  #submit(
+    sourceId: string,
+    request: SubmitTransactionRequest,
+    apply: typeof applyTransaction,
     cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
@@ -86,7 +113,7 @@ export class Documents {
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
         return { status: 409, body: { error: "versionMismatch", versionId: document.versionId } };
-      const applied = applyTransaction(document.layer, request.transaction);
+      const applied = apply(document.layer, request.transaction);
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
       const changedContent = new Map<string, { patch: Patch; operationIndex: number }>();
@@ -148,22 +175,70 @@ export class Documents {
           `restored images for source ${sourceId} could not be published: ${describeError(error)}`,
         );
       }
-      document.layer = applied.value.layer;
-      const transaction = {
-        sequence: ++document.sequence,
-        transactionId: request.transactionId,
-        transaction: request.transaction,
-      };
-      document.recent.push(transaction);
-      if (document.recent.length > 1000) document.recent.shift();
-      this.broadcast({
-        type: "layerTransaction",
+      this.#publish(
         sourceId,
-        versionId: document.versionId,
-        epoch: document.epoch,
-        transaction,
-      });
-      return { status: 200, body: { epoch: document.epoch, sequence: transaction.sequence } };
+        document,
+        applied.value.layer,
+        request.transactionId,
+        request.transaction,
+      );
+      return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
+    });
+  }
+
+  /** Returns whether the service is observing this deletion for the first time. */
+  observeConversationDeletion(sourceId: string, id: string): boolean {
+    const deleted = this.#deletedConversations.get(sourceId) ?? new Set<string>();
+    if (deleted.has(id)) return false;
+    deleted.add(id);
+    this.#deletedConversations.set(sourceId, deleted);
+    void this.#run(sourceId, () => {
+      const document = this.#open.get(sourceId);
+      if (document === undefined) return;
+      const updated = this.#withoutDeletedConversations(sourceId, document.layer);
+      if (updated !== undefined)
+        this.#publish(sourceId, document, updated.layer, randomUUID(), updated.transaction);
+    }).catch((error: unknown) => {
+      this.log(`conversation layer update failed for source ${sourceId}: ${describeError(error)}`);
+    });
+    return true;
+  }
+
+  #withoutDeletedConversations(sourceId: string, layer: PatchLayer) {
+    const deleted = this.#deletedConversations.get(sourceId);
+    if (deleted === undefined) return;
+    const operations = layer.patches.flatMap((patch) =>
+      patch.operation === "conversation" && deleted.has(patch.conversationId)
+        ? [{ type: "remove" as const, patchId: patch.id }]
+        : [],
+    );
+    if (operations.length === 0) return;
+    const transaction = { operations };
+    const applied = applyTransaction(layer, transaction);
+    if (!applied.ok)
+      throw new Error(
+        `Could not remove a deleted conversation's patch (${applied.error.reason.kind}).`,
+      );
+    return { layer: applied.value.layer, transaction };
+  }
+
+  #publish(
+    sourceId: string,
+    document: OpenDocument,
+    layer: PatchLayer,
+    transactionId: string,
+    transaction: SubmitTransactionRequest["transaction"],
+  ): void {
+    document.layer = layer;
+    const entry = { sequence: ++document.sequence, transactionId, transaction };
+    document.recent.push(entry);
+    if (document.recent.length > 1000) document.recent.shift();
+    this.broadcast({
+      type: "layerTransaction",
+      sourceId,
+      versionId: document.versionId,
+      epoch: document.epoch,
+      transaction: entry,
     });
   }
 
@@ -205,7 +280,11 @@ export class Documents {
    * layer is read again from the logs of all writers, so that records a file synchronization tool
    * delivered while the document was closed take effect, and a new epoch begins.
    */
-  subscribe(request: SubscribeLayer, deliver: (message: ServerMessage) => void): Promise<boolean> {
+  subscribe(
+    request: SubscribeLayer,
+    deliver: (message: ServerMessage) => void,
+    replay?: () => void,
+  ): Promise<boolean> {
     return this.#run(request.sourceId, async () => {
       if (request.after === undefined && !this.#subscribed.has(request.sourceId)) {
         this.#open.delete(request.sourceId);
@@ -234,6 +313,7 @@ export class Documents {
         });
       }
       this.onSubscribed(sourceId, deliver);
+      replay?.();
       return true;
     });
   }

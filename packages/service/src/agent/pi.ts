@@ -29,6 +29,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Credentials } from "./credentials.js";
 import type { Endpoint } from "./providers.js";
+import { MissingCredentialError, ProviderError } from "./runtime.js";
 import type {
   AgentRuntime,
   CallUsage,
@@ -235,41 +236,40 @@ export class PiRuntime implements AgentRuntime {
         return { kind: "failed", message: error.message };
       throw error;
     }
-    const model = this.#piModel(request.model);
-    const stream = this.#runtime.streamSimple(
-      model,
-      {
-        systemPrompt: request.systemPrompt,
-        messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
-      },
-      {
-        maxTokens: Math.min(request.maxTokens, model.maxTokens),
-        signal: request.signal,
-        sessionId: request.cacheKey,
-        timeoutMs: 120_000,
-      },
-    );
-    for await (const event of stream) {
-      if (event.type === "text_delta") request.onText(event.delta);
-    }
-    const message = await stream.result();
-    const usage = callUsage(message);
-    switch (message.stopReason) {
-      case "aborted":
-        return { kind: "cancelled", usage };
-      case "error":
-        return {
-          kind: "failed",
-          message: message.errorMessage ?? "The provider ended the request with an error.",
-          usage,
-        };
-      default:
-        return { kind: "completed", text: textOf(message), usage };
-    }
+    return complete(this.#runtime, this.#piModel(request.model), request);
   }
 
   async startSession(options: SessionOptions): Promise<ReadingSession> {
-    await this.#requireCredential(options.model.provider);
+    const provider = options.model.provider;
+    const snapshot = () => {
+      const key = this.#credentials.key(provider);
+      if (key === undefined) {
+        throw new MissingCredentialError(
+          `No API key is set for ${this.providerName(provider) ?? provider}.`,
+        );
+      }
+      const model = this.#runtime.getModel(provider, options.model.id);
+      if (model === undefined) throw new ProviderError("The model is no longer available.");
+      return {
+        key,
+        model,
+        endpoint: this.#credentials.endpoints().find((candidate) => candidate.id === provider),
+      };
+    };
+    let current = snapshot();
+    // Each session owns its credential resolver. Edits affect the next turn, while tools,
+    // retries, and compaction in the current turn keep the original endpoint and key.
+    const runtime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      modelsStore: new InMemoryModelsStore(),
+      refreshOnCreate: false,
+    });
+    const native = this.#runtime.getRegisteredNativeProvider(provider);
+    if (native !== undefined) runtime.registerNativeProvider(native);
+    if (current.endpoint !== undefined)
+      runtime.registerProvider(provider, endpointProvider(current.endpoint));
+    await runtime.setRuntimeApiKey(provider, current.key);
     const tools = options.tools.map((tool) =>
       defineTool({
         name: tool.name,
@@ -283,14 +283,44 @@ export class PiRuntime implements AgentRuntime {
         },
       }),
     );
+    const manager = SessionManager.inMemory(WORKING_DIRECTORY);
+    const restoredIds = new Map<string, string>();
+    const messageIds = new WeakMap<object, string>();
+    for (const entry of options.history) {
+      if (entry.role === "summary") {
+        manager.appendCompaction(entry.text, null, 0);
+        continue;
+      }
+      const timestamp = Date.now();
+      const message =
+        entry.role === "reader"
+          ? { role: "user" as const, content: entry.text, timestamp }
+          : {
+              role: "assistant" as const,
+              content: [{ type: "text" as const, text: entry.text }],
+              api: current.model.api,
+              provider,
+              model: current.model.id,
+              usage: zeroUsage(),
+              stopReason: "stop" as const,
+              timestamp,
+            };
+      const entryId = manager.appendMessage(message);
+      if (entry.id !== undefined) restoredIds.set(entryId, entry.id);
+    }
     const { session } = await createAgentSession({
       cwd: WORKING_DIRECTORY,
-      model: this.#piModel(options.model),
+      model: current.model,
       thinkingLevel: "off",
-      modelRuntime: this.#runtime,
-      settingsManager: SettingsManager.inMemory(),
+      modelRuntime: runtime,
+      settingsManager: SettingsManager.inMemory({
+        compaction: {
+          reserveTokens: Math.min(16384, Math.floor(current.model.contextWindow / 4)),
+          keepRecentTokens: Math.min(20000, Math.floor(current.model.contextWindow / 3)),
+        },
+      }),
       resourceLoader: new ReadingResourceLoader(options.systemPrompt),
-      sessionManager: SessionManager.inMemory(WORKING_DIRECTORY),
+      sessionManager: manager,
       // An allowlist: only the reading tools are active, and pi's read, bash, edit, and write are
       // neither active nor sent to the model.
       tools: tools.map((tool) => tool.name),
@@ -301,6 +331,9 @@ export class PiRuntime implements AgentRuntime {
       for (const listener of listeners) listener(event);
     };
     let lastAnswer = "";
+    let lastResponse: AssistantMessage | undefined;
+    let turn: Parameters<ReadingSession["prompt"]>[1];
+    let pendingSummary: string | undefined;
     session.subscribe((event) => {
       switch (event.type) {
         case "message_update":
@@ -309,12 +342,43 @@ export class PiRuntime implements AgentRuntime {
           }
           break;
         case "message_end":
-          if (event.message.role === "assistant") {
-            options.onUsage(callUsage(event.message));
-            const text = textOf(event.message);
-            if (text !== "") lastAnswer = text;
+          if (event.message.role === "user" && turn !== undefined) {
+            messageIds.set(event.message, turn.readerId);
+          } else if (event.message.role === "assistant") {
+            lastResponse = event.message;
+            options.onUsage(callUsage(event.message), "conversation");
+            if (event.message.stopReason === "stop" || event.message.stopReason === "length") {
+              lastAnswer = textOf(event.message);
+              if (turn !== undefined) {
+                messageIds.set(event.message, turn.agentId);
+                if (pendingSummary !== undefined) {
+                  emit({ type: "compacted", summary: pendingSummary, keptFrom: turn.agentId });
+                  pendingSummary = undefined;
+                }
+              }
+            }
           }
           break;
+        case "compaction_end": {
+          const result = event.result;
+          if (result === undefined) break;
+          if (result.usage !== undefined) {
+            options.onUsage(callUsageFor(current.model, result.usage), "compaction");
+          }
+          const branch = manager.getBranch();
+          const from = branch.findIndex((entry) => entry.id === result.firstKeptEntryId);
+          if (from === -1) break;
+          const keptFrom = branch.slice(from).flatMap((entry) => {
+            if (entry.type !== "message") return [];
+            const id = restoredIds.get(entry.id) ?? messageIds.get(entry.message);
+            return id === undefined ? [] : [id];
+          })[0];
+          // A cut during overflow recovery can keep only tool traffic until the retry answers.
+          pendingSummary = keptFrom === undefined ? result.summary : undefined;
+          if (keptFrom !== undefined)
+            emit({ type: "compacted", summary: result.summary, keptFrom });
+          break;
+        }
         case "tool_execution_start":
           emit({ type: "toolCall", name: event.toolName, parameters: event.args });
           break;
@@ -333,33 +397,100 @@ export class PiRuntime implements AgentRuntime {
       }
     });
     return {
-      prompt: async (text) => {
-        await this.#requireCredential(options.model.provider);
-        // An endpoint the reader edited since the session started is registered anew, with its
-        // current address and limits; the session follows it, and fails when the model is gone.
-        const model = this.#piModel(options.model);
-        const current = session.model;
+      prompt: async (text, nextTurn) => {
+        const next = snapshot();
         if (
-          current?.baseUrl !== model.baseUrl ||
-          current.id !== model.id ||
-          current.contextWindow !== model.contextWindow ||
-          current.maxTokens !== model.maxTokens
+          JSON.stringify(current.endpoint) !== JSON.stringify(next.endpoint) &&
+          next.endpoint !== undefined
         ) {
-          await session.setModel(model);
+          runtime.unregisterProvider(provider);
+          runtime.registerProvider(provider, endpointProvider(next.endpoint));
         }
-        await session.prompt(text);
+        if (current.key !== next.key) await runtime.setRuntimeApiKey(provider, next.key);
+        if (current.model !== next.model) {
+          await session.setModel(next.model);
+          session.settingsManager.applyOverrides({
+            compaction: {
+              reserveTokens: Math.min(16384, Math.floor(next.model.contextWindow / 4)),
+              keepRecentTokens: Math.min(20000, Math.floor(next.model.contextWindow / 3)),
+            },
+          });
+        }
+        current = next;
+        const signal = nextTurn?.signal;
+        signal?.throwIfAborted();
+        turn = nextTurn;
+        lastAnswer = "";
+        lastResponse = undefined;
+        pendingSummary = undefined;
+        const abort = () => {
+          void session.abort();
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        try {
+          await session.prompt(text);
+          await session.waitForIdle();
+          signal?.throwIfAborted();
+          const response = lastResponse as AssistantMessage | undefined;
+          if (response?.stopReason === "error" || response?.stopReason === "aborted") {
+            throw new ProviderError(
+              response.errorMessage ?? "The provider did not finish the request.",
+            );
+          }
+        } finally {
+          signal?.removeEventListener("abort", abort);
+          turn = undefined;
+        }
       },
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
       lastAnswer: () => lastAnswer,
+      complete: (request) => complete(runtime, current.model, request),
       abort: () => session.abort(),
       dispose: () => {
         listeners.clear();
         session.dispose();
       },
     };
+  }
+}
+
+async function complete(
+  runtime: ModelRuntime,
+  model: Model<Api>,
+  request: CompletionRequest,
+): Promise<CompletionOutcome> {
+  const stream = runtime.streamSimple(
+    model,
+    {
+      systemPrompt: request.systemPrompt,
+      messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
+    },
+    {
+      maxTokens: Math.min(request.maxTokens, model.maxTokens),
+      signal: request.signal,
+      sessionId: request.cacheKey,
+      timeoutMs: 120_000,
+    },
+  );
+  for await (const event of stream) {
+    if (event.type === "text_delta") request.onText(event.delta);
+  }
+  const message = await stream.result();
+  const usage = callUsage(message);
+  switch (message.stopReason) {
+    case "aborted":
+      return { kind: "cancelled", usage };
+    case "error":
+      return {
+        kind: "failed",
+        message: message.errorMessage ?? "The provider ended the request with an error.",
+        usage,
+      };
+    default:
+      return { kind: "completed", text: textOf(message), usage };
   }
 }
 
@@ -388,11 +519,6 @@ function endpointProvider(endpoint: Endpoint): Parameters<ModelRuntime["register
   };
 }
 
-/** A model call for a provider the reader has not given a credential for. */
-export class MissingCredentialError extends Error {
-  override name = "MissingCredentialError";
-}
-
 function modelInfo(model: Model<Api>): ModelInfo {
   return {
     provider: model.provider,
@@ -404,15 +530,29 @@ function modelInfo(model: Model<Api>): ModelInfo {
 }
 
 function callUsage(message: AssistantMessage): CallUsage {
-  const usage: Usage = message.usage;
+  return callUsageFor({ provider: message.provider, id: message.model }, message.usage);
+}
+
+function callUsageFor(model: { provider: string; id: string }, usage: Usage): CallUsage {
   return {
-    provider: message.provider,
-    model: message.model,
+    provider: model.provider,
+    model: model.id,
     input: usage.input,
     output: usage.output,
     cacheRead: usage.cacheRead,
     cacheWrite: usage.cacheWrite,
     cost: usage.cost.total,
+  };
+}
+
+function zeroUsage(): Usage {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
 }
 

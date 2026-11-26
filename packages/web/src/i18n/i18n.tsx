@@ -50,9 +50,18 @@ export function translator(language: Language): Translator {
   return t;
 }
 
-/** The language for a device without a chosen one: Chinese when the system prefers it. */
-export function defaultLanguage(): Language {
-  return navigator.languages.some((tag) => tag.toLowerCase().startsWith("zh")) ? "zh-Hans" : "en";
+/**
+ * The language for a device without a chosen one: the first of the system's preferred languages
+ * that the interface offers, and English when it offers none of them. The native shell applies the
+ * same rule, so its windows and the web core agree.
+ */
+export function defaultLanguage(languages: readonly string[] = navigator.languages): Language {
+  for (const tag of languages) {
+    const lower = tag.toLowerCase();
+    if (lower.startsWith("zh")) return "zh-Hans";
+    if (lower.startsWith("en")) return "en";
+  }
+  return "en";
 }
 
 const TranslatorContext = createContext<Translator>(translator("en"));

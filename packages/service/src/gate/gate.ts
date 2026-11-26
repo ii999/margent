@@ -45,6 +45,7 @@ export interface GateRun {
   readonly untrusted: boolean;
   readonly request: ReaderRequest;
   readonly model: { readonly provider: string; readonly id: string };
+  readonly complete?: AgentRuntime["complete"];
   readonly signal: AbortSignal;
   /** Records the usage of the reviewer's call. */
   readonly onUsage: (usage: CallUsage) => void;
@@ -78,6 +79,10 @@ export class Gate {
     });
   }
 
+  conversationChanged(sourceId: string): void {
+    this.#inputs.conversationChanged(sourceId);
+  }
+
   /** Decides on every outside link and image in `content` and returns the content to commit. */
   async apply<T>(content: T, run: GateRun): Promise<T> {
     run.signal.throwIfAborted();
@@ -85,6 +90,7 @@ export class Gate {
     collect(content, items);
     if (items.length === 0) return content;
     const verdicts = await this.#decide(items, run);
+    run.signal.throwIfAborted();
     const fetched = new Map<string, string | undefined>();
     for (const item of items) {
       if (item.kind !== "image" || verdicts.get(item.id)?.allow !== true) continue;
@@ -159,6 +165,7 @@ export class Gate {
     try {
       inputs = await this.#inputs.inputs(run.inContext);
     } catch (error) {
+      run.signal.throwIfAborted();
       this.#options.log(
         `the gate's inputs could not be read: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -166,6 +173,7 @@ export class Gate {
         verdicts.set(item.id, { allow: false, reason: { by: "reviewUnavailable" } });
       return verdicts;
     }
+    run.signal.throwIfAborted();
     const toReview: ReviewItem[] = [];
     for (const item of checked) {
       const decision = decide(item.address, inputs);
@@ -181,7 +189,7 @@ export class Gate {
     }
     if (toReview.length === 0) return verdicts;
     const outcome = await review(run.request, toReview, {
-      runtime: this.#options.runtime,
+      complete: run.complete ?? ((request) => this.#options.runtime.complete(request)),
       model: run.model,
       signal: run.signal,
       onUsage: run.onUsage,

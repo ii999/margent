@@ -45,8 +45,9 @@ export interface RunningOperation {
 
 /** A popover of this window: streaming, or ended and waiting for the reader to pin or dismiss. */
 export interface PopoverState {
+  readonly anchor: Anchor;
   readonly operationId: string;
-  readonly action: Action;
+  readonly action: Action | "conversation";
   readonly text: string;
   readonly body?: readonly Block[];
   /** Where the selection was on screen when the operation started. */
@@ -56,7 +57,7 @@ export interface PopoverState {
 /** An outcome that this window reports to the reader. */
 export type Report =
   | { readonly kind: "noCredential"; readonly action: Action }
-  | { readonly kind: "unavailable"; readonly action: Action }
+  | { readonly kind: "unavailable"; readonly action: Action | "conversation" }
   | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
   | { readonly kind: "rejected"; readonly action: Action }
   | { readonly kind: "internal"; readonly action: Action }
@@ -171,6 +172,19 @@ export class OperationTracker {
   }
 
   receive(message: ServerMessage): void {
+    if (message.type === "conversationPopover") {
+      if (message.sourceId !== this.#sourceId) return;
+      this.dismissPopover();
+      this.popover = {
+        anchor: message.anchor,
+        operationId: message.operationId,
+        action: "conversation",
+        text: "",
+        body: message.body,
+      };
+      this.#notify();
+      return;
+    }
     if (!isOperationMessage(message) || message.sourceId !== this.#sourceId) return;
     switch (message.type) {
       case "operationStarted": {
@@ -189,6 +203,7 @@ export class OperationTracker {
         if (mine && message.form === "popover") {
           const rect = this.#rects.get(message.transactionId);
           this.popover = {
+            anchor: message.anchor,
             operationId: message.operationId,
             action: message.action,
             text: "",

@@ -87,7 +87,7 @@ describe("agent sessions", () => {
         layer = applied.value.layer;
         return Promise.resolve({ ok: true });
       },
-      showPopover: () => undefined,
+      showPopover: () => false,
       gate: (content) => Promise.resolve(content),
       now: () => 1,
     });
@@ -96,6 +96,7 @@ describe("agent sessions", () => {
       model: { provider: SCRIPTED_PROVIDER, id: SCRIPTED_MODEL },
       systemPrompt: "You help the reader.",
       tools,
+      history: [],
       onUsage: (usage) => usages.push(usage),
     });
     await session.prompt("Highlight the sentence about the harbour freezing.");
@@ -173,7 +174,7 @@ describe("agent sessions", () => {
       visible: () => true,
       view: () => ({}),
       commit: () => Promise.resolve({ ok: true }),
-      showPopover: () => undefined,
+      showPopover: () => false,
       gate: (content) => Promise.resolve(content),
       now: () => 1,
     });
@@ -181,6 +182,7 @@ describe("agent sessions", () => {
       model: { provider: SCRIPTED_PROVIDER, id: SCRIPTED_MODEL },
       systemPrompt: "You help the reader.",
       tools,
+      history: [],
       onUsage: () => undefined,
     });
     await session.prompt("Explain block b1.");
