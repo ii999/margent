@@ -6,7 +6,7 @@
 // budget mode, and the checks of the gate. The installation also keeps the receipts of its pause
 // and gloss reports here. These files stay outside the library folder, which may be synchronized.
 
-import { open, readdir, rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { Type } from "typebox";
@@ -17,7 +17,13 @@ import {
   type GateSettings,
   type Settings,
 } from "@interleaf/protocol";
-import { createFileExclusively, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
+import {
+  createFileExclusively,
+  parseFailure,
+  readTextIfExists,
+  syncFolder,
+  writeFileAtomic,
+} from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import { DiagnosticError } from "../diagnostics.js";
 
@@ -140,12 +146,7 @@ export class Installation {
       const ids = [...receipts, id].slice(-PAUSE_RECEIPT_LIMIT);
       await writeFileAtomic(join(this.#dataFolder, RECEIPT_FILES[kind]), stringify({ ids }));
       // The receipt's rename must survive a crash before the report can reach the history log.
-      const folder = await open(this.#dataFolder, "r");
-      try {
-        await folder.sync();
-      } finally {
-        await folder.close();
-      }
+      await syncFolder(this.#dataFolder);
       this.#receipts[kind] = new Set(ids);
       return true;
     });

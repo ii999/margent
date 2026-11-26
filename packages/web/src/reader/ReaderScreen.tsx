@@ -46,7 +46,7 @@ import {
   useConversationList,
   type ChatReader,
 } from "./Conversations.js";
-import { call } from "../api.js";
+import { call, isSourceRemoved, ServiceError } from "../api.js";
 import {
   DEFAULT_TEXT_SIZE,
   MAX_TEXT_SIZE,
@@ -764,69 +764,136 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
   }, [terms, sourceId, memoryVersion]);
 
+  // The source was removed, by this window, another one, or another computer: the window returns
+  // to the library with a notice naming the document.
+  const [removed, setRemoved] = useState(false);
+  const titleRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    titleRef.current = document_?.source.title;
+  }, [document_]);
+  const { setNotice } = app;
+  useEffect(() => {
+    if (!removed) return;
+    const title = titleRef.current;
+    setNotice(title === undefined ? t("library.removedUntitled") : t("library.removed", { title }));
+    navigate({ screen: "library" });
+  }, [removed, setNotice, t]);
+
+  // The initial reads are made again when they failed and a reconnection followed, since the
+  // window may have missed a removal while it was disconnected.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  const { connection } = app;
+
+  /** Reads the document again, and returns to the library when its source was removed. */
+  const refreshDocument = useCallback(() => {
+    void call("document", { sourceId }, null).then(
+      (response) => {
+        if (response !== null) setDocument(response);
+      },
+      (error: unknown) => {
+        // Any other failure leaves the open document as it is.
+        if (isSourceRemoved(error)) setRemoved(true);
+      },
+    );
+  }, [sourceId]);
+
   // Load the document and open it at the stored position.
   useEffect(() => {
     const request = { cancelled: false };
     const cancelled = (): boolean => request.cancelled;
+    // Reads that began before a reconnection may have missed the removal of the source while the
+    // window was disconnected, so their outcome is checked again.
+    const reconnections = connection.reconnections;
+    const reconnected = (): boolean => connection.reconnections !== reconnections;
+    // A removal answered for the source counts whenever it arrives: the window shows one source
+    // for as long as it is mounted, so a newer load attempt changes nothing about it. Other
+    // outcomes of a superseded attempt are dropped.
+    const fail = (error: unknown, failure: LoadState): void => {
+      if (isSourceRemoved(error)) {
+        setRemoved(true);
+        return;
+      }
+      if (cancelled()) return;
+      if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
+      else setState(failure);
+    };
     call("document", { sourceId }, null).then(
       async (response) => {
         if (cancelled() || response === null) {
           return;
         }
-        try {
-          const chapters = await Promise.all(
-            response.chapters.map((chapter) =>
-              call("chapter", { sourceId, chapterId: chapter.id }, null),
-            ),
-          );
-          if (cancelled()) return;
-          const versionId = chapters[0]?.versionId;
-          if (
-            versionId === undefined ||
-            chapters.some((chapter) => chapter?.versionId !== versionId)
-          ) {
-            setState("failed");
-            return;
-          }
-          session.chapters.clear();
-          for (const chapter of chapters)
-            if (chapter !== null) session.chapters.set(chapter.chapter.id, chapter.chapter);
-          setSource({ id: versionId, chapters: [...session.chapters.values()] });
-          setDocument(response);
-          setState("ready");
-          window.document.title = response.source.title;
-        } catch {
-          if (!cancelled()) setState("failed");
+        titleRef.current = response.source.title;
+        // Each chapter's failure is handled as it arrives: a removal answered for any chapter
+        // returns to the library, also after another chapter's failure was shown or a newer
+        // attempt began, and the first other failure shows the load error. The batch only tells
+        // whether every chapter loaded.
+        let failed = false;
+        const requests = response.chapters.map((chapter) =>
+          call("chapter", { sourceId, chapterId: chapter.id }, null),
+        );
+        for (const pending of requests) {
+          void pending.catch((error: unknown) => {
+            if (isSourceRemoved(error)) {
+              fail(error, "failed");
+            } else if (!failed) {
+              failed = true;
+              fail(error, "failed");
+            }
+          });
         }
+        const answers = await Promise.allSettled(requests);
+        if (cancelled() || answers.some((answer) => answer.status === "rejected")) return;
+        const chapters = answers.flatMap((answer) =>
+          answer.status === "fulfilled" && answer.value !== null ? [answer.value] : [],
+        );
+        const versionId = chapters[0]?.versionId;
+        if (
+          versionId === undefined ||
+          chapters.length !== answers.length ||
+          chapters.some((chapter) => chapter.versionId !== versionId)
+        ) {
+          fail(undefined, "failed");
+          return;
+        }
+        session.chapters.clear();
+        for (const chapter of chapters) session.chapters.set(chapter.chapter.id, chapter.chapter);
+        setSource({ id: versionId, chapters: [...session.chapters.values()] });
+        setDocument(response);
+        setState("ready");
+        window.document.title = response.source.title;
+        if (reconnected()) refreshDocument();
       },
       (error: unknown) => {
-        if (!cancelled()) {
-          setState(
-            error instanceof Error && "status" in error && error.status === 404
-              ? "notFound"
-              : "failed",
-          );
-        }
+        fail(error, error instanceof ServiceError && error.status === 404 ? "notFound" : "failed");
       },
     );
     return () => {
       request.cancelled = true;
     };
-  }, [sourceId, session]);
+  }, [sourceId, session, loadAttempt, connection, refreshDocument]);
 
-  useEffect(
-    () =>
-      app.connection.onMessage((message) => {
-        if (message.type === "libraryChanged") {
-          void call("document", { sourceId }, null)
-            .then((response) => {
-              if (response !== null) setDocument(response);
-            })
-            .catch(() => undefined);
-        }
-      }),
-    [app.connection, sourceId],
-  );
+  useEffect(() => {
+    return connection.onMessage((message) => {
+      if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
+        setRemoved(true);
+      } else if (
+        message.type === "hello" &&
+        (stateRef.current === "failed" || stateRef.current === "notFound")
+      ) {
+        setLoadAttempt((attempt) => attempt + 1);
+      } else if (
+        message.type === "libraryChanged" ||
+        (message.type === "hello" && titleRef.current !== undefined)
+      ) {
+        // A window that was disconnected during the removal learns of it when it connects again.
+        refreshDocument();
+      }
+    });
+  }, [connection, sourceId, refreshDocument]);
 
   const opened = useRef(false);
   useEffect(() => {

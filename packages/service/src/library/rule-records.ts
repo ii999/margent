@@ -311,11 +311,14 @@ export function supersededRuleRecord(
         break;
     }
   }
-  const keptDecisions = new Set<string>();
-  for (const list of decisions.values()) {
+  // The oldest decision kept of each rule and version beyond the limit. A record older than it
+  // leaves; a record that these records do not hold, such as one of a copy arriving during a
+  // rewrite, stays unless it is older.
+  const decisionCutoffs = new Map<string, Stamped>();
+  for (const [key, list] of decisions) {
     if (list.length <= DECISION_LIMIT) continue;
-    for (const record of list.sort((a, b) => compareStamped(b, a)).slice(0, DECISION_LIMIT))
-      keptDecisions.add(stampKey(record));
+    const cutoff = list.sort((a, b) => compareStamped(b, a))[DECISION_LIMIT - 1];
+    if (cutoff !== undefined) decisionCutoffs.set(key, cutoff);
   }
   return (record) => {
     if (!isRuleRecord(record) || record.kind === "ruleDeleted") return false;
@@ -326,19 +329,14 @@ export function supersededRuleRecord(
         return isOlder(record, latestRule.get(ruleId));
       case "ruleResult":
         return isOlder(record, latestResult.get(resultKey(record)));
-      case "ruleDecision":
-        return (
-          (decisions.get(`${record.versionId}\u0000${record.ruleId}`)?.length ?? 0) >
-            DECISION_LIMIT && !keptDecisions.has(stampKey(record))
-        );
+      case "ruleDecision": {
+        const cutoff = decisionCutoffs.get(`${record.versionId}\u0000${record.ruleId}`);
+        return cutoff !== undefined && compareStamped(record, cutoff) < 0;
+      }
       default:
         return false;
     }
   };
-}
-
-function stampKey(record: Stamped): string {
-  return `${record.writer}/${String(record.time)}/${String(record.counter)}`;
 }
 
 function resultKey(record: RuleResultRecord): string {

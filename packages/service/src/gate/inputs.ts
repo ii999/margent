@@ -105,6 +105,14 @@ export class GateInputs {
     this.#conversations.delete(sourceId);
   }
 
+  /** Drops the indexes of a removed source's text and conversations. */
+  sourceRemoved(sourceId: string): void {
+    for (const key of this.#versions.keys()) {
+      if (key.startsWith(`${sourceId}/`)) this.#versions.delete(key);
+    }
+    this.#conversations.delete(sourceId);
+  }
+
   /**
    * The policy inputs for agent output whose context held the sources `inContext`. Their text is
    * not protected material, because the agent read it; every other source's text is.
@@ -127,22 +135,27 @@ export class GateInputs {
       current.add(`${sourceId}/${versionId}`);
       const summary = await this.#library.summary(sourceId);
       if (summary === undefined) continue;
-      sources.add(sourceId);
       const version = await this.#version(sourceId, versionId);
+      const patches = await this.#library.readerPatches(sourceId);
+      const { rules } = await this.#library.ruleSet(sourceId);
+      const conversation = await this.#conversation(sourceId);
+      // A source removed while its inputs were read contributes nothing.
+      if (version === undefined || conversation === undefined) continue;
+      if (this.#library.isSourceRemoved(sourceId)) continue;
+      sources.add(sourceId);
       if (summary.trust === "ownWriting") version.addresses.forEach(allow);
       if (!inContext.has(sourceId)) documents.push(version.index);
-      for (const patch of await this.#library.readerPatches(sourceId)) {
+      for (const patch of patches) {
         const content = contentOf(patch);
         content.addresses.forEach(allow);
         notes.push(...content.texts.map(withoutAddresses));
       }
       // The wording of a standing rewrite rule is the reader's own text, as a note is.
-      for (const { wording } of (await this.#library.ruleSet(sourceId)).rules) {
+      for (const { wording } of rules) {
         if (wording.trim() === "") continue;
         addressesIn(wording).forEach(allow);
         notes.push(withoutAddresses(wording));
       }
-      const conversation = await this.#conversation(sourceId);
       conversation.addresses.forEach(allow);
       conversations.push(
         { kind: "conversation", index: conversation.reader },
@@ -155,15 +168,18 @@ export class GateInputs {
     for (const sourceId of this.#conversations.keys()) {
       if (!sources.has(sourceId)) this.#conversations.delete(sourceId);
     }
-    const currentMemory = await this.#library.readerMemory.snapshot();
+    // A snapshot taken before a removal may still hold the removed source's history.
+    const currentMemory = this.#library.liveMemory(await this.#library.readerMemory.snapshot());
+    const contextMemory =
+      memoryInContext === undefined ? undefined : this.#library.liveMemory(memoryInContext);
     const memory = this.#readerMemory(currentMemory);
     memory.addresses.forEach(allow);
     const material: PolicyMaterial[] = [
       { kind: "notes", index: new ExactIndex(notes, PRIVATE_RUN) },
       ...memory.material,
-      ...(memoryInContext === undefined || memoryInContext === currentMemory
+      ...(contextMemory === undefined || contextMemory === currentMemory
         ? []
-        : this.#readerMemory(memoryInContext).material),
+        : this.#readerMemory(contextMemory).material),
       ...conversations,
       ...documents.map((index) => ({ kind: "otherDocument" as const, index })),
     ];
@@ -196,10 +212,12 @@ export class GateInputs {
     return inputs;
   }
 
-  async #conversation(sourceId: string): Promise<ConversationInputs> {
+  /** The conversation inputs of a source, or undefined when it was removed during the read. */
+  async #conversation(sourceId: string): Promise<ConversationInputs | undefined> {
     const messages = (await this.#library.conversations(sourceId)).flatMap(
       ({ messages }) => messages,
     );
+    if (this.#library.isSourceRemoved(sourceId)) return undefined;
     const messageIds = messages.map(({ id }) => id);
     const cached = this.#conversations.get(sourceId);
     if (
@@ -219,11 +237,20 @@ export class GateInputs {
     return inputs;
   }
 
-  async #version(sourceId: string, versionId: string): Promise<VersionInputs> {
+  /** The version inputs of a source, or undefined when it was removed during the read. */
+  async #version(sourceId: string, versionId: string): Promise<VersionInputs | undefined> {
     const key = `${sourceId}/${versionId}`;
     const cached = this.#versions.get(key);
     if (cached !== undefined) return cached;
-    const content = contentOf((await this.#library.source(sourceId, versionId)).chapters);
+    if (this.#library.isSourceRemoved(sourceId)) return undefined;
+    let source;
+    try {
+      source = await this.#library.source(sourceId, versionId);
+    } catch (error) {
+      if (this.#library.isSourceRemoved(sourceId)) return undefined;
+      throw error;
+    }
+    const content = contentOf(source.chapters);
     const inputs: VersionInputs = {
       addresses: content.addresses,
       index: new WinnowIndex(

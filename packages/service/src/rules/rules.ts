@@ -228,6 +228,24 @@ export class Rules {
     options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) => {
       this.#clientCommitted(sourceId, versionId, previous, transaction);
     };
+    options.library.onSourceRemoved((sourceId) => {
+      this.#forget(sourceId);
+    });
+  }
+
+  /** Cancels the calls of a removed source and drops its reading sessions and schedule. */
+  #forget(sourceId: string): void {
+    for (const call of this.#calls.values()) {
+      if (call.sourceId === sourceId) call.controller.abort();
+    }
+    for (const [key, session] of this.#sessions) {
+      if (session.sourceId === sourceId) this.#sessions.delete(key);
+    }
+    this.#previewSources.delete(sourceId);
+    this.#signatures.delete(sourceId);
+    const prefix = `${sourceId}\u0000`;
+    for (const key of this.#backoff.keys()) if (key.startsWith(prefix)) this.#backoff.delete(key);
+    for (const key of this.#retry) if (key.startsWith(prefix)) this.#retry.delete(key);
   }
 
   // Routes.
@@ -712,7 +730,13 @@ export class Rules {
 
   #start(snapshot: Snapshot, rule: Rule, items: readonly BatchItem[]): void {
     const model = snapshot.model;
-    if (items.length === 0 || model === undefined) return;
+    // The source may have been removed while the scheduler read it.
+    if (
+      items.length === 0 ||
+      model === undefined ||
+      this.#options.library.isSourceRemoved(snapshot.sourceId)
+    )
+      return;
     const call: Call = {
       id: randomUUID(),
       sourceId: snapshot.sourceId,
@@ -1327,34 +1351,45 @@ export class Rules {
   ): Promise<void> {
     const { listings } = this.#options;
     const code = listingCode(patch);
+    const signal = listings.signal(call.sourceId);
     try {
-      const verification = await listings.check({ ...request, code });
+      const verification = await listings.check({ ...request, code, signal }, call.sourceId);
       if (verification.state === "failed") {
-        const repaired = await this.#repair(call, patch, verification.diagnostic);
+        const repaired = await this.#repair(call, patch, verification.diagnostic, signal);
         if (repaired !== undefined) {
-          const again = await listings.check({
-            language: request.language,
-            runnable: repaired.runnable,
-            code: repaired.code,
-          });
+          const again = await listings.check(
+            {
+              language: request.language,
+              runnable: repaired.runnable,
+              code: repaired.code,
+              signal,
+            },
+            call.sourceId,
+          );
           await listings.record(call.sourceId, call.versionId, patch.id, repaired.code, again);
           return;
         }
       }
       await listings.record(call.sourceId, call.versionId, patch.id, code, verification);
     } catch (error) {
+      if (signal.aborted) return;
       this.#options.log(`a rewritten listing was not verified: ${describeError(error)}`);
     }
   }
 
-  /** Asks the model to repair a listing; answers the committed repair, if one landed. */
+  /**
+   * Asks the model to repair a listing; answers the committed repair, if one landed. `signal`
+   * aborts when the source is removed, which stops the repair before the model call.
+   */
   async #repair(
     call: Call,
     patch: RewritePatch,
     diagnostic: string,
+    signal: AbortSignal,
   ): Promise<{ code: string; runnable: boolean } | undefined> {
     const { runtime, documents } = this.#options;
     const blockId = patch.anchor.blockId;
+    signal.throwIfAborted();
     const snapshot = await this.#snapshot(call.sourceId);
     const rule = snapshot?.rules.find((candidate) => candidate.id === call.rule.id);
     const current = snapshot?.layer.patches.find((candidate) => candidate.id === patch.id);
@@ -1372,14 +1407,17 @@ export class Rules {
       code: listingCode(patch),
       diagnostic,
     });
+    signal.throwIfAborted();
     const limit = outputLimit(snapshot.model, [item]);
+    const prompt = prepared.prompt();
+    signal.throwIfAborted();
     const completion = await runtime.complete({
       model: snapshot.model,
       systemPrompt: prepared.systemPrompt,
-      prompt: prepared.prompt(),
+      prompt,
       maxTokens: limit,
       cacheKey: prepared.cacheKey,
-      signal: new AbortController().signal,
+      signal,
       onText: () => undefined,
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);

@@ -34,6 +34,10 @@ import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import { fetchedAssets, type Library } from "../library/library.js";
+import {
+  explanationDependencies,
+  type ExplanationDependencies,
+} from "../library/memory-records.js";
 import { versionTextOf } from "../rules/chain.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
@@ -65,7 +69,14 @@ interface RunningOperation {
   readonly form: LandingForm;
   readonly anchor: Anchor;
   readonly targetWords: number;
-  readonly explainedTerm?: string;
+  /**
+   * For a result that the history records as an explanation, its term and the profile revisions
+   * it depends on.
+   */
+  readonly explanation?: {
+    readonly term: string;
+    readonly dependencies: ExplanationDependencies;
+  };
   /** For a translation of a whole code listing, the language its rewrite is verified in. */
   readonly listingLanguage?: string;
   readonly controller: AbortController;
@@ -117,6 +128,20 @@ export class Operations {
       this.#replay(sourceId, deliver);
     };
     options.documents.keptFetched = (sourceId) => this.#keptFetched(sourceId);
+    options.library.onSourceRemoved((sourceId) => {
+      this.#forget(sourceId);
+    });
+  }
+
+  /** Cancels the running operations of a removed source and drops its kept popovers. */
+  #forget(sourceId: string): void {
+    for (const operation of this.#running.values()) {
+      if (operation.sourceId === sourceId) operation.controller.abort();
+    }
+    for (const [operationId, popover] of this.#popovers) {
+      if (popover.sourceId === sourceId) this.#popovers.delete(operationId);
+    }
+    this.#cleanupAfterLanding.delete(sourceId);
   }
 
   async start(
@@ -237,12 +262,21 @@ export class Operations {
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
       targetWords: targetWords(action, selectionText),
-      ...(recordsExplanation ? { explainedTerm: term } : {}),
+      ...(recordsExplanation
+        ? {
+            explanation: {
+              term,
+              dependencies: explanationDependencies(snapshot.revisions, memoryPrompt.bodies),
+            },
+          }
+        : {}),
       ...(listingLanguage === undefined ? {} : { listingLanguage }),
       controller: new AbortController(),
       cancellable: true,
       text: "",
     };
+    // The source may have been removed while the operation was prepared.
+    if (library.isSourceRemoved(sourceId)) return { status: 404, body: { error: "notFound" } };
     this.#running.set(operation.id, operation);
     this.#options.broadcast(startedMessage(operation));
 
@@ -611,8 +645,8 @@ export class Operations {
     operation: RunningOperation,
     delivered: readonly Block[],
   ): Promise<void> {
-    const term = operation.explainedTerm;
-    if (term === undefined) return;
+    const explanation = operation.explanation;
+    if (explanation === undefined) return;
     try {
       const body = historyBody(delivered);
       await this.#options.library.readerMemory.record({
@@ -620,11 +654,12 @@ export class Operations {
         sourceId: operation.sourceId,
         versionId: operation.versionId,
         blockId: operation.anchor.blockId,
-        term,
+        term: explanation.term,
         action: operation.action,
         text: historyText(body),
         body,
         ...(operation.gate.untrusted ? { untrustedContext: true } : {}),
+        ...explanation.dependencies,
       });
     } catch (error) {
       this.#options.log(

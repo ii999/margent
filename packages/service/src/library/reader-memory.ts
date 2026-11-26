@@ -10,15 +10,21 @@ import {
   type ProfileEntryRequest,
   type HistoryRecord,
 } from "@interleaf/protocol";
+import { describeError } from "../diagnostics.js";
 import { normalize } from "../gate/material.js";
 import { latestOf, type HybridClock, type Stamped, type Timestamp } from "./clock.js";
 import type { Installation } from "./installation.js";
 import {
-  latestProfileRecords,
+  entryRevision,
+  profileEntryStates,
   liveHistoryRecords,
+  staleExplanations,
   supersededHistoryRecord,
   type Explanation,
+  type HistoryErasure,
   type HistoryEvent,
+  type ProfileEntryState,
+  type ProfileRevision,
 } from "./memory-records.js";
 import type { LibraryStorage, StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 
@@ -36,6 +42,8 @@ type AddResult =
 
 export interface ReaderMemorySnapshot {
   readonly profile: readonly ProfileEntry[];
+  /** The revision of each entry of `profile`. */
+  readonly revisions: readonly ProfileRevision[];
   readonly history: readonly HistoryEvent[];
 }
 
@@ -48,14 +56,22 @@ export class ReaderMemory {
   readonly #writer: string;
   readonly #log: (message: string) => void;
   #pending: Promise<unknown> = Promise.resolve();
-  #profile: { records: readonly StampedProfileRecord[]; entries: ProfileEntry[] } = {
-    records: [],
-    entries: [],
-  };
-  #history: { records: readonly StampedHistoryRecord[]; events: HistoryEvent[] } = {
-    records: [],
-    events: [],
-  };
+  #profile: {
+    records: readonly StampedProfileRecord[];
+    entries: ProfileEntry[];
+    revisions: ProfileRevision[];
+    stale: HistoryErasure;
+  } = { records: [], entries: [], revisions: [], stale: staleExplanations([]) };
+  /**
+   * The history as last read, with the erasure it was read with. While that erasure is not the
+   * profile's, this writer's history log may still hold stale explanations, and the next read of
+   * the profile or the history maintains it.
+   */
+  #history: {
+    records: readonly StampedHistoryRecord[];
+    events: HistoryEvent[];
+    stale: HistoryErasure;
+  } = { records: [], events: [], stale: this.#profile.stale };
   #snapshot?: ReaderMemorySnapshot;
 
   constructor(
@@ -81,13 +97,48 @@ export class ReaderMemory {
 
   snapshot(): Promise<ReaderMemorySnapshot> {
     return this.#serialized(async () => {
-      const profile = await this.#readProfile();
-      const history = await this.#readHistory();
-      if (this.#snapshot?.profile === profile && this.#snapshot.history === history) {
+      // One read of the profile gives the entries of the prompt, their revisions, and the stale
+      // explanations that the history leaves out, so a profile log published meanwhile cannot set
+      // them apart.
+      await this.#loadProfile();
+      await this.#loadHistory();
+      const { entries: profile, revisions } = this.#profile;
+      const history = this.#history.events;
+      if (
+        this.#snapshot?.profile === profile &&
+        this.#snapshot.revisions === revisions &&
+        this.#snapshot.history === history
+      ) {
         return this.#snapshot;
       }
-      this.#snapshot = { profile, history };
+      this.#snapshot = { profile, revisions, history };
       return this.#snapshot;
+    });
+  }
+
+  /**
+   * The stale explanations as the profile last read names them. A history captured earlier, such
+   * as an operation's snapshot, is filtered with it before use.
+   */
+  get erasure(): HistoryErasure {
+    return this.#profile.stale;
+  }
+
+  /**
+   * Maintains this writer's history log, which removes erased records and the records of removed
+   * sources. When the profile cannot be read, the profile as last read decides which explanations
+   * are stale, so that the records of removed sources still leave the log.
+   */
+  maintainHistory(): Promise<void> {
+    return this.#serialized(async () => {
+      try {
+        await this.#loadProfile();
+      } catch (error) {
+        this.#log(
+          `the reader profile could not be read; the reading history was maintained with the profile as last read: ${describeError(error)}`,
+        );
+      }
+      await this.#loadHistory();
     });
   }
 
@@ -126,14 +177,37 @@ export class ReaderMemory {
   updateEntry(id: string, request: ProfileEntryRequest): Promise<ProfileEntry | undefined> {
     return this.#serialized(async () => {
       const existing = (await this.#readProfile()).find((entry) => entry.id === id);
-      if (existing === undefined) return undefined;
-      const stamp = this.#stamp(this.#latestProfileRecord(id));
+      const state = this.#entryState(id);
+      if (existing === undefined || state?.current === undefined) return undefined;
+      const unchanged = request.category === existing.category && request.text === existing.text;
+      if (unchanged && existing.origin === "stated") return existing;
+      const stamp = this.#stamp(state.last);
+      if (unchanged) {
+        // The reader confirms an inferred entry as their own. Its text stays the same, so the
+        // explanations made with it stay too.
+        const entry: ProfileEntry = {
+          ...request,
+          id,
+          origin: "stated",
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+        };
+        await this.#writeProfile({
+          ...stamp,
+          kind: "entry",
+          entry,
+          revision: entryRevision(state.current),
+        });
+        return entry;
+      }
       const entry: ProfileEntry = {
         ...request,
         id,
         origin: "stated",
         createdAt: existing.createdAt,
-        updatedAt: stamp.time,
+        // An edit's `updatedAt` is later than its `createdAt`, by which the explanations recorded
+        // without the revisions of their prompt recognize it, also within one millisecond.
+        updatedAt: Math.max(stamp.time, existing.updatedAt + 1),
       };
       await this.#writeProfile({ ...stamp, kind: "entry", entry }, true);
       return entry;
@@ -142,9 +216,12 @@ export class ReaderMemory {
 
   deleteEntry(id: string): Promise<boolean> {
     return this.#serialized(async () => {
-      if (!(await this.#readProfile()).some((entry) => entry.id === id)) return false;
+      // A repeated deletion of a removed entry succeeds once the profile read has completed the
+      // history maintenance that the first deletion may have left pending.
+      if (!(await this.#readProfile()).some((entry) => entry.id === id))
+        return this.#entryState(id)?.removal !== undefined;
       await this.#writeProfile(
-        { ...this.#stamp(this.#latestProfileRecord(id)), kind: "entryRemoved", id },
+        { ...this.#stamp(this.#entryState(id)?.last), kind: "entryRemoved", id },
         true,
       );
       return true;
@@ -166,7 +243,15 @@ export class ReaderMemory {
         );
         return;
       }
-      await this.#writeHistory({ ...stamp, ...event, id });
+      const record: StampedHistoryRecord = { ...stamp, ...event, id };
+      // An explanation whose call received an entry that was edited or removed meanwhile is stale.
+      if (this.#profile.stale(record)) {
+        this.#log(
+          "an explanation was not written to the reading history: a profile entry in its prompt was edited or deleted while it was made",
+        );
+        return;
+      }
+      await this.#writeHistory(record);
     });
   }
 
@@ -260,63 +345,96 @@ export class ReaderMemory {
     );
   }
 
+  /**
+   * The profile. While a change of it has not yet been applied to the history, a read also reads
+   * the history, which removes from this writer's history log the explanations that the change
+   * makes stale.
+   */
   async #readProfile(): Promise<readonly ProfileEntry[]> {
-    const records = await this.#storage.readProfileRecords();
-    if (this.#profile.records !== records) {
-      for (const record of records) this.#clock.observe(record);
-      this.#setProfile(records);
-    }
+    await this.#loadProfile();
+    if (this.#history.stale !== this.#profile.stale) await this.#loadHistory();
     return this.#profile.entries;
+  }
+
+  async #loadProfile(): Promise<void> {
+    const records = await this.#storage.readProfileRecords();
+    if (this.#profile.records === records) return;
+    for (const record of records) this.#clock.observe(record);
+    this.#setProfile(records);
   }
 
   async #writeProfile(record: StampedProfileRecord, erases = false): Promise<void> {
     await this.#storage.writeProfileRecords([record], erases);
     this.#setProfile([...this.#profile.records, record]);
+    if (erases) await this.#loadHistory();
   }
 
   #setProfile(records: readonly StampedProfileRecord[]): void {
-    const entries = [...latestProfileRecords(records).values()]
-      .flatMap((record) => (record.kind === "entry" ? [record.entry] : []))
+    const states = profileEntryStates(records);
+    const entries = [...states.values()]
+      .flatMap(({ current }) => (current === undefined ? [] : [current.entry]))
       .sort(
         (a, b) =>
           CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
           a.createdAt - b.createdAt ||
           a.id.localeCompare(b.id),
       );
+    const revisions = entries.flatMap((entry): ProfileRevision[] => {
+      const revision = states.get(entry.id)?.revision;
+      return revision === undefined ? [] : [{ id: entry.id, revision }];
+    });
     const changed = !isDeepStrictEqual(this.#profile.entries, entries);
-    this.#profile = { records, entries: changed ? entries : this.#profile.entries };
+    this.#profile = {
+      records,
+      entries: changed ? entries : this.#profile.entries,
+      revisions: isDeepStrictEqual(this.#profile.revisions, revisions)
+        ? this.#profile.revisions
+        : revisions,
+      stale: staleExplanations(records),
+    };
     if (changed) this.onChanged("profile");
   }
 
+  /** The history without the explanations that the profile as read makes stale. */
   async #readHistory(): Promise<readonly HistoryEvent[]> {
-    const records = await this.#storage.readHistoryRecords();
-    if (this.#history.records !== records) {
-      for (const record of records) this.#clock.observe(record);
-      this.#setHistory(records);
-    }
+    await this.#loadProfile();
+    await this.#loadHistory();
     return this.#history.events;
   }
 
+  async #loadHistory(): Promise<void> {
+    const { stale } = this.#profile;
+    const records = await this.#storage.readHistoryRecords(stale);
+    if (this.#history.records !== records || this.#history.stale !== stale) {
+      for (const record of records) this.#clock.observe(record);
+      this.#setHistory(records, stale);
+    }
+  }
+
   async #writeHistory(record: StampedHistoryRecord): Promise<void> {
-    if (!(await this.#storage.writeHistoryRecords([record]))) {
+    const { stale } = this.#profile;
+    if (!(await this.#storage.writeHistoryRecords([record], stale))) {
       await this.#readHistory();
       return;
     }
     const records = [...this.#history.records, record];
-    const superseded = supersededHistoryRecord(records, this.#writer);
-    this.#setHistory(records.filter((item) => item.writer !== this.#writer || !superseded(item)));
+    const superseded = supersededHistoryRecord(records, this.#writer, stale);
+    this.#setHistory(
+      records.filter((item) => item.writer !== this.#writer || !superseded(item)),
+      stale,
+    );
   }
 
-  #setHistory(records: readonly StampedHistoryRecord[]): void {
-    const events = liveHistoryRecords(records);
+  #setHistory(records: readonly StampedHistoryRecord[], stale: HistoryErasure): void {
+    const events = liveHistoryRecords(records, stale);
     const changed = !isDeepStrictEqual(this.#history.events, events);
-    this.#history = { records, events: changed ? events : this.#history.events };
+    this.#history = { records, events: changed ? events : this.#history.events, stale };
     if (changed) this.onChanged("history");
   }
 
-  /** The latest record of a profile entry in every writer's log. */
-  #latestProfileRecord(id: string): StampedProfileRecord | undefined {
-    return latestProfileRecords(this.#profile.records).get(id);
+  /** The state of a profile entry from every writer's log. */
+  #entryState(id: string): ProfileEntryState | undefined {
+    return profileEntryStates(this.#profile.records).get(id);
   }
 
   /**

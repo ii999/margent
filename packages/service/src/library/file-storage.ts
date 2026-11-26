@@ -11,11 +11,14 @@
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
 //   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
 //   reader/{profile,history}/<writer>.jsonl       Reader memory
+//   removals/<writer>.jsonl                       Sources removed from the library
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
-// that changes belongs to one writer, so no two writers ever change the same file.
+// that changes belongs to one writer, so no two writers ever change the same file. The one
+// exception is the folder of a removed source, which every writer removes whole.
 
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFile,
   mkdir,
@@ -41,13 +44,23 @@ import {
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
-import { isNotFound, parseFailure, readTextIfExists, writeFileAtomic } from "./files.js";
+import {
+  entryExists,
+  isNotFound,
+  parseFailure,
+  readTextIfExists,
+  replaceFileHolding,
+  syncFolder,
+  writeFileAtomic,
+} from "./files.js";
 import { ID_PATTERN, newId } from "./ids.js";
 import type {
   FetchedFiles,
   LibraryStorage,
   NewVersion,
+  RemovalsRead,
   SourceRecord,
+  SourceRemoval,
   StampedConversationRecord,
   StampedHistoryRecord,
   StampedProfileRecord,
@@ -59,7 +72,12 @@ import type {
   VersionMetadata,
 } from "./storage.js";
 import { COUNTER_LIMIT, compareStamped, TIME_LIMIT, type Stamped } from "./clock.js";
-import { supersededHistoryRecord, supersededProfileRecord } from "./memory-records.js";
+import {
+  NOTHING_STALE,
+  supersededHistoryRecord,
+  supersededProfileRecord,
+  type HistoryErasure,
+} from "./memory-records.js";
 import { RULE_RECORD_SCHEMAS, supersededRuleRecord } from "./rule-records.js";
 import { DiagnosticError } from "../diagnostics.js";
 
@@ -116,6 +134,19 @@ const historyLine = Compile(
     ),
   ),
 );
+
+const RemovalLine = Compile(
+  Type.Object({
+    ...Stamp,
+    kind: Type.Literal("sourceRemoved"),
+    sourceId: Type.String({ pattern: ID_PATTERN.source }),
+  }),
+);
+
+interface RemovalFile {
+  readonly signature: string;
+  readonly records: readonly SourceRemoval[];
+}
 
 interface MemoryLogFile<Record> {
   readonly signature: string;
@@ -228,10 +259,42 @@ export class FileStorage implements LibraryStorage {
     (value): value is StampedProfileRecord => profileLine.Check(value),
     supersededProfileRecord,
   );
+  // A stale explanation and a history record of a removed source leave this writer's log as a
+  // superseded record does.
   readonly #history = memoryLog<StampedHistoryRecord>(
     (value): value is StampedHistoryRecord => historyLine.Check(value),
-    supersededHistoryRecord,
+    (records, writer) => {
+      const superseded = supersededHistoryRecord(records, writer, this.#staleHistory);
+      return (record) =>
+        superseded(record) || ("sourceId" in record && this.#removed.has(record.sourceId));
+    },
   );
+  /** The stale explanations as the latest read or write of the history named them. */
+  #staleHistory: HistoryErasure = NOTHING_STALE;
+  /** The history records of the last read without those of removed sources. */
+  #liveHistory?: {
+    readonly records: readonly StampedHistoryRecord[];
+    readonly removed: number;
+    readonly live: readonly StampedHistoryRecord[];
+  };
+  /** Every writer's removal log, cached by each file's identity, size, and times. */
+  /** The removal logs of the other writers, by file, as last read. */
+  #removalFiles = new Map<string, RemovalFile>();
+  /**
+   * This writer's removal records: those it published and those read from its log on disk, such
+   * as a log that synchronization brought. A record of this process joins only after its
+   * publication succeeded.
+   */
+  #ownRemovals: readonly SourceRemoval[] = [];
+  /** This writer's removal log as last read from disk. */
+  #ownFile: RemovalFile | undefined;
+  /** Whether records read from this writer's log on disk wait for the sync that makes them durable. */
+  #ownUnsynced = false;
+  /** Whether the temporary copies of this writer's removal log that a run left were removed. */
+  #ownCopiesRemoved = false;
+  /** The sources that a removal record read or written so far names. It never shrinks. */
+  readonly #removed = new Set<string>();
+  #removalObserver: ((read: RemovalsRead) => Promise<void>) | undefined;
 
   constructor(root: string, writerId: string) {
     this.#root = root;
@@ -259,9 +322,10 @@ export class FileStorage implements LibraryStorage {
   }
 
   async listSources(): Promise<StoredSource[]> {
+    await this.#loadRemovals();
     const sources: StoredSource[] = [];
     for (const id of await listFolder(join(this.#root, "sources"))) {
-      if (!ID_PATTERN.test(id)) {
+      if (!ID_PATTERN.test(id) || this.#removed.has(id)) {
         continue;
       }
       const source = await this.readSource(id);
@@ -273,6 +337,7 @@ export class FileStorage implements LibraryStorage {
   }
 
   async readSource(sourceId: string): Promise<StoredSource | undefined> {
+    if (this.#removed.has(sourceId)) return undefined;
     const folder = join(this.#sourceFolder(sourceId), "versions");
     const versions: StoredVersion[] = [];
     for (const id of await listFolder(folder)) {
@@ -289,6 +354,185 @@ export class FileStorage implements LibraryStorage {
     }
     versions.sort((a, b) => a.metadata.importedAt - b.metadata.importedAt);
     return { id: sourceId, versions };
+  }
+
+  setRemovalObserver(observer: (read: RemovalsRead) => Promise<void>): void {
+    this.#removalObserver = observer;
+  }
+
+  readRemovals(): Promise<readonly SourceRemoval[]> {
+    return this.#loadRemovals();
+  }
+
+  async appendRemoval(record: SourceRemoval): Promise<void> {
+    const folder = join(this.#root, "removals");
+    const file = this.#ownRemovalLog;
+    // Reads of the removal logs take the same turn, so none sees this record while its
+    // publication is in progress.
+    await this.#serialized(folder, async () => {
+      // The log on disk is read again first, so that the replacement keeps the records of a log
+      // that synchronization brought.
+      const { records: previous, readFailure } = await this.#loadOwnRemovals();
+      // A replacement written without the records of a log that could not be read would lose
+      // them, so the removal fails instead.
+      if (readFailure !== undefined) throw readFailure;
+      const next = [...previous, record];
+      await mkdir(folder, { recursive: true });
+      // The file and its content are synced before the rename, so a failure up to here leaves
+      // the previous log in place.
+      await writeFileAtomic(file, removalLines(next), this.#logCopyPrefix);
+      try {
+        await syncFolder(folder);
+        await syncFolder(this.#root);
+      } catch (error) {
+        // The new log is visible but not known to be durable, and this publication acts on
+        // nothing. The previous content goes back where the disk allows it; where it does not, a
+        // later read finds the record in the log and acts on it then.
+        await writeFileAtomic(file, removalLines(previous), this.#logCopyPrefix)
+          .then(() => syncFolder(folder))
+          .catch(() => undefined);
+        throw error;
+      }
+      this.#ownRemovals = next;
+      this.#ownUnsynced = false;
+      this.#markRemoved(record.sourceId);
+    });
+  }
+
+  async eraseSource(sourceId: string): Promise<void> {
+    const folder = this.#sourceFolder(sourceId);
+    // A recursive `rm` removes a symbolic link itself and never what the link points to.
+    await rm(folder, { recursive: true, force: true });
+    for (const pending of this.#pendingConversationFolderRemovals) {
+      if (pending.startsWith(`${folder}/`)) this.#pendingConversationFolderRemovals.delete(pending);
+    }
+  }
+
+  /**
+   * Reads every writer's removal log again where it changed, notes the removed sources, finds the
+   * removed sources whose folder is on disk, and passes the read to the observer. A source whose
+   * folder cannot be looked up counts as on disk, so that the observer's erasure tries it.
+   */
+  async #loadRemovals(): Promise<readonly SourceRemoval[]> {
+    const { records, ownLogFailure } = await this.#readRemovalLogs();
+    const lingering: string[] = [];
+    const unprobed: { sourceId: string; error: unknown }[] = [];
+    for (const sourceId of this.#removed) {
+      try {
+        if (await entryExists(this.#sourceFolder(sourceId))) lingering.push(sourceId);
+      } catch (error) {
+        lingering.push(sourceId);
+        unprobed.push({ sourceId, error });
+      }
+    }
+    await this.#removalObserver?.({ records, lingering, unprobed, ownLogFailure });
+    return records;
+  }
+
+  #readRemovalLogs(): Promise<{
+    readonly records: readonly SourceRemoval[];
+    readonly ownLogFailure: unknown;
+  }> {
+    const folder = join(this.#root, "removals");
+    return this.#serialized(folder, async () => {
+      const files = new Map<string, RemovalFile>();
+      for (const name of await listFolder(folder)) {
+        if (!name.endsWith(".jsonl")) continue;
+        const writer = name.slice(0, -6);
+        if (!ID_PATTERN.test(writer) || writer === this.#writer) continue;
+        const file = join(folder, name);
+        try {
+          const { size, mtimeMs, ctimeMs, ino } = await stat(file);
+          const signature = [size, mtimeMs, ctimeMs, ino].join(":");
+          const cached = this.#removalFiles.get(file);
+          if (cached?.signature === signature) {
+            files.set(file, cached);
+            continue;
+          }
+          files.set(file, {
+            signature,
+            records: parseRemovals(await readFile(file, "utf8"), writer),
+          });
+        } catch (error) {
+          if (!isNotFound(error)) throw error;
+        }
+      }
+      this.#removalFiles = files;
+      const own = await this.#loadOwnRemovals();
+      const records = [...own.records, ...[...files.values()].flatMap((entry) => entry.records)];
+      for (const { sourceId } of records) this.#markRemoved(sourceId);
+      return { records, ownLogFailure: own.failure };
+    });
+  }
+
+  get #ownRemovalLog(): string {
+    return join(this.#root, "removals", `${this.#writer}.jsonl`);
+  }
+
+  /**
+   * This writer's removal records, with those of its log on disk merged in. The log on disk may
+   * be one that an earlier run published without making it durable, or one that synchronization
+   * brought, so its new records are synced with their folders. A failure to sync them or to
+   * remove leftover temporary copies keeps every record and is answered as `failure`; the next
+   * read tries again. The caller holds the removal logs' turn.
+   */
+  async #loadOwnRemovals(): Promise<{
+    readonly records: readonly SourceRemoval[];
+    readonly failure: unknown;
+    /** The error of reading the log on disk, whose records may then be missing from `records`. */
+    readonly readFailure: Error | undefined;
+  }> {
+    const folder = join(this.#root, "removals");
+    let failure: unknown;
+    let readFailure: Error | undefined;
+    if (!this.#ownCopiesRemoved) {
+      try {
+        await this.#removeAbandonedLogCopies(folder);
+        this.#ownCopiesRemoved = true;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    const file = this.#ownRemovalLog;
+    try {
+      const { size, mtimeMs, ctimeMs, ino } = await stat(file);
+      const signature = [size, mtimeMs, ctimeMs, ino].join(":");
+      if (this.#ownFile?.signature !== signature) {
+        this.#ownFile = {
+          signature,
+          records: parseRemovals(await readFile(file, "utf8"), this.#writer),
+        };
+      }
+      const known = new Set(this.#ownRemovals.map(({ sourceId }) => sourceId));
+      const arrived = this.#ownFile.records.filter(({ sourceId }) => !known.has(sourceId));
+      if (arrived.length > 0) {
+        this.#ownRemovals = [...this.#ownRemovals, ...arrived];
+        this.#ownUnsynced = true;
+      }
+    } catch (error) {
+      if (!isNotFound(error)) {
+        readFailure = error instanceof Error ? error : new Error(String(error));
+        failure ??= error;
+      }
+    }
+    if (this.#ownUnsynced) {
+      try {
+        await syncFolder(folder);
+        await syncFolder(this.#root);
+        this.#ownUnsynced = false;
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    return { records: this.#ownRemovals, failure, readFailure };
+  }
+
+  #markRemoved(sourceId: string): void {
+    if (this.#removed.has(sourceId)) return;
+    this.#removed.add(sourceId);
+    // The next read of the history maintains this writer's log again, which drops the source's
+    // records from it.
+    delete this.#history.maintained;
   }
 
   async writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void> {
@@ -422,7 +666,7 @@ export class FileStorage implements LibraryStorage {
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
-      await this.#removeAbandonedLogCopies(dirname(file));
+      await this.#removeAbandonedLogCopies(dirname(file), (value) => RecordLine.Check(value));
       if (records.some(erasesContent)) {
         // The new records are this writer's newest, so the records they supersede are found among
         // this writer's own records and the new ones.
@@ -459,11 +703,38 @@ export class FileStorage implements LibraryStorage {
     await this.#writeMemoryRecords("profile", this.#profile, records, erases);
   }
 
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]> {
-    return this.#readMemoryRecords("history", this.#history);
+  async readHistoryRecords(stale?: HistoryErasure): Promise<readonly StampedHistoryRecord[]> {
+    await this.#loadRemovals();
+    this.#useStaleHistory(stale);
+    return this.#withoutRemovedSources(await this.#readMemoryRecords("history", this.#history));
   }
 
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean> {
+  /**
+   * The history records without those of removed sources, which other writers' logs may still
+   * hold. The same records give the same array while no further source is removed.
+   */
+  #withoutRemovedSources(
+    records: readonly StampedHistoryRecord[],
+  ): readonly StampedHistoryRecord[] {
+    const cached = this.#liveHistory;
+    if (cached?.records === records && cached.removed === this.#removed.size) return cached.live;
+    const live = records.filter(
+      (record) => !("sourceId" in record) || !this.#removed.has(record.sourceId),
+    );
+    this.#liveHistory = {
+      records,
+      removed: this.#removed.size,
+      live: live.length === records.length ? records : live,
+    };
+    return this.#liveHistory.live;
+  }
+
+  async writeHistoryRecords(
+    records: readonly StampedHistoryRecord[],
+    stale?: HistoryErasure,
+  ): Promise<boolean> {
+    await this.#loadRemovals();
+    this.#useStaleHistory(stale);
     return this.#writeMemoryRecords(
       "history",
       this.#history,
@@ -483,6 +754,14 @@ export class FileStorage implements LibraryStorage {
     );
   }
 
+  #useStaleHistory(stale: HistoryErasure = NOTHING_STALE): void {
+    if (stale === this.#staleHistory) return;
+    this.#staleHistory = stale;
+    // The next read of the history maintains this writer's log again, which drops the
+    // explanations that became stale from it.
+    delete this.#history.maintained;
+  }
+
   async #readMemoryRecords<Record extends Stamped>(
     part: "profile" | "history",
     log: MemoryLog<Record>,
@@ -490,7 +769,7 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
+      await this.#removeAbandonedLogCopies(folder, log.check);
       const records = await this.#loadMemoryRecords(folder, log);
       if (records === log.maintained) return records;
       const superseded = log.superseded(records, this.#writer);
@@ -514,7 +793,7 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#root, "reader", part);
     const file = join(folder, `${this.#writer}.jsonl`);
     return this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
+      await this.#removeAbandonedLogCopies(folder, log.check);
       const records = await this.#loadMemoryRecords(folder, log);
       const added = selectAdded?.(records) ?? requested;
       if (added.length === 0) return false;
@@ -574,7 +853,7 @@ export class FileStorage implements LibraryStorage {
     log: MemoryLog<Record>,
     superseded: (record: Record) => boolean,
     added: readonly Record[],
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.#rewriteWriterLog(file, added, (line, value, tail) => {
       if (!log.check(value)) return tail ? undefined : line;
       return superseded(value) ? undefined : line;
@@ -716,38 +995,68 @@ export class FileStorage implements LibraryStorage {
     options?: Parameters<LibraryStorage["readRecords"]>[1],
   ): Promise<SourceRecord[]> {
     const folder = join(this.#sourceFolder(sourceId), "records");
+    const file = this.#recordsFile(sourceId);
+    for (;;) {
+      // The parse runs in the same serialization as this writer's rewrites of the log, so that no
+      // rewrite or recovery of it publishes or removes a hold file between its reads.
+      const records = await this.#serialized(file, () => this.#parseRecordLogs(folder));
+      if (options?.maintain === false) return observed(records, options.observe);
+      // Records of this writer that a later erasure in any writer's log superseded hold content
+      // the reader deleted, and leave this writer's log now. Superseded rule records leave it as
+      // well, because they may hold a rule's earlier wording.
+      const erasures = erasuresOf(records);
+      const conversations = deletedConversations(records);
+      const superseded = supersededRuleRecord(records);
+      const compacts = records.some(
+        (record) => record.writer === this.#writer && superseded(record),
+      );
+      const published = await this.#serialized(file, async () => {
+        const recovered = await this.#removeAbandonedLogCopies(folder, (value) =>
+          RecordLine.Check(value),
+        );
+        const rewritten =
+          (erasures.size > 0 || conversations.size > 0 || compacts) &&
+          (await this.#rewriteLog(file, erasures, conversations, superseded));
+        return recovered || rewritten;
+      });
+      // A publication can add records of a copy that arrived after this read parsed the logs, so
+      // the logs are read again until maintenance publishes nothing.
+      if (!published) return observed(records, options?.observe);
+    }
+  }
+
+  /**
+   * The records of every writer's log in a source's records folder, and those of this writer that
+   * only a hold file left by an interrupted rewrite holds, which the next maintenance adds to the
+   * log. A file synchronization tool may copy a log in the middle of an append, so the last line
+   * is read only when a newline follows it.
+   */
+  async #parseRecordLogs(folder: string): Promise<SourceRecord[]> {
     const records: SourceRecord[] = [];
-    for (const name of await listFolder(folder)) {
-      if (!name.endsWith(".jsonl")) {
-        continue;
-      }
-      const text = await readFile(join(folder, name), "utf8");
-      // A file synchronization tool may copy a log in the middle of an append. The last line is
-      // complete only when a newline follows it.
-      const lines = text.split("\n").slice(0, -1);
+    const add = (lines: readonly string[]) => {
       for (const line of lines) {
         const record = parseRecord(line);
-        if (record !== undefined) {
-          options?.observe?.(record);
-          records.push(record);
-        }
+        if (record !== undefined) records.push(record);
+      }
+    };
+    const completeLines = (text: string) => text.split("\n").slice(0, -1);
+    const names = await listFolder(folder);
+    const ownName = `${this.#writer}.jsonl`;
+    // This writer's log is read once, and the hold files are compared with that same text, so that
+    // no record counts twice.
+    const own = new Set(completeLines((await readTextIfExists(join(folder, ownName))) ?? ""));
+    add([...own]);
+    const prefix = `.${this.#logCopyPrefix}`;
+    for (const name of names) {
+      if (name.endsWith(".jsonl") && name !== ownName) {
+        add(completeLines((await readTextIfExists(join(folder, name))) ?? ""));
+      } else if (name.startsWith(prefix) && name.endsWith(HELD_SUFFIX)) {
+        const held = completeLines(await this.#unappliedHold(folder, name));
+        const unmerged = held.filter((line) => !own.has(line));
+        for (const line of unmerged) own.add(line);
+        add(unmerged);
       }
     }
-    if (options?.maintain === false) return records;
-    // Records of this writer that a later erasure in any writer's log superseded hold content the
-    // reader deleted, and leave this writer's log now. Superseded rule records leave it as well,
-    // because they may hold a rule's earlier wording.
-    const erasures = erasuresOf(records);
-    const conversations = deletedConversations(records);
-    const superseded = supersededRuleRecord(records);
-    const compacts = records.some((record) => record.writer === this.#writer && superseded(record));
-    const file = this.#recordsFile(sourceId);
-    await this.#serialized(file, async () => {
-      await this.#removeAbandonedLogCopies(folder);
-      if (erasures.size > 0 || conversations.size > 0 || compacts) {
-        await this.#rewriteLog(file, erasures, conversations, superseded);
-      }
-    });
     return records;
   }
 
@@ -772,8 +1081,8 @@ export class FileStorage implements LibraryStorage {
     conversations: ReadonlySet<string>,
     superseded: (record: SourceRecord) => boolean,
     append: readonly SourceRecord[] = [],
-  ): Promise<void> {
-    await this.#rewriteWriterLog(
+  ): Promise<boolean> {
+    return this.#rewriteWriterLog(
       file,
       append.filter((record) => !superseded(record)),
       (line, value, tail) => {
@@ -800,27 +1109,76 @@ export class FileStorage implements LibraryStorage {
     file: string,
     added: readonly Stamped[],
     keep: (line: string, value: unknown, tail: boolean) => string | undefined,
-  ): Promise<void> {
-    const lines = ((await readTextIfExists(file)) ?? "").split("\n");
-    const tail = lines.pop() ?? "";
-    if (tail !== "") lines.push(tail);
-    let changed = tail !== "" || added.length > 0;
-    const kept: string[] = [];
-    for (const [index, line] of lines.entries()) {
-      const value = parseJsonLine(line);
-      const incomplete = tail !== "" && index === lines.length - 1;
-      const next = value === undefined ? undefined : keep(line, value, incomplete);
-      if (next !== line) changed = true;
-      if (next !== undefined) kept.push(next);
+  ): Promise<boolean> {
+    return this.#rewriteLines(
+      file,
+      added.map((record) => JSON.stringify(record)),
+      keep,
+    );
+  }
+
+  /**
+   * Rewrites this writer's log with the lines that `keep` keeps and those of `added` that it does
+   * not keep already, and returns whether it published a new log. Each publication
+   * keeps the file it displaces. When that file is not the one this rewrite expected there, the
+   * text it read or else the text it last published, such as a copy that synchronization or a
+   * restore put in place, its lines pass `keep` and those not yet published are added in a further
+   * publication, so that no record that only that copy holds is lost and none of this rewrite's own
+   * lines either.
+   */
+  async #rewriteLines(
+    file: string,
+    added: readonly string[],
+    keep: (line: string, value: unknown, tail: boolean) => string | undefined,
+  ): Promise<boolean> {
+    let expected = (await readTextIfExists(file)) ?? "";
+    const initial = keptLines(expected, keep);
+    const present = new Set(initial.kept);
+    const lines = [...initial.kept];
+    for (const line of added) {
+      if (present.has(line)) continue;
+      present.add(line);
+      lines.push(line);
     }
-    if (changed) {
-      kept.push(...added.map((record) => JSON.stringify(record)));
-      await writeFileAtomic(
+    if (!initial.changed && lines.length === initial.kept.length) return false;
+    // The hold file whose lines the next publication carries, removed once it is published.
+    let carried: string | undefined;
+    for (;;) {
+      const text = lines.length > 0 ? `${lines.join("\n")}\n` : "";
+      const hold = await replaceFileHolding(
         file,
-        kept.length > 0 ? `${kept.join("\n")}\n` : "",
+        text,
         this.#logCopyPrefix,
+        this.#holdName(expected),
       );
+      if (carried !== undefined) await rm(carried, { force: true });
+      if (hold === undefined) return true;
+      const held = await readFile(hold, "utf8");
+      const arrived: string[] = [];
+      if (held !== expected) {
+        for (const line of keptLines(held, keep).kept) {
+          if (present.has(line)) continue;
+          present.add(line);
+          arrived.push(line);
+        }
+      }
+      if (arrived.length === 0) {
+        await rm(hold, { force: true });
+        return true;
+      }
+      lines.push(...arrived);
+      carried = hold;
+      expected = text;
     }
+  }
+
+  /**
+   * The name of a hold file of this writer's log: it names the digest of the text that the rewrite
+   * read, which tells a hold file of the read log from a copy that replaced it.
+   */
+  #holdName(text: string): string {
+    const digest = createHash("sha256").update(text).digest("hex").slice(0, 32);
+    return `.${this.#logCopyPrefix}${digest}.${randomBytes(6).toString("hex")}${HELD_SUFFIX}`;
   }
 
   /** The start of the names of the temporary copies of this writer's logs. */
@@ -833,14 +1191,48 @@ export class FileStorage implements LibraryStorage {
    * ended before renaming them into place. Such a copy can hold content that a later deletion
    * removed from the log. Only one service runs for a writer, and rewrites of one log are
    * serialized, so no copy of this writer exists while this runs inside `#serialized`.
+   *
+   * A hold file left behind is removed when it holds the text its rewrite expected, which that
+   * rewrite already applied to the log or left in place. Any other hold file is a copy that
+   * replaced the log during the rewrite: its lines are added to the log in a rewrite that drops
+   * only lines that are not JSON and an unfinished last line that `check` does not accept, from
+   * the log and the hold file alike, and adds the lines of the hold file that the log does not
+   * hold. The hold file is removed once that rewrite is published. The next
+   * maintenance of the log treats the added lines as it treats records of any copy that arrives.
+   * Returns whether a log was published.
    */
-  async #removeAbandonedLogCopies(folder: string): Promise<void> {
+  async #removeAbandonedLogCopies(
+    folder: string,
+    check: (value: unknown) => boolean = () => true,
+  ): Promise<boolean> {
     const prefix = `.${this.#logCopyPrefix}`;
+    const keep = (line: string, value: unknown, tail: boolean) =>
+      tail && !check(value) ? undefined : line;
+    let published = false;
     for (const name of await listFolder(folder)) {
-      if (name.startsWith(prefix) && name.endsWith(".tmp")) {
+      if (!name.startsWith(prefix)) continue;
+      if (name.endsWith(".tmp")) {
+        await rm(join(folder, name), { force: true });
+      } else if (name.endsWith(HELD_SUFFIX)) {
+        const lines = keptLines(await this.#unappliedHold(folder, name), keep).kept;
+        if (lines.length > 0) {
+          const file = join(folder, `${this.#writer}.jsonl`);
+          if (await this.#rewriteLines(file, lines, keep)) published = true;
+        }
         await rm(join(folder, name), { force: true });
       }
     }
+    return published;
+  }
+
+  /**
+   * The text of a hold file of this writer's log in `folder`, or nothing when the hold file holds
+   * the text its rewrite expected, which the log already reflects.
+   */
+  async #unappliedHold(folder: string, name: string): Promise<string> {
+    const held = (await readTextIfExists(join(folder, name))) ?? "";
+    const digest = name.slice(`.${this.#logCopyPrefix}`.length).split(".")[0];
+    return createHash("sha256").update(held).digest("hex").slice(0, 32) === digest ? "" : held;
   }
 
   async readPositions(sourceId: string): Promise<ReadonlyMap<string, StoredPosition>> {
@@ -915,6 +1307,18 @@ export class FileStorage implements LibraryStorage {
 }
 
 /** Whether the file exists, is not empty, and does not end with a newline. */
+/** The lines of a removal log of `writer` that parse as its removal records. */
+function parseRemovals(text: string, writer: string): SourceRemoval[] {
+  return text.split("\n").flatMap((line) => {
+    const value = parseJsonLine(line);
+    return RemovalLine.Check(value) && value.writer === writer ? [value] : [];
+  });
+}
+
+function removalLines(records: readonly SourceRemoval[]): string {
+  return records.map((record) => `${JSON.stringify(record)}\n`).join("");
+}
+
 async function endsWithoutNewline(file: string): Promise<boolean> {
   let handle;
   try {
@@ -1106,4 +1510,38 @@ function erasuresOf(records: readonly SourceRecord[]): Map<string, Stamped> {
     }
   }
   return erasures;
+}
+
+/** The suffix of the hold files of this writer's logs. */
+const HELD_SUFFIX = ".held";
+
+/**
+ * The lines of a log that `keep` keeps, for the lines that `select` selects, and whether any line
+ * was dropped or changed, or the log ends without a newline.
+ */
+function keptLines(
+  text: string,
+  keep: (line: string, value: unknown, tail: boolean) => string | undefined,
+  select: (line: string) => boolean = () => true,
+): { kept: string[]; changed: boolean } {
+  const lines = text.split("\n");
+  const tail = lines.pop() ?? "";
+  if (tail !== "") lines.push(tail);
+  let changed = tail !== "";
+  const kept: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (!select(line)) continue;
+    const value = parseJsonLine(line);
+    const incomplete = tail !== "" && index === lines.length - 1;
+    const next = value === undefined ? undefined : keep(line, value, incomplete);
+    if (next !== line) changed = true;
+    if (next !== undefined) kept.push(next);
+  }
+  return { kept, changed };
+}
+
+/** The records, after passing each to `observe`. */
+function observed<Record>(records: Record[], observe?: (record: Record) => void): Record[] {
+  if (observe !== undefined) for (const record of records) observe(record);
+  return records;
 }

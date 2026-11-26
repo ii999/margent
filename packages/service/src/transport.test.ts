@@ -39,6 +39,7 @@ const handlers: Handlers = {
   agent: notFound,
   setModel: notFound,
   document: notFound,
+  removeSource: notFound,
   chapter: notFound,
   locate: notFound,
   setPosition: notFound,

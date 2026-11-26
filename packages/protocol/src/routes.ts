@@ -153,6 +153,18 @@ export const routes = {
     SourceParams,
     NoBody,
   ),
+  /**
+   * Removes a source from the library and erases its content, its records, its conversations, and
+   * its reading positions. Other computers that share the library remove it when they next read
+   * the library. Answered with null, with status 404 when the library has no such source, or with
+   * status 410 when the source was already removed.
+   */
+  removeSource: route<"DELETE", typeof SourceParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/sources/:sourceId",
+    SourceParams,
+    NoBody,
+  ),
   chapter: route<"GET", typeof ChapterParams, typeof NoBody, ChapterResponse>(
     "GET",
     "/api/sources/:sourceId/chapters/:chapterId",
@@ -464,12 +476,17 @@ export function pathOf(path: string, params: Readonly<Record<string, string>>): 
   });
 }
 
-/** The body of a response with status 4xx or 5xx. */
+/**
+ * The body of a response with status 4xx or 5xx. A request that names a source removed from the
+ * library is answered with status 410 and `sourceRemoved`, which differs from `notFound`, the
+ * answer for a source that is not available now, such as one whose folder is still synchronizing.
+ */
 export const ErrorResponse = Type.Union([
   Type.Object({
     error: Type.Union([
       Type.Literal("badRequest"),
       Type.Literal("notFound"),
+      Type.Literal("sourceRemoved"),
       Type.Literal("positionUnresolved"),
       Type.Literal("internal"),
     ]),

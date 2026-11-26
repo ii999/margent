@@ -36,6 +36,9 @@ export interface AppContext {
   readonly connectionState: ConnectionState;
   readonly preferences: Preferences;
   readonly setPreferences: (preferences: Preferences) => void;
+  /** A message that the library screen shows until the reader dismisses it or opens a source. */
+  readonly notice: string | undefined;
+  readonly setNotice: (notice: string | undefined) => void;
 }
 
 export function App() {
@@ -43,6 +46,11 @@ export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>(connection.state);
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (route.screen === "reader") setNotice(undefined);
+  }, [route]);
 
   useEffect(() => {
     const unsubscribe = connection.onState(setConnectionState);
@@ -93,7 +101,14 @@ export function App() {
   if (preferences === undefined) {
     return null;
   }
-  const context: AppContext = { connection, connectionState, preferences, setPreferences };
+  const context: AppContext = {
+    connection,
+    connectionState,
+    preferences,
+    setPreferences,
+    notice,
+    setNotice,
+  };
   return (
     <TranslatorProvider value={t}>
       {route.screen === "library" ? (

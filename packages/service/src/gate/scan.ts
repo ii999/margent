@@ -45,10 +45,17 @@ export type ScanStart = "started" | "notFound" | "notNeeded" | "noCredential";
 export class Scanner {
   readonly #options: ScannerOptions;
   readonly #running = new Map<string, Promise<void>>();
+  /** Stops the scans of one source version, by `source/version`. */
+  readonly #controllers = new Map<string, AbortController>();
   readonly #controller = new AbortController();
 
   constructor(options: ScannerOptions) {
     this.#options = options;
+    options.library.onSourceRemoved((sourceId) => {
+      for (const [key, controller] of this.#controllers) {
+        if (key.startsWith(`${sourceId}/`)) controller.abort();
+      }
+    });
   }
 
   /**
@@ -87,9 +94,12 @@ export class Scanner {
     const key = `${sourceId}/${summary.versionId}`;
     if (this.#running.has(key)) return "started";
     const { library } = this.#options;
+    const controller = new AbortController();
+    this.#controllers.set(key, controller);
     library.setScanning(sourceId, summary.versionId, true);
     this.#options.broadcast({ type: "libraryChanged" });
-    const run = this.#scan(sourceId, summary.versionId, model)
+    const signal = AbortSignal.any([this.#controller.signal, controller.signal]);
+    const run = this.#scan(sourceId, summary.versionId, model, signal)
       .catch((error: unknown) => {
         this.#options.log(
           `the scan of a source failed: ${error instanceof Error ? error.name : "error"}`,
@@ -99,6 +109,7 @@ export class Scanner {
       .finally(() => {
         library.setScanning(sourceId, summary.versionId, false);
         this.#running.delete(key);
+        this.#controllers.delete(key);
         this.#options.broadcast({ type: "libraryChanged" });
       });
     this.#running.set(key, run);
@@ -119,6 +130,7 @@ export class Scanner {
     sourceId: string,
     versionId: string,
     model: { readonly provider: string; readonly id: string; readonly contextWindow: number },
+    signal: AbortSignal,
   ): Promise<void> {
     const { library, runtime } = this.#options;
     const source = await library.source(sourceId, versionId);
@@ -135,7 +147,7 @@ export class Scanner {
         prompt: part.text,
         maxTokens: 2000,
         cacheKey: "import-scan",
-        signal: this.#controller.signal,
+        signal,
         onText: () => undefined,
       });
       if (completion.usage !== undefined) {

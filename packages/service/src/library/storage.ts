@@ -14,6 +14,7 @@ import type {
   TrustLevel,
 } from "@interleaf/protocol";
 import type { Stamped } from "./clock.js";
+import type { HistoryErasure } from "./memory-records.js";
 import type { AnyRuleRecord } from "./rule-records.js";
 
 /** The description of a source version, written once with it. */
@@ -61,6 +62,34 @@ export interface StoredSource {
  */
 export type SourceRecord =
   PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion | AnyRuleRecord;
+
+/**
+ * Permanently removes a source from the library, whichever writer's log holds the record. It holds
+ * IDs only, and it is never pruned, so that a copy of the source's folder that synchronization
+ * brings back later is removed again.
+ */
+export type SourceRemoval = Stamped & {
+  readonly kind: "sourceRemoved";
+  readonly sourceId: string;
+};
+
+/** One read of the removal logs, which `LibraryStorage.setRemovalObserver` receives. */
+export interface RemovalsRead {
+  readonly records: readonly SourceRemoval[];
+  /** The removed sources of which a folder is on disk, wholly or in part. */
+  readonly lingering: readonly string[];
+  /**
+   * The removed sources whose folder could not be looked up, with the error. Each counts as
+   * lingering as well, so that its erasure is tried.
+   */
+  readonly unprobed: readonly { readonly sourceId: string; readonly error: unknown }[];
+  /**
+   * The error of reading this writer's own removal log, of making its records durable, or of
+   * removing its leftover temporary copies, or undefined. The records read stay in `records`, and
+   * the next read tries again.
+   */
+  readonly ownLogFailure: unknown;
+}
 
 /** Permanently removes a conversation and its patch, even if either log arrives later. */
 export type ConversationDeletion = Stamped & {
@@ -155,12 +184,20 @@ interface ReadLogOptions<Record> {
 export interface LibraryStorage {
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
-  readHistoryRecords(): Promise<readonly StampedHistoryRecord[]>;
   /**
-   * Skips pauses and gloss reports whose ID is already in any writer's log. Returns whether it
-   * wrote a record.
+   * The history records of every writer without the records of removed sources. A read also
+   * removes this writer's records that are superseded, that `stale` names, or that belong to a
+   * removed source.
    */
-  writeHistoryRecords(records: readonly StampedHistoryRecord[]): Promise<boolean>;
+  readHistoryRecords(stale?: HistoryErasure): Promise<readonly StampedHistoryRecord[]>;
+  /**
+   * Skips pauses and gloss reports whose ID is already in any writer's log, records that `stale`
+   * names, and records of removed sources. Returns whether it wrote a record.
+   */
+  writeHistoryRecords(
+    records: readonly StampedHistoryRecord[],
+    stale?: HistoryErasure,
+  ): Promise<boolean>;
   conversationIds(sourceId: string): Promise<string[]>;
   readConversation(
     sourceId: string,
@@ -184,8 +221,29 @@ export interface LibraryStorage {
   ): Promise<void>;
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
+  /** The sources of the library, without the removed ones. */
   listSources(): Promise<StoredSource[]>;
+  /** A source, or undefined when it is missing or a removal record read so far names it. */
   readSource(sourceId: string): Promise<StoredSource | undefined>;
+  /**
+   * Sets the one receiver of every read of the removal logs, including the reads that listing
+   * sources and reading or writing the history make. A read waits for the observer before it
+   * continues.
+   */
+  setRemovalObserver(observer: (read: RemovalsRead) => Promise<void>): void;
+  /** The removal records of every writer's removal log. */
+  readRemovals(): Promise<readonly SourceRemoval[]>;
+  /**
+   * Adds a removal record to this writer's removal log and makes it durable on disk. No read of
+   * the removal logs in this process sees the record while the addition is in progress. When the
+   * addition fails, nothing acts on the record as part of it, and the previous log is put back
+   * where the disk allows; when that is not possible, the log on disk still holds the record and
+   * a later read observes it. It fails without writing when this writer's existing removal log
+   * cannot be read, so that no record of it is lost.
+   */
+  appendRemoval(record: SourceRemoval): Promise<void>;
+  /** Removes a source's whole folder, every writer's files in it, without following links. */
+  eraseSource(sourceId: string): Promise<void>;
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;

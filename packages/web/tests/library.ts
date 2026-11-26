@@ -14,7 +14,7 @@ import {
   type PatchLayer,
   type Transaction,
 } from "@interleaf/document";
-import type { BrowserContext, WebSocketRoute } from "@playwright/test";
+import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
 import { termKey } from "@interleaf/protocol";
 import type {
   AgentStatus,
@@ -400,11 +400,39 @@ export async function library(
   const budgetRequests: BudgetSettings[] = [];
   const gateRequests: GateSettings[] = [];
   const scanRequests: string[] = [];
+  const removeRequests: string[] = [];
+  let removed = false;
+  /** Whether the next read of the source answers that it is not available. */
+  let missingOnce = false;
+  /** Whether the next chapter read finds the source removed, without the windows being told. */
+  let removeAtChapterRead = false;
+  /** Whether chapter reads fail as with an error of the service. */
+  let chaptersFail = false;
+  /** Answers of single chapter reads with an error, after a delay. */
+  const chapterErrors = new Map<
+    string,
+    { readonly error: "internal" | "sourceRemoved"; readonly delayMs: number }
+  >();
+  /** Chapters whose reads are never answered, as when a response stalls. */
+  const stalledChapters = new Set<string>();
+  /** Chapters whose reads wait until the test answers them, with the reads waiting. */
+  const heldChapters = new Map<
+    string,
+    { readonly routes: Route[]; readonly entered: () => void }
+  >();
+  /** Reads of the source that wait, while held, until they fail as the network fails them. */
+  let documentHold: { readonly routes: Route[]; readonly entered: () => void } | undefined;
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
+  };
+  /** Removes the source and tells every window, as the service does. */
+  const removeSource = () => {
+    removed = true;
+    broadcast({ type: "sourceRemoved", sourceId });
+    broadcast({ type: "libraryChanged" });
   };
   const changeChat = (conversationId: string) => {
     broadcast({ type: "conversationChanged", sourceId, conversationId });
@@ -499,7 +527,21 @@ export async function library(
     const rulesPath = `/api/sources/${sourceId}/rules`;
     const ruleId = path.startsWith(`${rulesPath}/`) ? (path.split("/")[5] ?? "") : "";
     const rule = rules.find((entry) => entry.id === ruleId);
-    if (path === rulesPath && method === "GET") {
+    if (path === `/api/sources/${sourceId}` && method === "GET" && documentHold !== undefined) {
+      documentHold.routes.push(route);
+      documentHold.entered();
+    } else if (path === `/api/sources/${sourceId}` && method === "GET" && missingOnce) {
+      missingOnce = false;
+      await route.fulfill({ status: 404, json: { error: "notFound" } });
+    } else if (path === `/api/sources/${sourceId}` && (method === "DELETE" || removed)) {
+      if (method === "DELETE") removeRequests.push(sourceId);
+      if (removed) {
+        await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
+        return;
+      }
+      removeSource();
+      await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    } else if (path === rulesPath && method === "GET") {
       await route.fulfill({ json: { versionId, rules } });
     } else if (path === rulesPath && method === "POST") {
       const body = route.request().postDataJSON() as CreateRuleRequest;
@@ -762,7 +804,7 @@ export async function library(
       }
       await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
-      await route.fulfill({ json: { sources: [sourceSummary] } });
+      await route.fulfill({ json: { sources: removed ? [] : [sourceSummary] } });
     } else if (path === "/api/settings" && method === "GET") {
       await route.fulfill({ json: settings });
     } else if (path === "/api/settings/budget" && method === "PUT") {
@@ -878,11 +920,30 @@ export async function library(
       operationRequests.push(route.request().postDataJSON() as OperationRequest);
       await route.fulfill({ json: { operationId: `op${String(operationRequests.length)}` } });
     } else if (path.endsWith("/position")) await route.fulfill({ status: 204 });
+    else if (path.includes("/chapters/") && (removed || removeAtChapterRead)) {
+      removed = true;
+      await route.fulfill({ status: 410, json: { error: "sourceRemoved" } });
+    } else if (path.includes("/chapters/") && heldChapters.has(path.split("/").at(-1) ?? "")) {
+      const hold = heldChapters.get(path.split("/").at(-1) ?? "");
+      hold?.routes.push(route);
+      hold?.entered();
+    } else if (path.includes("/chapters/") && stalledChapters.has(path.split("/").at(-1) ?? "")) {
+      // The response never arrives.
+    } else if (path.includes("/chapters/") && chapterErrors.has(path.split("/").at(-1) ?? "")) {
+      const answer = chapterErrors.get(path.split("/").at(-1) ?? "");
+      if (answer === undefined) throw new Error("Expected a chapter error.");
+      await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
+      await route.fulfill({
+        status: answer.error === "sourceRemoved" ? 410 : 500,
+        json: { error: answer.error },
+      });
+    } else if (path.includes("/chapters/") && chaptersFail)
+      await route.fulfill({ status: 500, json: { error: "internal" } });
     else if (path.includes("/chapters/")) {
       await route.fulfill({
         json: { versionId, chapter: chapters.find((ch) => ch.id === path.split("/").at(-1)) },
       });
-    } else
+    } else {
       await route.fulfill({
         json: {
           source: sourceSummary,
@@ -890,6 +951,7 @@ export async function library(
           flagged,
         },
       });
+    }
   });
   /** Plays the service's part in operation `operationId` of request `index`. */
   const operation = (operationId: string, request: OperationRequest) => ({
@@ -1050,6 +1112,80 @@ export async function library(
     },
     allowPatchRequests,
     allowPopoverRequests,
+    removeRequests,
+    /** Removes the source as another computer that shares the library does. */
+    removeSource,
+    /** Removes the source without telling the windows, as while they are disconnected. */
+    removeSourceUnannounced() {
+      removed = true;
+    },
+    /**
+     * Removes the source without telling the windows when a window next reads a chapter, after it
+     * has read the document.
+     */
+    removeSourceAtChapterRead() {
+      removeAtChapterRead = true;
+    },
+    /**
+     * Holds the reads of one chapter; answers when the first is held, and a function that answers
+     * every held read that the source was removed.
+     */
+    holdChapter(chapterId: string): { held: Promise<void>; answerRemoved: () => Promise<void> } {
+      const routes: Route[] = [];
+      let entered: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      heldChapters.set(chapterId, { routes, entered });
+      return {
+        held,
+        answerRemoved: async () => {
+          heldChapters.delete(chapterId);
+          await Promise.all(
+            routes.map((route) => route.fulfill({ status: 410, json: { error: "sourceRemoved" } })),
+          );
+        },
+      };
+    },
+    /** Leaves the reads of one chapter without an answer. */
+    stallChapter(chapterId: string) {
+      stalledChapters.add(chapterId);
+    },
+    /** Answers reads of one chapter with an error after a delay. */
+    failChapter(chapterId: string, error: "internal" | "sourceRemoved", delayMs = 0) {
+      chapterErrors.set(chapterId, { error, delayMs });
+    },
+    /**
+     * Holds the reads of the source; answers when the first is held, and a function that fails
+     * every held read as a dropped network connection does.
+     */
+    holdDocument(): { held: Promise<void>; fail: () => Promise<void> } {
+      const routes: Route[] = [];
+      let entered: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      documentHold = { routes, entered };
+      return {
+        held,
+        fail: async () => {
+          documentHold = undefined;
+          await Promise.all(routes.map((route) => route.abort("failed")));
+        },
+      };
+    },
+    /** Makes chapter reads fail, or succeed again. */
+    failChapters(value: boolean) {
+      chaptersFail = value;
+    },
+    /**
+     * Answers the next read of the source that it is not available, as a service that cannot read
+     * it for a moment does, and tells the windows that the library changed.
+     */
+    loseSourceOnce() {
+      missingOnce = true;
+      broadcast({ type: "libraryChanged" });
+    },
     budgetRequests,
     gateRequests,
     scanRequests,

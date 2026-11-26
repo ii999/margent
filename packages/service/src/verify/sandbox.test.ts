@@ -11,7 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testSandboxSweep } from "../testing/sandbox-sweep.js";
-import { Verifier } from "./verifier.js";
+import { Verifier, WORKSPACE_FOLDER } from "./verifier.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -387,10 +387,9 @@ for (let depth = 0; depth < 40; depth += 1) {
       runnable: true,
     });
     expect(result.verification).toMatchObject({ state: "verified", level: "run" });
-    const temporary = realpathSync(tmpdir());
-    const left = (await readdir(temporary)).filter(
-      (name) =>
-        name.startsWith("interleaf-verify-") && existsSync(join(temporary, name, "work", marker)),
+    const workspaces = join(realpathSync(tmpdir()), WORKSPACE_FOLDER);
+    const left = (await readdir(workspaces)).filter((name) =>
+      existsSync(join(workspaces, name, "work", marker)),
     );
     expect(left).toEqual([]);
   }, 30_000);

@@ -171,9 +171,17 @@ export interface MemoryLocation {
 /** The reader memory supplied to a model call and the trust of its sources. */
 export async function readerMemoryPrompt(
   library: Library,
-  snapshot: ReaderMemorySnapshot,
+  captured: ReaderMemorySnapshot,
   location: MemoryLocation,
-): Promise<{ profile: string; history: string; untrusted: boolean }> {
+): Promise<{
+  profile: string;
+  history: string;
+  untrusted: boolean;
+  /** The earlier explanations whose bodies the history part holds. */
+  bodies: readonly Explanation[];
+}> {
+  // A snapshot taken before a source was removed may still hold the source's history.
+  const snapshot = library.liveMemory(captured);
   const history = await readerHistoryPrompt(library.readerMemory, snapshot.history, location);
   const sources = new Set([
     ...snapshot.profile.flatMap((entry) =>
@@ -193,6 +201,7 @@ export async function readerMemoryPrompt(
       snapshot.profile.some((entry) => entry.untrustedContext) ||
       history.explanations.some((event) => event.untrustedContext) ||
       trust.some((level) => level !== "ownWriting"),
+    bodies: history.bodies,
   };
 }
 
@@ -200,7 +209,7 @@ async function readerHistoryPrompt(
   memory: ReaderMemory,
   history: readonly HistoryEvent[],
   location: MemoryLocation,
-): Promise<{ text: string; explanations: Explanation[] }> {
+): Promise<{ text: string; explanations: Explanation[]; bodies: Explanation[] }> {
   const { sourceId, versionId, chapterId, leaves, visible } = location;
   const key = location.term === undefined ? undefined : termKey(location.term);
   const earlier: Explanation[] = [];
@@ -268,6 +277,7 @@ async function readerHistoryPrompt(
             `<reader-history>\n${parts.join("\n\n")}\n</reader-history>`,
           ].join("\n"),
     explanations: [...earlier, ...otherTerms.values()],
+    bodies: earlier,
   };
 }
 
