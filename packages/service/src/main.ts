@@ -101,6 +101,12 @@ async function run(): Promise<void> {
   let scanner: Scanner | undefined;
   let rules: Rules | undefined;
   let versions: Versions | undefined;
+  // The work after a new version waits for the shell's first credentials message, so that its
+  // scan knows whether a model is available.
+  let credentialsKnown = (): void => undefined;
+  const credentialsReady = new Promise<void>((resolve) => {
+    credentialsKnown = resolve;
+  });
   const transport = await startTransport({
     secret: config.secret,
     webRoot: config.webRoot,
@@ -168,6 +174,7 @@ async function run(): Promise<void> {
         log,
         afterUpdate: (sourceId, versionId) =>
           afterVersion(sourceId, versionId, scannerPart, ruleParts),
+        ready: credentialsReady,
         exclusive: (sourceId, work) => ruleParts.exclusive(sourceId, work),
       });
       return createHandlers({
@@ -191,9 +198,6 @@ async function run(): Promise<void> {
       (await library.fetched(sourceId, writer, name)) ??
       (library.isSourceRemoved(sourceId) ? "sourceRemoved" : undefined),
   });
-  // The origins are checked once the shell has handed over the credentials, so that the scan of a
-  // version found at the start knows whether a model is available.
-  let checking = false;
   channel.listen(
     (message) => {
       credentials.replace({
@@ -206,12 +210,7 @@ async function run(): Promise<void> {
         `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
       );
       for (const refused of message.refused) log(`left out an endpoint: ${refused.reason}`);
-      if (!checking) {
-        checking = true;
-        versions?.start().catch((error: unknown) => {
-          log(`the origins of the library's sources were not checked: ${describeError(error)}`);
-        });
-      }
+      credentialsKnown();
     },
     (error) => {
       log(`ignored a message from the shell: ${error.message}`);
@@ -223,6 +222,9 @@ async function run(): Promise<void> {
     providers: agent.providers(),
   });
   log(`listening on 127.0.0.1:${String(transport.port)}`);
+  versions?.start().catch((error: unknown) => {
+    log(`the origins of the library's sources were not checked: ${describeError(error)}`);
+  });
 
   let stopping = false;
   const stop = (cause: string): void => {

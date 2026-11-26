@@ -248,6 +248,7 @@ it("runs the work after a move for the version it moved to, and again until a sc
   const sourceId = imported.source.id;
   const calls: [string, string][] = [];
   let failing = true;
+  let credentialsKnown = (): void => undefined;
   versions.stop();
   versions = new Versions({
     library,
@@ -258,6 +259,9 @@ it("runs the work after a move for the version it moved to, and again until a sc
       calls.push([source, version]);
       if (failing) throw new Error("The scan could not start.");
     },
+    ready: new Promise<void>((resolve) => {
+      credentialsKnown = resolve;
+    }),
   });
   handlers = createHandlers({ ...parts, versions });
 
@@ -265,6 +269,10 @@ it("runs the work after a move for the version it moved to, and again until a sc
   const update = bodyOf(await handlers.updateSource({ sourceId }, null));
   if (update.outcome !== "updated") throw new Error("The page was not updated.");
   const versionId = update.source.versionId;
+  // The work waits until the credentials are known.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls).toEqual([]);
+  credentialsKnown();
   await versions.settled();
   expect(calls).toEqual([[sourceId, versionId]]);
 

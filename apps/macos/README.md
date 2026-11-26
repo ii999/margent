@@ -119,12 +119,13 @@ When the application quits, the shell closes the service's standard input, which
 
 ## Running the service without the application
 
-The service can be started on its own for testing. It stops when its standard input closes, so the input must stay open; here `sleep` holds it open for ten minutes. The data folder `.dev/dev-data`, which Git ignores, receives the settings, the writer ID, and the library, so the test leaves the application's own library alone:
+The service can be started on its own for testing. It stops when its standard input closes, so the input must stay open; here `sleep` holds it open for ten minutes. The second line hands over an empty set of model credentials, as the shell does when the Keychain holds none; the import scan of a new source version waits for that message. The data folder `.dev/dev-data`, which Git ignores, receives the settings, the writer ID, and the library, so the test leaves the application's own library alone:
 
 ```sh
 pnpm --filter @interleaf/service --filter @interleaf/web build
 secret=$(openssl rand -hex 32)
-{ printf '{"secret":"%s","webRoot":"%s","dataFolder":"%s"}\n' "$secret" "$PWD/packages/web/dist" "$PWD/.dev/dev-data"; sleep 600; } \
+{ printf '{"secret":"%s","webRoot":"%s","dataFolder":"%s"}\n' "$secret" "$PWD/packages/web/dist" "$PWD/.dev/dev-data"
+  printf '{"type":"credentials","credentials":{},"agreed":[],"endpoints":[]}\n'; sleep 600; } \
   | node packages/service/dist/service.mjs
 ```
 

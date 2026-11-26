@@ -29,6 +29,11 @@ export interface VersionsOptions {
    * version and the rule scheduler.
    */
   readonly afterUpdate?: (sourceId: string, versionId: string) => Promise<void> | void;
+  /**
+   * Resolves once the service knows the model credentials. The work after a move waits for it,
+   * so that its scan knows whether a model is available.
+   */
+  readonly ready?: Promise<unknown>;
   /** Runs work that no change to the source's rules interleaves with. */
   readonly exclusive?: <T>(sourceId: string, work: () => Promise<T>) => Promise<T>;
   readonly watch?: typeof watch;
@@ -85,7 +90,7 @@ export class Versions {
     const key = `${sourceId}/${versionId}`;
     if (this.#following.has(key)) return;
     this.#following.add(key);
-    const after = Promise.resolve()
+    const after = Promise.resolve(this.#options.ready)
       .then(() => afterUpdate(sourceId, versionId))
       .catch((error: unknown) => {
         log(`the work after a new version of source ${sourceId} failed: ${describeError(error)}`);
