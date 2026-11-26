@@ -997,7 +997,9 @@ export class FileStorage implements LibraryStorage {
     const folder = join(this.#sourceFolder(sourceId), "records");
     const file = this.#recordsFile(sourceId);
     for (;;) {
-      const records = await this.#parseRecordLogs(folder);
+      // The parse runs in the same serialization as this writer's rewrites of the log, so that no
+      // rewrite or recovery of it publishes or removes a hold file between its reads.
+      const records = await this.#serialized(file, () => this.#parseRecordLogs(folder));
       if (options?.maintain === false) return observed(records, options.observe);
       // Records of this writer that a later erasure in any writer's log superseded hold content
       // the reader deleted, and leave this writer's log now. Superseded rule records leave it as
@@ -1040,8 +1042,8 @@ export class FileStorage implements LibraryStorage {
     const completeLines = (text: string) => text.split("\n").slice(0, -1);
     const names = await listFolder(folder);
     const ownName = `${this.#writer}.jsonl`;
-    // This writer's log is read once, and the hold files are compared with that same text, so a
-    // rewrite that publishes meanwhile cannot make a record count twice.
+    // This writer's log is read once, and the hold files are compared with that same text, so that
+    // no record counts twice.
     const own = new Set(completeLines((await readTextIfExists(join(folder, ownName))) ?? ""));
     add([...own]);
     const prefix = `.${this.#logCopyPrefix}`;

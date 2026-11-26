@@ -377,3 +377,35 @@ it("counts a held decision once when a rewrite publishes it while a read parses 
   expect(records.filter((record) => record.kind === "ruleDecision")).toHaveLength(DECISION_LIMIT);
   expect(await readFile(log, "utf8")).toBe(lines.join(""));
 });
+
+it("returns the records that a concurrent rewrite carries onto disk while a read waits for it", async () => {
+  await mkdir(recordsFolder(), { recursive: true });
+  const log = join(recordsFolder(), `${writer}.jsonl`);
+  const { shown, erased } = erasedPatch();
+  await writeFile(log, line(shown));
+  const storage = new FileStorage(root, writer);
+  // An erasing append pauses before it publishes. A copy holding another record then replaces the
+  // log, and the append carries that record onto disk.
+  let entered!: () => void;
+  const pausing = new Promise<void>((resolve) => (entered = resolve));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  interleaved.beforePublishing.push({
+    path: log,
+    change: async () => {
+      entered();
+      await gate;
+      await restore(log, line(shown) + line(fiction));
+    },
+  });
+  const appending = storage.appendRecords(sourceId, [erased]);
+  await pausing;
+  const reading = storage.readRecords(sourceId);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await appending;
+  const records = await reading;
+  expect(await readFile(log, "utf8")).toBe(line(erased) + line(fiction));
+  expect(records).toEqual(expect.arrayContaining([erased, fiction]));
+  expect(records).not.toContainEqual(shown);
+});
