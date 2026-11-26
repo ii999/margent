@@ -426,7 +426,9 @@ export class DocumentSurface {
     const at = (id: string): PageStart | undefined => {
       const item = pages.items[pages.itemOfBlock(id)];
       const key = item === undefined ? undefined : itemKey(item);
-      return key === undefined ? undefined : { item: key, leaf: id, offset };
+      return key === undefined
+        ? undefined
+        : { item: key, leaf: id, offset, ...(start.exact === true ? { exact: true } : {}) };
     };
     if (this.#leafText.get(leaf)?.startsWith(text.slice(0, offset)) === true) {
       return at(leaf);
@@ -1563,5 +1565,6 @@ function startKey(start: PageStart): string {
     start.offset ?? null,
     start.row ?? null,
     start.shift ?? null,
+    start.exact ?? null,
   ]);
 }

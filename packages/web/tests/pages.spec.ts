@@ -955,3 +955,48 @@ test("the wheel scrolls a wide code listing sideways and leaves the page where i
   await page.mouse.wheel(0, 120);
   await expect(label).toContainText("Page 2 of about");
 });
+
+test("a heading followed by a figure taller than the rest of its page does not repeat the page", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await library(context, [], {
+    chapter: {
+      id: "chapter",
+      title: "A tall figure",
+      blocks: [
+        { type: "paragraph", id: "intro", content: [{ type: "text", text: words(40, 1) }] },
+        { type: "heading", id: "figures", level: 2, content: [{ type: "text", text: "Figures" }] },
+        {
+          type: "figure",
+          id: "tall",
+          asset: "tall.svg",
+          alt: "A tall diagram",
+          caption: [{ type: "text", text: "A diagram as tall as the page allows" }],
+        },
+        { type: "paragraph", id: "after", content: [{ type: "text", text: words(40, 2) }] },
+      ],
+    },
+  });
+  await context.route("**/assets/tall.svg", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="2000"><rect width="400" height="2000" fill="#3b98a1"/></svg>',
+    }),
+  );
+  await openPages(page, 18, "intro");
+  const starts: string[] = [];
+  for (
+    let index = 0;
+    index < 10 && !(await readPage(page)).visible.some((line) => line.leaf === "after");
+    index += 1
+  ) {
+    starts.push(JSON.stringify((await readPage(page)).visible[0] ?? null));
+    await turn(page);
+  }
+  expect((await readPage(page)).visible.some((line) => line.leaf === "after")).toBe(true);
+  // No page was shown twice on the way.
+  expect(new Set(starts).size).toBe(starts.length);
+});

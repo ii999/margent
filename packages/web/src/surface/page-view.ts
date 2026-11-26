@@ -38,6 +38,12 @@ export interface PageStart {
    * that every turn moves on.
    */
   readonly shift?: number;
+  /**
+   * Whether the page begins here although this is no valid start, because the page before ended
+   * here with a forced break. Such a start is not moved up to a valid cut, which would show the
+   * page before it again. A start with `shift` is always exact.
+   */
+  readonly exact?: true;
 }
 
 /** The current page. */
@@ -177,7 +183,10 @@ export class PageView {
       const wanted = this.#position(start, run, candidates);
       // A start that a forced break made lies where no valid cut is; moving it up to one would
       // show the page before it again.
-      begin = start.shift === undefined ? validStartAt(candidates, wanted, 0) : wanted;
+      begin =
+        start.shift === undefined && start.exact !== true
+          ? validStartAt(candidates, wanted, 0)
+          : wanted;
       const bottom = run.geometry.at(-1)?.bottom ?? 0;
       // One item beyond the page is measured, so that the cut at its top can be judged.
       if (bottom > begin + this.#height || to >= this.#items.length - 1) break;
@@ -192,8 +201,8 @@ export class PageView {
     const atEnd =
       to >= this.#items.length - 1 && (bottom <= begin + height + 0.5 || end.y >= bottom - 0.5);
     const state: PageState = {
-      start: this.#startAt(begin, run),
-      next: atEnd ? undefined : this.#startAt(end.y, run),
+      start: this.#startAt(begin, run, start.exact === true),
+      next: atEnd ? undefined : this.#startAt(end.y, run, end.forced),
       first: from === 0 && begin <= 0.5,
       forced: end.forced && !atEnd,
     };
@@ -235,7 +244,7 @@ export class PageView {
       begin = pageStart(candidates, endY, this.#height - headroom, first);
     }
     const state: PageState = {
-      start: this.#startAt(begin.y, run),
+      start: this.#startAt(begin.y, run, begin.forced),
       next: end,
       first: from === 0 && begin.y <= 0.5,
       forced: begin.forced,
@@ -283,8 +292,13 @@ export class PageView {
     return geometry.top;
   }
 
-  /** The page start at the cut `y` of `run`. */
-  #startAt(y: number, run: Run): PageStart {
+  /** The page start at the cut `y` of `run`, exact when a forced break made it. */
+  #startAt(y: number, run: Run, exact: boolean): PageStart {
+    const start = this.#cutStart(y, run);
+    return exact && start.shift === undefined ? { ...start, exact: true } : start;
+  }
+
+  #cutStart(y: number, run: Run): PageStart {
     let index = run.geometry.findIndex((item) => item.bottom > y + 0.5);
     if (index === -1) index = run.geometry.length - 1;
     const geometry = run.geometry[index];
