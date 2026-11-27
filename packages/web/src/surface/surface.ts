@@ -821,19 +821,32 @@ export class DocumentSurface {
 
   /**
    * The IDs of the patches shown within the view: their marks, rewritten blocks, inserted blocks,
-   * margin notes, and open popovers.
+   * margin notes, and open popovers. In the paginated view, content outside the page's band is
+   * clipped and does not count; an open popover lies in the top layer above the page.
    */
   patchesInView(): string[] {
     const article = this.#article;
     if (article === undefined) return [];
-    const bounds = this.#options.container.getBoundingClientRect();
+    const view = this.#options.container.getBoundingClientRect();
+    const band = this.#pages?.band();
+    const page =
+      band === undefined
+        ? view
+        : {
+            top: Math.max(view.top, band.top),
+            bottom: Math.min(view.bottom, band.bottom),
+            left: view.left,
+            right: view.right,
+          };
     const ids = new Set<string>();
     for (const element of article.querySelectorAll<HTMLElement>(
       "[data-patch], [data-shown-patch]",
     )) {
       const id = element.dataset["patch"] ?? element.dataset["shownPatch"];
       if (id === undefined || ids.has(id) || element.closest("[hidden]") !== null) continue;
-      if (element.popover !== null && !element.matches(":popover-open")) continue;
+      const popover = element.popover !== null;
+      if (popover && !element.matches(":popover-open")) continue;
+      const bounds = popover ? view : page;
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
       if (

@@ -291,12 +291,7 @@ export function ReaderScreen({
   );
   const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
   useEffect(() => {
-    rules.onStarted = () => {
-      measurement?.started("rule");
-    };
-    return () => {
-      rules.onStarted = () => undefined;
-    };
+    rules.readingSession = measurement?.id;
   }, [rules, measurement]);
   const [ruleRevision, setRuleRevision] = useState(0);
   const modelAvailable = useModelAvailable(app.connection);
@@ -432,16 +427,16 @@ export function ReaderScreen({
               setThreadHosts(hosts);
             },
             follow: (patch: Patch) => {
-              measurement?.opened(patch, "follow");
+              measurement?.opened(patch.id, "follow");
               setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
             },
             t,
             inspect: (patch: Patch) => {
-              measurement?.opened(patch, "inspect");
+              measurement?.opened(patch.id, "inspect");
               setInspected(patch.id);
             },
             measure: (patch: Patch, how: "peek" | "compare" | "open") => {
-              if (how === "open") measurement?.opened(patch, how);
+              if (how === "open") measurement?.opened(patch.id, how);
               else measurement?.inspected(patch, how);
             },
             toggle: (patch: Patch) => {
@@ -1258,26 +1253,23 @@ export function ReaderScreen({
     const top = surfaceRef.current?.topPosition();
     const chapter = chapterRef.current;
     const rect = selectionRect();
-    void tracker
-      .start({
-        request: {
-          versionId,
-          action,
-          selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
-          readerLanguage: t.language,
-          ...(top === undefined || chapter === undefined
-            ? {}
-            : { position: { chapterId: chapter, ...top } }),
-          ...(language === undefined ? {} : { language }),
-        },
-        ...(rect === undefined ? {} : { rect }),
-        expect: (transactionId) => {
-          session.expect(transactionId);
-        },
-      })
-      .then((accepted) => {
-        if (accepted) measurement?.started("operation", action);
-      });
+    void tracker.start({
+      request: {
+        versionId,
+        action,
+        selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
+        readerLanguage: t.language,
+        ...(measurement && { readingSession: measurement.id }),
+        ...(top === undefined || chapter === undefined
+          ? {}
+          : { position: { chapterId: chapter, ...top } }),
+        ...(language === undefined ? {} : { language }),
+      },
+      ...(rect === undefined ? {} : { rect }),
+      expect: (transactionId) => {
+        session.expect(transactionId);
+      },
+    });
     clearSelection();
   };
 
@@ -1296,10 +1288,10 @@ export function ReaderScreen({
         message,
         ...(passage?.seed && { seed: passage.seed }),
         ...(top && { position: top }),
+        ...(measurement && { readingSession: measurement.id }),
       },
     );
     if (!response) throw new Error("Missing conversation");
-    measurement?.started("conversation");
     if (passage) {
       if (passage.seed?.kind === "operation") tracker.dismissPopover();
       setDraft(undefined);
@@ -1316,6 +1308,7 @@ export function ReaderScreen({
     connection: app.connection,
     context,
     position,
+    readingSession: measurement?.id,
     hasLocation: (blockId) => locations.has(blockId),
     onLink: (link) => surfaceRef.current?.followLink(link),
     onBlocked: (chip, conversationId, messageId) => {
@@ -1544,11 +1537,7 @@ export function ReaderScreen({
           selected={draft || ruleDraft ? undefined : selection?.anchor}
           inspected={inspected}
           onInspect={(patchId) => {
-            const patch =
-              patchId === undefined
-                ? undefined
-                : session.layer.patches.find((candidate) => candidate.id === patchId);
-            if (patch !== undefined) measurement?.opened(patch, "inspect");
+            if (patchId !== undefined) measurement?.opened(patchId, "inspect");
             setInspected(patchId);
           }}
           onClearSelection={clearSelection}
@@ -1916,8 +1905,9 @@ export function ReaderScreen({
                   (!chapter || status === "collapsed" || status === "detached");
                 const openEntry = async () => {
                   if (!patch || unavailable) {
-                    // A passage conversation whose passage is not shown opens in the panel.
-                    if (patch) measurement?.opened(patch, "open");
+                    // A passage conversation whose passage is not shown opens in the panel. Its
+                    // patch counts by its ID, also when the patch is no longer in the layer.
+                    if (entry.patchId !== undefined) measurement?.opened(entry.patchId, "open");
                     setActiveChat(entry.id);
                     return;
                   }
@@ -1933,7 +1923,7 @@ export function ReaderScreen({
                     openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
                   setChatOpen(false);
                   setThreadToOpen(entry.id);
-                  measurement?.opened(patch, "open");
+                  measurement?.opened(patch.id, "open");
                 };
                 return (
                   <button

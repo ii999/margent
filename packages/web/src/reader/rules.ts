@@ -351,14 +351,24 @@ export class RuleSession {
       : [...rules, rule];
   }
 
-  /** Called when a rule the reader created or switched on was accepted, for measurement. */
-  onStarted: () => void = () => undefined;
+  /**
+   * The reading session in which the service counts a rule the reader creates or switches on, for
+   * measurement.
+   */
+  readingSession: string | undefined;
+
+  #session(): { readingSession?: string } {
+    return this.readingSession === undefined ? {} : { readingSession: this.readingSession };
+  }
 
   async create(request: CreateRuleRequest): Promise<Rule> {
-    const response = await call("createRule", { sourceId: this.#sourceId }, request);
+    const response = await call(
+      "createRule",
+      { sourceId: this.#sourceId },
+      { ...request, ...this.#session() },
+    );
     if (response === null) throw new Error("The service answered a new rule without the rule.");
     const { rule } = response;
-    this.onStarted();
     this.#replace(rule);
     // The outcome can arrive before the answer to the request.
     if (rule.scope.kind === "block" && this.result(rule.id, rule.scope.blockId) === undefined)
@@ -368,10 +378,14 @@ export class RuleSession {
   }
 
   async update(rule: Rule, body: UpdateRuleRequest): Promise<Rule> {
-    const response = await call("updateRule", { sourceId: this.#sourceId, ruleId: rule.id }, body);
+    const response = await call(
+      "updateRule",
+      { sourceId: this.#sourceId, ruleId: rule.id },
+      // Only a switch to active can be a start.
+      { ...body, ...(body.state === "active" ? this.#session() : {}) },
+    );
     if (response === null) throw new Error("The service answered a rule change without the rule.");
     const updated = response.rule;
-    if (rule.state === "paused" && updated.state === "active") this.onStarted();
     this.#replace(updated);
     // A preview whose wording changed is computed again.
     if (

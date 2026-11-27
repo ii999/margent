@@ -227,6 +227,8 @@ export interface ChatReader {
   connection: Connection;
   context: RenderContext;
   position: () => SourcePosition | undefined;
+  /** The reading session that a question counts in, for measurement. */
+  readingSession: string | undefined;
   /** Whether a link to the block can be followed from a conversation. */
   hasLocation: (blockId: string) => boolean;
   onLink: (link: HTMLAnchorElement) => void;
@@ -411,7 +413,12 @@ export function Conversation({
           await call(
             "sendConversationMessage",
             { sourceId, conversationId: id },
-            { versionId: reader.versionId, message, ...(position && { position }) },
+            {
+              versionId: reader.versionId,
+              message,
+              ...(position && { position }),
+              ...(reader.readingSession && { readingSession: reader.readingSession }),
+            },
           );
           setError("");
         }}

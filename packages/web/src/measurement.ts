@@ -1,18 +1,17 @@
 /**
  * The events of reading that only a window sees, which it reports to the service's measurement
  * log: its reading sessions, and the patches it displays, that the reader peeks at or compares,
- * and that the reader opens. The events hold IDs, kinds, and times, and no text.
+ * and that the reader opens. The events hold IDs, kinds, and times, and no text. The starts the
+ * reader makes are counted by the service when it accepts a request that names the session.
  */
 
 import type { Patch } from "@interleaf/document";
 import {
   MEASUREMENT_BATCH_LIMIT,
-  type Action,
   type ListingState,
   type MeasurementEvent,
-  type StartedKind,
 } from "@interleaf/protocol";
-import { call } from "./api.js";
+import { call, ServiceError } from "./api.js";
 import type { Connection } from "./connection.js";
 
 /** How often an open session reports that it is still open. */
@@ -21,17 +20,24 @@ export const SESSION_ACTIVE_MS = 60_000;
 const SEND_DELAY_MS = 2_000;
 /** The most events kept while the service cannot be reached; older ones are dropped. */
 const KEPT_LIMIT = 10_000;
+/** Where a page keeps its unsent events while the shell reloads it. */
+const RELOAD_KEY = "interleaf.measurements";
 
 type Deliver = (events: MeasurementEvent[]) => Promise<unknown>;
 
 /**
  * Sends measurement events in batches and keeps them for a retry while the service is away. One
- * drain at a time sends; the batch it sends is kept apart from the pending events until the
- * service accepts it, so no limit or later send removes it.
+ * drain at a time sends; the batch it sends, and a batch that failed, are kept apart from the
+ * pending events until the service accepts them, so no limit or later send removes them. Each
+ * event has its own ID, so an event sent twice, such as after a lost answer, counts once.
  */
 export class MeasurementQueue {
   readonly #deliver: Deliver;
   #pending: MeasurementEvent[] = [];
+  /** The batch being sent. */
+  #sending: MeasurementEvent[] | undefined;
+  /** The batch whose send failed, which goes first in the next drain. */
+  #retry: MeasurementEvent[] | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #draining: Promise<void> | undefined;
 
@@ -43,6 +49,28 @@ export class MeasurementQueue {
   follow(connection: Connection): () => void {
     return connection.onState((state) => {
       if (state === "connected") void this.flush();
+    });
+  }
+
+  /**
+   * Keeps the unsent events in `storage` when the page is hidden, such as when the shell reloads
+   * the web core after a restart of the service, and takes up the events an earlier page kept.
+   */
+  keepAcrossReloads(storage: Storage, target: Pick<Window, "addEventListener">): void {
+    const kept = storage.getItem(RELOAD_KEY);
+    storage.removeItem(RELOAD_KEY);
+    if (kept !== null) {
+      try {
+        const events: unknown = JSON.parse(kept);
+        if (!Array.isArray(events)) throw new Error("The kept events are not a list");
+        for (const event of events as MeasurementEvent[]) this.add(event);
+      } catch (error) {
+        console.error("Could not take up the measurement events of the previous page", error);
+      }
+    }
+    target.addEventListener("pagehide", () => {
+      const unsent = [...(this.#sending ?? []), ...(this.#retry ?? []), ...this.#pending];
+      if (unsent.length > 0) storage.setItem(RELOAD_KEY, JSON.stringify(unsent));
     });
   }
 
@@ -75,16 +103,24 @@ export class MeasurementQueue {
   }
 
   async #drain(): Promise<void> {
-    while (this.#pending.length > 0) {
-      const batch = this.#pending.splice(0, MEASUREMENT_BATCH_LIMIT);
+    for (;;) {
+      const batch = this.#retry ?? this.#pending.splice(0, MEASUREMENT_BATCH_LIMIT);
+      this.#retry = undefined;
+      if (batch.length === 0) return;
+      this.#sending = batch;
       try {
         await this.#deliver(batch);
       } catch (error) {
+        if (error instanceof ServiceError && (error.status === 400 || error.status === 422)) {
+          // The service refused what the batch holds, which a resend cannot change.
+          console.error("The service refused measurement events; they were dropped", error);
+          continue;
+        }
         console.error("Could not record measurement events", error);
-        // The batch goes back in front, to be sent again after the events that came meanwhile
-        // were kept behind it.
-        this.#pending.unshift(...batch);
+        this.#retry = batch;
         return;
+      } finally {
+        this.#sending = undefined;
       }
     }
   }
@@ -100,6 +136,8 @@ export class MeasurementSession {
   readonly #queue: MeasurementQueue;
   readonly #now: () => number;
   readonly #counted = new Set<string>();
+  /** The verification state last reported for each rewritten listing. */
+  readonly #listings = new Map<string, ListingState>();
   #timer: ReturnType<typeof setInterval> | undefined;
   #state: "starting" | "open" | "closed" = "starting";
 
@@ -121,19 +159,20 @@ export class MeasurementSession {
     }, 0);
   }
 
-  /** Counts an operation, conversation, or rule that the reader started and the service accepted. */
-  started(what: StartedKind, action?: Action): void {
-    this.#add({ kind: "started", what, ...(action === undefined ? {} : { action }) });
-  }
-
   /**
    * Counts each patch the first time it is shown in the view in this session, and a rewritten
-   * listing again each time it is shown with another verification state.
+   * listing again each time it is shown in another verification state than the one reported last,
+   * also a state it had before, as when a recomputed listing is pending again.
    */
   displayed(patches: Iterable<Patch>): void {
     for (const patch of patches) {
+      if (this.#state !== "open") return;
       const listing = listingState(patch);
-      if (!this.#first(`displayed:${patch.id}:${listing ?? ""}`)) continue;
+      const first = this.#first(`displayed:${patch.id}`);
+      if (listing !== undefined) {
+        if (this.#listings.get(patch.id) === listing) continue;
+        this.#listings.set(patch.id, listing);
+      } else if (!first) continue;
       this.#add({
         kind: "patchDisplayed",
         patchId: patch.id,
@@ -154,11 +193,11 @@ export class MeasurementSession {
 
   /**
    * Counts the opening, following, or inspection of a patch, once per patch in this session. It
-   * can be opened from a list without being shown in the view, so it does not count as shown.
+   * can be opened from a list without being shown in the view, so it does not count as shown, and
+   * by the ID of a patch that is no longer in the layer, such as an unavailable passage's.
    */
-  opened(patch: Patch, how: "open" | "follow" | "inspect"): void {
-    if (this.#first(`opened:${how}:${patch.id}`))
-      this.#add({ kind: "patchOpened", patchId: patch.id, how });
+  opened(patchId: string, how: "open" | "follow" | "inspect"): void {
+    if (this.#first(`opened:${how}:${patchId}`)) this.#add({ kind: "patchOpened", patchId, how });
   }
 
   /** Ends the session and sends what is pending; resolves when the send ends. */
@@ -175,10 +214,11 @@ export class MeasurementSession {
     return true;
   }
 
-  #add(event: DistributiveOmit<MeasurementEvent, "sessionId" | "sourceId" | "at">): void {
+  #add(event: DistributiveOmit<MeasurementEvent, "id" | "sessionId" | "sourceId" | "at">): void {
     if (this.#state !== "open") return;
     this.#queue.add({
       ...event,
+      id: crypto.randomUUID(),
       sessionId: this.id,
       sourceId: this.#sourceId,
       at: this.#now(),
@@ -196,3 +236,4 @@ function listingState(patch: Patch): ListingState | undefined {
 
 /** The queue of this page, shared by its windows' sessions. */
 export const measurements = new MeasurementQueue();
+if (typeof window !== "undefined") measurements.keepAcrossReloads(sessionStorage, window);
