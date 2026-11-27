@@ -75,6 +75,11 @@ export interface SurfaceOptions {
   readonly onMarker?: (marker: TermMarker | undefined) => void;
   /** Called when a chapter is shown and when the view settles after scrolling. */
   readonly onReadingView?: (view: ReadingView) => void;
+  /**
+   * Called with the IDs of the patches within the view whenever the view settles, also when the
+   * source range in view is unchanged, such as after a patch arrived or a page turned.
+   */
+  readonly onPatchesShown?: (patchIds: readonly string[]) => void;
   /** Called in the paginated form when the page or its estimated number changes. */
   readonly onPage?: (page: PageReport) => void;
 }
@@ -108,6 +113,8 @@ export class DocumentSurface {
   #lastReported: ViewPosition | undefined;
   #frame = 0;
   #patchView: PatchView | undefined;
+  /** The timer that samples the patches in view after a chapter or layer is rendered. */
+  #shownTimer = 0;
   #transitionFrame = 0;
   #transitioning = false;
   #focusedBlock: string | undefined;
@@ -821,8 +828,10 @@ export class DocumentSurface {
     if (article === undefined) return [];
     const bounds = this.#options.container.getBoundingClientRect();
     const ids = new Set<string>();
-    for (const element of article.querySelectorAll<HTMLElement>("[data-patch]")) {
-      const id = element.dataset["patch"];
+    for (const element of article.querySelectorAll<HTMLElement>(
+      "[data-patch], [data-shown-patch]",
+    )) {
+      const id = element.dataset["patch"] ?? element.dataset["shownPatch"];
       if (id === undefined || ids.has(id) || element.closest("[hidden]") !== null) continue;
       if (element.popover !== null && !element.matches(":popover-open")) continue;
       const rect = element.getBoundingClientRect();
@@ -852,6 +861,7 @@ export class DocumentSurface {
 
   #reportView(always: boolean): void {
     const view = this.readingView();
+    this.#options.onPatchesShown?.(this.patchesInView());
     if (view === undefined) return;
     const key = JSON.stringify(view);
     if (!always && key === this.#viewReported) return;
@@ -893,6 +903,11 @@ export class DocumentSurface {
       this.#resizeObserver.observe(block);
     }
     if (this.#form === "scroll") this.#estimate();
+    // A new layer or chapter can show patches although the source range in view stays the same.
+    window.clearTimeout(this.#shownTimer);
+    this.#shownTimer = window.setTimeout(() => {
+      this.#options.onPatchesShown?.(this.patchesInView());
+    }, SETTLE_MS);
   }
 
   /**
@@ -1212,6 +1227,7 @@ export class DocumentSurface {
 
   destroy(): void {
     window.clearTimeout(this.#viewTimer);
+    window.clearTimeout(this.#shownTimer);
     this.#clear();
     this.#resizeObserver.disconnect();
     this.#mathObserver.disconnect();

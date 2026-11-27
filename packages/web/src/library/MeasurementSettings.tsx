@@ -352,14 +352,18 @@ function periodOf(choice: PeriodChoice, dates: { from: string; to: string }): Pe
   if (choice === "month") return { from: now - 28 * DAY_MS, to: null };
   if (choice === "all") return { from: null, to: null };
   const from = localDay(dates.from);
-  const to = localDay(dates.to);
-  if (from === undefined || to === undefined || to < from) return undefined;
+  const to = localDay(dates.to, 1);
+  if (from === undefined || to === undefined || to <= from) return undefined;
   // The second date is included: the period ends at the start of the next day.
-  return { from, to: to + DAY_MS };
+  return { from, to };
 }
 
-function localDay(value: string): number | undefined {
+/**
+ * The start of a local day given as YYYY-MM-DD, or of the day `after` days later, counted in
+ * calendar days, so that a day of 23 or 25 hours ends at the next midnight.
+ */
+function localDay(value: string, after = 0): number | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
   if (match === null) return undefined;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + after).getTime();
 }

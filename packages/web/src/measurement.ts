@@ -7,8 +7,10 @@
 import type { Patch } from "@interleaf/document";
 import {
   MEASUREMENT_BATCH_LIMIT,
+  type Action,
   type ListingState,
   type MeasurementEvent,
+  type StartedKind,
 } from "@interleaf/protocol";
 import { call } from "./api.js";
 import type { Connection } from "./connection.js";
@@ -22,12 +24,16 @@ const KEPT_LIMIT = 10_000;
 
 type Deliver = (events: MeasurementEvent[]) => Promise<unknown>;
 
-/** Sends measurement events in batches and keeps them for a retry while the service is away. */
+/**
+ * Sends measurement events in batches and keeps them for a retry while the service is away. One
+ * drain at a time sends; the batch it sends is kept apart from the pending events until the
+ * service accepts it, so no limit or later send removes it.
+ */
 export class MeasurementQueue {
   readonly #deliver: Deliver;
   #pending: MeasurementEvent[] = [];
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #sending: Promise<void> | undefined;
+  #draining: Promise<void> | undefined;
 
   constructor(deliver: Deliver = (events) => call("reportMeasurements", {}, { events })) {
     this.#deliver = deliver;
@@ -55,25 +61,31 @@ export class MeasurementQueue {
     }
   }
 
-  /** Sends every pending event now; resolves when the sends end, delivered or not. */
-  async flush(): Promise<void> {
+  /**
+   * Sends every pending event, joining a drain that is running; resolves when the drain ends,
+   * delivered or not.
+   */
+  flush(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
-    await this.#sending;
-    this.#sending = this.#send();
-    await this.#sending;
+    this.#draining ??= this.#drain().finally(() => {
+      this.#draining = undefined;
+    });
+    return this.#draining;
   }
 
-  async #send(): Promise<void> {
+  async #drain(): Promise<void> {
     while (this.#pending.length > 0) {
-      const batch = this.#pending.slice(0, MEASUREMENT_BATCH_LIMIT);
+      const batch = this.#pending.splice(0, MEASUREMENT_BATCH_LIMIT);
       try {
         await this.#deliver(batch);
       } catch (error) {
         console.error("Could not record measurement events", error);
+        // The batch goes back in front, to be sent again after the events that came meanwhile
+        // were kept behind it.
+        this.#pending.unshift(...batch);
         return;
       }
-      this.#pending.splice(0, batch.length);
     }
   }
 }
@@ -88,24 +100,40 @@ export class MeasurementSession {
   readonly #queue: MeasurementQueue;
   readonly #now: () => number;
   readonly #counted = new Set<string>();
-  readonly #timer: ReturnType<typeof setInterval>;
-  #closed = false;
+  #timer: ReturnType<typeof setInterval> | undefined;
+  #state: "starting" | "open" | "closed" = "starting";
 
+  /**
+   * The session opens in a later task, so that a component that mounts and at once unmounts, as
+   * React's development mode does once, opens none.
+   */
   constructor(sourceId: string, queue: MeasurementQueue, now: () => number = Date.now) {
     this.#sourceId = sourceId;
     this.#queue = queue;
     this.#now = now;
-    this.#add({ kind: "sessionOpened" });
-    this.#timer = setInterval(() => {
-      this.#add({ kind: "sessionActive" });
-    }, SESSION_ACTIVE_MS);
+    setTimeout(() => {
+      if (this.#state !== "starting") return;
+      this.#state = "open";
+      this.#add({ kind: "sessionOpened" });
+      this.#timer = setInterval(() => {
+        this.#add({ kind: "sessionActive" });
+      }, SESSION_ACTIVE_MS);
+    }, 0);
   }
 
-  /** Counts each patch the first time it is shown in the view in this session. */
+  /** Counts an operation, conversation, or rule that the reader started and the service accepted. */
+  started(what: StartedKind, action?: Action): void {
+    this.#add({ kind: "started", what, ...(action === undefined ? {} : { action }) });
+  }
+
+  /**
+   * Counts each patch the first time it is shown in the view in this session, and a rewritten
+   * listing again each time it is shown with another verification state.
+   */
   displayed(patches: Iterable<Patch>): void {
     for (const patch of patches) {
-      if (!this.#first(`displayed:${patch.id}`)) continue;
       const listing = listingState(patch);
+      if (!this.#first(`displayed:${patch.id}:${listing ?? ""}`)) continue;
       this.#add({
         kind: "patchDisplayed",
         patchId: patch.id,
@@ -124,38 +152,31 @@ export class MeasurementSession {
       this.#add({ kind: "patchInspected", patchId: patch.id, how });
   }
 
-  /** Counts the opening, following, or inspection of a patch, once per patch in this session. */
+  /**
+   * Counts the opening, following, or inspection of a patch, once per patch in this session. It
+   * can be opened from a list without being shown in the view, so it does not count as shown.
+   */
   opened(patch: Patch, how: "open" | "follow" | "inspect"): void {
-    this.displayed([patch]);
     if (this.#first(`opened:${how}:${patch.id}`))
       this.#add({ kind: "patchOpened", patchId: patch.id, how });
   }
 
   /** Ends the session and sends what is pending; resolves when the send ends. */
   close(): Promise<void> {
-    if (!this.#closed) {
-      this.#add({ kind: "sessionClosed" });
-      this.#closed = true;
-      clearInterval(this.#timer);
-    }
+    if (this.#state === "open") this.#add({ kind: "sessionClosed" });
+    this.#state = "closed";
+    clearInterval(this.#timer);
     return this.#queue.flush();
   }
 
   #first(key: string): boolean {
-    if (this.#closed || this.#counted.has(key)) return false;
+    if (this.#state !== "open" || this.#counted.has(key)) return false;
     this.#counted.add(key);
     return true;
   }
 
-  #add(
-    event:
-      | { readonly kind: "sessionOpened" | "sessionActive" | "sessionClosed" }
-      | DistributiveOmit<
-          Extract<MeasurementEvent, { kind: `patch${string}` }>,
-          "sessionId" | "sourceId" | "at"
-        >,
-  ): void {
-    if (this.#closed) return;
+  #add(event: DistributiveOmit<MeasurementEvent, "sessionId" | "sourceId" | "at">): void {
+    if (this.#state !== "open") return;
     this.#queue.add({
       ...event,
       sessionId: this.id,

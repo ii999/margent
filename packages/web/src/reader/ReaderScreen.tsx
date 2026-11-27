@@ -290,6 +290,14 @@ export function ReaderScreen({
     [leafIndex],
   );
   const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
+  useEffect(() => {
+    rules.onStarted = () => {
+      measurement?.started("rule");
+    };
+    return () => {
+      rules.onStarted = () => undefined;
+    };
+  }, [rules, measurement]);
   const [ruleRevision, setRuleRevision] = useState(0);
   const modelAvailable = useModelAvailable(app.connection);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -757,15 +765,16 @@ export function ReaderScreen({
       setNewChat(false);
     }
   };
+  const reportShown = (patchIds: readonly string[]): void => {
+    const shown = currentView.current?.layer.patches;
+    if (measurement === undefined || shown === undefined || patchIds.length === 0) return;
+    const inView = new Set(patchIds);
+    measurement.displayed(
+      shown.filter((patch) => inView.has(patch.id) && !patch.id.startsWith(PROVISIONAL_PREFIX)),
+    );
+  };
   const reportView = (view: ReadingView): void => {
     readingView.current = view;
-    const shown = currentView.current?.layer.patches;
-    if (measurement !== undefined && shown !== undefined) {
-      const inView = new Set(surfaceRef.current?.patchesInView());
-      measurement.displayed(
-        shown.filter((patch) => inView.has(patch.id) && !patch.id.startsWith(PROVISIONAL_PREFIX)),
-      );
-    }
     const versionId = versionRef.current;
     if (versionId === undefined) return;
     rules.viewing(versionId);
@@ -786,6 +795,7 @@ export function ReaderScreen({
     jump,
     revealChat,
     reportView,
+    reportShown,
   });
   callbacks.current = {
     reportPosition,
@@ -796,6 +806,7 @@ export function ReaderScreen({
     jump,
     revealChat,
     reportView,
+    reportShown,
   };
   useEffect(() => {
     const container = containerRef.current;
@@ -825,6 +836,9 @@ export function ReaderScreen({
       },
       onReadingView: (view) => {
         callbacks.current.reportView(view);
+      },
+      onPatchesShown: (patchIds) => {
+        callbacks.current.reportShown(patchIds);
       },
       onPage: (report) => {
         pageRef.current = report;
@@ -1184,7 +1198,8 @@ export function ReaderScreen({
     return () => {
       window.document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("keydown", onKey);
-      interleaf.prepareToClose = () => Promise.resolve();
+      // The library sends what the window measured before the application quits.
+      interleaf.prepareToClose = () => measurements.flush();
       interleaf.undo = () => Promise.resolve(false);
       interleaf.redo = () => Promise.resolve(false);
       void flushPosition();
@@ -1243,22 +1258,26 @@ export function ReaderScreen({
     const top = surfaceRef.current?.topPosition();
     const chapter = chapterRef.current;
     const rect = selectionRect();
-    void tracker.start({
-      request: {
-        versionId,
-        action,
-        selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
-        readerLanguage: t.language,
-        ...(top === undefined || chapter === undefined
-          ? {}
-          : { position: { chapterId: chapter, ...top } }),
-        ...(language === undefined ? {} : { language }),
-      },
-      ...(rect === undefined ? {} : { rect }),
-      expect: (transactionId) => {
-        session.expect(transactionId);
-      },
-    });
+    void tracker
+      .start({
+        request: {
+          versionId,
+          action,
+          selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
+          readerLanguage: t.language,
+          ...(top === undefined || chapter === undefined
+            ? {}
+            : { position: { chapterId: chapter, ...top } }),
+          ...(language === undefined ? {} : { language }),
+        },
+        ...(rect === undefined ? {} : { rect }),
+        expect: (transactionId) => {
+          session.expect(transactionId);
+        },
+      })
+      .then((accepted) => {
+        if (accepted) measurement?.started("operation", action);
+      });
     clearSelection();
   };
 
@@ -1280,6 +1299,7 @@ export function ReaderScreen({
       },
     );
     if (!response) throw new Error("Missing conversation");
+    measurement?.started("conversation");
     if (passage) {
       if (passage.seed?.kind === "operation") tracker.dismissPopover();
       setDraft(undefined);
@@ -1523,7 +1543,14 @@ export function ReaderScreen({
           detached={detached}
           selected={draft || ruleDraft ? undefined : selection?.anchor}
           inspected={inspected}
-          onInspect={setInspected}
+          onInspect={(patchId) => {
+            const patch =
+              patchId === undefined
+                ? undefined
+                : session.layer.patches.find((candidate) => candidate.id === patchId);
+            if (patch !== undefined) measurement?.opened(patch, "inspect");
+            setInspected(patchId);
+          }}
           onClearSelection={clearSelection}
           firstSelectionAction={
             selectedMarker &&
@@ -1889,6 +1916,8 @@ export function ReaderScreen({
                   (!chapter || status === "collapsed" || status === "detached");
                 const openEntry = async () => {
                   if (!patch || unavailable) {
+                    // A passage conversation whose passage is not shown opens in the panel.
+                    if (patch) measurement?.opened(patch, "open");
                     setActiveChat(entry.id);
                     return;
                   }
@@ -1904,6 +1933,7 @@ export function ReaderScreen({
                     openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
                   setChatOpen(false);
                   setThreadToOpen(entry.id);
+                  measurement?.opened(patch, "open");
                 };
                 return (
                   <button

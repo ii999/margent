@@ -397,6 +397,8 @@ export function decorateChapter(
       const details = host.closest("details") ?? document.createElement("details");
       details.className = "margin-note";
       details.dataset["author"] = "reader";
+      // Not `data-patch`, which would make the thread's controls act on the patch.
+      details.dataset["shownPatch"] = patch.id;
       details.dataset["len"] = "0";
       const summary = document.createElement("summary");
       summary.textContent = t("patch.conversation");

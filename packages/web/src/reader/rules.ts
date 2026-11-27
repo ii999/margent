@@ -351,10 +351,14 @@ export class RuleSession {
       : [...rules, rule];
   }
 
+  /** Called when a rule the reader created or switched on was accepted, for measurement. */
+  onStarted: () => void = () => undefined;
+
   async create(request: CreateRuleRequest): Promise<Rule> {
     const response = await call("createRule", { sourceId: this.#sourceId }, request);
     if (response === null) throw new Error("The service answered a new rule without the rule.");
     const { rule } = response;
+    this.onStarted();
     this.#replace(rule);
     // The outcome can arrive before the answer to the request.
     if (rule.scope.kind === "block" && this.result(rule.id, rule.scope.blockId) === undefined)
@@ -367,6 +371,7 @@ export class RuleSession {
     const response = await call("updateRule", { sourceId: this.#sourceId, ruleId: rule.id }, body);
     if (response === null) throw new Error("The service answered a rule change without the rule.");
     const updated = response.rule;
+    if (rule.state === "paused" && updated.state === "active") this.onStarted();
     this.#replace(updated);
     // A preview whose wording changed is computed again.
     if (

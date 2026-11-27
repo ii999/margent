@@ -169,7 +169,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
       <div>
         <ConnectionNotice state={app.connectionState} />
-        <ReleaseNotice />
+        <ReleaseNotice app={app} />
         {app.notice !== undefined && (
           <div
             role="status"

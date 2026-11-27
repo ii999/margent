@@ -11,7 +11,7 @@ import { shell, type Update } from "../shell.js";
  * The notice of a release newer than the running application, with a link to its download. The
  * shell's update check finds the release; dismissing the notice hides it until a newer one.
  */
-export function ReleaseNotice() {
+export function ReleaseNotice({ app }: { app: AppContext }) {
   const t = useT();
   const [update, setUpdate] = useState<Update | null>(null);
   useEffect(() => {
@@ -30,7 +30,8 @@ export function ReleaseNotice() {
       unsubscribe();
     };
   }, []);
-  if (update === null) return null;
+  // The notice follows the switch at once, before the shell hears of the change.
+  if (update === null || app.preferences.updateCheck === false) return null;
   return (
     <div
       role="status"
