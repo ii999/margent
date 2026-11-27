@@ -208,6 +208,7 @@ describe("rule protocol", () => {
         type: "ruleApplied",
         sourceId,
         ruleId,
+        blockIds: ["p1"],
         results: [{ blockId: "p1", outcome: "failed", message: "The answer was not JSON." }],
       }),
     ).toBe(true);

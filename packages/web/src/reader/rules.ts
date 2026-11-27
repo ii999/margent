@@ -282,6 +282,8 @@ export class RuleSession {
         break;
       }
       case "ruleApplied": {
+        // The call ended on all its blocks, also those that it left without a result.
+        for (const id of message.blockIds) this.#applying.get(message.ruleId)?.delete(id);
         const results = this.#results.get(message.ruleId) ?? new Map<string, BlockResult>();
         for (const result of message.results) {
           this.#applying.get(message.ruleId)?.delete(result.blockId);

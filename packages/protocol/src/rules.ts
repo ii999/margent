@@ -230,11 +230,15 @@ export const RuleMessage = Type.Union([
     ruleId: RuleId,
     blockIds: Type.Array(BlockId, { minItems: 1 }),
   }),
-  /** The call ended with these results. A `modified` block's patches are already in the layer. */
+  /**
+   * The call on blocks `blockIds` ended with these results, which may cover fewer blocks or none,
+   * as for a cancelled call. A `modified` block's patches are already in the layer.
+   */
   object({
     type: Type.Literal("ruleApplied"),
     sourceId: Id,
     ruleId: RuleId,
+    blockIds: Type.Array(BlockId),
     results: Type.Array(
       object({
         blockId: BlockId,

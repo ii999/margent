@@ -442,6 +442,7 @@ describe("the scheduler", () => {
       type: "ruleApplied",
       sourceId,
       ruleId: rule.id,
+      blockIds: [paragraph],
       results: [{ blockId: paragraph, outcome: "modified" }],
     });
   });

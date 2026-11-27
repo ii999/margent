@@ -42,6 +42,7 @@ describe("the failures of a rule in a window that opens the document", () => {
       type: "ruleApplied",
       sourceId,
       ruleId: rule.id,
+      blockIds: ["p1"],
       results: [{ blockId: "p1", outcome: "modified" }],
     });
     listed.response = {

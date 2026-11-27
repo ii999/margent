@@ -834,6 +834,7 @@ export class Rules {
           type: "ruleApplied",
           sourceId: call.sourceId,
           ruleId: rule.id,
+          blockIds: items.map(({ blockId }) => blockId),
           results: items.map(({ blockId }) => ({
             blockId,
             outcome: "failed" as const,
@@ -885,7 +886,13 @@ export class Rules {
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, sourceId);
     if (completion.kind === "cancelled" || call.controller.signal.aborted) {
-      this.#options.broadcast({ type: "ruleApplied", sourceId, ruleId: rule.id, results: [] });
+      this.#options.broadcast({
+        type: "ruleApplied",
+        sourceId,
+        ruleId: rule.id,
+        blockIds: items.map(({ blockId }) => blockId),
+        results: [],
+      });
       return;
     }
     if (completion.kind === "failed") {
@@ -896,6 +903,7 @@ export class Rules {
         type: "ruleApplied",
         sourceId,
         ruleId: rule.id,
+        blockIds: items.map(({ blockId }) => blockId),
         results: items.map(({ blockId }) => ({
           blockId,
           outcome: "failed" as const,
@@ -932,6 +940,7 @@ export class Rules {
       type: "ruleApplied",
       sourceId,
       ruleId: rule.id,
+      blockIds: items.map(({ blockId }) => blockId),
       results: landed.map(({ blockId, outcome, message }) => ({
         blockId,
         outcome,
