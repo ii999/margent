@@ -87,6 +87,10 @@ const handlers: Handlers = {
   deleteConversation: notFound,
   allowConversationItem: notFound,
   scanSource: notFound,
+  reportMeasurements: () => Promise.resolve({ status: 204 }),
+  measurementReport: notFound,
+  measurementExport: notFound,
+  usageSummary: notFound,
 };
 
 let webRoot: string;

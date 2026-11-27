@@ -1,0 +1,348 @@
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Patch } from "@interleaf/document";
+import { LONG_SESSION_MS, type MeasurementEvent } from "@interleaf/protocol";
+import { Documents } from "../documents.js";
+import { HybridClock } from "../library/clock.js";
+import { FileStorage } from "../library/file-storage.js";
+import { Installation } from "../library/installation.js";
+import { Library } from "../library/library.js";
+import type { MeasurementRecord } from "../library/storage.js";
+import { Measurement } from "./measurement.js";
+import { measurementReport, usageSummary } from "./report.js";
+
+const MINUTE = 60 * 1000;
+const SOURCE = "aaaaaaaaaa";
+const WRITER = "wwwwwwwwww";
+const SESSION_1 = "11111111-1111-4111-8111-111111111111";
+const SESSION_2 = "22222222-2222-4222-8222-222222222222";
+const SESSION_3 = "33333333-3333-4333-8333-333333333333";
+
+let stamp = 0;
+function at(time: number, record: Record<string, unknown>): MeasurementRecord {
+  stamp += 1;
+  return { time, counter: stamp, writer: WRITER, ...record } as MeasurementRecord;
+}
+function session(id: string, from: number, to: number): MeasurementRecord[] {
+  const records = [at(from, { kind: "sessionOpened", sessionId: id, sourceId: SOURCE, at: from })];
+  for (let time = from + MINUTE; time < to; time += MINUTE)
+    records.push(at(time, { kind: "sessionActive", sessionId: id, sourceId: SOURCE, at: time }));
+  records.push(at(to, { kind: "sessionClosed", sessionId: id, sourceId: SOURCE, at: to }));
+  return records;
+}
+function shown(id: string, time: number, patchId: string, extra: Record<string, unknown> = {}) {
+  return at(time, {
+    kind: "patchDisplayed",
+    sessionId: id,
+    sourceId: SOURCE,
+    patchId,
+    operation: "rewrite",
+    author: "agent",
+    at: time,
+    ...extra,
+  });
+}
+
+describe("the measurement report", () => {
+  it("computes the four quantities with their thresholds", () => {
+    const day = 1_000_000_000;
+    const records: MeasurementRecord[] = [
+      // A long session in which the reader starts an operation, and a short one without a start.
+      ...session(SESSION_1, day, day + LONG_SESSION_MS + MINUTE),
+      at(day + 2 * MINUTE, { kind: "started", sourceId: SOURCE, what: "operation" }),
+      ...session(SESSION_2, day + 60 * MINUTE, day + 65 * MINUTE),
+      // A later long session without any start.
+      ...session(SESSION_3, day + 120 * MINUTE, day + 120 * MINUTE + LONG_SESSION_MS),
+      // Three agent patches created in the first session; one is switched off.
+      at(day + 3 * MINUTE, {
+        kind: "patchCreated",
+        sourceId: SOURCE,
+        patchId: "r1",
+        operation: "rewrite",
+        listing: false,
+      }),
+      at(day + 3 * MINUTE, {
+        kind: "patchCreated",
+        sourceId: SOURCE,
+        patchId: "n1",
+        operation: "marginNote",
+        listing: false,
+      }),
+      at(day + 3 * MINUTE, {
+        kind: "patchCreated",
+        sourceId: SOURCE,
+        patchId: "l1",
+        operation: "rewrite",
+        listing: true,
+      }),
+      at(day + 4 * MINUTE, {
+        kind: "patchReverted",
+        sourceId: SOURCE,
+        patchId: "l1",
+        how: "switchedOff",
+      }),
+      // The rewrite and the note are displayed again in the second session, and the note is
+      // opened there. The rewrite is peeked at in the first session only.
+      shown(SESSION_1, day + 3 * MINUTE, "r1"),
+      shown(SESSION_1, day + 3 * MINUTE, "l1", { listing: "pending" }),
+      shown(SESSION_1, day + 5 * MINUTE, "l1", { listing: "verified" }),
+      at(day + 4 * MINUTE, {
+        kind: "patchInspected",
+        sessionId: SESSION_1,
+        sourceId: SOURCE,
+        patchId: "r1",
+        how: "peek",
+        at: day + 4 * MINUTE,
+      }),
+      shown(SESSION_2, day + 61 * MINUTE, "r1"),
+      shown(SESSION_2, day + 61 * MINUTE, "n1", { operation: "marginNote" }),
+      at(day + 62 * MINUTE, {
+        kind: "patchOpened",
+        sessionId: SESSION_2,
+        sourceId: SOURCE,
+        patchId: "n1",
+        how: "open",
+        at: day + 62 * MINUTE,
+      }),
+      at(day + 9 * MINUTE, {
+        kind: "readiness",
+        sourceId: SOURCE,
+        versionId: "vvvvvvvvvv",
+        ready: 19,
+        total: 20,
+      }),
+    ];
+    const { report, sessions } = measurementReport(records, { from: null, to: null });
+    expect(report.sessions).toEqual({
+      count: 3,
+      long: 2,
+      medianLength: LONG_SESSION_MS,
+    });
+    expect(report.started).toEqual({ operations: 1, conversations: 0, rules: 0 });
+    expect(report.willingness.sessionsWithStart).toEqual({
+      count: 1,
+      of: 2,
+      threshold: 0.5,
+      bound: "atLeast",
+    });
+    expect(report.willingness.patchesKept).toMatchObject({ count: 2, of: 3 });
+    expect(report.reuse.displayedAgain).toMatchObject({ count: 2, of: 3, threshold: 0.3 });
+    expect(report.reuse.opened).toMatchObject({ count: 1, of: 1 });
+    // Three rewrite displays (r1 twice, l1 once); r1 was peeked at in one of them.
+    expect(report.accuracy.inspected).toMatchObject({ count: 1, of: 3, bound: "atMost" });
+    expect(report.accuracy.listings).toEqual({ pending: 0, verified: 1, failed: 0, unverified: 0 });
+    expect(report.pace.ready).toMatchObject({ count: 19, of: 20, threshold: 0.95 });
+    expect(sessions).toEqual([
+      { length: LONG_SESSION_MS + MINUTE, operations: 1, conversations: 0, rules: 0 },
+      { length: 5 * MINUTE, operations: 0, conversations: 0, rules: 0 },
+      { length: LONG_SESSION_MS, operations: 0, conversations: 0, rules: 0 },
+    ]);
+
+    // A period that holds only the second session.
+    const later = measurementReport(records, { from: day + 30 * MINUTE, to: day + 90 * MINUTE });
+    expect(later.report.sessions.count).toBe(1);
+    expect(later.report.willingness.patchesKept.of).toBe(0);
+    expect(later.report.pace.ready.of).toBe(0);
+  });
+
+  it("totals usage by operation and by source", () => {
+    const usage = (operation: string, sourceId: string, cost: number, time = 10) => ({
+      time,
+      counter: 0,
+      writer: WRITER,
+      kind: "usage" as const,
+      provider: "p",
+      model: "m",
+      operation,
+      sourceId,
+      input: 100,
+      output: 10,
+      cacheRead: 1,
+      cacheWrite: 2,
+      cost,
+    });
+    const summary = usageSummary(
+      [
+        usage("meaning", SOURCE, 0.5),
+        usage("rule", SOURCE, 1),
+        usage("rule", "bbbbbbbbbb", 2),
+        usage("rule", SOURCE, 9, 100),
+      ],
+      { from: null, to: 50 },
+      (sourceId) => (sourceId === SOURCE ? "Kept" : null),
+    );
+    expect(summary.total).toMatchObject({ calls: 3, input: 300, cost: 3.5 });
+    expect(summary.byOperation.map(({ operation, cost }) => [operation, cost])).toEqual([
+      ["rule", 3],
+      ["meaning", 0.5],
+    ]);
+    expect(summary.bySource.map(({ title, calls }) => [title, calls])).toEqual([
+      [null, 1],
+      ["Kept", 2],
+    ]);
+  });
+});
+
+describe("recording measurements", () => {
+  let folder: string;
+  let installation: Installation;
+  let library: Library;
+  let documents: Documents;
+  let sourceId: string;
+  let versionId: string;
+  const agentPatch: Patch = {
+    id: "agent-note",
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    anchor: { blockId: "paragraph", quote: "Source paragraph." },
+    enabled: true,
+    pinned: false,
+    createdAt: 1,
+    kind: "annotation",
+    operation: "marginNote",
+    note: [{ id: "body", type: "paragraph", content: [{ type: "text", text: "Secret answer" }] }],
+  };
+
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "interleaf-measurement-"));
+    installation = await Installation.open(folder);
+    const storage = new FileStorage(installation.settings.library, installation.writerId);
+    await storage.initialize();
+    library = new Library({ storage, installation, clock: new HybridClock() });
+    const input = join(folder, "source.txt");
+    await writeFile(input, "Source paragraph.\n\nAnother paragraph.");
+    const imported = await library.import({ kind: "path", path: input });
+    if (!imported.ok) throw new Error("Fixture import failed.");
+    sourceId = imported.source.id;
+    versionId = imported.source.versionId;
+    documents = new Documents(library, () => undefined);
+  });
+  afterEach(async () => {
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  it("records agent patches, the reader's reverts, and window events, and exports no IDs", async () => {
+    await documents.commit(sourceId, {
+      versionId,
+      transactionId: "agent",
+      transaction: { operations: [{ type: "add", patch: agentPatch }] },
+    });
+    // A reader's own note is neither created by the agent nor reverted.
+    await documents.submit(sourceId, {
+      versionId,
+      transactionId: "reader",
+      transaction: {
+        operations: [
+          { type: "add", patch: { ...agentPatch, id: "own", author: "reader" } },
+          { type: "setEnabled", patchId: agentPatch.id, enabled: false },
+        ],
+      },
+    });
+    const now = Date.now();
+    const sessionId = "44444444-4444-4444-8444-444444444444";
+    const events: MeasurementEvent[] = [
+      { kind: "sessionOpened", sessionId, sourceId, at: now - 15 * MINUTE },
+      {
+        kind: "patchDisplayed",
+        sessionId,
+        sourceId,
+        patchId: agentPatch.id,
+        operation: "marginNote",
+        author: "agent",
+        at: now - 14 * MINUTE,
+      },
+      { kind: "sessionClosed", sessionId, sourceId, at: now },
+      // Dated two days ahead, so it cannot be placed in a period.
+      { kind: "sessionActive", sessionId, sourceId, at: now + 2 * 24 * 60 * MINUTE },
+    ];
+    const log = vi.fn();
+    const measurement = new Measurement({ library, installation, log, application: "1.2.3" });
+    await measurement.record(events);
+    expect(log).toHaveBeenCalledOnce();
+
+    await vi.waitFor(async () => {
+      const kinds = (await library.readMeasurements()).map((record) => record.kind);
+      expect(kinds.sort()).toEqual([
+        "patchCreated",
+        "patchDisplayed",
+        "patchReverted",
+        "sessionClosed",
+        "sessionOpened",
+      ]);
+    });
+    const records = await library.readMeasurements();
+    expect(records.find((record) => record.kind === "patchReverted")).toMatchObject({
+      sourceId,
+      patchId: agentPatch.id,
+      how: "switchedOff",
+    });
+
+    // Another writer's log is read with this writer's; a line of an unknown kind is left out.
+    const other = join(installation.settings.library, "measurements", "oooooooooo.jsonl");
+    await mkdir(join(installation.settings.library, "measurements"), { recursive: true });
+    await appendFile(
+      other,
+      [
+        JSON.stringify({
+          time: now - MINUTE,
+          counter: 0,
+          writer: "oooooooooo",
+          kind: "started",
+          sourceId,
+          what: "rule",
+        }),
+        JSON.stringify({ time: now, counter: 1, writer: "oooooooooo", kind: "futureKind" }),
+        "",
+      ].join("\n"),
+    );
+
+    const report = await measurement.report({ from: null, to: null });
+    expect(report.sessions).toMatchObject({ count: 1, long: 1 });
+    expect(report.started.rules).toBe(1);
+    expect(report.willingness.sessionsWithStart).toMatchObject({ count: 1, of: 1 });
+    expect(report.willingness.patchesKept).toMatchObject({ count: 0, of: 1 });
+
+    const exported = await measurement.export({ from: null, to: null });
+    expect(exported).toMatchObject({
+      format: "interleaf-measurements/1",
+      application: "1.2.3",
+      sessions: [{ operations: 0, conversations: 0, rules: 1 }],
+    });
+    expect(exported.installation).toBe(await installation.measurementId());
+    const text = JSON.stringify(exported);
+    for (const secret of [
+      sourceId,
+      versionId,
+      agentPatch.id,
+      sessionId,
+      installation.writerId,
+      "Secret",
+    ])
+      expect(text).not.toContain(secret);
+  });
+
+  it("names sources in the usage summary while they are in the library", async () => {
+    const call = {
+      provider: "p",
+      model: "m",
+      input: 5,
+      output: 6,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.25,
+    };
+    await library.recordUsage(call, "meaning", sourceId);
+    await library.recordUsage(call, "scan", "zzzzzzzzzz");
+    const summary = await new Measurement({ library, installation, log: () => undefined }).usage({
+      from: null,
+      to: null,
+    });
+    expect(summary.total).toMatchObject({ calls: 2, cost: 0.5 });
+    expect(summary.bySource.map(({ sourceId: id, title }) => [id, title])).toEqual([
+      [sourceId, "source"],
+      ["zzzzzzzzzz", null],
+    ]);
+  });
+});

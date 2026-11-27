@@ -4,8 +4,10 @@
 // and `settings.toml`, which holds the settings that describe this installation: the location of
 // the library, the folders marked as the reader's own writing, the model the reader chose, the
 // budget mode, and the checks of the gate. The installation also keeps the receipts of its pause
-// and gloss reports here. These files stay outside the library folder, which may be synchronized.
+// and gloss reports here, and `measurement.toml`, the random ID that names it in exported
+// measurements. These files stay outside the library folder, which may be synchronized.
 
+import { randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
@@ -28,6 +30,7 @@ import { ID_PATTERN, newId } from "./ids.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 const WRITER_FILE = "writer.toml";
+const MEASUREMENT_FILE = "measurement.toml";
 const SETTINGS_FILE = "settings.toml";
 /** The receipt files of the reports that history records once per ID, by kind of report. */
 const RECEIPT_FILES = { pause: "pause-receipts.toml", gloss: "gloss-receipts.toml" } as const;
@@ -36,6 +39,7 @@ const PAUSE_RECEIPT_LIMIT = 1_000;
 const DEFAULT_LIBRARY_FOLDER = "Library";
 
 const WriterFile = Compile(Type.Object({ id: Type.String({ pattern: ID_PATTERN.source }) }));
+const MeasurementFile = Compile(Type.Object({ id: MemoryId }));
 const ReceiptsFile = Compile(
   Type.Object(
     { ids: Type.Array(MemoryId, { maxItems: PAUSE_RECEIPT_LIMIT, uniqueItems: true }) },
@@ -119,6 +123,25 @@ export class Installation {
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  /**
+   * The random ID that names this installation in exported measurements, created on first use. It
+   * serves nothing else, so an export cannot be linked to the library or its writer ID.
+   */
+  async measurementId(): Promise<string> {
+    const file = join(this.#dataFolder, MEASUREMENT_FILE);
+    let text = await readTextIfExists(file);
+    if (text === undefined) {
+      const id = randomUUID();
+      if (await createFileExclusively(file, stringify({ id }))) return id;
+      text = (await readTextIfExists(file)) ?? "";
+    }
+    const value = parseToml(text, file);
+    if (!MeasurementFile.Check(value)) {
+      throw new InstallationError(`${file} does not hold a measurement ID.`);
+    }
+    return value.id;
   }
 
   /** The model the reader chose for the agent, or null for the default. */

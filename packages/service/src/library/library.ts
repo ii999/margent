@@ -36,6 +36,7 @@ import {
   type TrustBasis,
   type TrustLevel,
   type ImportError,
+  type MeasurementEvent,
   type VersionSummary,
 } from "@interleaf/protocol";
 import { Compile } from "typebox/compile";
@@ -65,6 +66,7 @@ import {
 import type {
   ConversationDeletion,
   LibraryStorage,
+  MeasurementRecord,
   PatchRecord,
   RemovalsRead,
   ScanRecord,
@@ -74,6 +76,8 @@ import type {
   StoredSource,
   StoredVersion,
   NewVersion,
+  ServiceMeasurement,
+  UsageRecord,
   VersionMetadata,
 } from "./storage.js";
 import { SourceRemovedError } from "./storage.js";
@@ -830,6 +834,34 @@ export class Library {
       operation,
       sourceId,
     });
+  }
+
+  /**
+   * Appends a measurement of the service to this writer's measurement log. Measurement never
+   * fails the work it observes: a failed write is logged.
+   */
+  measure(...measurements: readonly ServiceMeasurement[]): void {
+    if (measurements.length === 0) return;
+    this.#storage
+      .appendMeasurements(measurements.map((measurement) => ({ ...this.#stamp(), ...measurement })))
+      .catch((error: unknown) => {
+        this.#log(`measurements were not recorded: ${describeError(error)}`);
+      });
+  }
+
+  /** Appends the events a window observed to this writer's measurement log. */
+  async recordMeasurementEvents(events: readonly MeasurementEvent[]): Promise<void> {
+    await this.#storage.appendMeasurements(events.map((event) => ({ ...this.#stamp(), ...event })));
+  }
+
+  /** The records of every writer's measurement log. */
+  readMeasurements(): Promise<readonly MeasurementRecord[]> {
+    return this.#storage.readMeasurements();
+  }
+
+  /** The records of every writer's usage log. */
+  readUsage(): Promise<readonly UsageRecord[]> {
+    return this.#storage.readUsage();
   }
 
   async list(): Promise<SourceSummary[]> {

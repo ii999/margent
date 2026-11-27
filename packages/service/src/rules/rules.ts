@@ -56,6 +56,7 @@ import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import type { Library } from "../library/library.js";
 import { glossMeetings } from "../library/memory-records.js";
+import { deletedRuleMeasurements } from "../measurement/measurement.js";
 import {
   canonicalJson,
   itemKey,
@@ -323,6 +324,7 @@ export class Rules {
       updatedAt: now,
     };
     await library.recordRules(sourceId, [{ kind: "rule", rule }]);
+    library.measure({ kind: "started", sourceId, what: "rule" });
     if (rule.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);
     return { status: 201, body: { rule } };
@@ -365,6 +367,8 @@ export class Rules {
       return { status: 200, body: { rule } };
     }
     await library.recordRules(sourceId, [{ kind: "rule", rule: next }]);
+    if (rule.state === "paused" && next.state === "active")
+      library.measure({ kind: "started", sourceId, what: "rule" });
     if (body.scope !== undefined) await this.#removeOutside(sourceId, next);
     if (next.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);
@@ -387,11 +391,14 @@ export class Rules {
       for (const call of this.#calls.values()) {
         if (call.rule.id === ruleId) call.controller.abort();
       }
-      const committed = await this.#commitChange(sourceId, rule.versionId, (layer) => ({
-        put: [],
-        remove: layer.patches.filter((patch) => ruleOf(patch) === ruleId),
-      }));
+      let removed: Patch[] = [];
+      const committed = await this.#commitChange(sourceId, rule.versionId, (layer) => {
+        removed = layer.patches.filter((patch) => ruleOf(patch) === ruleId);
+        return { put: [], remove: removed };
+      });
       await library.recordRules(sourceId, [{ kind: "ruleDeleted", ruleId }]);
+      // Deleting a rule reverts its patches on the reader's request.
+      if (committed !== undefined) library.measure(...deletedRuleMeasurements(sourceId, removed));
       await this.#changed(sourceId);
       return committed === undefined ? { status: 204 } : { status: 200, body: committed };
     } finally {
@@ -471,6 +478,15 @@ export class Rules {
     this.#options.log(
       `rule readiness of source ${sourceId}: ${String(session.ready)} of ${String(session.total)} blocks ready on arrival (${share})`,
     );
+    if (session.total > 0) {
+      this.#options.library.measure({
+        kind: "readiness",
+        sourceId,
+        versionId: session.versionId,
+        ready: session.ready,
+        total: session.total,
+      });
+    }
   }
 
   /** Takes a window's report of its view, counts its readiness, and schedules its near blocks. */

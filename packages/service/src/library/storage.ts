@@ -9,6 +9,8 @@ import type {
   ConversationRecord,
   HistoryRecord,
   InputKind,
+  MeasurementEvent,
+  PatchOperation,
   ProfileRecord,
   SourceOrigin,
   TrustLevel,
@@ -192,6 +194,42 @@ export type UsageRecord = Stamped & {
   readonly cost: number;
 };
 
+/**
+ * A measurement that the service makes: a start of an operation, conversation, or rule, a patch
+ * that the agent wrote or a passage conversation, a reader's revert of an agent patch, or the
+ * readiness counts of a reading session of the rule scheduler. It holds IDs and counts, and no text.
+ */
+export type ServiceMeasurement =
+  | {
+      readonly kind: "started";
+      readonly sourceId: string;
+      readonly what: "operation" | "conversation" | "rule";
+    }
+  | {
+      readonly kind: "patchCreated";
+      readonly sourceId: string;
+      readonly patchId: string;
+      readonly operation: PatchOperation;
+      /** Whether the patch is a rewrite of a whole code listing. */
+      readonly listing: boolean;
+    }
+  | {
+      readonly kind: "patchReverted";
+      readonly sourceId: string;
+      readonly patchId: string;
+      readonly how: "removed" | "switchedOff";
+    }
+  | {
+      readonly kind: "readiness";
+      readonly sourceId: string;
+      readonly versionId: string;
+      readonly ready: number;
+      readonly total: number;
+    };
+
+/** A line of a writer's measurement log: a measurement of the service or an event of a window. */
+export type MeasurementRecord = Stamped & (ServiceMeasurement | MeasurementEvent);
+
 /** A reading position stored as an anchor in a source version. */
 export interface StoredPosition {
   readonly versionId: string;
@@ -318,6 +356,12 @@ export interface LibraryStorage {
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
   /** Appends a record to this writer's usage log. */
   appendUsage(record: UsageRecord): Promise<void>;
+  /** The records of every writer's usage log, in no particular order. */
+  readUsage(): Promise<readonly UsageRecord[]>;
+  /** Appends records to this writer's measurement log. */
+  appendMeasurements(records: readonly MeasurementRecord[]): Promise<void>;
+  /** The records of every writer's measurement log, in no particular order. */
+  readMeasurements(): Promise<readonly MeasurementRecord[]>;
   /**
    * Stores an image that this writer fetched for agent output in a source, named by its content.
    * Returns whether it created the file. Writing a name that exists leaves the file as it is.

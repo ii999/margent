@@ -265,6 +265,7 @@ export class Operations {
       blockId: target.id,
       via: action,
     });
+    library.measure({ kind: "started", sourceId, what: "operation" });
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,

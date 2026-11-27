@@ -15,6 +15,7 @@ import type {
 import type { HandlerResult } from "./api.js";
 import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
+import { transactionMeasurements } from "./measurement/measurement.js";
 
 interface OpenDocument {
   versionId: string;
@@ -288,6 +289,14 @@ export class Documents {
         applied.value.layer,
         request.transactionId,
         request.transaction,
+      );
+      this.library.measure(
+        ...transactionMeasurements(
+          sourceId,
+          previous,
+          request.transaction,
+          apply === applyClientTransaction,
+        ),
       );
       if (apply === applyClientTransaction) {
         // In the source's queue, so that what follows from the change, such as an exclusion of a

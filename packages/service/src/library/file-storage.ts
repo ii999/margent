@@ -13,6 +13,7 @@
 //   reader/{profile,history}/<writer>.jsonl       Reader memory
 //   removals/<writer>.jsonl                       Sources removed from the library
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
+//   measurements/<writer>.jsonl                   Counts and IDs that measure reading with the product
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
 // that changes belongs to one writer, so no two writers ever change the same file. The one
@@ -37,6 +38,8 @@ import {
   ConversationRecord,
   HistoryRecord,
   InputKind,
+  MeasurementEvent,
+  PatchOperation,
   ProfileRecord,
   SourceOrigin,
   PatchSchema,
@@ -57,6 +60,7 @@ import { ID_PATTERN, newId } from "./ids.js";
 import type {
   FetchedFiles,
   LibraryStorage,
+  MeasurementRecord,
   NewVersion,
   RemovalsRead,
   SourceRecord,
@@ -115,6 +119,60 @@ const Stamp = {
   counter: Type.Integer({ minimum: 0, exclusiveMaximum: COUNTER_LIMIT }),
   writer: Type.String({ pattern: ID_PATTERN.source }),
 };
+const UsageLine = Compile(
+  Type.Object({
+    ...Stamp,
+    kind: Type.Literal("usage"),
+    provider: Type.String(),
+    model: Type.String(),
+    operation: Type.String(),
+    sourceId: Type.String({ pattern: ID_PATTERN.source }),
+    input: Type.Number({ minimum: 0 }),
+    output: Type.Number({ minimum: 0 }),
+    cacheRead: Type.Number({ minimum: 0 }),
+    cacheWrite: Type.Number({ minimum: 0 }),
+    cost: Type.Number({ minimum: 0 }),
+  }),
+);
+const sourceIdSchema = Type.String({ pattern: ID_PATTERN.source });
+const MeasurementLine = Compile(
+  Type.Union([
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("started"),
+      sourceId: sourceIdSchema,
+      what: Type.Union([
+        Type.Literal("operation"),
+        Type.Literal("conversation"),
+        Type.Literal("rule"),
+      ]),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("patchCreated"),
+      sourceId: sourceIdSchema,
+      patchId: Type.String({ minLength: 1, maxLength: 200 }),
+      operation: PatchOperation,
+      listing: Type.Boolean(),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("patchReverted"),
+      sourceId: sourceIdSchema,
+      patchId: Type.String({ minLength: 1, maxLength: 200 }),
+      how: Type.Union([Type.Literal("removed"), Type.Literal("switchedOff")]),
+    }),
+    Type.Object({
+      ...Stamp,
+      kind: Type.Literal("readiness"),
+      sourceId: sourceIdSchema,
+      versionId: sourceIdSchema,
+      ready: Type.Integer({ minimum: 0 }),
+      total: Type.Integer({ minimum: 0 }),
+    }),
+    ...MeasurementEvent.anyOf.map((event) => Type.Object({ ...Stamp, ...event.properties })),
+  ]),
+);
 const conversationId = Compile(ConversationId);
 const conversationLine = Compile(
   Type.Union(
@@ -756,11 +814,52 @@ export class FileStorage implements LibraryStorage {
   }
 
   async appendUsage(record: UsageRecord): Promise<void> {
-    const file = join(this.#root, "usage", `${this.#writer}.jsonl`);
+    await this.#appendWriterLog("usage", [record]);
+  }
+
+  readUsage(): Promise<readonly UsageRecord[]> {
+    return this.#readWriterLogs("usage", (value) => UsageLine.Check(value));
+  }
+
+  async appendMeasurements(records: readonly MeasurementRecord[]): Promise<void> {
+    if (records.length > 0) await this.#appendWriterLog("measurements", records);
+  }
+
+  readMeasurements(): Promise<readonly MeasurementRecord[]> {
+    return this.#readWriterLogs("measurements", (value) => MeasurementLine.Check(value));
+  }
+
+  async #appendWriterLog(folder: string, records: readonly Stamped[]): Promise<void> {
+    const file = join(this.#root, folder, `${this.#writer}.jsonl`);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
-      await appendLog(file, [record]);
+      await appendLog(file, records);
     });
+  }
+
+  /**
+   * The complete records of every writer's log in a folder of the library. A line that is not a
+   * record of the kind, such as one a newer version wrote, or a record that names another writer
+   * is left out.
+   */
+  async #readWriterLogs<Record extends Stamped>(
+    folder: string,
+    check: (value: unknown) => value is Record,
+  ): Promise<readonly Record[]> {
+    const records: Record[] = [];
+    const path = join(this.#root, folder);
+    for (const name of await listFolder(path)) {
+      if (!name.endsWith(".jsonl")) continue;
+      const writer = name.slice(0, -6);
+      if (!ID_PATTERN.test(writer)) continue;
+      const text = await readTextIfExists(join(path, name));
+      if (text === undefined) continue;
+      for (const line of text.split("\n").slice(0, -1)) {
+        const value = parseJsonLine(line);
+        if (check(value) && value.writer === writer) records.push(value);
+      }
+    }
+    return records;
   }
 
   readProfileRecords(): Promise<readonly StampedProfileRecord[]> {

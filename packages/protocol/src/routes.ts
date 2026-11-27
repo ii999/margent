@@ -29,6 +29,13 @@ import {
 } from "./conversation.js";
 import { ChapterResponse, DocumentResponse, LocateResponse, PositionRequest } from "./document.js";
 import {
+  MeasurementExport,
+  MeasurementReport,
+  MeasurementsRequest,
+  Period,
+  UsageSummary,
+} from "./measurement.js";
+import {
   CreateRuleRequest,
   RuleId,
   RuleRejection,
@@ -493,6 +500,34 @@ export const routes = {
     "/api/settings/gate",
     NoParams,
     GateSettings,
+  ),
+  /** Records a batch of measurement events that a window observed; answers 204. */
+  reportMeasurements: route<"POST", typeof NoParams, typeof MeasurementsRequest, null>(
+    "POST",
+    "/api/measurements",
+    NoParams,
+    MeasurementsRequest,
+  ),
+  /** The measurement report of a period. */
+  measurementReport: route<"POST", typeof NoParams, typeof Period, MeasurementReport>(
+    "POST",
+    "/api/measurements/report",
+    NoParams,
+    Period,
+  ),
+  /** The measurement report of a period as the file that the reader exports. */
+  measurementExport: route<"POST", typeof NoParams, typeof Period, MeasurementExport>(
+    "POST",
+    "/api/measurements/export",
+    NoParams,
+    Period,
+  ),
+  /** The usage of model calls in a period, by operation and by source. */
+  usageSummary: route<"POST", typeof NoParams, typeof Period, UsageSummary>(
+    "POST",
+    "/api/usage",
+    NoParams,
+    Period,
   ),
 } as const;
 

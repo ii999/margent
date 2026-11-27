@@ -28,6 +28,8 @@ export interface LaunchConfig {
   readonly dataFolder: string;
   /** A fixed port, for development. The shell leaves it out, and the system assigns a free one. */
   readonly port?: number;
+  /** The version of the application, which the shell passes; absent when the service runs without it. */
+  readonly version?: string;
 }
 
 /**
@@ -380,6 +382,9 @@ function isIntegerIn(value: unknown, minimum: number, maximum: number): value is
 }
 
 /** Validates one launch configuration line. Error messages never contain the secret. */
+/** A version of the application: three numbers. */
+const VERSION_PATTERN = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/u;
+
 export function parseLaunchConfig(line: string): LaunchConfig {
   let value: unknown;
   try {
@@ -390,7 +395,7 @@ export function parseLaunchConfig(line: string): LaunchConfig {
   if (typeof value !== "object" || value === null) {
     throw new LaunchConfigError("The launch configuration is not a JSON object.");
   }
-  const { secret, webRoot, dataFolder, port } = value as Record<string, unknown>;
+  const { secret, webRoot, dataFolder, port, version } = value as Record<string, unknown>;
   if (typeof secret !== "string" || !SECRET_PATTERN.test(secret)) {
     throw new LaunchConfigError(
       "The launch configuration needs `secret`: 64 lowercase hexadecimal digits.",
@@ -410,7 +415,18 @@ export function parseLaunchConfig(line: string): LaunchConfig {
       "The launch configuration's `port`, when given, must be from 1024 to 65535.",
     );
   }
-  return { secret, webRoot, dataFolder, ...(port === undefined ? {} : { port }) };
+  if (version !== undefined && (typeof version !== "string" || !VERSION_PATTERN.test(version))) {
+    throw new LaunchConfigError(
+      "The launch configuration's `version`, when given, must be a version such as 1.2.3.",
+    );
+  }
+  return {
+    secret,
+    webRoot,
+    dataFolder,
+    ...(port === undefined ? {} : { port }),
+    ...(version === undefined ? {} : { version }),
+  };
 }
 
 export function announce(output: Writable, event: ListeningEvent | RefusedEvent): void {
