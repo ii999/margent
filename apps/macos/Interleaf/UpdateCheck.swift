@@ -176,8 +176,14 @@ final class UpdateCheck {
             logger.error("The update check failed: \(error.localizedDescription, privacy: .public)")
             return .failed
         }
-        guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // GitHub answers 404 when the repository has no published release, such as after the
+        // only one was withdrawn.
+        if status == 404 {
+            logger.info("The update check found no published release.")
+            return .noNewer
+        }
+        guard status == 200 else {
             logger.error("The update check was answered with status \(status, privacy: .public).")
             return .failed
         }
