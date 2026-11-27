@@ -14,3 +14,18 @@ All notable changes to this project are documented in this file. The format foll
 - The interface is available in English and Simplified Chinese.
 - The view loads nothing from outside the application, and links to outside addresses open in the browser.
 - A second Interleaf on the same library refuses to start and says which process holds it.
+- The reader can highlight passages and add margin notes. Every change to a document is kept in a patch layer beside the source and can be undone, switched off, or deleted.
+- The agent explains, paraphrases, translates, or gives background, examples, derivations, or walkthroughs for a selection, in a popover or in blocks inserted below it, streaming its answer. A popover can be kept.
+- Rewritten blocks carry an origin badge; holding it or the Option key shows the original, and clicking it compares the two.
+- Model providers and OpenAI-compatible endpoints are added in the Model Providers window, which shows what Interleaf sends to a provider before its key is stored in the Keychain.
+- The budget mode decides which model calls Interleaf makes on its own initiative.
+- Imported web pages and other untrusted sources are scanned for instructions aimed at the agent, and links and images in agent output about untrusted content pass a gate.
+- Conversations about a passage or a document, with links to locations in the library and a return path.
+- Reader memory: a profile of what the reader knows and prefers, the reading history, glosses on terms the reader met before, and markers on terms explained earlier.
+- Standing rewrite rules for a block, a chapter, or a document are applied ahead of the reader, and rewritten code listings are verified in a sandbox and marked verified, failed, or unverified.
+- A paginated view beside the scrolling view.
+- A source that changes at its origin gains a new version. Patches and rules move to it, patches that lost their passage are listed for re-anchoring, and earlier versions open read-only.
+- Removing a source removes its files and its history from every computer that shares the library.
+- The application checks GitHub once a day for a newer release and shows a notice with a link; a setting switches the check off.
+- A welcome panel leads a new reader to add a model provider and to import a first document.
+- The settings show measurements of reading over a chosen period beside their targets, export them as a file without document text or names, and show the usage of model calls by operation and by document.
