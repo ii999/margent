@@ -71,6 +71,7 @@ import type {
   UsageRecord,
   VersionMetadata,
 } from "./storage.js";
+import { SourceRemovedError } from "./storage.js";
 import { COUNTER_LIMIT, compareStamped, TIME_LIMIT, type Stamped } from "./clock.js";
 import {
   NOTHING_STALE,
@@ -658,7 +659,9 @@ export class FileStorage implements LibraryStorage {
 
   async publishFetched(sourceId: string, name: string): Promise<void> {
     const folder = this.#fetchedFolder(sourceId, this.#writer);
-    await rename(join(folder, `${RESTORING_PREFIX}${name}`), join(folder, name));
+    await this.#sourceWrite(sourceId, () =>
+      rename(join(folder, `${RESTORING_PREFIX}${name}`), join(folder, name)),
+    );
   }
 
   deleteStagedFetched(sourceId: string, name: string): Promise<void> {
@@ -1008,11 +1011,18 @@ export class FileStorage implements LibraryStorage {
     observe?: (record: StampedConversationRecord) => void,
   ): Promise<void> {
     const folder = this.#conversationFolder(sourceId, id);
-    await this.#serialized(folder, async () => {
-      const logs = await this.#conversationLogs(sourceId, id, observe);
-      if (logs.size > 0 || this.#pendingConversationFolderRemovals.has(folder))
-        await this.#eraseConversation(folder, logs, deletion);
-    });
+    // A removed source's conversations are left to the erasure of its folder.
+    await this.#serialized(folder, () =>
+      this.#sourceWrite(
+        sourceId,
+        async () => {
+          const logs = await this.#conversationLogs(sourceId, id, observe);
+          if (logs.size > 0 || this.#pendingConversationFolderRemovals.has(folder))
+            await this.#eraseConversation(folder, logs, deletion);
+        },
+        () => undefined,
+      ),
+    );
   }
 
   async #eraseConversation(
@@ -1066,15 +1076,22 @@ export class FileStorage implements LibraryStorage {
       const compacts = records.some(
         (record) => record.writer === this.#writer && superseded(record),
       );
-      const published = await this.#serialized(file, async () => {
-        const recovered = await this.#removeAbandonedLogCopies(folder, (value) =>
-          RecordLine.Check(value),
-        );
-        const rewritten =
-          (erasures.size > 0 || conversations.size > 0 || compacts) &&
-          (await this.#rewriteLog(file, erasures, conversations, superseded));
-        return recovered || rewritten;
-      });
+      // A removed source's log is left to the erasure.
+      const published = await this.#serialized(file, () =>
+        this.#sourceWrite(
+          sourceId,
+          async () => {
+            const recovered = await this.#removeAbandonedLogCopies(folder, (value) =>
+              RecordLine.Check(value),
+            );
+            const rewritten =
+              (erasures.size > 0 || conversations.size > 0 || compacts) &&
+              (await this.#rewriteLog(file, erasures, conversations, superseded));
+            return recovered || rewritten;
+          },
+          () => false,
+        ),
+      );
       // A publication can add records of a copy that arrived after this read parsed the logs, so
       // the logs are read again until maintenance publishes nothing.
       if (!published) return observed(records, options?.observe);
@@ -1328,12 +1345,20 @@ export class FileStorage implements LibraryStorage {
   }
 
   /**
-   * Runs a write under a source's folder, unless the source is removed. The source's erasure
-   * waits for the writes that are running, so none of them recreates the folder after it.
+   * Runs a write under a source's folder, unless the source is removed: then it answers
+   * `ifRemoved`, such as for maintenance that has nothing left to do, or throws
+   * `SourceRemovedError`. The source's erasure waits for the writes that are running, so none of
+   * them recreates the folder after it.
    */
-  async #sourceWrite<T>(sourceId: string, write: () => Promise<T>): Promise<T> {
-    if (this.#removed.has(sourceId))
-      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+  async #sourceWrite<T>(
+    sourceId: string,
+    write: () => Promise<T>,
+    ifRemoved?: () => T,
+  ): Promise<T> {
+    if (this.#removed.has(sourceId)) {
+      if (ifRemoved !== undefined) return ifRemoved();
+      throw new SourceRemovedError(sourceId);
+    }
     const running = write();
     const settled = running.catch(() => undefined);
     const writes = this.#sourceWrites.get(sourceId) ?? new Set<Promise<unknown>>();

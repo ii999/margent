@@ -21,6 +21,7 @@ import type { SourceVersion } from "@interleaf/document";
 import type { ServerMessage } from "@interleaf/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type Handlers, type Parts } from "../api.js";
+import { SourceRemovedError } from "./storage.js";
 import { Listings } from "../agent/listings.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
 import { Verifier, WORKSPACE_FOLDER } from "../verify/index.js";
@@ -288,6 +289,19 @@ it("lets no write recreate the folder of a source removed while it ran or after"
     /removed/u,
   );
   expect(existsSync(sourceFolder)).toBe(false);
+});
+
+it("answers 410 to a request whose write storage refused for a removal the library has not seen", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const document = await storedDocument(sourceId, versionId);
+  const blockId = document.chapters[0]?.blocks[0]?.id ?? "";
+  vi.spyOn(library, "setPosition").mockRejectedValueOnce(new SourceRemovedError(sourceId));
+  expect(
+    await handlers.setPosition(
+      { sourceId },
+      { versionId, position: { chapterId: document.chapters[0]?.id ?? "", blockId, offset: 0 } },
+    ),
+  ).toEqual({ status: 410, body: { error: "sourceRemoved" } });
 });
 
 it("erases nothing when the removal record cannot be made durable, and succeeds when tried again", async () => {

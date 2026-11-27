@@ -13,6 +13,7 @@ import type {
   SourceOrigin,
   TrustLevel,
 } from "@interleaf/protocol";
+import { DiagnosticError } from "../diagnostics.js";
 import type { Stamped } from "./clock.js";
 import type { HistoryErasure } from "./memory-records.js";
 import type { AnyRuleRecord } from "./rule-records.js";
@@ -333,3 +334,10 @@ export interface LibraryStorage {
 export type StampedConversationRecord = ConversationRecord & Stamped;
 export type StampedProfileRecord = ProfileRecord & Stamped;
 export type StampedHistoryRecord = HistoryRecord & Stamped;
+
+/** A write that storage refused because the source was removed from the library. */
+export class SourceRemovedError extends DiagnosticError {
+  constructor(readonly sourceId: string) {
+    super(`Source ${sourceId} was removed from the library.`);
+  }
+}

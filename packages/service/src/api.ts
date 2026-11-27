@@ -21,6 +21,7 @@ import type { Documents } from "./documents.js";
 import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
+import { SourceRemovedError } from "./library/storage.js";
 import type { Rules } from "./rules/rules.js";
 import { Versions } from "./versions.js";
 
@@ -404,8 +405,10 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       try {
         result = await handler(params, body, clientId);
       } catch (error) {
-        // A request whose reads failed because the source's files were erased meanwhile.
-        if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
+        // A request whose reads failed because the source's files were erased meanwhile, or whose
+        // write storage refused for a removal it knows before the library does.
+        if (library.isSourceRemoved(sourceId) || error instanceof SourceRemovedError)
+          return SOURCE_REMOVED;
         throw error;
       }
       // A successful removal is answered as the route defines; any other answer about a source
