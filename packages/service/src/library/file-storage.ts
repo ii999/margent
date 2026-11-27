@@ -417,6 +417,11 @@ export class FileStorage implements LibraryStorage {
 
   async eraseSource(sourceId: string): Promise<void> {
     const folder = this.#sourceFolder(sourceId);
+    // A change to a file of the source that is in progress ends first; one queued after it finds
+    // the source removed and writes nothing.
+    await Promise.all(
+      [...this.#writes].filter(([file]) => file.startsWith(`${folder}/`)).map(([, done]) => done),
+    );
     // A recursive `rm` removes a symbolic link itself and never what the link points to.
     await rm(folder, { recursive: true, force: true });
     for (const pending of this.#pendingConversationFolderRemovals) {
@@ -705,6 +710,9 @@ export class FileStorage implements LibraryStorage {
     if (records.length === 0) return;
     const file = this.#recordsFile(sourceId);
     await this.#serialized(file, async () => {
+      // An append queued behind a removal must not recreate the erased source folder.
+      if (this.#removed.has(sourceId))
+        throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
       await mkdir(dirname(file), { recursive: true });
       await this.#removeAbandonedLogCopies(dirname(file), (value) => RecordLine.Check(value));
       if (records.some(erasesContent)) {

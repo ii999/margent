@@ -255,10 +255,10 @@ export function ReaderScreen({
   const [page, setPage] = useState<PageReport | undefined>();
   const pageRef = useRef<PageReport | undefined>(undefined);
   // The layer of the view: the session's layer with a provisional patch for each operation that
-  // is streaming into the document.
+  // is streaming into the document. An earlier version shows its stored layer alone.
   const viewLayer = useMemo(
-    () => tracker.provisional(session.layer, earlierVersion ?? session.versionId),
-    [tracker, session, earlierVersion, revision, operationRevision],
+    () => (readOnly ? session.layer : tracker.provisional(session.layer, session.versionId)),
+    [tracker, session, readOnly, revision, operationRevision],
   );
   const composed = useMemo(
     () => (source === undefined ? undefined : compose(source, viewLayer)),
@@ -393,11 +393,11 @@ export function ReaderScreen({
     () =>
       new Map(
         tracker
-          .runningOn(earlierVersion ?? session.versionId)
+          .runningOn(readOnly ? undefined : session.versionId)
           .filter((operation) => operation.form === "insertBlocks")
           .map((operation) => [`${PROVISIONAL_PREFIX}${operation.id}`, operation.targetWords]),
       ),
-    [tracker, session, earlierVersion, operationRevision],
+    [tracker, session, readOnly, operationRevision],
   );
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
@@ -1659,7 +1659,7 @@ export function ReaderScreen({
         <ConnectionNotice state={app.connectionState} />
         {/* Over the document rather than above it, so that it never moves the text. */}
         <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
-          <RunningOperations tracker={tracker} />
+          {!readOnly && <RunningOperations tracker={tracker} />}
           {ruleNotice !== undefined && (
             <div
               role="alert"

@@ -128,6 +128,15 @@ test("an operation started on the earlier version reports its failure after the 
   await expect(page.getByRole("status").filter({ hasText: "Example: writing…" })).toBeVisible();
   await expect(page.getByText("A partial answer")).toHaveCount(0);
 
+  // The earlier version shows its stored layer, without the running operation or its control.
+  await page.goto(`/#/read/${sourceId}/version001`);
+  await expect(page.getByRole("status").filter({ hasText: "· read-only" })).toBeVisible();
+  await expect(page.locator('[data-block="version001.2"]')).toBeVisible();
+  await expect(page.getByText("A partial answer")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the current version" }).click();
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+
   operation.end({ kind: "failed", reason: "sourceUpdated" });
   await expect(page.getByRole("alert")).toContainText(
     "Example was not added because the document was updated while the answer was being written.",
