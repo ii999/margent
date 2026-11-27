@@ -76,6 +76,7 @@ import type {
   NewVersion,
   VersionMetadata,
 } from "./storage.js";
+import { SourceRemovedError } from "./storage.js";
 import { planMove, type PlannedMove } from "./version-move.js";
 
 /** A new version of a source whose origin changed, before it is written. */
@@ -417,8 +418,7 @@ export class Library {
 
   /** Refuses a write into a removed source, which would create its folder again. */
   #assertPresent(sourceId: string): void {
-    if (this.#gone(sourceId))
-      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    if (this.#gone(sourceId)) throw new SourceRemovedError(sourceId);
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {
@@ -1800,7 +1800,8 @@ export class Library {
       try {
         await this.#maintainConversationDeletions(sourceId);
       } catch (error) {
-        if (!this.#gone(sourceId)) throw error;
+        // Only the refusal of this source's own removal; any other failure stays a failure.
+        if (!(error instanceof SourceRemovedError && error.sourceId === sourceId)) throw error;
       }
     return this.#live(sourceId, records, []);
   }

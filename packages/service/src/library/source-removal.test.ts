@@ -385,6 +385,10 @@ it("counts a source as removed once storage holds its removal record, before the
   });
   expect(library.isSourceRemoved(sourceId)).toBe(true);
   expect(explained(library.liveMemory(captured))).toBe(0);
+  // The library's own write guard refuses with the same typed error as storage.
+  await expect(library.storeFetched(sourceId, "image.png", new Uint8Array([1]))).rejects.toThrow(
+    SourceRemovedError,
+  );
   const chapter = document.chapters[0];
   expect(
     await handlers.setPosition(
