@@ -38,16 +38,67 @@ node scripts/check-release.mjs "${tag}"
 security find-identity -v -p codesigning | grep -q "Developer ID Application: .*(${DEVELOPER_ID_TEAM})" ||
 	fail "The keychain has no Developer ID Application certificate of team ${DEVELOPER_ID_TEAM}."
 
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+# Refuses code that would not run on Apple silicon.
+check_arm64() {
+	archs=$(lipo -archs "$1") || fail "lipo could not read $1."
+	printf '%s\n' "${archs}" | tr ' ' '\n' | grep -qxE 'arm64e?' || fail "$1 has no arm64 code."
+}
+
 # Refuses a runtime that would not start on another Mac or on Apple silicon.
 check_runtime() {
 	runtime=$1
-	lipo -archs "${runtime}" | tr ' ' '\n' | grep -qx arm64 || fail "${runtime} has no arm64 code."
-	otool -L "${runtime}" | tail -n +2 | while read -r library _; do
+	check_arm64 "${runtime}"
+	linkage=$(otool -L -arch arm64 "${runtime}") || fail "otool could not read ${runtime}."
+	for library in $(printf '%s\n' "${linkage}" | awk 'NR > 1 { print $1 }'); do
 		case "${library}" in
 		/usr/lib/* | /System/*) ;;
 		*) fail "${runtime} links to ${library}, which another Mac lacks. Use an official build of nodejs.org." ;;
 		esac
 	done
+}
+
+# Prints the value of the entitlement $2 of the code $1, or nothing when the code lacks it.
+entitlement() {
+	plist="${work}/entitlements.plist"
+	codesign -d --entitlements - --xml "$1" >"${plist}" 2>/dev/null || fail "codesign could not read the entitlements of $1."
+	[ -s "${plist}" ] || return 0
+	/usr/libexec/PlistBuddy -c "Print :$2" "${plist}" 2>/dev/null || true
+}
+
+# Prints every Mach-O file of the bundle $1: its executables, libraries, and native modules.
+mach_o_files() {
+	find "$1" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.node' \) -print |
+		while IFS= read -r file; do
+			case "$(file -b "${file}")" in
+			Mach-O*) printf '%s\n' "${file}" ;;
+			esac
+		done
+}
+
+# Checks the signed, notarized application $1: its code, its signatures, and its runtime.
+check_application() {
+	checked=$1
+	[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${checked}/Contents/Info.plist")" = "${version}" ] ||
+		fail "${checked} does not carry the version ${version}."
+	mach_o_files "${checked}" >"${work}/mach-o"
+	[ -s "${work}/mach-o" ] || fail "${checked} holds no code."
+	while IFS= read -r code; do
+		check_arm64 "${code}"
+	done <"${work}/mach-o"
+	check_runtime "${checked}/Contents/Helpers/node"
+	codesign --verify --deep --strict --verbose=2 "${checked}"
+	for code in "${checked}" "${checked}/Contents/Helpers/node" "${checked}/Contents/Helpers/interleaf-sandbox-sweep"; do
+		signature=$(codesign -dv "${code}" 2>&1) || fail "codesign could not read the signature of ${code}."
+		printf '%s\n' "${signature}" | grep -q "^TeamIdentifier=${DEVELOPER_ID_TEAM}$" || fail "${code} is not signed by team ${DEVELOPER_ID_TEAM}."
+		printf '%s\n' "${signature}" | grep -q "flags=.*runtime" || fail "${code} is not signed with the hardened runtime."
+		[ "$(entitlement "${code}" com.apple.security.get-task-allow)" != true ] ||
+			fail "${code} allows a debugger to attach, which notarization refuses."
+	done
+	[ "$(entitlement "${checked}/Contents/Helpers/node" com.apple.security.cs.allow-jit)" = true ] ||
+		fail "The bundled runtime lacks the entitlement com.apple.security.cs.allow-jit."
 }
 
 node_binary=${NODE_BINARY:-$(command -v node || true)}
@@ -64,19 +115,7 @@ xcodebuild -project apps/macos/Interleaf.xcodeproj -scheme Interleaf -configurat
 	OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime" \
 	build
 
-[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app}/Contents/Info.plist")" = "${version}" ] ||
-	fail "The built application does not carry the version ${version}."
-check_runtime "${app}/Contents/Helpers/node"
-codesign --verify --deep --strict --verbose=2 "${app}"
-for code in "${app}" "${app}/Contents/Helpers/node" "${app}/Contents/Helpers/interleaf-sandbox-sweep"; do
-	codesign -dv "${code}" 2>&1 | grep -q "TeamIdentifier=${DEVELOPER_ID_TEAM}" || fail "${code} is not signed by team ${DEVELOPER_ID_TEAM}."
-	codesign -dv "${code}" 2>&1 | grep -q "flags=.*runtime" || fail "${code} is not signed with the hardened runtime."
-	if codesign -d --entitlements - "${code}" 2>/dev/null | grep -q "get-task-allow"; then
-		fail "${code} allows a debugger to attach, which notarization refuses."
-	fi
-done
-codesign -d --entitlements - "${app}/Contents/Helpers/node" 2>/dev/null | grep -q "com.apple.security.cs.allow-jit" ||
-	fail "The bundled runtime lacks the entitlement com.apple.security.cs.allow-jit."
+check_application "${app}"
 
 submission="${out}/Interleaf-${version}-notarization.zip"
 ditto -c -k --keepParent "${app}" "${submission}"
@@ -90,5 +129,16 @@ spctl --assess --type execute --verbose=2 "${app}"
 archive="Interleaf-${version}.zip"
 ditto -c -k --keepParent "${app}" "${out}/${archive}"
 (cd "${out}" && shasum -a 256 "${archive}" >"${archive}.sha256")
+
+# The archive is what readers download, so it is checked as they will receive it.
+mkdir "${work}/extracted"
+ditto -x -k "${out}/${archive}" "${work}/extracted"
+extracted="${work}/extracted/Interleaf.app"
+check_application "${extracted}"
+xcrun stapler validate "${extracted}"
+spctl --assess --type execute --verbose=2 "${extracted}"
+expected_node=$("${node_binary}" --version)
+[ "$("${extracted}/Contents/Helpers/node" --version)" = "${expected_node}" ] ||
+	fail "The bundled runtime of the archive does not run as Node.js ${expected_node}."
 node scripts/check-release.mjs --notes "${tag}" >"${out}/notes.md"
 echo "Wrote ${out}/${archive}, its SHA-256 sum, and notes.md."

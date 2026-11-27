@@ -7,8 +7,9 @@ nonisolated struct ReleaseVersion: Comparable, CustomStringConvertible, Sendable
     let minor: Int
     let patch: Int
 
-    /// Reads `1.2.3`, or a tag such as `v1.2.3` when `tag` is true. Anything else, such as a
-    /// prerelease suffix, is not a version.
+    /// Reads `1.2.3`, or a tag such as `v1.2.3` when `tag` is true: three numbers of up to five
+    /// digits without leading zeros, the grammar `scripts/check-release.mjs` also checks. Anything
+    /// else, such as a prerelease suffix, is not a version.
     init?(_ text: String, tag: Bool = false) {
         var text = Substring(text)
         if tag {
@@ -19,7 +20,9 @@ nonisolated struct ReleaseVersion: Comparable, CustomStringConvertible, Sendable
         guard parts.count == 3 else { return nil }
         var numbers: [Int] = []
         for part in parts {
-            guard !part.isEmpty, part.count <= 5, part.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(part)
+            guard
+                !part.isEmpty, part.count <= 5, part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                part == "0" || part.first != "0", let number = Int(part)
             else { return nil }
             numbers.append(number)
         }
@@ -126,37 +129,57 @@ final class UpdateCheck {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("Interleaf/\(current)", forHTTPHeaderField: "User-Agent")
+        // URLSession would otherwise send the reader's preferred languages.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
         logger.info("Checking for a newer release of \(repository, privacy: .public).")
         running = Task { [weak self, session, logger] in
-            let update = await Self.fetch(request, session: session, logger: logger, repository: repository, current: current)
+            // The check may have been switched off since the task was made.
+            guard DevicePreferences.updateCheck, !Task.isCancelled else { return }
+            let outcome = await Self.fetch(request, session: session, logger: logger, repository: repository, current: current)
             guard let self, !Task.isCancelled else { return }
             self.running = nil
             guard DevicePreferences.updateCheck else { return }
-            self.found = update ?? self.found.flatMap { $0.version > current ? $0 : nil }
+            switch outcome {
+            case .newer(let update):
+                self.found = update
+            case .noNewer:
+                // A release that was withdrawn is no longer offered.
+                self.found = nil
+            case .failed:
+                // A failed check says nothing about the release found before.
+                break
+            }
             self.onChange?(self.visible)
         }
     }
 
-    /// The newer release that GitHub reports, or nil when there is none or the check failed.
+    private enum Outcome: Sendable {
+        case newer(AvailableUpdate)
+        case noNewer
+        case failed
+    }
+
+    /// What GitHub reports about the latest release. A redirect is not followed, so the request
+    /// reaches no address but the one it names.
     nonisolated private static func fetch(
         _ request: URLRequest,
         session: URLSession,
         logger: Logger,
         repository: String,
         current: ReleaseVersion
-    ) async -> AvailableUpdate? {
+    ) async -> Outcome {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: NoRedirects())
         } catch {
             logger.error("The update check failed: \(error.localizedDescription, privacy: .public)")
-            return nil
+            return .failed
         }
         guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             logger.error("The update check was answered with status \(status, privacy: .public).")
-            return nil
+            return .failed
         }
         guard
             let release = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -164,11 +187,12 @@ final class UpdateCheck {
             let version = ReleaseVersion(tag, tag: true)
         else {
             logger.error("The update check's answer names no release version.")
-            return nil
+            return .failed
         }
-        guard version > current else { return nil }
-        guard let url = URL(string: "https://github.com/\(repository)/releases/tag/v\(version)") else { return nil }
-        return AvailableUpdate(version: version, current: current, url: url)
+        guard version > current else { return .noNewer }
+        // The tag has the canonical form ReleaseVersion accepts, so it names the release exactly.
+        guard let url = URL(string: "https://github.com/\(repository)/releases/tag/\(tag)") else { return .failed }
+        return .newer(AvailableUpdate(version: version, current: current, url: url))
     }
 
     /// `owner/name` with the characters GitHub allows in both.
@@ -191,5 +215,18 @@ final class UpdateCheck {
             }
         #endif
         return URL(string: "https://api.github.com/")!
+    }
+}
+
+/// Refuses every redirect of the update check's request.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    nonisolated func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }

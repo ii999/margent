@@ -6,7 +6,9 @@
 //
 // The version appears as `MARKETING_VERSION` in apps/macos/BuildSupport/Interleaf.xcconfig, as
 // `version` in the root package.json, and as the changelog heading `## [1.2.3] - YYYY-MM-DD`,
-// whose section must not be empty. The tag is `v1.2.3`.
+// whose date must be a real day and whose section must list at least one change. The tag is
+// `v1.2.3`: three numbers of up to five digits without leading zeros, the grammar the update check
+// of the application accepts.
 
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -17,6 +19,14 @@ const FILES = {
     packageJson: "package.json",
     changelog: "CHANGELOG.md",
 };
+
+const VERSION = /^v((?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4}))$/u;
+
+/** Whether `date`, written YYYY-MM-DD, names a day of the calendar. */
+function isDay(date) {
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
 
 /** The section of `version` in the changelog: its heading's date and its text. */
 function changelogSection(changelog, version) {
@@ -39,8 +49,11 @@ function changelogSection(changelog, version) {
 
 /** The problems that keep `tag` from being released from these files; empty when it can be. */
 export function releaseProblems(tag, { xcconfig, packageJson, changelog }) {
-    const match = /^v(\d+\.\d+\.\d+)$/u.exec(tag);
-    if (match === null) return [`The tag ${tag} does not have the form v<major>.<minor>.<patch>.`];
+    const match = VERSION.exec(tag);
+    if (match === null)
+        return [
+            `The tag ${tag} does not have the form v<major>.<minor>.<patch>, three numbers of up to five digits without leading zeros.`,
+        ];
     const version = match[1];
     const problems = [];
     const marketing = /^MARKETING_VERSION = (\S+)$/mu.exec(xcconfig)?.[1];
@@ -61,8 +74,14 @@ export function releaseProblems(tag, { xcconfig, packageJson, changelog }) {
     const section = changelogSection(changelog, version);
     if (section === undefined)
         problems.push(`${FILES.changelog} has no heading "## [${version}] - YYYY-MM-DD".`);
-    else if (section.text === "")
-        problems.push(`${FILES.changelog} describes nothing under ${version}.`);
+    else {
+        if (!isDay(section.date))
+            problems.push(
+                `${FILES.changelog} dates ${version} ${section.date}, which is not a day.`,
+            );
+        if (!/^[-*] \S/mu.test(section.text))
+            problems.push(`${FILES.changelog} lists no change under ${version}.`);
+    }
     return problems;
 }
 
@@ -116,6 +135,20 @@ function selfTest() {
                 ...agreeing,
                 changelog: "## [1.2.3] - 2027-01-04\n\n## [1.2.2] - 2026-12-01\n- Earlier.\n",
             },
+            1,
+        ],
+        ["a leading zero", "v1.02.3", agreeing, 1],
+        ["a number of six digits", "v1.2.123456", agreeing, 1],
+        [
+            "a date that is not a day",
+            "v1.2.3",
+            { ...agreeing, changelog: "## [1.2.3] - 2027-02-30\n\n- A thing.\n" },
+            1,
+        ],
+        [
+            "a section without a list item",
+            "v1.2.3",
+            { ...agreeing, changelog: "## [1.2.3] - 2027-01-04\n\n### Added\n" },
             1,
         ],
         [
