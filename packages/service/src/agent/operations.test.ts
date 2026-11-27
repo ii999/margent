@@ -145,7 +145,22 @@ describe("operations on a selection", () => {
     expect(replayed[1]).toMatchObject({ type: "operationOutput", offset: 0 });
     const replayedText = replayed[1]?.type === "operationOutput" ? replayed[1].text : "";
     expect(answer.startsWith(replayedText)).toBe(true);
-    expect(replayed[2]).toEqual({ type: "operationsReplayed", sourceId, popovers: [] });
+    expect(replayed[2]).toEqual({ type: "operationsReplayed", sourceId, popovers: [], ended: [] });
+  });
+
+  it("replays the outcome of an operation that ended to a window that subscribes afterwards", async () => {
+    agent.script([fauxAssistantMessage(fauxText("A background note."))]);
+    const started = await parts.operations.start(sourceId, request());
+    await parts.operations.settled();
+    const operationId = started.status === 200 ? (started.body?.operationId ?? "") : "";
+    const late: ServerMessage[] = [];
+    await parts.documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
+      late.push(message),
+    );
+    expect(late.at(-1)).toMatchObject({
+      type: "operationsReplayed",
+      ended: [{ operationId, action: request().action, outcome: { kind: "committed" } }],
+    });
   });
 
   it("ends the replay of a subscription with the popovers the service keeps", async () => {

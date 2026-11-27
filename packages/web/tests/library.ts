@@ -437,6 +437,8 @@ export async function library(
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
+  /** The outcomes of ended operations other than popovers, which a replay repeats. */
+  const ended: Extract<ServerMessage, { type: "operationsReplayed" }>["ended"][number][] = [];
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
   };
@@ -527,6 +529,7 @@ export async function library(
                 operationId,
                 body: [...body],
               })),
+              ended,
             } satisfies ServerMessage),
           );
         }
@@ -1061,7 +1064,7 @@ export async function library(
         type: "operationStarted",
         operationId,
         sourceId,
-        versionId,
+        versionId: request.versionId,
         transactionId: request.transactionId,
         action: request.action,
         form,
@@ -1083,11 +1086,22 @@ export async function library(
       });
       current.text += text;
     },
-    end(outcome: OperationOutcome, transaction?: Transaction) {
+    /**
+     * Ends the operation. With `unseen`, no window receives the end, as when it ends while the
+     * windows are not subscribed, and only the next replay carries its outcome.
+     */
+    end(outcome: OperationOutcome, transaction?: Transaction, unseen = false) {
       running.delete(operationId);
       if (outcome.kind === "popover") popovers.set(operationId, outcome.body);
+      else
+        ended.push({
+          operationId,
+          transactionId: request.transactionId,
+          action: request.action,
+          outcome,
+        });
       if (transaction !== undefined) apply(transaction, request.transactionId);
-      broadcast({ type: "operationEnded", operationId, sourceId, outcome });
+      if (!unseen) broadcast({ type: "operationEnded", operationId, sourceId, outcome });
     },
   });
   return {
@@ -1196,6 +1210,7 @@ export async function library(
           const event: ServerMessage = {
             type: "conversationPopover",
             sourceId,
+            versionId,
             operationId,
             anchor: { blockId: "p2", quote: "observation" },
             body,

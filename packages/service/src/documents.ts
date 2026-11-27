@@ -399,7 +399,8 @@ export class Documents {
   subscribe(
     request: SubscribeLayer,
     deliver: (message: ServerMessage) => void,
-    replay?: () => void,
+    /** Called after the answer, with the version it is of. */
+    replay?: (versionId: string) => void,
   ): Promise<boolean> {
     return this.#run(request.sourceId, async () => {
       if (request.after === undefined && !this.#subscribed.has(request.sourceId)) {
@@ -429,7 +430,7 @@ export class Documents {
         });
       }
       this.onSubscribed(sourceId, deliver);
-      replay?.();
+      replay?.(versionId);
       return true;
     });
   }

@@ -216,6 +216,7 @@ describe("conversation protocol", () => {
       schema.Check({
         type: "conversationPopover",
         sourceId,
+        versionId,
         operationId: "popover-1",
         anchor: { blockId: "p1", quote: "The passage" },
         body: [],

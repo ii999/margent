@@ -127,10 +127,10 @@ export function createHandlers(parts: Parts): Handlers {
   });
   return answeringRemovedSources(library, {
     subscribeLayer: async (request, deliver, connection) => {
-      const found = await documents.subscribe(request, deliver, () => {
+      const found = await documents.subscribe(request, deliver, (versionId) => {
         conversations.replay(request.sourceId, deliver);
         rules.replay(request.sourceId, deliver);
-        rules.openSession(request.sourceId, connection);
+        rules.openSession(request.sourceId, versionId, connection);
       });
       if (found) await conversations.open(request.sourceId);
       return found;

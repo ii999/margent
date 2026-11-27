@@ -1686,34 +1686,37 @@ export function ReaderScreen({
             />
           )}
         </div>
-        {tracker.popover !== undefined && (
-          <AnswerPopover
-            popover={tracker.popover}
-            context={context}
-            onFollow={() => {
-              const answer = tracker.popover;
-              if (answer)
-                setDraft({
-                  anchor: answer.anchor,
-                  seed: { kind: "operation", operationId: answer.operationId },
+        {/* A popover belongs to the version it explains; an earlier version shows none. */}
+        {tracker.popover !== undefined &&
+          !readOnly &&
+          tracker.popover.versionId === session.versionId && (
+            <AnswerPopover
+              popover={tracker.popover}
+              context={context}
+              onFollow={() => {
+                const answer = tracker.popover;
+                if (answer)
+                  setDraft({
+                    anchor: answer.anchor,
+                    seed: { kind: "operation", operationId: answer.operationId },
+                  });
+              }}
+              onPin={() => {
+                void tracker.pin((transactionId) => {
+                  session.expect(transactionId);
                 });
-            }}
-            onPin={() => {
-              void tracker.pin((transactionId) => {
-                session.expect(transactionId);
-              });
-            }}
-            onDismiss={() => {
-              tracker.dismissPopover();
-            }}
-            onBlocked={(blocked, operationId) => {
-              openBlocked(blocked, operationId);
-            }}
-            onLink={(link) => {
-              surfaceRef.current?.followLink(link);
-            }}
-          />
-        )}
+              }}
+              onDismiss={() => {
+                tracker.dismissPopover();
+              }}
+              onBlocked={(blocked, operationId) => {
+                openBlocked(blocked, operationId);
+              }}
+              onLink={(link) => {
+                surfaceRef.current?.followLink(link);
+              }}
+            />
+          )}
         {activeBlocked !== undefined && (
           <BlockedActionCard
             item={activeBlocked}

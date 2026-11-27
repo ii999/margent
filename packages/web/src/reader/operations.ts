@@ -57,6 +57,8 @@ export interface RunningOperation {
 
 /** A popover of this window: streaming, or ended and waiting for the reader to pin or dismiss. */
 export interface PopoverState {
+  /** The version whose passage the popover explains, the only one it is shown on. */
+  readonly versionId: string;
   readonly anchor: Anchor;
   readonly operationId: string;
   readonly action: Action | "conversation";
@@ -198,6 +200,7 @@ export class OperationTracker {
       if (message.sourceId !== this.#sourceId) return;
       this.dismissPopover();
       this.popover = {
+        versionId: message.versionId,
         anchor: message.anchor,
         operationId: message.operationId,
         action: "conversation",
@@ -236,6 +239,7 @@ export class OperationTracker {
         if (mine && message.form === "popover") {
           const rect = this.#rects.get(message.transactionId);
           this.popover = {
+            versionId: message.versionId,
             anchor: message.anchor,
             operationId: message.operationId,
             action: message.action,
@@ -267,22 +271,38 @@ export class OperationTracker {
       }
       case "operationsReplayed":
         // Most replays change nothing; a notification would display the chapter again.
-        if (!this.#endReplay(message.popovers)) return;
+        if (!this.#endReplay(message.popovers, message.ended)) return;
         break;
     }
     this.#notify();
   }
 
   /**
-   * Drops the operations that ended while the window was not subscribed. Returns whether it
-   * dropped any.
+   * Drops the operations that ended while the window was not subscribed, and reports the outcome
+   * of those this window started. Returns whether it changed anything.
    */
   #endReplay(
     kept: readonly { readonly operationId: string; readonly body: readonly Block[] }[],
+    ended: Extract<OperationMessage, { type: "operationsReplayed" }>["ended"],
   ): boolean {
     const unconfirmed = this.#unconfirmed;
     this.#unconfirmed = undefined;
     let changed = false;
+    // An operation of this window that ended before the window saw it start, or after it last
+    // saw it, has its outcome in the replay. Its live end, if it arrived, already removed it.
+    for (const entry of ended) {
+      if (!this.#mine.has(entry.transactionId)) continue;
+      const operation = this.#running.get(entry.operationId);
+      if (operation?.form === "popover") continue;
+      changed = true;
+      this.#running.delete(entry.operationId);
+      this.#mine.delete(entry.transactionId);
+      this.#rects.delete(entry.transactionId);
+      this.#end(
+        operation ?? { id: entry.operationId, action: entry.action, mine: true },
+        entry.outcome,
+      );
+    }
     for (const id of unconfirmed ?? []) {
       const operation = this.#running.get(id);
       if (operation === undefined) continue;
@@ -305,7 +325,10 @@ export class OperationTracker {
     return changed;
   }
 
-  #end(operation: RunningOperation, outcome: OperationOutcome): void {
+  #end(
+    operation: Pick<RunningOperation, "id" | "action" | "mine">,
+    outcome: OperationOutcome,
+  ): void {
     const popover = this.popover?.operationId === operation.id ? this.popover : undefined;
     switch (outcome.kind) {
       case "popover":

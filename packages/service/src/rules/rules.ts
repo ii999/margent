@@ -118,6 +118,8 @@ export interface RulesOptions {
 interface ReadingSession {
   readonly connection: EventsConnection;
   readonly sourceId: string;
+  /** The version of the layer the window subscribed to, the only one whose views it counts. */
+  readonly versionId: string;
   view?: ReadingWindow;
   readonly seen: Set<string>;
   ready: number;
@@ -180,6 +182,12 @@ interface Landed {
 }
 
 type Drafts = ReadonlyMap<string, DraftResult>;
+
+/** The results a commit landed, and the verifications of its rewritten listings to start. */
+interface Committed {
+  readonly landed: Landed[];
+  readonly verifications: readonly (() => Promise<void>)[];
+}
 
 /** A block's result with its content through the gate, before it is anchored. */
 type DraftResult =
@@ -432,12 +440,22 @@ export class Rules {
 
   // Reading sessions.
 
-  /** Starts a window's reading session of a source when it subscribes to the source's layer. */
-  openSession(sourceId: string, connection: EventsConnection): void {
+  /**
+   * Starts a window's reading session of a source when it subscribes to a version of the source's
+   * layer. A subscription to another version on the same connection ends the earlier session.
+   */
+  openSession(sourceId: string, versionId: string, connection: EventsConnection): void {
     const key = sessionKey(connection, sourceId);
-    if (!this.#sessions.has(key)) {
-      this.#sessions.set(key, { connection, sourceId, seen: new Set(), ready: 0, total: 0 });
-    }
+    if (this.#sessions.get(key)?.versionId === versionId) return;
+    this.closeSession(sourceId, connection);
+    this.#sessions.set(key, {
+      connection,
+      sourceId,
+      versionId,
+      seen: new Set(),
+      ready: 0,
+      total: 0,
+    });
   }
 
   /** Ends a window's reading session and logs its readiness. */
@@ -458,7 +476,7 @@ export class Rules {
   /** Takes a window's report of its view, counts its readiness, and schedules its near blocks. */
   readingWindow(message: ReadingWindow, connection: EventsConnection): void {
     const session = this.#sessions.get(sessionKey(connection, message.sourceId));
-    if (session === undefined) return;
+    if (session?.versionId !== message.versionId) return;
     this.#track(
       this.#takeWindow(session, message).catch((error: unknown) => {
         this.#options.log(`a reading window was not taken: ${describeError(error)}`);
@@ -468,7 +486,7 @@ export class Rules {
 
   async #takeWindow(session: ReadingSession, message: ReadingWindow): Promise<void> {
     const snapshot = await this.#snapshot(message.sourceId);
-    if (snapshot?.versionId !== message.versionId) return;
+    if (snapshot?.versionId !== session.versionId) return;
     // A window that subscribed again meanwhile, such as to a new version, has a new session.
     if (this.#sessions.get(sessionKey(session.connection, session.sourceId)) !== session) return;
     const first = snapshot.index.get(message.view.first);
@@ -495,7 +513,7 @@ export class Rules {
     session.connection.deliver({
       type: "ruleReadiness",
       sourceId: session.sourceId,
-      versionId: message.versionId,
+      versionId: session.versionId,
       ready: session.ready,
       total: session.total,
     });
@@ -1053,9 +1071,7 @@ export class Rules {
         outcome: "failed" as const,
         message: parsed.message,
       }));
-      await this.exclusive(sourceId, () =>
-        this.#recordResults(call, snapshot.layer, landed, new Map(), []),
-      );
+      await this.#recordFailed(call, landed);
       return landed;
     }
     // The gate reads plain values, so the drafts pass it as a list of entries.
@@ -1069,20 +1085,21 @@ export class Rules {
       call.controller.signal.throwIfAborted();
       // The patches and the records of a result land together, before or after a new version
       // copies the rules, never between. The lock is taken before the document queue, as a new
-      // version takes it.
+      // version takes it, and the verification of rewritten listings starts after it is released.
       const outcome = await this.exclusive(sourceId, () =>
         this.#commitResults(call, drafts, parsed, gate.untrusted),
       );
-      if (outcome !== "rejected") return outcome;
+      if (outcome !== "rejected") {
+        for (const verify of outcome.verifications) this.#track(verify());
+        return outcome.landed;
+      }
       if (attempt >= COMMIT_ATTEMPTS) {
         const landed = items.map(({ blockId }) => ({
           blockId,
           outcome: "failed" as const,
           message: "The result could not be applied, because the block changed meanwhile.",
         }));
-        await this.exclusive(sourceId, () =>
-          this.#recordResults(call, snapshot.layer, landed, new Map(), []),
-        );
+        await this.#recordFailed(call, landed);
         await this.#options.operations.removeUnusedFetched(sourceId);
         return landed;
       }
@@ -1097,19 +1114,13 @@ export class Rules {
     parsed: Extract<ReturnType<typeof parseAnswer>, { ok: true }>,
     /** Whether the call held untrusted material, which its glossary entries and decisions carry on. */
     untrusted: boolean,
-  ): Promise<Landed[] | "rejected"> {
+  ): Promise<Committed | "rejected"> {
     const taint = untrusted ? { untrustedContext: true as const } : {};
     const { documents, library } = this.#options;
     const { rule, items, sourceId, versionId } = call;
-    const snapshot = await this.#snapshot(sourceId);
-    const current = snapshot?.rules.find((candidate) => candidate.id === rule.id);
-    if (
-      snapshot?.versionId !== versionId ||
-      current?.revision !== rule.revision ||
-      this.#deleting.has(rule.id)
-    ) {
-      return [];
-    }
+    const snapshot = await this.#current(call);
+    if (snapshot === undefined) return { landed: [], verifications: [] };
+    const current = snapshot.current;
     const purpose = glossaryPurpose(rule.parameters);
     const stopped = new Set(
       [...glossMeetings(await library.readerMemory.history())]
@@ -1177,7 +1188,7 @@ export class Rules {
       );
       if (result.status !== 200) {
         if (result.status === 409 && result.body.error === "transactionRejected") return "rejected";
-        return [];
+        return { landed: [], verifications: [] };
       }
       this.#options.library.trackCommittedFetched(sourceId, put);
     }
@@ -1230,25 +1241,53 @@ export class Rules {
       });
     }
     await this.#recordResults(call, snapshot.layer, landed, added, entries, patchIds);
+    const verifications: (() => Promise<void>)[] = [];
     for (const patch of put) {
       if (patch.operation === "rewrite" && patch.verification?.state === "pending") {
         const item = items.find(({ blockId }) => blockId === patch.anchor.blockId);
         const draft = drafts.get(patch.anchor.blockId);
         if (item === undefined || draft?.form !== "code") continue;
-        this.#track(
-          this.#verifyListing(call, patch, {
-            language:
-              rule.parameters.kind === "codeTranslation"
-                ? rule.parameters.language
-                : item.input.block.type === "codeListing"
-                  ? (item.input.block.language ?? "")
-                  : "",
-            runnable: draft.runnable,
-          }),
-        );
+        const listing = {
+          language:
+            rule.parameters.kind === "codeTranslation"
+              ? rule.parameters.language
+              : item.input.block.type === "codeListing"
+                ? (item.input.block.language ?? "")
+                : "",
+          runnable: draft.runnable,
+        };
+        verifications.push(() => this.#verifyListing(call, patch, listing));
       }
     }
-    return landed;
+    return { landed, verifications };
+  }
+
+  /**
+   * The snapshot on which a call's results may land, with the current state of its rule: none
+   * when the call ended, its version was replaced, or its rule changed or is being deleted.
+   */
+  async #current(call: Call): Promise<(Snapshot & { readonly current: Rule }) | undefined> {
+    if (call.controller.signal.aborted) return undefined;
+    const snapshot = await this.#snapshot(call.sourceId);
+    const current = snapshot?.rules.find((candidate) => candidate.id === call.rule.id);
+    if (
+      snapshot === undefined ||
+      current === undefined ||
+      snapshot.versionId !== call.versionId ||
+      current.revision !== call.rule.revision ||
+      this.#deleting.has(call.rule.id)
+    )
+      return undefined;
+    return { ...snapshot, current };
+  }
+
+  /** Records results that failed, under the rule lock, while they may still land. */
+  async #recordFailed(call: Call, landed: readonly Landed[]): Promise<void> {
+    await this.exclusive(call.sourceId, async () => {
+      const snapshot = await this.#current(call);
+      if (snapshot !== undefined)
+        await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+    });
   }
 
   /** The new patches of one block's result, or why the result cannot land. */

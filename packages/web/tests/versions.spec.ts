@@ -135,6 +135,41 @@ test("an operation started on the earlier version reports its failure after the 
   await expect(page.getByRole("status").filter({ hasText: "Example: writing…" })).toHaveCount(0);
 });
 
+test("a popover of the current version is not shown on an earlier version", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [] },
+    reanchored: 0,
+    detached: 0,
+  });
+  await expect(page.locator('[data-block="version002.1"]')).toBeVisible();
+  await select(page, "version002.1", 6, 12);
+  await page.getByRole("button", { name: "Meaning", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+  const operation = peer.operation("op1", request);
+  operation.start("popover", 60);
+  operation.end({
+    kind: "popover",
+    body: [{ type: "paragraph", id: "b", content: [{ type: "text", text: "Not changing." }] }],
+  });
+  const card = page.getByRole("dialog", { name: "Meaning" });
+  await expect(card).toContainText("Not changing.");
+
+  await page.goto(`/#/read/${sourceId}/version001`);
+  await expect(page.getByRole("status").filter({ hasText: "· read-only" })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the current version" }).click();
+  await expect(card).toContainText("Not changing.");
+});
+
 test("a detached patch is re-anchored to a selected passage, and a deleted one comes back with Undo", async ({
   page,
   context,

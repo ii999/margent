@@ -263,15 +263,25 @@ export const OperationMessage = Type.Union([
   /**
    * Ends the state the service sends after it answers a subscription to the layer: an
    * `operationStarted`, and an `operationOutput` with the text so far, for each operation still
-   * running, then this message with the popovers the service keeps for the source. A client drops
-   * its provisional state at the answer to the subscription and rebuilds it from these messages,
-   * so that an operation that ended while the client was not subscribed leaves nothing behind.
+   * running, then this message with the popovers the service keeps for the source and the
+   * outcomes of the operations that ended recently, other than as a popover. A client drops its
+   * provisional state at the answer to the subscription and rebuilds it from these messages, so
+   * that an operation that ended while the client was not subscribed leaves nothing behind, and
+   * the window that started such an operation reports its outcome.
    */
   Type.Object({
     type: Type.Literal("operationsReplayed"),
     sourceId: Id,
     popovers: Type.Array(
       Type.Object({ operationId: Type.String(), body: Type.Array(BlockSchema) }),
+    ),
+    ended: Type.Array(
+      Type.Object({
+        operationId: Type.String(),
+        transactionId: Type.String(),
+        action: Action,
+        outcome: OperationOutcome,
+      }),
     ),
   }),
 ]);

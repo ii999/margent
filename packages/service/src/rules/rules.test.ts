@@ -1044,6 +1044,24 @@ describe("readiness of an ended session", () => {
     await settle();
     expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toEqual([]);
   });
+
+  it("starts a new session when the connection subscribes to another version", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraphs = blocks("paragraph");
+    handlers.readingWindow(view(paragraphs[0] ?? "", paragraphs[0] ?? ""), connection);
+    await settle();
+    expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toHaveLength(1);
+    // A fresh subscription on the same connection, answered with another version.
+    parts.rules.openSession(sourceId, "nextvrsion", connection);
+    expect(logged).toContain(
+      `rule readiness of source ${sourceId}: 0 of 1 blocks ready on arrival (0%)`,
+    );
+    handlers.readingWindow(view(paragraphs[1] ?? "", paragraphs[1] ?? ""), connection);
+    await settle();
+    expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toHaveLength(1);
+  });
 });
 
 describe("verification of rewritten listings", () => {
