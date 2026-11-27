@@ -1,6 +1,7 @@
 // The library: its sources, their import, their trust, the scan of untrusted sources, the images
 // fetched for agent output, the reading positions of each device, and the removal of sources.
 
+import { realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   createLayer,
@@ -1000,6 +1001,7 @@ export class Library {
     const latest = latestVersion(source);
     const origin = latest.metadata.origin;
     const versionId = newId();
+    const folder = await this.#setFolder(sourceId, latest.metadata);
     const load = (fetch: typeof globalThis.fetch | undefined) =>
       importSource(
         origin.kind === "path"
@@ -1010,8 +1012,8 @@ export class Library {
           importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
           ownWriting: this.#installation.settings.ownWriting,
           ...(fetch === undefined ? {} : { fetch }),
-          // A Markdown set's text keeps coming from the folder its first version came from.
-          ...(latest.metadata.folder === undefined ? {} : { folder: latest.metadata.folder }),
+          // A Markdown set's text keeps coming from the folder it was bound to.
+          ...(folder === undefined ? {} : { folder }),
         },
       );
     // A file or folder is first read without fetching its remote images, so that a check of an
@@ -1096,6 +1098,33 @@ export class Library {
     this.#assertPresent(sourceId);
     await this.#storage.writeVersion(sourceId, update.versionId, update.version);
     return this.settleVersion(sourceId, update.versionId);
+  }
+
+  /**
+   * The folder that a Markdown file set's text has to come from: the one its latest version
+   * keeps, or the earliest binding in the logs. A set written before either existed is bound
+   * now to the folder its origin resolves to, also when its check finds no change.
+   */
+  async #setFolder(sourceId: string, metadata: VersionMetadata): Promise<string | undefined> {
+    if (metadata.kind !== "markdownSet" || metadata.origin.kind !== "path") return undefined;
+    if (metadata.folder !== undefined) return metadata.folder;
+    const bound = (await this.#observeRecords(sourceId))
+      .filter((record) => record.kind === "folderBound")
+      .sort(compareStamped)
+      .at(0)?.folder;
+    if (bound !== undefined) return bound;
+    let folder: string;
+    try {
+      folder = await realpath(metadata.origin.path);
+    } catch {
+      // A missing folder is reported by the import that follows.
+      return undefined;
+    }
+    this.#assertPresent(sourceId);
+    await this.#storage.appendRecords(sourceId, [
+      { kind: "folderBound", folder, ...this.#stamp() },
+    ]);
+    return folder;
   }
 
   /**

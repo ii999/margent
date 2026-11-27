@@ -1,6 +1,6 @@
 // New source versions: observation of files read in place, checks on request, the move of the
 // layer, earlier versions, and reading positions.
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compose, type Patch } from "@interleaf/document";
@@ -25,6 +25,7 @@ The third paragraph stays as well.
 
 let folder: string;
 let file: string;
+let libraryFolder: string;
 let storage: FileStorage;
 let library: Library;
 let parts: Parts;
@@ -37,6 +38,7 @@ let fetched: string[];
 
 async function open(): Promise<void> {
   const installation = await Installation.open(folder);
+  libraryFolder = installation.settings.library;
   storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
   library = new Library({
@@ -257,6 +259,37 @@ it("reads no text of a Markdown set whose folder was replaced by a link to anoth
     body: { outcome: "failed", error: { kind: "outsideFolder" } },
   });
   expect((await library.versionList(imported.source.id))?.length).toBe(1);
+  // Nor is a file that the folder's path now leads to.
+  await rm(set);
+  await symlink(join(other, "index.md"), set);
+  expect(await handlers.updateSource({ sourceId: imported.source.id }, null)).toMatchObject({
+    body: { outcome: "failed", error: { kind: "outsideFolder" } },
+  });
+});
+
+it("binds a Markdown set written before its folder was kept at its first check", async () => {
+  const set = join(folder, "set");
+  const other = join(folder, "other");
+  await mkdir(set);
+  await mkdir(other);
+  await writeFile(join(set, "index.md"), "# Set\n\nThe set's own page.\n");
+  await writeFile(join(other, "index.md"), "# Other\n\nText from another folder.\n");
+  const imported = await library.import({ kind: "path", path: set });
+  if (!imported.ok) throw new Error("The set was not imported.");
+  const { id: sourceId, versionId } = imported.source;
+  const toml = join(libraryFolder, "sources", sourceId, "versions", versionId, "version.toml");
+  const stored = await readFile(toml, "utf8");
+  expect(stored).toMatch(/^folder = /mu);
+  await writeFile(toml, stored.replace(/^folder = .*\n/mu, ""));
+  await open();
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  await rename(set, join(folder, "moved"));
+  await symlink(other, set);
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "failed", error: { kind: "outsideFolder" } },
+  });
 });
 
 it("finds an edit made while the service was not running when it starts", async () => {

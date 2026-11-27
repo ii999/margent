@@ -223,6 +223,11 @@ const RecordLine = Compile(
     }),
     Type.Object({
       ...Stamp,
+      kind: Type.Literal("folderBound"),
+      folder: Type.String({ minLength: 1 }),
+    }),
+    Type.Object({
+      ...Stamp,
       kind: Type.Literal("versionMoved"),
       versionId: Type.String({ pattern: ID_PATTERN.source }),
       from: Type.String({ pattern: ID_PATTERN.source }),

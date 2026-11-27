@@ -84,6 +84,10 @@ async function readPath(
   if (info.isDirectory()) {
     return importMarkdownSet(file, environment, folder);
   }
+  // A Markdown set whose folder now resolves to a file is not read as that file.
+  if (folder !== undefined) {
+    return { ok: false, error: { kind: "outsideFolder", path: file, folder } };
+  }
   const extension = path.extname(file).toLowerCase();
   if (extension === ".epub") {
     return importEpub(file, environment);

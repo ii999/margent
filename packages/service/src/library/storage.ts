@@ -74,6 +74,7 @@ export type SourceRecord =
   | ScanRecord
   | ConversationDeletion
   | VersionMoveRecord
+  | FolderBinding
   | AnyRuleRecord;
 
 /**
@@ -85,6 +86,16 @@ export type VersionMoveRecord = Stamped & {
   readonly kind: "versionMoved";
   readonly versionId: string;
   readonly from: string;
+};
+
+/**
+ * The folder, with symbolic links resolved, that a Markdown file set's text has to come from, for
+ * a set whose versions were written before `version.toml` kept it. The first check of such a set
+ * records it, and later checks keep to the earliest record.
+ */
+export type FolderBinding = Stamped & {
+  readonly kind: "folderBound";
+  readonly folder: string;
 };
 
 /**
