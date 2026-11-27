@@ -195,20 +195,16 @@ export type UsageRecord = Stamped & {
 };
 
 /**
- * A measurement that the service makes: a start of an operation, conversation, or rule, a patch
- * that the agent wrote or a passage conversation, a reader's revert of an agent patch, or the
- * readiness counts of a reading session of the rule scheduler. It holds IDs and counts, and no text.
+ * A measurement that the service makes: a patch that the agent wrote or a passage conversation, a
+ * reader's revert of an agent patch, or the readiness counts of a reading session of the rule
+ * scheduler. It holds IDs and counts, and no text. `patch` is the opaque key of a patch
+ * (`measurementKey`), never its ID.
  */
 export type ServiceMeasurement =
   | {
-      readonly kind: "started";
-      readonly sourceId: string;
-      readonly what: "operation" | "conversation" | "rule";
-    }
-  | {
       readonly kind: "patchCreated";
       readonly sourceId: string;
-      readonly patchId: string;
+      readonly patch: string;
       readonly operation: PatchOperation;
       /** Whether the patch is a rewrite of a whole code listing. */
       readonly listing: boolean;
@@ -216,7 +212,7 @@ export type ServiceMeasurement =
   | {
       readonly kind: "patchReverted";
       readonly sourceId: string;
-      readonly patchId: string;
+      readonly patch: string;
       readonly how: "removed" | "switchedOff";
     }
   | {
@@ -227,8 +223,20 @@ export type ServiceMeasurement =
       readonly total: number;
     };
 
-/** A line of a writer's measurement log: a measurement of the service or an event of a window. */
-export type MeasurementRecord = Stamped & (ServiceMeasurement | MeasurementEvent);
+/** A window's event as the log keeps it: its patch named by its opaque key. */
+export type StoredMeasurementEvent = MeasurementEvent extends infer Event
+  ? Event extends { readonly patchId: string }
+    ? Omit<Event, "patchId"> & { readonly patch: string }
+    : Event
+  : never;
+
+/**
+ * A line of a writer's measurement log: a measurement of the service or an event of a window, with
+ * `at`, the wall-clock time at which it was observed. The stamp orders the records; `at` places
+ * them in time, since a stamp can run ahead of the clock after a record from another writer.
+ */
+export type MeasurementRecord = Stamped &
+  ((ServiceMeasurement & { readonly at: number }) | StoredMeasurementEvent);
 
 /** A reading position stored as an anchor in a source version. */
 export interface StoredPosition {

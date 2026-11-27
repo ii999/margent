@@ -37,15 +37,18 @@ import {
   ConversationId,
   ConversationRecord,
   HistoryRecord,
+  Action,
   InputKind,
-  MeasurementEvent,
+  ListingState,
   PatchOperation,
+  SessionId,
+  StartedKind,
   ProfileRecord,
   SourceOrigin,
   PatchSchema,
 } from "@interleaf/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import {
   entryExists,
@@ -56,7 +59,7 @@ import {
   syncFolder,
   writeFileAtomic,
 } from "./files.js";
-import { ID_PATTERN, newId } from "./ids.js";
+import { ID_PATTERN, MEASUREMENT_KEY_PATTERN, newId } from "./ids.js";
 import type {
   FetchedFiles,
   LibraryStorage,
@@ -119,8 +122,10 @@ const Stamp = {
   counter: Type.Integer({ minimum: 0, exclusiveMaximum: COUNTER_LIMIT }),
   writer: Type.String({ pattern: ID_PATTERN.source }),
 };
+const closed = <Properties extends Record<string, TSchema>>(properties: Properties) =>
+  Type.Object(properties, { additionalProperties: false });
 const UsageLine = Compile(
-  Type.Object({
+  closed({
     ...Stamp,
     kind: Type.Literal("usage"),
     provider: Type.String(),
@@ -134,43 +139,65 @@ const UsageLine = Compile(
     cost: Type.Number({ minimum: 0 }),
   }),
 );
-const sourceIdSchema = Type.String({ pattern: ID_PATTERN.source });
+const measured = {
+  ...Stamp,
+  at: Type.Integer({ minimum: 0 }),
+  sourceId: Type.String({ pattern: ID_PATTERN.source }),
+};
+const inSession = { ...measured, sessionId: SessionId };
+const patchKey = Type.String({ pattern: MEASUREMENT_KEY_PATTERN.source });
+/** Every line of a measurement log is closed, so that a line carrying anything more is not read. */
 const MeasurementLine = Compile(
   Type.Union([
-    Type.Object({
-      ...Stamp,
+    closed({
+      ...inSession,
       kind: Type.Literal("started"),
-      sourceId: sourceIdSchema,
-      what: Type.Union([
-        Type.Literal("operation"),
-        Type.Literal("conversation"),
-        Type.Literal("rule"),
-      ]),
+      what: StartedKind,
+      action: Type.Optional(Action),
     }),
-    Type.Object({
-      ...Stamp,
+    closed({ ...inSession, kind: Type.Literal("sessionOpened") }),
+    closed({ ...inSession, kind: Type.Literal("sessionActive") }),
+    closed({ ...inSession, kind: Type.Literal("sessionClosed") }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchDisplayed"),
+      patch: patchKey,
+      operation: PatchOperation,
+      author: Type.Union([Type.Literal("agent"), Type.Literal("reader")]),
+      listing: Type.Optional(ListingState),
+    }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchInspected"),
+      patch: patchKey,
+      how: Type.Union([Type.Literal("peek"), Type.Literal("compare")]),
+    }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchOpened"),
+      patch: patchKey,
+      how: Type.Union([Type.Literal("open"), Type.Literal("follow"), Type.Literal("inspect")]),
+    }),
+    closed({
+      ...measured,
       kind: Type.Literal("patchCreated"),
-      sourceId: sourceIdSchema,
-      patchId: Type.String({ minLength: 1, maxLength: 200 }),
+      patch: patchKey,
       operation: PatchOperation,
       listing: Type.Boolean(),
     }),
-    Type.Object({
-      ...Stamp,
+    closed({
+      ...measured,
       kind: Type.Literal("patchReverted"),
-      sourceId: sourceIdSchema,
-      patchId: Type.String({ minLength: 1, maxLength: 200 }),
+      patch: patchKey,
       how: Type.Union([Type.Literal("removed"), Type.Literal("switchedOff")]),
     }),
-    Type.Object({
-      ...Stamp,
+    closed({
+      ...measured,
       kind: Type.Literal("readiness"),
-      sourceId: sourceIdSchema,
-      versionId: sourceIdSchema,
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
       ready: Type.Integer({ minimum: 0 }),
       total: Type.Integer({ minimum: 0 }),
     }),
-    ...MeasurementEvent.anyOf.map((event) => Type.Object({ ...Stamp, ...event.properties })),
   ]),
 );
 const conversationId = Compile(ConversationId);

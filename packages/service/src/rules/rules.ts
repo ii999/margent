@@ -324,7 +324,6 @@ export class Rules {
       updatedAt: now,
     };
     await library.recordRules(sourceId, [{ kind: "rule", rule }]);
-    library.measure({ kind: "started", sourceId, what: "rule" });
     if (rule.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);
     return { status: 201, body: { rule } };
@@ -367,8 +366,6 @@ export class Rules {
       return { status: 200, body: { rule } };
     }
     await library.recordRules(sourceId, [{ kind: "rule", rule: next }]);
-    if (rule.state === "paused" && next.state === "active")
-      library.measure({ kind: "started", sourceId, what: "rule" });
     if (body.scope !== undefined) await this.#removeOutside(sourceId, next);
     if (next.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);
@@ -463,6 +460,12 @@ export class Rules {
       ready: 0,
       total: 0,
     });
+  }
+
+  /** Ends every reading session, as when the service stops, so that their readiness is recorded. */
+  closeAllSessions(): void {
+    for (const session of [...this.#sessions.values()])
+      this.closeSession(session.sourceId, session.connection);
   }
 
   /** Ends a window's reading session and logs its readiness. */

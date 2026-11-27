@@ -348,7 +348,6 @@ export class Conversations {
           }
         }
         if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
-        library.measure({ kind: "started", sourceId, what: "conversation" });
         this.#changed(sourceId, id);
         this.#launch(
           sourceId,

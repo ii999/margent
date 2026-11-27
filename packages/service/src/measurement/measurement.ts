@@ -12,6 +12,7 @@ import {
   type UsageSummary,
 } from "@interleaf/protocol";
 import { MAX_DRIFT } from "../library/clock.js";
+import { measurementKey } from "../library/ids.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
 import type { ServiceMeasurement } from "../library/storage.js";
@@ -82,8 +83,10 @@ export class Measurement {
 
 /**
  * The measurements of a committed transaction: the patches the agent wrote and passage
- * conversations, for a transaction of the service, and the agent patches that the reader removed
- * or switched off, for a transaction of a client.
+ * conversations, for a transaction of the service, and for a transaction of a client the agent
+ * patches it reverted. A client's operations apply in order, so a patch counts by its state before
+ * and after the whole transaction: one that is gone afterwards was removed, and one that was on
+ * before and is off afterwards was switched off. Each patch counts at most once.
  */
 export function transactionMeasurements(
   sourceId: string,
@@ -91,38 +94,65 @@ export function transactionMeasurements(
   transaction: Transaction,
   byClient: boolean,
 ): ServiceMeasurement[] {
+  if (!byClient) {
+    return transaction.operations.flatMap((operation) =>
+      operation.type === "add" && countsAsCreated(operation.patch)
+        ? [created(sourceId, operation.patch)]
+        : [],
+    );
+  }
   const before = new Map(previous.patches.map((patch) => [patch.id, patch]));
-  const measurements: ServiceMeasurement[] = [];
+  // The state of each patch the transaction touches, after its operations in order.
+  const after = new Map<string, { present: boolean; enabled: boolean }>();
   for (const operation of transaction.operations) {
-    if (!byClient) {
-      if (operation.type === "add" && countsAsCreated(operation.patch)) {
-        measurements.push(created(sourceId, operation.patch));
-      }
-      continue;
-    }
     const patchId =
-      operation.type === "remove" || operation.type === "setEnabled"
-        ? operation.patchId
-        : undefined;
-    const patch = patchId === undefined ? undefined : before.get(patchId);
+      operation.type === "add" || operation.type === "replace"
+        ? operation.patch.id
+        : operation.patchId;
+    const state = after.get(patchId) ?? {
+      present: before.has(patchId),
+      enabled: before.get(patchId)?.enabled ?? false,
+    };
+    if (operation.type === "add" || operation.type === "replace")
+      after.set(patchId, { present: true, enabled: operation.patch.enabled });
+    else if (operation.type === "remove") after.set(patchId, { ...state, present: false });
+    else if (operation.type === "setEnabled")
+      after.set(patchId, { ...state, enabled: operation.enabled });
+    else after.set(patchId, state);
+  }
+  const measurements: ServiceMeasurement[] = [];
+  for (const [patchId, state] of after) {
+    const patch = before.get(patchId);
     if (patch?.author !== "agent") continue;
-    if (operation.type === "remove") {
-      measurements.push({ kind: "patchReverted", sourceId, patchId: patch.id, how: "removed" });
-    } else if (operation.type === "setEnabled" && !operation.enabled && patch.enabled) {
-      measurements.push({ kind: "patchReverted", sourceId, patchId: patch.id, how: "switchedOff" });
-    }
+    const how = !state.present
+      ? "removed"
+      : patch.enabled && !state.enabled
+        ? "switchedOff"
+        : undefined;
+    if (how !== undefined)
+      measurements.push({
+        kind: "patchReverted",
+        sourceId,
+        patch: measurementKey(sourceId, patchId),
+        how,
+      });
   }
   return measurements;
 }
 
-/** The reverts of the agent patches that a rule deletion removes. */
+/** The reverts of the agent patches that the deletion of a rule removes. */
 export function deletedRuleMeasurements(
   sourceId: string,
   patches: readonly Patch[],
 ): ServiceMeasurement[] {
   return patches
     .filter((patch) => patch.author === "agent")
-    .map((patch) => ({ kind: "patchReverted", sourceId, patchId: patch.id, how: "removed" }));
+    .map((patch) => ({
+      kind: "patchReverted",
+      sourceId,
+      patch: measurementKey(sourceId, patch.id),
+      how: "removed",
+    }));
 }
 
 function countsAsCreated(patch: Patch): boolean {
@@ -133,7 +163,7 @@ function created(sourceId: string, patch: Patch): ServiceMeasurement {
   return {
     kind: "patchCreated",
     sourceId,
-    patchId: patch.id,
+    patch: measurementKey(sourceId, patch.id),
     operation: patch.operation,
     listing: patch.operation === "rewrite" && patch.verification !== undefined,
   };

@@ -181,6 +181,9 @@ export class Documents {
         layer,
         applied.value.layer,
       );
+      // The settlement carries out a reader's deletion of a rule on some writer, so the agent
+      // patches it removes count as reverted, like those the deletion removed where it was made.
+      this.library.measure(...transactionMeasurements(sourceId, layer, transaction, true));
       return applied.value.layer;
     } catch (error) {
       this.log(

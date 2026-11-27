@@ -16,16 +16,17 @@ import {
 import type { MeasurementRecord, UsageRecord } from "../library/storage.js";
 
 /**
- * How often a window reports that a session is still active. A start that follows the last report
- * of a session by up to this long still belongs to it.
+ * How long a window can be away from a source before its next session of the source counts as
+ * another reading: a reload of the web core after a restart of the service, or reopening a
+ * document right after leaving it, continue the reading.
  */
-export const SESSION_ACTIVE_INTERVAL_MS = 60 * 1000;
+export const SESSION_GAP_MS = 2 * 60 * 1000;
 
 /** The operations of patches that the reader opens: margin notes, glosses, popovers, conversations. */
 const OPENABLE = new Set(["marginNote", "gloss", "popover", "conversation"]);
 
-interface Session {
-  readonly id: string;
+/** A reading: the windows' sessions of one source that follow each other within the gap. */
+interface Reading {
   readonly sourceId: string;
   start: number;
   end: number;
@@ -34,12 +35,19 @@ interface Session {
   rules: number;
 }
 
-/** The computed report, with one row per session of the period for the export. */
+/** The computed report, with one row per reading of the period for the export. */
 export interface ComputedReport {
   readonly report: MeasurementReport;
   readonly sessions: MeasurementExport["sessions"];
 }
 
+type SessionRecord = Extract<MeasurementRecord, { readonly sessionId: string }>;
+
+/**
+ * The report of a period. Every record is placed in time by `at`, the wall-clock time at which it
+ * was observed. The windows' sessions of a source that overlap or follow each other within
+ * `SESSION_GAP_MS` form one reading, which belongs to the period it begins in.
+ */
 export function measurementReport(
   records: readonly MeasurementRecord[],
   period: Period,
@@ -47,93 +55,98 @@ export function measurementReport(
   const inPeriod = (time: number): boolean =>
     (period.from === null || time >= period.from) && (period.to === null || time < period.to);
 
-  const sessions = new Map<string, Session>();
+  // The span of each window session.
+  const spans = new Map<string, { sourceId: string; start: number; end: number }>();
   for (const record of records) {
-    if (
-      record.kind !== "sessionOpened" &&
-      record.kind !== "sessionActive" &&
-      record.kind !== "sessionClosed" &&
-      record.kind !== "patchDisplayed" &&
-      record.kind !== "patchInspected" &&
-      record.kind !== "patchOpened"
-    )
-      continue;
-    const session = sessions.get(record.sessionId);
-    if (session === undefined) {
-      sessions.set(record.sessionId, {
-        id: record.sessionId,
-        sourceId: record.sourceId,
-        start: record.at,
-        end: record.at,
-        operations: 0,
-        conversations: 0,
-        rules: 0,
-      });
-    } else {
-      session.start = Math.min(session.start, record.at);
-      session.end = Math.max(session.end, record.at);
+    if (!("sessionId" in record)) continue;
+    const span = spans.get(record.sessionId);
+    if (span === undefined)
+      spans.set(record.sessionId, { sourceId: record.sourceId, start: record.at, end: record.at });
+    else {
+      span.start = Math.min(span.start, record.at);
+      span.end = Math.max(span.end, record.at);
     }
   }
-  const sessionsBySource = new Map<string, Session[]>();
-  for (const session of sessions.values()) {
-    const list = sessionsBySource.get(session.sourceId) ?? [];
-    list.push(session);
-    sessionsBySource.set(session.sourceId, list);
+  // Readings, and the reading of each window session.
+  const readingOf = new Map<string, Reading>();
+  const readings: Reading[] = [];
+  const bySource = new Map<string, [string, { start: number; end: number }][]>();
+  for (const [id, span] of spans) {
+    const list = bySource.get(span.sourceId) ?? [];
+    list.push([id, span]);
+    bySource.set(span.sourceId, list);
+  }
+  for (const [sourceId, list] of bySource) {
+    list.sort(([a, x], [b, y]) => x.start - y.start || a.localeCompare(b));
+    let current: Reading | undefined;
+    for (const [id, span] of list) {
+      if (current === undefined || span.start > current.end + SESSION_GAP_MS) {
+        current = {
+          sourceId,
+          start: span.start,
+          end: span.end,
+          operations: 0,
+          conversations: 0,
+          rules: 0,
+        };
+        readings.push(current);
+      } else current.end = Math.max(current.end, span.end);
+      readingOf.set(id, current);
+    }
   }
 
+  const readingIndex = new Map(readings.map((reading, index) => [reading, index]));
   const started = { operations: 0, conversations: 0, rules: 0 };
-  const created = new Map<string, { readonly operation: string; readonly time: number }>();
+  const created = new Map<string, { readonly operation: string; readonly at: number }>();
   const reverted = new Set<string>();
   let ready = 0;
   let total = 0;
+  // A batch that a window sent again after its answer was lost holds the same starts again.
+  const starts = new Set<string>();
   for (const record of records) {
     if (record.kind === "started") {
+      const start = `${record.sessionId}/${String(record.at)}/${record.what}/${record.action ?? ""}`;
+      if (starts.has(start)) continue;
+      starts.add(start);
       const counter =
         record.what === "operation"
           ? "operations"
           : record.what === "conversation"
             ? "conversations"
             : "rules";
-      if (inPeriod(record.time)) started[counter] += 1;
-      for (const session of sessionsBySource.get(record.sourceId) ?? []) {
-        if (record.time >= session.start && record.time <= session.end + SESSION_ACTIVE_INTERVAL_MS)
-          session[counter] += 1;
-      }
+      if (inPeriod(record.at)) started[counter] += 1;
+      const reading = readingOf.get(record.sessionId);
+      if (reading !== undefined) reading[counter] += 1;
     } else if (record.kind === "patchCreated") {
-      const key = patchKey(record.sourceId, record.patchId);
+      const key = patchKey(record.sourceId, record.patch);
       const earlier = created.get(key);
-      if (earlier === undefined || record.time < earlier.time)
-        created.set(key, { operation: record.operation, time: record.time });
+      if (earlier === undefined || record.at < earlier.at)
+        created.set(key, { operation: record.operation, at: record.at });
     } else if (record.kind === "patchReverted") {
-      reverted.add(patchKey(record.sourceId, record.patchId));
-    } else if (record.kind === "readiness" && inPeriod(record.time)) {
+      reverted.add(patchKey(record.sourceId, record.patch));
+    } else if (record.kind === "readiness" && inPeriod(record.at)) {
       ready += record.ready;
       total += record.total;
     }
   }
 
-  // Displays and openings by patch, each with the start of the session it happened in.
+  // Displays and openings by patch, each with the start of the reading it happened in.
   const displayed = new Map<string, number[]>();
   const openedIn = new Map<string, number[]>();
   const inspected = new Set<string>();
   const rewriteDisplays = new Set<string>();
   const listings = new Map<string, { readonly at: number; readonly state: ListingState }>();
   for (const record of records) {
-    if (
-      record.kind !== "patchDisplayed" &&
-      record.kind !== "patchInspected" &&
-      record.kind !== "patchOpened"
-    )
-      continue;
-    const session = sessions.get(record.sessionId);
-    if (session === undefined) continue;
-    const key = patchKey(record.sourceId, record.patchId);
-    const display = `${record.sessionId}/${key}`;
+    if (!isPatchEvent(record)) continue;
+    const reading = readingOf.get(record.sessionId);
+    if (reading === undefined) continue;
+    const key = patchKey(record.sourceId, record.patch);
+    const display = `${String(readingIndex.get(reading))}/${key}`;
     if (record.kind === "patchDisplayed") {
-      push(displayed, key, session.start);
-      if (!inPeriod(session.start)) continue;
-      if (record.operation === "rewrite" && record.author === "agent") rewriteDisplays.add(display);
-      if (record.listing !== undefined) {
+      push(displayed, key, reading.start);
+      if (inPeriod(reading.start) && record.operation === "rewrite" && record.author === "agent")
+        rewriteDisplays.add(display);
+      if (record.listing !== undefined && inPeriod(record.at)) {
         const latest = listings.get(key);
         if (latest === undefined || record.at >= latest.at)
           listings.set(key, { at: record.at, state: record.listing });
@@ -141,15 +154,15 @@ export function measurementReport(
     } else if (record.kind === "patchInspected") {
       inspected.add(display);
     } else {
-      push(openedIn, key, session.start);
+      push(openedIn, key, reading.start);
     }
   }
 
-  const periodSessions = [...sessions.values()]
-    .filter((session) => inPeriod(session.start))
-    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-  const lengths = periodSessions.map((session) => session.end - session.start);
-  const long = periodSessions.filter((session) => session.end - session.start >= LONG_SESSION_MS);
+  const periodReadings = readings
+    .filter((reading) => inPeriod(reading.start))
+    .sort((a, b) => a.start - b.start || a.sourceId.localeCompare(b.sourceId));
+  const lengths = periodReadings.map((reading) => reading.end - reading.start);
+  const long = periodReadings.filter((reading) => reading.end - reading.start >= LONG_SESSION_MS);
 
   let agentPatches = 0;
   let kept = 0;
@@ -158,14 +171,14 @@ export function measurementReport(
   let openable = 0;
   let opened = 0;
   for (const [key, patch] of created) {
-    if (!inPeriod(patch.time)) continue;
+    if (!inPeriod(patch.at)) continue;
     if (patch.operation !== "conversation") {
       agentPatches += 1;
       if (!reverted.has(key)) kept += 1;
     }
     persisted += 1;
     const later = (starts: readonly number[] | undefined): boolean =>
-      (starts ?? []).some((start) => start > patch.time);
+      (starts ?? []).some((start) => start > patch.at);
     if (!later(displayed.get(key))) continue;
     again += 1;
     if (!OPENABLE.has(patch.operation)) continue;
@@ -179,15 +192,11 @@ export function measurementReport(
   return {
     report: {
       period,
-      sessions: {
-        count: periodSessions.length,
-        long: long.length,
-        medianLength: median(lengths),
-      },
+      sessions: { count: periodReadings.length, long: long.length, medianLength: median(lengths) },
       started,
       willingness: {
         sessionsWithStart: share(
-          long.filter((session) => session.operations + session.conversations + session.rules > 0)
+          long.filter((reading) => reading.operations + reading.conversations + reading.rules > 0)
             .length,
           long.length,
           THRESHOLDS.sessionsWithStart,
@@ -208,13 +217,19 @@ export function measurementReport(
       },
       pace: { ready: share(ready, total, THRESHOLDS.ready) },
     },
-    sessions: periodSessions.map((session) => ({
-      length: session.end - session.start,
-      operations: session.operations,
-      conversations: session.conversations,
-      rules: session.rules,
+    sessions: periodReadings.map((reading) => ({
+      length: reading.end - reading.start,
+      operations: reading.operations,
+      conversations: reading.conversations,
+      rules: reading.rules,
     })),
   };
+}
+
+function isPatchEvent(
+  record: MeasurementRecord,
+): record is Extract<SessionRecord, { readonly patch: string }> {
+  return "sessionId" in record && "patch" in record;
 }
 
 /** Totals the usage records of a period by operation and by source, largest cost first. */
@@ -257,8 +272,8 @@ export function usageSummary(
   };
 }
 
-function patchKey(sourceId: string, patchId: string): string {
-  return `${sourceId}/${patchId}`;
+function patchKey(sourceId: string, patch: string): string {
+  return `${sourceId}/${patch}`;
 }
 
 function push(map: Map<string, number[]>, key: string, value: number): void {

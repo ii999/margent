@@ -3,6 +3,7 @@
 // None of these carries text of a document, a title, or a model answer.
 
 import { Type, type Static, type TSchema } from "typebox";
+import { Action } from "./agent.js";
 import { Id } from "./library.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
@@ -45,8 +46,26 @@ const SessionEvent = {
   at: Time,
 };
 
+/** What the reader started. */
+export const StartedKind = Type.Union([
+  Type.Literal("operation"),
+  Type.Literal("conversation"),
+  Type.Literal("rule"),
+]);
+export type StartedKind = Static<typeof StartedKind>;
+
 /** An event that a window observes and reports, in a batch, to `reportMeasurements`. */
 export const MeasurementEvent = Type.Union([
+  /**
+   * The reader started an operation on a selection, with its action, a conversation, or a rule,
+   * created or switched from paused to active; reported once the service accepted the request.
+   */
+  object({
+    kind: Type.Literal("started"),
+    ...SessionEvent,
+    what: StartedKind,
+    action: Type.Optional(Action),
+  }),
   /** The window opened a source. */
   object({ kind: Type.Literal("sessionOpened"), ...SessionEvent }),
   /** The window still shows the source; reported every minute. */
@@ -106,9 +125,12 @@ export const Share = object({
 });
 export type Share = Static<typeof Share>;
 
-/** The thresholds of docs/directions.md, "Assumptions to validate". */
+/**
+ * The thresholds of docs/directions.md, "Assumptions to validate". A question in a conversation is
+ * an operation the reader starts, as docs/interaction-patterns.md ("Budget mode") counts it.
+ */
 export const THRESHOLDS = {
-  /** Sessions of ten minutes or longer in which the reader started an operation or rule. */
+  /** Sessions of ten minutes or longer in which the reader started an operation, conversation, or rule. */
   sessionsWithStart: { threshold: 0.5, bound: "atLeast" },
   /** Agent patches neither reverted nor switched off. */
   patchesKept: { threshold: 0.8, bound: "atLeast" },

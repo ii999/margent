@@ -52,7 +52,7 @@ import {
   type Timestamp,
 } from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
-import { newId } from "./ids.js";
+import { measurementKey, newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import { ReaderMemory, type ReaderMemorySnapshot } from "./reader-memory.js";
 import type { HistoryErasure } from "./memory-records.js";
@@ -147,6 +147,8 @@ export class Library {
   readonly #fetch: typeof globalThis.fetch | undefined;
   readonly #now: () => number;
   readonly #log: (message: string) => void;
+  /** The writes of measurements in progress. */
+  readonly #measuring = new Set<Promise<void>>();
   /**
    * The sources that a removal record of any writer names, as this writer has read them, each with
    * the stopping of its work, which completes when every part of the service has stopped it.
@@ -837,21 +839,43 @@ export class Library {
   }
 
   /**
-   * Appends a measurement of the service to this writer's measurement log. Measurement never
-   * fails the work it observes: a failed write is logged.
+   * Appends a measurement of the service to this writer's measurement log, observed now.
+   * Measurement never fails the work it observes: a failed write is logged.
    */
   measure(...measurements: readonly ServiceMeasurement[]): void {
     if (measurements.length === 0) return;
-    this.#storage
-      .appendMeasurements(measurements.map((measurement) => ({ ...this.#stamp(), ...measurement })))
+    const at = Date.now();
+    const write = this.#storage
+      .appendMeasurements(
+        measurements.map((measurement) => ({ ...this.#stamp(), ...measurement, at })),
+      )
       .catch((error: unknown) => {
         this.#log(`measurements were not recorded: ${describeError(error)}`);
+      })
+      .finally(() => {
+        this.#measuring.delete(write);
       });
+    this.#measuring.add(write);
   }
 
-  /** Appends the events a window observed to this writer's measurement log. */
+  /** Waits for the measurements being written, such as before the service stops. */
+  async measurementsWritten(): Promise<void> {
+    await Promise.all(this.#measuring);
+  }
+
+  /**
+   * Appends the events a window observed to this writer's measurement log, each patch named by
+   * its opaque key.
+   */
   async recordMeasurementEvents(events: readonly MeasurementEvent[]): Promise<void> {
-    await this.#storage.appendMeasurements(events.map((event) => ({ ...this.#stamp(), ...event })));
+    await this.#storage.appendMeasurements(
+      events.map((event) => {
+        const stamp = this.#stamp();
+        if (!("patchId" in event)) return { ...stamp, ...event };
+        const { patchId, ...rest } = event;
+        return { ...stamp, ...rest, patch: measurementKey(event.sourceId, patchId) };
+      }),
+    );
   }
 
   /** The records of every writer's measurement log. */

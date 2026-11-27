@@ -244,10 +244,13 @@ async function run(): Promise<void> {
     conversations?.cancelAll();
     scanner?.cancelAll();
     rules?.cancelAll();
+    // Before the windows' connections close, so that the readiness of their sessions is recorded.
+    rules?.closeAllSessions();
     versions?.stop();
     transport
       .close()
       .then(() => conversations?.settled())
+      .then(() => library.measurementsWritten())
       .then(() => lock.release())
       .then(
         () => process.exit(0),

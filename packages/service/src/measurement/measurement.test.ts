@@ -9,8 +9,9 @@ import { HybridClock } from "../library/clock.js";
 import { FileStorage } from "../library/file-storage.js";
 import { Installation } from "../library/installation.js";
 import { Library } from "../library/library.js";
+import { measurementKey } from "../library/ids.js";
 import type { MeasurementRecord } from "../library/storage.js";
-import { Measurement } from "./measurement.js";
+import { Measurement, transactionMeasurements } from "./measurement.js";
 import { measurementReport, usageSummary } from "./report.js";
 
 const MINUTE = 60 * 1000;
@@ -23,7 +24,7 @@ const SESSION_3 = "33333333-3333-4333-8333-333333333333";
 let stamp = 0;
 function at(time: number, record: Record<string, unknown>): MeasurementRecord {
   stamp += 1;
-  return { time, counter: stamp, writer: WRITER, ...record } as MeasurementRecord;
+  return { time, counter: stamp, writer: WRITER, at: time, ...record } as MeasurementRecord;
 }
 function session(id: string, from: number, to: number): MeasurementRecord[] {
   const records = [at(from, { kind: "sessionOpened", sessionId: id, sourceId: SOURCE, at: from })];
@@ -32,12 +33,12 @@ function session(id: string, from: number, to: number): MeasurementRecord[] {
   records.push(at(to, { kind: "sessionClosed", sessionId: id, sourceId: SOURCE, at: to }));
   return records;
 }
-function shown(id: string, time: number, patchId: string, extra: Record<string, unknown> = {}) {
+function shown(id: string, time: number, patch: string, extra: Record<string, unknown> = {}) {
   return at(time, {
     kind: "patchDisplayed",
     sessionId: id,
     sourceId: SOURCE,
-    patchId,
+    patch,
     operation: "rewrite",
     author: "agent",
     at: time,
@@ -51,7 +52,13 @@ describe("the measurement report", () => {
     const records: MeasurementRecord[] = [
       // A long session in which the reader starts an operation, and a short one without a start.
       ...session(SESSION_1, day, day + LONG_SESSION_MS + MINUTE),
-      at(day + 2 * MINUTE, { kind: "started", sourceId: SOURCE, what: "operation" }),
+      at(day + 2 * MINUTE, {
+        kind: "started",
+        sessionId: SESSION_1,
+        sourceId: SOURCE,
+        what: "operation",
+        action: "meaning",
+      }),
       ...session(SESSION_2, day + 60 * MINUTE, day + 65 * MINUTE),
       // A later long session without any start.
       ...session(SESSION_3, day + 120 * MINUTE, day + 120 * MINUTE + LONG_SESSION_MS),
@@ -59,28 +66,28 @@ describe("the measurement report", () => {
       at(day + 3 * MINUTE, {
         kind: "patchCreated",
         sourceId: SOURCE,
-        patchId: "r1",
+        patch: "r1",
         operation: "rewrite",
         listing: false,
       }),
       at(day + 3 * MINUTE, {
         kind: "patchCreated",
         sourceId: SOURCE,
-        patchId: "n1",
+        patch: "n1",
         operation: "marginNote",
         listing: false,
       }),
       at(day + 3 * MINUTE, {
         kind: "patchCreated",
         sourceId: SOURCE,
-        patchId: "l1",
+        patch: "l1",
         operation: "rewrite",
         listing: true,
       }),
       at(day + 4 * MINUTE, {
         kind: "patchReverted",
         sourceId: SOURCE,
-        patchId: "l1",
+        patch: "l1",
         how: "switchedOff",
       }),
       // The rewrite and the note are displayed again in the second session, and the note is
@@ -92,7 +99,7 @@ describe("the measurement report", () => {
         kind: "patchInspected",
         sessionId: SESSION_1,
         sourceId: SOURCE,
-        patchId: "r1",
+        patch: "r1",
         how: "peek",
         at: day + 4 * MINUTE,
       }),
@@ -102,7 +109,7 @@ describe("the measurement report", () => {
         kind: "patchOpened",
         sessionId: SESSION_2,
         sourceId: SOURCE,
-        patchId: "n1",
+        patch: "n1",
         how: "open",
         at: day + 62 * MINUTE,
       }),
@@ -145,6 +152,43 @@ describe("the measurement report", () => {
     expect(later.report.sessions.count).toBe(1);
     expect(later.report.willingness.patchesKept.of).toBe(0);
     expect(later.report.pace.ready.of).toBe(0);
+  });
+
+  it("joins a source's sessions that follow within two minutes and credits each start once", () => {
+    const day = 2_000_000_000;
+    const records: MeasurementRecord[] = [
+      // A reload after a restart of the service: two sessions six minutes each, one minute apart.
+      ...session(SESSION_1, day, day + 6 * MINUTE),
+      ...session(SESSION_2, day + 7 * MINUTE, day + 13 * MINUTE),
+      // A start of the second session, made right after it opened.
+      at(day + 7 * MINUTE + 1000, {
+        kind: "started",
+        sessionId: SESSION_2,
+        sourceId: SOURCE,
+        what: "rule",
+      }),
+      // A later reading of the same source.
+      ...session(SESSION_3, day + 30 * MINUTE, day + 31 * MINUTE),
+      // A listing first shown pending and later verified, while it stayed in view.
+      shown(SESSION_1, day + MINUTE, "l1", { listing: "pending" }),
+      shown(SESSION_1, day + 2 * MINUTE, "l1", { listing: "verified" }),
+    ];
+    const { report, sessions } = measurementReport(records, { from: null, to: null });
+    expect(report.sessions).toMatchObject({ count: 2, long: 1 });
+    expect(report.willingness.sessionsWithStart).toMatchObject({ count: 1, of: 1 });
+    expect(sessions.map(({ length, rules }) => [length, rules])).toEqual([
+      [13 * MINUTE, 1],
+      [MINUTE, 0],
+    ]);
+    expect(report.accuracy.listings.verified).toBe(1);
+    // A period that begins after the listing turned verified counts no listing.
+    const later = measurementReport(records, { from: day + 3 * MINUTE, to: null });
+    expect(later.report.accuracy.listings).toEqual({
+      pending: 0,
+      verified: 0,
+      failed: 0,
+      unverified: 0,
+    });
   });
 
   it("totals usage by operation and by source", () => {
@@ -275,8 +319,12 @@ describe("recording measurements", () => {
     const records = await library.readMeasurements();
     expect(records.find((record) => record.kind === "patchReverted")).toMatchObject({
       sourceId,
-      patchId: agentPatch.id,
+      patch: measurementKey(sourceId, agentPatch.id),
       how: "switchedOff",
+    });
+    // Window events name the patch by the same key.
+    expect(records.find((record) => record.kind === "patchDisplayed")).toMatchObject({
+      patch: measurementKey(sourceId, agentPatch.id),
     });
 
     // Another writer's log is read with this writer's; a line of an unknown kind is left out.
@@ -289,11 +337,25 @@ describe("recording measurements", () => {
           time: now - MINUTE,
           counter: 0,
           writer: "oooooooooo",
+          at: now - MINUTE,
           kind: "started",
+          sessionId,
           sourceId,
           what: "rule",
         }),
         JSON.stringify({ time: now, counter: 1, writer: "oooooooooo", kind: "futureKind" }),
+        // A known kind with a field the format does not have is not read either.
+        JSON.stringify({
+          time: now,
+          counter: 2,
+          writer: "oooooooooo",
+          at: now,
+          kind: "started",
+          sessionId,
+          sourceId,
+          what: "rule",
+          note: "text",
+        }),
         "",
       ].join("\n"),
     );
@@ -321,6 +383,33 @@ describe("recording measurements", () => {
       "Secret",
     ])
       expect(text).not.toContain(secret);
+  });
+
+  it("counts a patch that a client's transaction reverts once, by its state after the transaction", () => {
+    const off = { ...agentPatch, id: "off", enabled: false };
+    const layer = { patches: [agentPatch, off] };
+    expect(
+      transactionMeasurements(
+        sourceId,
+        layer,
+        {
+          operations: [
+            { type: "setEnabled", patchId: agentPatch.id, enabled: false },
+            { type: "remove", patchId: agentPatch.id },
+            { type: "setEnabled", patchId: off.id, enabled: true },
+            { type: "setEnabled", patchId: off.id, enabled: false },
+          ],
+        },
+        true,
+      ),
+    ).toEqual([
+      {
+        kind: "patchReverted",
+        sourceId,
+        patch: measurementKey(sourceId, agentPatch.id),
+        how: "removed",
+      },
+    ]);
   });
 
   it("names sources in the usage summary while they are in the library", async () => {
