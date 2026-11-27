@@ -120,8 +120,9 @@ export function measurementReport(
             ? "conversations"
             : "rules";
       if (inPeriod(record.at)) started[counter] += 1;
+      // A start counts in the reading of its session only when the reading is of its source.
       const reading = record.sessionId === undefined ? undefined : readingOf.get(record.sessionId);
-      if (reading !== undefined) reading[counter] += 1;
+      if (reading?.sourceId === record.sourceId) reading[counter] += 1;
     } else if (record.kind === "patchCreated") {
       const key = patchKey(record.sourceId, record.patch);
       const earlier = created.get(key);
@@ -144,7 +145,7 @@ export function measurementReport(
   for (const record of records) {
     if (!isPatchEvent(record)) continue;
     const reading = readingOf.get(record.sessionId);
-    if (reading === undefined) continue;
+    if (reading?.sourceId !== record.sourceId) continue;
     const key = patchKey(record.sourceId, record.patch);
     const display = `${String(readingIndex.get(reading))}/${key}`;
     if (record.kind === "patchDisplayed") {

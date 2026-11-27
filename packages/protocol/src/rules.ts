@@ -183,8 +183,9 @@ export const CreateRuleRequest = object({
 export type CreateRuleRequest = Static<typeof CreateRuleRequest>;
 
 /**
- * Changes a rule's wording, scope, or state. At least one property is present. A change from
- * paused to active counts as a start in `readingSession`.
+ * Changes a rule's wording, scope, or state; at least one of them is present, whether or not the
+ * body names a reading session. A change from paused to active counts as a start in
+ * `readingSession`.
  */
 export const UpdateRuleRequest = Type.Object(
   {
@@ -193,7 +194,10 @@ export const UpdateRuleRequest = Type.Object(
     state: Type.Optional(RuleState),
     readingSession: Type.Optional(SessionId),
   },
-  { additionalProperties: false, minProperties: 1 },
+  {
+    additionalProperties: false,
+    anyOf: [{ required: ["wording"] }, { required: ["scope"] }, { required: ["state"] }],
+  },
 );
 export type UpdateRuleRequest = Static<typeof UpdateRuleRequest>;
 

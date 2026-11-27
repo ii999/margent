@@ -173,8 +173,10 @@ describe("the measurement report", () => {
       // Two rules of the second session, accepted in the same millisecond, both count.
       at(day + 7 * MINUTE + 1000, rule),
       at(day + 7 * MINUTE + 1000, rule),
-      // A start that names no session counts in the period, in no reading.
+      // A start that names no session counts in the period, in no reading, and so does one that
+      // names a session of another source.
       at(day + 8 * MINUTE, { kind: "started", sourceId: SOURCE, what: "operation" }),
+      at(day + 8 * MINUTE, { ...rule, sourceId: "bbbbbbbbbb" }),
       // A start the service accepted after the window left does not lengthen the reading.
       at(day + 20 * MINUTE, rule),
       // A later reading of the same source.
@@ -185,7 +187,7 @@ describe("the measurement report", () => {
     ];
     const { report, sessions } = measurementReport(records, { from: null, to: null });
     expect(report.sessions).toMatchObject({ count: 2, long: 1 });
-    expect(report.started).toEqual({ operations: 1, conversations: 0, rules: 3 });
+    expect(report.started).toEqual({ operations: 1, conversations: 0, rules: 4 });
     expect(report.willingness.sessionsWithStart).toMatchObject({ count: 1, of: 1 });
     expect(sessions.map(({ length, rules }) => [length, rules])).toEqual([
       [13 * MINUTE, 3],
