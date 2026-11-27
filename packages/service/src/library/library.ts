@@ -1,7 +1,7 @@
 // The library: its sources, their import, their trust, the scan of untrusted sources, the images
 // fetched for agent output, the reading positions of each device, and the removal of sources.
 
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   createLayer,
@@ -1001,7 +1001,10 @@ export class Library {
     const latest = latestVersion(source);
     const origin = latest.metadata.origin;
     const versionId = newId();
-    const folder = await this.#setFolder(sourceId, latest.metadata);
+    const binding = await this.#setFolder(sourceId, latest.metadata);
+    if (binding !== undefined && "error" in binding)
+      return { outcome: "failed", error: binding.error };
+    const folder = binding?.folder;
     const load = (fetch: typeof globalThis.fetch | undefined) =>
       importSource(
         origin.kind === "path"
@@ -1103,28 +1106,41 @@ export class Library {
   /**
    * The folder that a Markdown file set's text has to come from: the one its latest version
    * keeps, or the earliest binding in the logs. A set written before either existed is bound
-   * now to the folder its origin resolves to, also when its check finds no change.
+   * now to the folder its origin resolves to, also when its check finds no change; an origin that
+   * cannot be resolved or that resolves to something other than a folder fails the check and
+   * binds nothing, so that the next check tries again. Undefined for other sources.
    */
-  async #setFolder(sourceId: string, metadata: VersionMetadata): Promise<string | undefined> {
+  async #setFolder(
+    sourceId: string,
+    metadata: VersionMetadata,
+  ): Promise<{ readonly folder: string } | { readonly error: ImportError } | undefined> {
     if (metadata.kind !== "markdownSet" || metadata.origin.kind !== "path") return undefined;
-    if (metadata.folder !== undefined) return metadata.folder;
+    if (metadata.folder !== undefined) return { folder: metadata.folder };
     const bound = (await this.#observeRecords(sourceId))
       .filter((record) => record.kind === "folderBound")
       .sort(compareStamped)
       .at(0)?.folder;
-    if (bound !== undefined) return bound;
+    if (bound !== undefined) return { folder: bound };
+    const origin = metadata.origin.path;
     let folder: string;
     try {
-      folder = await realpath(metadata.origin.path);
-    } catch {
-      // A missing folder is reported by the import that follows.
-      return undefined;
+      folder = await realpath(origin);
+      if (!(await stat(folder)).isDirectory())
+        return { error: { kind: "outsideFolder", path: folder, folder: origin } };
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      return {
+        error:
+          code === "ENOENT"
+            ? { kind: "notFound", path: origin }
+            : { kind: "unreadable", path: origin, reason: code ?? describeError(error) },
+      };
     }
     this.#assertPresent(sourceId);
     await this.#storage.appendRecords(sourceId, [
       { kind: "folderBound", folder, ...this.#stamp() },
     ]);
-    return folder;
+    return { folder };
   }
 
   /**

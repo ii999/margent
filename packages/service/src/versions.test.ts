@@ -282,6 +282,14 @@ it("binds a Markdown set written before its folder was kept at its first check",
   expect(stored).toMatch(/^folder = /mu);
   await writeFile(toml, stored.replace(/^folder = .*\n/mu, ""));
   await open();
+  // A first check that finds a file at the folder's path fails and binds nothing.
+  await rename(set, join(folder, "moved"));
+  await symlink(join(other, "index.md"), set);
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "failed", error: { kind: "outsideFolder" } },
+  });
+  await rm(set);
+  await rename(join(folder, "moved"), set);
   expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
     body: { outcome: "unchanged" },
   });
