@@ -418,6 +418,10 @@ export class FileStorage implements LibraryStorage {
     });
   }
 
+  isSourceRemoved(sourceId: string): boolean {
+    return this.#removed.has(sourceId);
+  }
+
   async eraseSource(sourceId: string): Promise<void> {
     const folder = this.#sourceFolder(sourceId);
     // A write under the source's folder that is running ends first; one that starts later finds
@@ -959,8 +963,13 @@ export class FileStorage implements LibraryStorage {
       const logs = await this.#conversationLogs(sourceId, id, options?.observe);
       const records = [...logs.values()].flatMap(({ records }) => records).sort(compareStamped);
       const deletion = records.find((record) => record.kind === "deleted");
+      // A removed source's conversations are left to the erasure of its folder.
       if (deletion !== undefined && options?.maintain !== false)
-        await this.#eraseConversation(folder, logs, deletion);
+        await this.#sourceWrite(
+          sourceId,
+          () => this.#eraseConversation(folder, logs, deletion),
+          () => undefined,
+        );
       return records;
     });
   }

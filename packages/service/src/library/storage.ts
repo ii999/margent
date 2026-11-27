@@ -278,7 +278,16 @@ export interface LibraryStorage {
    * cannot be read, so that no record of it is lost.
    */
   appendRemoval(record: SourceRemoval): Promise<void>;
-  /** Removes a source's whole folder, every writer's files in it, without following links. */
+  /**
+   * Whether a removal record that storage has written or read names the source, which it knows
+   * before it hands the read to the removal observer.
+   */
+  isSourceRemoved(sourceId: string): boolean;
+  /**
+   * Removes a source's whole folder, every writer's files in it, without following links. Every
+   * write under the folder refuses a removed source with `SourceRemovedError`, and the erasure
+   * waits for those that are running.
+   */
   eraseSource(sourceId: string): Promise<void>;
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;

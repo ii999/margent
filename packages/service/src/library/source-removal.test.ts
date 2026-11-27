@@ -304,6 +304,33 @@ it("answers 410 to a request whose write storage refused for a removal the libra
   ).toEqual({ status: 410, body: { error: "sourceRemoved" } });
 });
 
+it("counts a source as removed once storage holds its removal record, before the library observed it", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const document = await storedDocument(sourceId, versionId);
+  await storage.appendRemoval({
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  });
+  expect(library.isSourceRemoved(sourceId)).toBe(true);
+  const chapter = document.chapters[0];
+  expect(
+    await handlers.setPosition(
+      { sourceId },
+      {
+        versionId,
+        position: {
+          chapterId: chapter?.id ?? "",
+          blockId: chapter?.blocks[0]?.id ?? "",
+          offset: 0,
+        },
+      },
+    ),
+  ).toEqual({ status: 410, body: { error: "sourceRemoved" } });
+});
+
 it("erases nothing when the removal record cannot be made durable, and succeeds when tried again", async () => {
   const { sourceId } = await importNote("note.md");
   const sourceFolder = join(root, "sources", sourceId);
