@@ -283,6 +283,8 @@ export interface LibraryStorage {
    * before it hands the read to the removal observer.
    */
   isSourceRemoved(sourceId: string): boolean;
+  /** How many sources storage knows as removed, which grows with every removal it marks. */
+  removedSourceCount(): number;
   /**
    * Removes a source's whole folder, every writer's files in it, without following links. Every
    * write under the folder refuses a removed source with `SourceRemovedError`, and the erasure

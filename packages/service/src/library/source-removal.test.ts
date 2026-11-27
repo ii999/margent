@@ -307,6 +307,12 @@ it("answers 410 to a request whose write storage refused for a removal the libra
 it("counts a source as removed once storage holds its removal record, before the library observed it", async () => {
   const { sourceId, versionId } = await importNote("note.md");
   const document = await storedDocument(sourceId, versionId);
+  await ask(library, sourceId, versionId);
+  // A memory snapshot captured before the removal, whose filtered form is cached.
+  const captured = await library.readerMemory.snapshot();
+  const explained = (snapshot: typeof captured) =>
+    snapshot.history.filter((event) => event.sourceId === sourceId).length;
+  expect(explained(library.liveMemory(captured))).toBeGreaterThan(0);
   await storage.appendRemoval({
     kind: "sourceRemoved",
     sourceId,
@@ -315,6 +321,7 @@ it("counts a source as removed once storage holds its removal record, before the
     writer: installation.writerId,
   });
   expect(library.isSourceRemoved(sourceId)).toBe(true);
+  expect(explained(library.liveMemory(captured))).toBe(0);
   const chapter = document.chapters[0];
   expect(
     await handlers.setPosition(

@@ -224,12 +224,14 @@ export class Library {
    * hold that history, so every use of a snapshot filters it first.
    */
   liveMemory(snapshot: ReaderMemorySnapshot): ReaderMemorySnapshot {
-    const removed = this.#removedSources.size;
+    // Storage marks every removal this library knows, and one read from another writer's log
+    // before the library observes it, so its count tells when the filter must run again.
+    const removed = this.#storage.removedSourceCount();
     const erasure = this.readerMemory.erasure;
     const cached = this.#liveMemory.get(snapshot);
     if (cached?.removed === removed && cached.erasure === erasure) return cached.live;
     const history = snapshot.history.filter(
-      (event) => !this.#removedSources.has(event.sourceId) && !erasure(event),
+      (event) => !this.#gone(event.sourceId) && !erasure(event),
     );
     const live = history.length === snapshot.history.length ? snapshot : { ...snapshot, history };
     this.#liveMemory.set(snapshot, { removed, erasure, live });

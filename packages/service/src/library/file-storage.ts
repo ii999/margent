@@ -422,6 +422,10 @@ export class FileStorage implements LibraryStorage {
     return this.#removed.has(sourceId);
   }
 
+  removedSourceCount(): number {
+    return this.#removed.size;
+  }
+
   async eraseSource(sourceId: string): Promise<void> {
     const folder = this.#sourceFolder(sourceId);
     // A write under the source's folder that is running ends first; one that starts later finds
