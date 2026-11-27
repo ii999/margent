@@ -104,6 +104,7 @@ const VersionFile = Compile(
     origin: SourceOrigin,
     importedAt: Type.Number(),
     previous: Type.Optional(Type.String({ pattern: ID_PATTERN.source })),
+    folder: Type.Optional(Type.String({ minLength: 1 })),
   }),
 );
 
@@ -1429,6 +1430,7 @@ function versionToml(metadata: VersionMetadata): string {
     importedAt: new TomlDate(new Date(metadata.importedAt)),
     origin: { ...metadata.origin },
     ...(metadata.previous === undefined ? {} : { previous: metadata.previous }),
+    ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
   });
 }
 

@@ -70,6 +70,7 @@ export async function trustOfPath(
 async function readPath(
   file: string,
   environment: { ids: IdAllocator; assets: AssetStore; fetch: typeof globalThis.fetch },
+  folder: string | undefined,
 ): Promise<Result<ReaderOutput, ImportError>> {
   let info;
   try {
@@ -81,7 +82,7 @@ async function readPath(
       : { ok: false, error: { kind: "unreadable", path: file, reason: code ?? String(error) } };
   }
   if (info.isDirectory()) {
-    return importMarkdownSet(file, environment);
+    return importMarkdownSet(file, environment, folder);
   }
   const extension = path.extname(file).toLowerCase();
   if (extension === ".epub") {
@@ -139,7 +140,7 @@ export async function importSource(
     trust = "untrusted";
   } else {
     const file = path.resolve(input.path);
-    const read = await readPath(file, environment);
+    const read = await readPath(file, environment, options.folder);
     if (!read.ok) {
       return read;
     }
@@ -159,6 +160,7 @@ export async function importSource(
         fiction: output.fiction ?? false,
         origin,
         importedAt: options.importedAt,
+        ...(output.folder === undefined ? {} : { folder: output.folder }),
       },
       trust,
       assets: environment.assets.list(),

@@ -1,6 +1,6 @@
 // New source versions: observation of files read in place, checks on request, the move of the
 // layer, earlier versions, and reading positions.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compose, type Patch } from "@interleaf/document";
@@ -240,6 +240,23 @@ it("checks a file without fetching its remote images until its files changed", a
     body: { outcome: "updated" },
   });
   expect(fetched).toEqual(["https://images.example.com/chart.png"]);
+});
+
+it("reads no text of a Markdown set whose folder was replaced by a link to another", async () => {
+  const set = join(folder, "set");
+  const other = join(folder, "other");
+  await mkdir(set);
+  await mkdir(other);
+  await writeFile(join(set, "index.md"), "# Set\n\nThe set's own page.\n");
+  await writeFile(join(other, "index.md"), "# Other\n\nText from another folder.\n");
+  const imported = await library.import({ kind: "path", path: set });
+  if (!imported.ok) throw new Error("The set was not imported.");
+  await rename(set, join(folder, "moved"));
+  await symlink(other, set);
+  expect(await handlers.updateSource({ sourceId: imported.source.id }, null)).toMatchObject({
+    body: { outcome: "failed", error: { kind: "outsideFolder" } },
+  });
+  expect((await library.versionList(imported.source.id))?.length).toBe(1);
 });
 
 it("finds an edit made while the service was not running when it starts", async () => {

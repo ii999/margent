@@ -93,7 +93,10 @@ function sha256(bytes: Uint8Array): string {
 
 /** The imported source as JSON Lines: a header, then each chapter followed by its blocks. */
 function serialize(source: ImportedSource): string {
-  const { origin, ...metadata } = source.metadata;
+  // The resolved folder of a Markdown set is an absolute path of this computer.
+  const { origin, ...rest } = source.metadata;
+  const metadata = { ...rest };
+  delete metadata.folder;
   const lines: unknown[] = [
     {
       metadata: {

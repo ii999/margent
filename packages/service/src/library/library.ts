@@ -845,6 +845,7 @@ export class Library {
         fiction: metadata.fiction,
         origin: metadata.origin,
         importedAt: metadata.importedAt,
+        ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
       },
       document: version,
       assets: assets.map((asset) => ({ path: asset.name, bytes: asset.bytes })),
@@ -1009,6 +1010,8 @@ export class Library {
           importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
           ownWriting: this.#installation.settings.ownWriting,
           ...(fetch === undefined ? {} : { fetch }),
+          // A Markdown set's text keeps coming from the folder its first version came from.
+          ...(latest.metadata.folder === undefined ? {} : { folder: latest.metadata.folder }),
         },
       );
     // A file or folder is first read without fetching its remote images, so that a check of an
@@ -1063,6 +1066,7 @@ export class Library {
                 origin: metadata.origin,
                 importedAt: metadata.importedAt,
                 previous: latest.id,
+                ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
               },
               document: version,
               assets: assets.map((asset) => ({ path: asset.name, bytes: asset.bytes })),
@@ -1144,6 +1148,9 @@ export class Library {
     const patches = plan.layer.patches.filter((patch) => !present.patches.has(patch.id));
     this.#assertPresent(sourceId);
     if (ruleRecords.length > 0) await this.recordRules(sourceId, ruleRecords);
+    // A removal while the rules were recorded leaves the rest unwritten and unremembered; a write
+    // that a removal overtakes leaves at the next read of the removal logs.
+    this.#assertPresent(sourceId);
     const appended: SourceRecord[] = [];
     if (patches.length > 0) {
       const record: PatchRecord = {
@@ -1157,9 +1164,6 @@ export class Library {
     }
     // The marker follows the records it vouches for in the same log.
     appended.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
-    // A removal while the rules were recorded leaves the rest unwritten; a write that a removal
-    // overtakes leaves at the next read of the removal logs.
-    this.#assertPresent(sourceId);
     await this.#storage.appendRecords(sourceId, appended);
     // Nothing is announced of a source removed meanwhile.
     if (this.#removedSources.has(sourceId)) return plan;

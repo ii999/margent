@@ -22,6 +22,12 @@ export interface ImportOptions {
   readonly ownWriting: readonly string[];
   /** The network client for web pages and remote images. Defaults to the global `fetch`. */
   readonly fetch?: typeof globalThis.fetch;
+  /**
+   * The resolved folder that a Markdown file set's text must come from, kept from the version
+   * that a new import of the same origin is compared with. Without it the selected folder is
+   * resolved.
+   */
+  readonly folder?: string;
 }
 
 export interface SourceMetadata {
@@ -34,6 +40,8 @@ export interface SourceMetadata {
   readonly fiction: boolean;
   readonly origin: SourceOrigin;
   readonly importedAt: number;
+  /** For a Markdown file set, the resolved folder its text came from. */
+  readonly folder?: string;
 }
 
 /** A local copy of an image. Figures refer to it by `name`, which is unique within the version. */

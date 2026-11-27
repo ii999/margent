@@ -30,6 +30,11 @@ export interface VersionMetadata {
   readonly importedAt: number;
   /** The version this one was made from when its origin changed. Absent in a first version. */
   readonly previous?: string;
+  /**
+   * For a Markdown file set, its folder with symbolic links resolved, from which every later
+   * version's text has to come. Absent for other kinds and in versions written before.
+   */
+  readonly folder?: string;
 }
 
 export interface StoredFile {
