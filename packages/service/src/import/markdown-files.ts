@@ -11,7 +11,7 @@
  * The files are only read. The product never writes to a file that the reader keeps on disk.
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Result } from "@interleaf/document";
 import type { Link, Nodes } from "mdast";
@@ -196,31 +196,69 @@ async function markdownIndex(
   };
 }
 
-/** Finds the content root of a set and its index, if it has one. */
-async function findIndex(folder: string): Promise<SetIndex> {
+/** A file of a Markdown set that resolves outside the folder the reader imported. */
+class OutsideFolder extends Error {
+  constructor(readonly file: string) {
+    super(`${file} lies outside the imported folder.`);
+  }
+}
+
+/**
+ * Refuses a file or folder that resolves, through symbolic links, outside `base`, the resolved
+ * folder of the set. A path that does not exist is left to the read that follows.
+ */
+async function insideFolder(base: string, file: string): Promise<void> {
+  let resolved: string;
+  try {
+    resolved = await realpath(file);
+  } catch {
+    return;
+  }
+  const relative = path.relative(base, resolved);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+    throw new OutsideFolder(file);
+}
+
+/**
+ * Finds the content root of a set and its index, if it has one. The settings, the index, and the
+ * content root lie inside the set's folder, so that no text from elsewhere on disk is imported.
+ */
+async function findIndex(folder: string, base: string): Promise<SetIndex> {
+  const index = await locateIndex(folder, base);
+  await insideFolder(base, index.root);
+  if (index.indexFile !== undefined) await insideFolder(base, path.join(folder, index.indexFile));
+  return index;
+}
+
+async function locateIndex(folder: string, base: string): Promise<SetIndex> {
   const bookToml = path.join(folder, "book.toml");
   if (await exists(bookToml)) {
+    await insideFolder(base, bookToml);
     const config = await readFile(bookToml, "utf8");
     const source = /^\s*src\s*=\s*"([^"]+)"/mu.exec(config)?.[1] ?? "src";
     const root = path.resolve(folder, source);
     const summary = path.join(root, "SUMMARY.md");
     if (await exists(summary)) {
+      await insideFolder(base, summary);
       return markdownIndex(folder, root, summary, "summary");
     }
   }
   const summary = path.join(folder, "SUMMARY.md");
   if (await exists(summary)) {
+    await insideFolder(base, summary);
     return markdownIndex(folder, folder, summary, "summary");
   }
   for (const root of [folder, path.join(folder, "docs")]) {
     const sidebar = path.join(root, "_sidebar.md");
     if (await exists(sidebar)) {
+      await insideFolder(base, sidebar);
       return markdownIndex(folder, root, sidebar, "docsify");
     }
   }
   for (const name of ["mkdocs.yml", "mkdocs.yaml"]) {
     const configFile = path.join(folder, name);
     if (await exists(configFile)) {
+      await insideFolder(base, configFile);
       let config: unknown;
       try {
         config = parseYaml(await readFile(configFile, "utf8"), {
@@ -424,7 +462,14 @@ export async function importMarkdownSet(
   folder: string,
   environment: Environment,
 ): Promise<Result<ReaderOutput, ImportError>> {
-  const index = await findIndex(folder);
+  let index: SetIndex;
+  try {
+    index = await findIndex(folder, await realpath(folder));
+  } catch (error) {
+    if (error instanceof OutsideFolder)
+      return { ok: false, error: { kind: "outsideFolder", path: error.file, folder } };
+    return { ok: false, error: { kind: "unreadable", path: folder, reason: String(error) } };
+  }
   let available: string[];
   try {
     available = await folderOrder(index.root);

@@ -76,6 +76,8 @@ export function describeImportError(error: ImportError): string {
       return `${error.path} is not a valid EPUB file: ${error.reason}`;
     case "emptyFolder":
       return `${error.path} contains no Markdown files.`;
+    case "outsideFolder":
+      return `${error.path} leads outside ${error.folder}, so it was not read.`;
     case "fetchFailed":
       return `${error.url} could not be fetched: ${error.reason}`;
     case "notWebPage":

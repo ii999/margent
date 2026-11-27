@@ -95,6 +95,7 @@
   "importError.drmProtected": "{path} 受 DRM（{scheme}）保护，Interleaf 不导入受保护的书籍。",
   "importError.malformedEpub": "{path} 不是有效的 EPUB 文件：{reason}",
   "importError.emptyFolder": "{path} 中没有 Markdown 文件。",
+  "importError.outsideFolder": "{path} 指向 {folder} 之外，因此没有读取。",
   "importError.fetchFailed": "无法获取 {url}：{reason}",
   "importError.notWebPage": "{url} 不是网页（内容类型为 {contentType}）。",
   "importError.noMainContent": "在 {url} 上没有找到正文。",

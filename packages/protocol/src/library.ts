@@ -157,6 +157,8 @@ export const ImportError = Type.Union([
   Type.Object({ kind: Type.Literal("drmProtected"), path: Type.String(), scheme: Type.String() }),
   Type.Object({ kind: Type.Literal("malformedEpub"), path: Type.String(), reason: Type.String() }),
   Type.Object({ kind: Type.Literal("emptyFolder"), path: Type.String() }),
+  /** A file that a Markdown set's settings or index name resolves outside the imported folder. */
+  Type.Object({ kind: Type.Literal("outsideFolder"), path: Type.String(), folder: Type.String() }),
   Type.Object({ kind: Type.Literal("fetchFailed"), url: Type.String(), reason: Type.String() }),
   Type.Object({
     kind: Type.Literal("notWebPage"),

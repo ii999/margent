@@ -95,6 +95,7 @@
   "importError.drmProtected": "{path} is protected by DRM ({scheme}), and Interleaf does not import protected books.",
   "importError.malformedEpub": "{path} is not a valid EPUB file: {reason}",
   "importError.emptyFolder": "{path} contains no Markdown files.",
+  "importError.outsideFolder": "{path} leads outside {folder}, so it was not read.",
   "importError.fetchFailed": "{url} could not be fetched: {reason}",
   "importError.notWebPage": "{url} is not a web page (its content type is {contentType}).",
   "importError.noMainContent": "No main content was found on {url}.",

@@ -32,6 +32,8 @@ let versions: Versions;
 let handlers: Handlers;
 let messages: ServerMessage[];
 let page: string;
+/** The addresses the library fetched. */
+let fetched: string[];
 
 async function open(): Promise<void> {
   const installation = await Installation.open(folder);
@@ -41,7 +43,10 @@ async function open(): Promise<void> {
     storage,
     installation,
     clock: new HybridClock(),
-    fetch: () => Promise.resolve(new Response(page, { headers: { "content-type": "text/html" } })),
+    fetch: (input) => {
+      fetched.push(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(new Response(page, { headers: { "content-type": "text/html" } }));
+    },
   });
   const agent = await createScriptedAgent({ withCredential: false });
   messages = [];
@@ -63,6 +68,7 @@ beforeEach(async () => {
   file = join(folder, "guide.md");
   await writeFile(file, GUIDE);
   page = "";
+  fetched = [];
   await open();
 });
 afterEach(async () => {
@@ -215,6 +221,25 @@ it("makes no version for the same bytes or an edit that changes no block, and no
     body: { outcome: "failed", error: { kind: "notFound" } },
   });
   expect((await library.versionList(sourceId))?.length).toBe(1);
+});
+
+it("checks a file without fetching its remote images until its files changed", async () => {
+  await writeFile(file, `${GUIDE}\n![A chart](https://images.example.com/chart.png)\n`);
+  const { sourceId } = await importGuide();
+  expect(fetched).toEqual(["https://images.example.com/chart.png"]);
+  fetched = [];
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "unchanged" },
+  });
+  expect(fetched).toEqual([]);
+  await writeFile(
+    file,
+    `${GUIDE.replace("as well", "too")}\n![A chart](https://images.example.com/chart.png)\n`,
+  );
+  expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
+    body: { outcome: "updated" },
+  });
+  expect(fetched).toEqual(["https://images.example.com/chart.png"]);
 });
 
 it("finds an edit made while the service was not running when it starts", async () => {

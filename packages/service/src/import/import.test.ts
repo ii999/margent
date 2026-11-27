@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { strToU8, zipSync } from "fflate";
@@ -267,6 +267,34 @@ describe("inputs that are not imported", () => {
         contentType: "application/zip",
       },
     });
+  });
+});
+
+describe("the folder of a Markdown set", () => {
+  test("settings and an index that lead outside the folder are not read", async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), "interleaf-contain-"));
+    const set = path.join(parent, "set");
+    const elsewhere = path.join(parent, "elsewhere");
+    await mkdir(set);
+    await mkdir(elsewhere);
+    await writeFile(path.join(set, "index.md"), "# Home\n\nThe set's own page.\n");
+    await writeFile(
+      path.join(elsewhere, "secret.md"),
+      "# Elsewhere\n\nText from another folder.\n",
+    );
+
+    await writeFile(path.join(set, "mkdocs.yml"), "docs_dir: ../elsewhere\n");
+    expect(await importSource({ kind: "path", path: set }, options)).toEqual({
+      ok: false,
+      error: { kind: "outsideFolder", path: elsewhere, folder: set },
+    });
+
+    // An index that is a link to a file elsewhere is refused as well.
+    await writeFile(path.join(set, "mkdocs.yml"), "docs_dir: .\n");
+    await writeFile(path.join(elsewhere, "SUMMARY.md"), "- [Elsewhere](secret.md)\n");
+    await symlink(path.join(elsewhere, "SUMMARY.md"), path.join(set, "SUMMARY.md"));
+    const linked = await importSource({ kind: "path", path: set }, options);
+    expect(!linked.ok && linked.error.kind).toBe("outsideFolder");
   });
 });
 

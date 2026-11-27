@@ -999,17 +999,36 @@ export class Library {
     const latest = latestVersion(source);
     const origin = latest.metadata.origin;
     const versionId = newId();
-    const imported = await importSource(
-      origin.kind === "path"
-        ? { kind: "path", path: origin.path }
-        : { kind: "address", url: origin.url },
-      {
-        versionId,
-        importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
-        ownWriting: this.#installation.settings.ownWriting,
-        ...(this.#fetch === undefined ? {} : { fetch: this.#fetch }),
-      },
-    );
+    const load = (fetch: typeof globalThis.fetch | undefined) =>
+      importSource(
+        origin.kind === "path"
+          ? { kind: "path", path: origin.path }
+          : { kind: "address", url: origin.url },
+        {
+          versionId,
+          importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
+          ownWriting: this.#installation.settings.ownWriting,
+          ...(fetch === undefined ? {} : { fetch }),
+        },
+      );
+    // A file or folder is first read without fetching its remote images, so that a check of an
+    // unchanged origin sends no request; the images are fetched when its files changed.
+    if (origin.kind === "path") {
+      const offline = await load(refuseFetch);
+      if (!offline.ok) return { outcome: "failed", error: offline.error };
+      const unchanged = await this.#liveRead(
+        sourceId,
+        async () =>
+          sameFiles(
+            await this.#storage.readOriginals(sourceId, latest.id),
+            offline.value.originals,
+          ),
+        undefined,
+      );
+      if (unchanged === undefined) return undefined;
+      if (unchanged) return { outcome: "unchanged" };
+    }
+    const imported = await load(this.#fetch);
     if (!imported.ok) return { outcome: "failed", error: imported.error };
     return this.#liveRead(
       sourceId,
@@ -1754,6 +1773,10 @@ export class Library {
     return loading;
   }
 }
+
+/** A fetch that sends nothing, for reading a local origin without its remote images. */
+const refuseFetch: typeof globalThis.fetch = () =>
+  Promise.reject(new Error("Remote images are not fetched while an origin is compared."));
 
 function latestScan(records: readonly SourceRecord[], versionId: string): ScanRecord | undefined {
   return records

@@ -56,6 +56,8 @@ export function describeImportError(t: Translator, error: ImportError): string {
       return t("importError.malformedEpub", { path: error.path, reason: error.reason });
     case "emptyFolder":
       return t("importError.emptyFolder", { path: error.path });
+    case "outsideFolder":
+      return t("importError.outsideFolder", { path: error.path, folder: error.folder });
     case "fetchFailed":
       return t("importError.fetchFailed", { url: error.url, reason: error.reason });
     case "notWebPage":
