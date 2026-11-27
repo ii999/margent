@@ -26,15 +26,24 @@ function at(time: number, record: Record<string, unknown>): MeasurementRecord {
   stamp += 1;
   return { time, counter: stamp, writer: WRITER, at: time, ...record } as MeasurementRecord;
 }
+/** A window's event, with an ID of its own. */
+function seen(time: number, record: Record<string, unknown>): MeasurementRecord {
+  return at(time, { id: eventId(), ...record });
+}
+let events = 0;
+function eventId(): string {
+  events += 1;
+  return `00000000-0000-4000-8000-${String(events).padStart(12, "0")}`;
+}
 function session(id: string, from: number, to: number): MeasurementRecord[] {
-  const records = [at(from, { kind: "sessionOpened", sessionId: id, sourceId: SOURCE, at: from })];
+  const records = [seen(from, { kind: "sessionOpened", sessionId: id, sourceId: SOURCE })];
   for (let time = from + MINUTE; time < to; time += MINUTE)
-    records.push(at(time, { kind: "sessionActive", sessionId: id, sourceId: SOURCE, at: time }));
-  records.push(at(to, { kind: "sessionClosed", sessionId: id, sourceId: SOURCE, at: to }));
+    records.push(seen(time, { kind: "sessionActive", sessionId: id, sourceId: SOURCE }));
+  records.push(seen(to, { kind: "sessionClosed", sessionId: id, sourceId: SOURCE }));
   return records;
 }
 function shown(id: string, time: number, patch: string, extra: Record<string, unknown> = {}) {
-  return at(time, {
+  return seen(time, {
     kind: "patchDisplayed",
     sessionId: id,
     sourceId: SOURCE,
@@ -95,7 +104,7 @@ describe("the measurement report", () => {
       shown(SESSION_1, day + 3 * MINUTE, "r1"),
       shown(SESSION_1, day + 3 * MINUTE, "l1", { listing: "pending" }),
       shown(SESSION_1, day + 5 * MINUTE, "l1", { listing: "verified" }),
-      at(day + 4 * MINUTE, {
+      seen(day + 4 * MINUTE, {
         kind: "patchInspected",
         sessionId: SESSION_1,
         sourceId: SOURCE,
@@ -105,7 +114,7 @@ describe("the measurement report", () => {
       }),
       shown(SESSION_2, day + 61 * MINUTE, "r1"),
       shown(SESSION_2, day + 61 * MINUTE, "n1", { operation: "marginNote" }),
-      at(day + 62 * MINUTE, {
+      seen(day + 62 * MINUTE, {
         kind: "patchOpened",
         sessionId: SESSION_2,
         sourceId: SOURCE,
@@ -154,19 +163,20 @@ describe("the measurement report", () => {
     expect(later.report.pace.ready.of).toBe(0);
   });
 
-  it("joins a source's sessions that follow within two minutes and credits each start once", () => {
+  it("joins a source's sessions that follow within two minutes and credits starts by session", () => {
     const day = 2_000_000_000;
+    const rule = { kind: "started", sessionId: SESSION_2, sourceId: SOURCE, what: "rule" };
     const records: MeasurementRecord[] = [
       // A reload after a restart of the service: two sessions six minutes each, one minute apart.
       ...session(SESSION_1, day, day + 6 * MINUTE),
       ...session(SESSION_2, day + 7 * MINUTE, day + 13 * MINUTE),
-      // A start of the second session, made right after it opened.
-      at(day + 7 * MINUTE + 1000, {
-        kind: "started",
-        sessionId: SESSION_2,
-        sourceId: SOURCE,
-        what: "rule",
-      }),
+      // Two rules of the second session, accepted in the same millisecond, both count.
+      at(day + 7 * MINUTE + 1000, rule),
+      at(day + 7 * MINUTE + 1000, rule),
+      // A start that names no session counts in the period, in no reading.
+      at(day + 8 * MINUTE, { kind: "started", sourceId: SOURCE, what: "operation" }),
+      // A start the service accepted after the window left does not lengthen the reading.
+      at(day + 20 * MINUTE, rule),
       // A later reading of the same source.
       ...session(SESSION_3, day + 30 * MINUTE, day + 31 * MINUTE),
       // A listing first shown pending and later verified, while it stayed in view.
@@ -175,9 +185,10 @@ describe("the measurement report", () => {
     ];
     const { report, sessions } = measurementReport(records, { from: null, to: null });
     expect(report.sessions).toMatchObject({ count: 2, long: 1 });
+    expect(report.started).toEqual({ operations: 1, conversations: 0, rules: 3 });
     expect(report.willingness.sessionsWithStart).toMatchObject({ count: 1, of: 1 });
     expect(sessions.map(({ length, rules }) => [length, rules])).toEqual([
-      [13 * MINUTE, 1],
+      [13 * MINUTE, 3],
       [MINUTE, 0],
     ]);
     expect(report.accuracy.listings.verified).toBe(1);
@@ -287,9 +298,10 @@ describe("recording measurements", () => {
     const now = Date.now();
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const events: MeasurementEvent[] = [
-      { kind: "sessionOpened", sessionId, sourceId, at: now - 15 * MINUTE },
+      { kind: "sessionOpened", id: eventId(), sessionId, sourceId, at: now - 15 * MINUTE },
       {
         kind: "patchDisplayed",
+        id: eventId(),
         sessionId,
         sourceId,
         patchId: agentPatch.id,
@@ -297,9 +309,15 @@ describe("recording measurements", () => {
         author: "agent",
         at: now - 14 * MINUTE,
       },
-      { kind: "sessionClosed", sessionId, sourceId, at: now },
+      { kind: "sessionClosed", id: eventId(), sessionId, sourceId, at: now },
       // Dated two days ahead, so it cannot be placed in a period.
-      { kind: "sessionActive", sessionId, sourceId, at: now + 2 * 24 * 60 * MINUTE },
+      {
+        kind: "sessionActive",
+        id: eventId(),
+        sessionId,
+        sourceId,
+        at: now + 2 * 24 * 60 * MINUTE,
+      },
     ];
     const log = vi.fn();
     const measurement = new Measurement({ library, installation, log, application: "1.2.3" });

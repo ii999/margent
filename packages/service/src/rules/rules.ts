@@ -56,7 +56,7 @@ import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
 import type { Library } from "../library/library.js";
 import { glossMeetings } from "../library/memory-records.js";
-import { deletedRuleMeasurements } from "../measurement/measurement.js";
+import { deletedRuleMeasurements, startMeasurement } from "../measurement/measurement.js";
 import {
   canonicalJson,
   itemKey,
@@ -324,6 +324,7 @@ export class Rules {
       updatedAt: now,
     };
     await library.recordRules(sourceId, [{ kind: "rule", rule }]);
+    library.measure(startMeasurement(sourceId, body.readingSession, "rule"));
     if (rule.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);
     return { status: 201, body: { rule } };
@@ -366,6 +367,9 @@ export class Rules {
       return { status: 200, body: { rule } };
     }
     await library.recordRules(sourceId, [{ kind: "rule", rule: next }]);
+    // Switching a paused rule on starts it again; the state is the one this update replaced.
+    if (rule.state === "paused" && next.state === "active")
+      library.measure(startMeasurement(sourceId, body.readingSession, "rule"));
     if (body.scope !== undefined) await this.#removeOutside(sourceId, next);
     if (next.scope.kind === "block") this.#previewSources.add(sourceId);
     await this.#changed(sourceId);

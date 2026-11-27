@@ -371,6 +371,34 @@ describe("application in scope", () => {
   });
 });
 
+describe("measurement of rules", () => {
+  it("counts a created rule and a switch from paused to active once, in the reading session named", async () => {
+    const readingSession = "55555555-5555-4555-8555-555555555555";
+    const result = await handlers.createRule(
+      { sourceId },
+      {
+        versionId,
+        parameters: { kind: "substitution" },
+        wording: "",
+        scope: { kind: "document" },
+        readingSession,
+      },
+    );
+    if (result.status !== 201 || result.body === null) throw new Error("The rule was not created.");
+    const { rule } = result.body;
+    const ruleId = rule.id;
+    await handlers.updateRule({ sourceId, ruleId }, { state: "paused" });
+    await handlers.updateRule({ sourceId, ruleId }, { state: "active", readingSession });
+    // A second window that still shows the rule paused switches on a rule that is already active.
+    await handlers.updateRule({ sourceId, ruleId }, { state: "active", readingSession });
+    await library.measurementsWritten();
+    const starts = (await library.readMeasurements()).filter((record) => record.kind === "started");
+    expect(starts).toHaveLength(2);
+    for (const start of starts)
+      expect(start).toMatchObject({ sourceId, sessionId: readingSession, what: "rule" });
+  });
+});
+
 describe("the scheduler", () => {
   it("applies a paused rule to no further block, and restricting its scope removes its results outside", async () => {
     await installation.setBudget({

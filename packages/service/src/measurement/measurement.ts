@@ -1,14 +1,16 @@
-// Measurement of reading with the product. The service records what it handles itself, such as the
-// start of an operation or a patch the agent wrote, and takes the events that only a window sees.
+// Measurement of reading with the product. The service records what it handles itself, such as an
+// operation it accepted or a patch the agent wrote, and takes the events that only a window sees.
 // The records go to the writer's measurement log and hold IDs, kinds, times, and counts, never text.
 
 import type { Patch, PatchLayer, Transaction } from "@interleaf/document";
 import {
   EXPORT_FORMAT,
+  type Action,
   type MeasurementEvent,
   type MeasurementExport,
   type MeasurementReport,
   type Period,
+  type StartedKind,
   type UsageSummary,
 } from "@interleaf/protocol";
 import { MAX_DRIFT } from "../library/clock.js";
@@ -138,6 +140,22 @@ export function transactionMeasurements(
       });
   }
   return measurements;
+}
+
+/** A start the reader made in the reading session `sessionId`, which the service accepted. */
+export function startMeasurement(
+  sourceId: string,
+  sessionId: string | undefined,
+  what: StartedKind,
+  action?: Action,
+): ServiceMeasurement {
+  return {
+    kind: "started",
+    sourceId,
+    ...(sessionId === undefined ? {} : { sessionId }),
+    what,
+    ...(action === undefined ? {} : { action }),
+  };
 }
 
 /** The reverts of the agent patches that the deletion of a rule removes. */

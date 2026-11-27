@@ -144,14 +144,15 @@ const measured = {
   at: Type.Integer({ minimum: 0 }),
   sourceId: Type.String({ pattern: ID_PATTERN.source }),
 };
-const inSession = { ...measured, sessionId: SessionId };
+const inSession = { ...measured, id: SessionId, sessionId: SessionId };
 const patchKey = Type.String({ pattern: MEASUREMENT_KEY_PATTERN.source });
 /** Every line of a measurement log is closed, so that a line carrying anything more is not read. */
 const MeasurementLine = Compile(
   Type.Union([
     closed({
-      ...inSession,
+      ...measured,
       kind: Type.Literal("started"),
+      sessionId: Type.Optional(SessionId),
       what: StartedKind,
       action: Type.Optional(Action),
     }),

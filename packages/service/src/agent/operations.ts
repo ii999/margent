@@ -54,6 +54,7 @@ import {
   targetWords,
 } from "./prompts.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
+import { startMeasurement } from "../measurement/measurement.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
 const KEPT_POPOVERS = 100;
@@ -331,6 +332,9 @@ export class Operations {
       this.#settled.delete(run);
     });
     this.#settled.add(run);
+    library.measure(
+      startMeasurement(sourceId, request.readingSession, "operation", request.action),
+    );
     return { status: 200, body: { operationId: operation.id } };
   }
 

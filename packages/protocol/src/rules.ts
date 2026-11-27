@@ -19,7 +19,7 @@ import {
   type SourceVersion,
 } from "@interleaf/document";
 import { Type, type Static, type TSchema } from "typebox";
-import { Id } from "./library.js";
+import { Id, SessionId } from "./library.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
   return Type.Object(properties, { additionalProperties: false });
@@ -177,15 +177,21 @@ export const CreateRuleRequest = object({
   parameters: RuleParameters,
   wording: RuleWording,
   scope: RuleScope,
+  /** The window's reading session, in which the service counts the new rule for measurement. */
+  readingSession: Type.Optional(SessionId),
 });
 export type CreateRuleRequest = Static<typeof CreateRuleRequest>;
 
-/** Changes a rule's wording, scope, or state. At least one property is present. */
+/**
+ * Changes a rule's wording, scope, or state. At least one property is present. A change from
+ * paused to active counts as a start in `readingSession`.
+ */
 export const UpdateRuleRequest = Type.Object(
   {
     wording: Type.Optional(RuleWording),
     scope: Type.Optional(RuleScope),
     state: Type.Optional(RuleState),
+    readingSession: Type.Optional(SessionId),
   },
   { additionalProperties: false, minProperties: 1 },
 );

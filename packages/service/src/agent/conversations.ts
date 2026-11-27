@@ -52,6 +52,7 @@ import {
   type ReadingSession,
 } from "./runtime.js";
 import { createReadingTools } from "./tools.js";
+import { startMeasurement } from "../measurement/measurement.js";
 
 type AgentRecord = Extract<ConversationRecord, { kind: "message"; role: "agent" }>;
 type CompactionRecord = Extract<ConversationRecord, { kind: "compacted" }>;
@@ -356,6 +357,7 @@ export class Conversations {
           prepared,
           seedRecord.map(({ id, role, text }) => ({ id, role, text })),
         );
+        library.measure(startMeasurement(sourceId, request.readingSession, "conversation"));
         return { status: 200, body: { conversationId: id, messageId: turn.id } };
       });
     });
@@ -397,6 +399,7 @@ export class Conversations {
       } else {
         this.#launch(sourceId, id, turn, prepared, stored.history);
       }
+      library.measure(startMeasurement(sourceId, request.readingSession, "conversation"));
       return { status: 200, body: { messageId: turn.id } };
     }).catch((error: unknown) => {
       if (!library.isConversationDeleted(sourceId, id)) throw error;

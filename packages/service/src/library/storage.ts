@@ -6,6 +6,7 @@
 
 import type { Patch, SourceVersion } from "@interleaf/document";
 import type {
+  Action,
   ConversationRecord,
   HistoryRecord,
   InputKind,
@@ -13,6 +14,7 @@ import type {
   PatchOperation,
   ProfileRecord,
   SourceOrigin,
+  StartedKind,
   TrustLevel,
 } from "@interleaf/protocol";
 import { DiagnosticError } from "../diagnostics.js";
@@ -195,12 +197,20 @@ export type UsageRecord = Stamped & {
 };
 
 /**
- * A measurement that the service makes: a patch that the agent wrote or a passage conversation, a
- * reader's revert of an agent patch, or the readiness counts of a reading session of the rule
- * scheduler. It holds IDs and counts, and no text. `patch` is the opaque key of a patch
- * (`measurementKey`), never its ID.
+ * A measurement that the service makes: a start the reader made, which it accepted; a patch that
+ * the agent wrote or a passage conversation, a reader's revert of an agent patch, or the readiness
+ * counts of a reading session of the rule scheduler. It holds IDs and counts, and no text. `patch`
+ * is the opaque key of a patch (`measurementKey`), never its ID.
  */
 export type ServiceMeasurement =
+  | {
+      readonly kind: "started";
+      readonly sourceId: string;
+      /** The window's reading session that made the request, absent when it named none. */
+      readonly sessionId?: string;
+      readonly what: StartedKind;
+      readonly action?: Action;
+    }
   | {
       readonly kind: "patchCreated";
       readonly sourceId: string;

@@ -7,6 +7,14 @@ import { Type, type Static } from "typebox";
 /** The ID of a source or a source version: ten lowercase letters and digits. */
 export const Id = Type.String({ pattern: "^[a-z0-9]{10}$" });
 
+/**
+ * The ID of a window's reading session of a source, which also names the requests the reader
+ * makes in it: a lowercase version-4 UUID that the window creates.
+ */
+export const SessionId = Type.String({
+  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+});
+
 /** A conversation ID is one directory segment in the library. */
 export const ConversationId = Type.String({
   pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",

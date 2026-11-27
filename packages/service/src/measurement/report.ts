@@ -41,24 +41,34 @@ export interface ComputedReport {
   readonly sessions: MeasurementExport["sessions"];
 }
 
-type SessionRecord = Extract<MeasurementRecord, { readonly sessionId: string }>;
+/** A window's event, which carries its own ID. */
+type WindowRecord = Extract<MeasurementRecord, { readonly id: string }>;
 
 /**
  * The report of a period. Every record is placed in time by `at`, the wall-clock time at which it
  * was observed. The windows' sessions of a source that overlap or follow each other within
- * `SESSION_GAP_MS` form one reading, which belongs to the period it begins in.
+ * `SESSION_GAP_MS` form one reading, which belongs to the period it begins in. A window's event
+ * that a resent batch recorded again counts once, by its ID.
  */
 export function measurementReport(
-  records: readonly MeasurementRecord[],
+  allRecords: readonly MeasurementRecord[],
   period: Period,
 ): ComputedReport {
+  const seen = new Set<string>();
+  const records = allRecords.filter((record) => {
+    if (!("id" in record)) return true;
+    if (seen.has(record.id)) return false;
+    seen.add(record.id);
+    return true;
+  });
   const inPeriod = (time: number): boolean =>
     (period.from === null || time >= period.from) && (period.to === null || time < period.to);
 
-  // The span of each window session.
+  // The span of each window session, from the window's own events; a start that the service
+  // accepted after the window left does not lengthen the session.
   const spans = new Map<string, { sourceId: string; start: number; end: number }>();
   for (const record of records) {
-    if (!("sessionId" in record)) continue;
+    if (!("id" in record)) continue;
     const span = spans.get(record.sessionId);
     if (span === undefined)
       spans.set(record.sessionId, { sourceId: record.sourceId, start: record.at, end: record.at });
@@ -101,13 +111,8 @@ export function measurementReport(
   const reverted = new Set<string>();
   let ready = 0;
   let total = 0;
-  // A batch that a window sent again after its answer was lost holds the same starts again.
-  const starts = new Set<string>();
   for (const record of records) {
     if (record.kind === "started") {
-      const start = `${record.sessionId}/${String(record.at)}/${record.what}/${record.action ?? ""}`;
-      if (starts.has(start)) continue;
-      starts.add(start);
       const counter =
         record.what === "operation"
           ? "operations"
@@ -115,7 +120,7 @@ export function measurementReport(
             ? "conversations"
             : "rules";
       if (inPeriod(record.at)) started[counter] += 1;
-      const reading = readingOf.get(record.sessionId);
+      const reading = record.sessionId === undefined ? undefined : readingOf.get(record.sessionId);
       if (reading !== undefined) reading[counter] += 1;
     } else if (record.kind === "patchCreated") {
       const key = patchKey(record.sourceId, record.patch);
@@ -228,8 +233,8 @@ export function measurementReport(
 
 function isPatchEvent(
   record: MeasurementRecord,
-): record is Extract<SessionRecord, { readonly patch: string }> {
-  return "sessionId" in record && "patch" in record;
+): record is Extract<WindowRecord, { readonly patch: string }> {
+  return "id" in record && "patch" in record;
 }
 
 /** Totals the usage records of a period by operation and by source, largest cost first. */

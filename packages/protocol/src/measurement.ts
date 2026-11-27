@@ -3,17 +3,11 @@
 // None of these carries text of a document, a title, or a model answer.
 
 import { Type, type Static, type TSchema } from "typebox";
-import { Action } from "./agent.js";
-import { Id } from "./library.js";
+import { Id, SessionId } from "./library.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
   return Type.Object(properties, { additionalProperties: false });
 }
-
-/** The ID of a reading session: a lowercase version-4 UUID that the window creates. */
-export const SessionId = Type.String({
-  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-});
 
 const PatchId = Type.String({ minLength: 1, maxLength: 200 });
 /** A time in milliseconds since the Unix epoch. */
@@ -40,13 +34,22 @@ export const ListingState = Type.Union([
 export type ListingState = Static<typeof ListingState>;
 
 const SessionEvent = {
+  /**
+   * The event's own ID, a version-4 UUID like `sessionId`, which stays the same when a window
+   * sends the event again, so the report counts it once.
+   */
+  id: SessionId,
   sessionId: SessionId,
   sourceId: Id,
   /** When the window observed the event. */
   at: Time,
 };
 
-/** What the reader started. */
+/**
+ * What the reader started, which the service records when it accepts the request that names the
+ * reading session (`readingSession`): an operation on a selection, a question in a conversation,
+ * or a rule, created or switched from paused to active.
+ */
 export const StartedKind = Type.Union([
   Type.Literal("operation"),
   Type.Literal("conversation"),
@@ -56,16 +59,6 @@ export type StartedKind = Static<typeof StartedKind>;
 
 /** An event that a window observes and reports, in a batch, to `reportMeasurements`. */
 export const MeasurementEvent = Type.Union([
-  /**
-   * The reader started an operation on a selection, with its action, a conversation, or a rule,
-   * created or switched from paused to active; reported once the service accepted the request.
-   */
-  object({
-    kind: Type.Literal("started"),
-    ...SessionEvent,
-    what: StartedKind,
-    action: Type.Optional(Action),
-  }),
   /** The window opened a source. */
   object({ kind: Type.Literal("sessionOpened"), ...SessionEvent }),
   /** The window still shows the source; reported every minute. */
@@ -79,7 +72,10 @@ export const MeasurementEvent = Type.Union([
     patchId: PatchId,
     operation: PatchOperation,
     author: Type.Union([Type.Literal("agent"), Type.Literal("reader")]),
-    /** For a rewritten code listing, its verification state when it was displayed. */
+    /**
+     * For a rewritten code listing, its verification state when it was displayed. A listing is
+     * reported again whenever it is shown in another state than the one reported last.
+     */
     listing: Type.Optional(ListingState),
   }),
   /** The reader peeked at or compared a rewritten block. */
