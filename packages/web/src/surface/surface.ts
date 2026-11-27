@@ -812,6 +812,32 @@ export class DocumentSurface {
     return { first: id(first), last: id(last), ahead: id(ahead) };
   }
 
+  /**
+   * The IDs of the patches shown within the view: their marks, rewritten blocks, inserted blocks,
+   * margin notes, and open popovers.
+   */
+  patchesInView(): string[] {
+    const article = this.#article;
+    if (article === undefined) return [];
+    const bounds = this.#options.container.getBoundingClientRect();
+    const ids = new Set<string>();
+    for (const element of article.querySelectorAll<HTMLElement>("[data-patch]")) {
+      const id = element.dataset["patch"];
+      if (id === undefined || ids.has(id) || element.closest("[hidden]") !== null) continue;
+      if (element.popover !== null && !element.matches(":popover-open")) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (
+        rect.bottom > bounds.top &&
+        rect.top < bounds.bottom &&
+        rect.right > bounds.left &&
+        rect.left < bounds.right
+      )
+        ids.add(id);
+    }
+    return [...ids];
+  }
+
   /** Reports the reading view after the view settles, at most once per interval. */
   #scheduleView(): void {
     window.clearTimeout(this.#viewTimer);

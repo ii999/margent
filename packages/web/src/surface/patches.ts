@@ -33,6 +33,11 @@ export interface PatchView {
   readonly dismiss: (patch: Patch) => void;
   /** The previews of standing rewrite rules and their controls. */
   readonly previews?: RulePreviews;
+  /**
+   * Counts, for measurement, the reader's peek at or comparison of a rewritten block and the
+   * opening of a margin note, popover, gloss, or conversation.
+   */
+  readonly measure?: (patch: Patch, how: "peek" | "compare" | "open") => void;
   /** Follows the glosses in view and their opening, for the reading history. */
   readonly glosses?: {
     readonly observe: (patchId: string, block: Element) => () => void;
@@ -106,7 +111,9 @@ export function decorateChapter(
     original.dataset["len"] = "0";
     original.hidden = true;
     const badge = button(t("patch.origin"), () => {
-      if (!held) comparison.hidden = !comparison.hidden;
+      if (held) return;
+      comparison.hidden = !comparison.hidden;
+      if (!comparison.hidden) view.measure?.(patch, "compare");
     });
     badge.className = "origin-badge";
     badge.title = t("patch.peekHint");
@@ -155,6 +162,7 @@ export function decorateChapter(
         (on ? original : element).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140 });
     };
     const peek = (on: boolean): void => {
+      if (on && original.hidden) view.measure?.(patch, "peek");
       show(on || sourceShown);
     };
     badge.addEventListener("pointerdown", (event) => {
@@ -302,6 +310,7 @@ export function decorateChapter(
       open = () => {
         const rect = (first ?? element).getBoundingClientRect();
         popup.showPopover();
+        view.measure?.(patch, "open");
         popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
         popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
       };
@@ -368,6 +377,7 @@ export function decorateChapter(
         card.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - card.offsetWidth - 12)))}px`;
         card.style.top = `${String(top)}px`;
         view.glosses?.opened(patch.id);
+        view.measure?.(patch, "open");
       };
       open = openCard;
       short.addEventListener(
@@ -393,6 +403,13 @@ export function decorateChapter(
       host.dataset["thread"] = decoration.conversationId;
       hosts.set(decoration.conversationId, host);
       details.replaceChildren(summary, host);
+      details.addEventListener(
+        "toggle",
+        () => {
+          if (details.open) view.measure?.(patch, "open");
+        },
+        { signal: lifecycle.signal },
+      );
       margin(element).append(details);
       open = () => {
         details.open = true;
@@ -425,6 +442,13 @@ export function decorateChapter(
         }),
       );
       addFollow(note, patch);
+      note.addEventListener(
+        "toggle",
+        () => {
+          if (note.open) view.measure?.(patch, "open");
+        },
+        { signal: lifecycle.signal },
+      );
       margin(element).append(note);
     }
   }

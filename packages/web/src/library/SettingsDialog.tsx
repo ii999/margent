@@ -10,6 +10,7 @@ import { LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell, type Language } from "../shell.js";
 import { AgentSettings } from "./AgentSettings.js";
+import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
 
 const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
@@ -316,6 +317,9 @@ export function SettingsDialog({
             </form>
           )}
         </section>
+
+        {open && <MeasurementSettings />}
+        <UpdateSettings app={app} />
 
         <section className="grid gap-1">
           <h3 className="m-0 text-[13px] font-semibold">{t("settings.library")}</h3>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
+import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
 import { shell, interleaf, type Preferences } from "./shell.js";
@@ -86,9 +87,11 @@ export function App() {
 
   useEffect(() => {
     const unsubscribe = connection.onState(setConnectionState);
+    const unfollow = measurements.follow(connection);
     connection.connect();
     return () => {
       unsubscribe();
+      unfollow();
       connection.disconnect();
     };
   }, [connection]);
@@ -166,7 +169,7 @@ export function App() {
 /**
  * The reader of one source. Each version shown, and each new version, mounts the reader screen
  * again, while the operations on the source stay followed, so that an operation started on one
- * version reports its outcome on the next.
+ * version reports its outcome on the next, and the reading session lasts.
  */
 function SourceReader({
   app,
@@ -183,6 +186,15 @@ function SourceReader({
 }) {
   const { connection } = app;
   const tracker = useMemo(() => new OperationTracker(route.sourceId), [route.sourceId]);
+  // One reading session from opening the source to leaving it, across its versions.
+  const [measurement, setMeasurement] = useState<MeasurementSession>();
+  useEffect(() => {
+    const opened = new MeasurementSession(route.sourceId, measurements);
+    setMeasurement(opened);
+    return () => {
+      void opened.close();
+    };
+  }, [route.sourceId]);
   useEffect(
     () =>
       connection.onMessage((message) => {
@@ -196,6 +208,7 @@ function SourceReader({
       app={app}
       sourceId={route.sourceId}
       tracker={tracker}
+      {...(measurement === undefined ? {} : { measurement })}
       {...(route.versionId === undefined
         ? {}
         : {

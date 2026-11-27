@@ -36,6 +36,7 @@ import {
   originLabel,
 } from "./describe.js";
 import { AddressDialog, PathDialog } from "./ImportDialogs.js";
+import { ReleaseNotice, WelcomePanel } from "./LibraryNotices.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 
 /** The outcome of one import, shown until the reader dismisses it. */
@@ -168,6 +169,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
       <div>
         <ConnectionNotice state={app.connectionState} />
+        <ReleaseNotice />
         {app.notice !== undefined && (
           <div
             role="status"
@@ -197,6 +199,14 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
       <main className="overflow-y-auto px-8 pt-7 pb-10">
         {loadFailed && <p className="text-center text-warn">{t("library.loadFailed")}</p>}
+        <WelcomePanel
+          app={app}
+          sources={sources}
+          onImport={(kind) => {
+            if (kind === "address") setDialog("address");
+            else void chooseAndImport(kind);
+          }}
+        />
         {sources?.length === 0 && (
           <div className="mx-auto mt-16 max-w-md text-center text-ink2">
             <BookOpenIcon className="mx-auto mb-3 size-8 text-ink3" />

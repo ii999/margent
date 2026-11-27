@@ -110,6 +110,7 @@ import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
 import { EarlierVersionBar, UpdateNotice, VersionMenu } from "./VersionControls.js";
 import { useReaderMemory } from "../reader-memory.js";
+import { measurements, type MeasurementSession } from "../measurement.js";
 import { ExplanationCard } from "./ExplanationCard.js";
 import { usePauseReport } from "./pauses.js";
 import type { TermMarker } from "../surface/explained-terms.js";
@@ -132,6 +133,7 @@ export function ReaderScreen({
   app,
   sourceId,
   tracker,
+  measurement,
   earlier,
   update,
   onUpdated,
@@ -140,6 +142,8 @@ export function ReaderScreen({
   sourceId: string;
   /** The operations on the source, which the window follows while it shows the source. */
   tracker: OperationTracker;
+  /** The reading session of the source, which counts what the window shows and the reader opens. */
+  measurement?: MeasurementSession;
   /** An earlier version of the source, shown read-only, and the block to open it at. */
   earlier?: { readonly versionId: string; readonly blockId?: string };
   /** The new version this window moved to, whose notice it shows. */
@@ -420,11 +424,17 @@ export function ReaderScreen({
               setThreadHosts(hosts);
             },
             follow: (patch: Patch) => {
+              measurement?.opened(patch, "follow");
               setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
             },
             t,
             inspect: (patch: Patch) => {
+              measurement?.opened(patch, "inspect");
               setInspected(patch.id);
+            },
+            measure: (patch: Patch, how: "peek" | "compare" | "open") => {
+              if (how === "open") measurement?.opened(patch, how);
+              else measurement?.inspected(patch, how);
             },
             toggle: (patch: Patch) => {
               void session.change({
@@ -455,6 +465,7 @@ export function ReaderScreen({
       t,
       previews,
       glosses,
+      measurement,
     ],
   );
   const currentView = useRef(patchView);
@@ -748,6 +759,13 @@ export function ReaderScreen({
   };
   const reportView = (view: ReadingView): void => {
     readingView.current = view;
+    const shown = currentView.current?.layer.patches;
+    if (measurement !== undefined && shown !== undefined) {
+      const inView = new Set(surfaceRef.current?.patchesInView());
+      measurement.displayed(
+        shown.filter((patch) => inView.has(patch.id) && !patch.id.startsWith(PROVISIONAL_PREFIX)),
+      );
+    }
     const versionId = versionRef.current;
     if (versionId === undefined) return;
     rules.viewing(versionId);
@@ -1147,10 +1165,13 @@ export function ReaderScreen({
     const onHidden = (): void => {
       if (window.document.visibilityState === "hidden") {
         void flushPosition();
+        void measurements.flush();
       }
     };
     window.document.addEventListener("visibilitychange", onHidden);
-    interleaf.prepareToClose = flushPosition;
+    interleaf.prepareToClose = async () => {
+      await Promise.all([flushPosition(), measurement?.close()]);
+    };
     interleaf.undo = async () => (isEditing() || readOnly ? false : session.undo());
     interleaf.redo = async () => (isEditing() || readOnly ? false : session.redo());
     const onKey = (event: KeyboardEvent): void => {
@@ -1168,7 +1189,7 @@ export function ReaderScreen({
       interleaf.redo = () => Promise.resolve(false);
       void flushPosition();
     };
-  }, [flushPosition, session, readOnly]);
+  }, [flushPosition, session, readOnly, measurement]);
 
   const allowBlocked = async (): Promise<void> => {
     if (activeBlocked === undefined) return;
