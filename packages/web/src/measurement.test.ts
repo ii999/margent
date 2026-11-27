@@ -147,7 +147,7 @@ it("keeps the unsent events across a reload of the page", async () => {
     addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
   } as unknown as Pick<Window, "addEventListener">;
   const before = new MeasurementQueue(() => Promise.reject(new Error("offline")));
-  before.keepAcrossReloads(storage, page);
+  before.keepAcrossReloads(() => storage, page);
   const session = new MeasurementSession("source0001", before, () => 1_000);
   await vi.advanceTimersByTimeAsync(0);
   session.opened("note", "open");
@@ -159,8 +159,23 @@ it("keeps the unsent events across a reload of the page", async () => {
     delivered.push(...events);
     return Promise.resolve(null);
   });
-  after.keepAcrossReloads(storage, page);
+  after.keepAcrossReloads(() => storage, page);
   await after.flush();
   expect(delivered.map((event) => event.kind)).toEqual(["sessionOpened", "patchOpened"]);
   expect(stored.size).toBe(0);
+
+  // Without usable storage, measurement goes on in memory.
+  const denied = (): Storage => {
+    throw new DOMException("The storage is disallowed", "SecurityError");
+  };
+  const memory = new MeasurementQueue(() => Promise.resolve(null));
+  expect(() => {
+    memory.keepAcrossReloads(denied, page);
+  }).not.toThrow();
+  const first = delivered[0];
+  if (first === undefined) throw new Error("No event was delivered");
+  memory.add(first);
+  expect(() => {
+    for (const listener of listeners) listener();
+  }).not.toThrow();
 });

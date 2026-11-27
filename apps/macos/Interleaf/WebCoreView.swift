@@ -34,6 +34,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     var onOpenCredentials: ((_ provider: String?) -> Void)?
 
     private var endpoint: ServiceEndpoint?
+    /// The measurement events that the page of an earlier run of the service left unsent, as
+    /// JSON, until the next page takes them.
+    private var keptMeasurements: String?
     private var titleObservation: NSKeyValueObservation?
     private let logger = Logger(subsystem: Logging.subsystem, category: "web-view")
 
@@ -67,6 +70,15 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// of an earlier run of the service, the new run opens the same page.
     func load(from endpoint: ServiceEndpoint, secret: LaunchSecret) async throws {
         let previous = self.endpoint
+        // The new run serves the web core at another port, whose storage the page cannot reach,
+        // so the shell carries the page's unsent measurement events to the next page.
+        if let previous, let current = webView.url, Self.url(current, isServedBy: previous) {
+            let unsent = try? await webView.callAsyncJavaScript(
+                "return window.interleaf?.unsentMeasurements?.() ?? null;",
+                contentWorld: .page
+            )
+            keptMeasurements = unsent as? String ?? keptMeasurements
+        }
         try await restrictRequests(to: endpoint)
         self.endpoint = endpoint
         let store = webView.configuration.websiteDataStore.httpCookieStore
@@ -287,6 +299,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
                 onDismissUpdate?(version)
             }
             return (nil, nil)
+        case "takeMeasurements":
+            defer { keptMeasurements = nil }
+            return (keptMeasurements ?? NSNull(), nil)
         case "saveFile":
             guard let name = body["name"] as? String, let contents = body["contents"] as? String else {
                 return (nil, "saveFile needs a name and contents.")

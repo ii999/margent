@@ -48,7 +48,8 @@ type Command =
   | { readonly command: "openCredentials"; readonly provider?: string }
   | { readonly command: "getUpdate" }
   | { readonly command: "dismissUpdate"; readonly version: string }
-  | { readonly command: "saveFile"; readonly name: string; readonly contents: string };
+  | { readonly command: "saveFile"; readonly name: string; readonly contents: string }
+  | { readonly command: "takeMeasurements" };
 
 interface MessageHandler {
   postMessage(message: Command): Promise<unknown>;
@@ -73,6 +74,12 @@ export const interleaf = {
   updateChanged: (update: unknown): void => {
     for (const listener of updateListeners) listener(updateOf(update));
   },
+  /**
+   * Called by the shell before it loads the web core of a restarted service, whose address
+   * differs: the measurement events this page has not sent, as JSON, which the shell hands to
+   * the next page (`shell.takeMeasurements`).
+   */
+  unsentMeasurements: (): string | null => null,
 };
 
 const updateListeners = new Set<(update: Update | null) => void>();
@@ -173,6 +180,17 @@ export const shell = {
       return true;
     }
     return (await native.postMessage({ command: "saveFile", name, contents })) === true;
+  },
+
+  /** Whether the shell carries unsent measurement events from one page of the web core to the next. */
+  get carriesMeasurements(): boolean {
+    return handler() !== undefined;
+  },
+
+  /** The measurement events, as JSON, that the page before this one left unsent, or null. */
+  async takeMeasurements(): Promise<string | null> {
+    const kept = await handler()?.postMessage({ command: "takeMeasurements" });
+    return typeof kept === "string" ? kept : null;
   },
 
   /** Opens an http, https, or mailto address in the reader's browser or mail application. */

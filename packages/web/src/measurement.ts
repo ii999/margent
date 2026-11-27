@@ -12,6 +12,7 @@ import {
   type MeasurementEvent,
 } from "@interleaf/protocol";
 import { call, ServiceError } from "./api.js";
+import { interleaf, shell } from "./shell.js";
 import type { Connection } from "./connection.js";
 
 /** How often an open session reports that it is still open. */
@@ -52,25 +53,44 @@ export class MeasurementQueue {
     });
   }
 
+  /** The events not yet accepted by the service, as JSON, for the page that follows this one. */
+  unsent(): string | null {
+    const unsent = [...(this.#sending ?? []), ...(this.#retry ?? []), ...this.#pending];
+    return unsent.length === 0 ? null : JSON.stringify(unsent);
+  }
+
+  /** Takes up the events that an earlier page left unsent (`unsent`). */
+  restore(kept: string): void {
+    try {
+      const events: unknown = JSON.parse(kept);
+      if (!Array.isArray(events)) throw new Error("The kept events are not a list");
+      for (const event of events as MeasurementEvent[]) this.add(event);
+    } catch (error) {
+      console.error("Could not take up the measurement events of the previous page", error);
+    }
+  }
+
   /**
-   * Keeps the unsent events in `storage` when the page is hidden, such as when the shell reloads
-   * the web core after a restart of the service, and takes up the events an earlier page kept.
+   * Keeps the unsent events in the page's session storage when the page is hidden, and takes up
+   * those an earlier page of the same address kept. Measurement goes on in memory when the
+   * storage cannot be used.
    */
-  keepAcrossReloads(storage: Storage, target: Pick<Window, "addEventListener">): void {
-    const kept = storage.getItem(RELOAD_KEY);
-    storage.removeItem(RELOAD_KEY);
-    if (kept !== null) {
-      try {
-        const events: unknown = JSON.parse(kept);
-        if (!Array.isArray(events)) throw new Error("The kept events are not a list");
-        for (const event of events as MeasurementEvent[]) this.add(event);
-      } catch (error) {
-        console.error("Could not take up the measurement events of the previous page", error);
-      }
+  keepAcrossReloads(storage: () => Storage, target: Pick<Window, "addEventListener">): void {
+    try {
+      const kept = storage().getItem(RELOAD_KEY);
+      storage().removeItem(RELOAD_KEY);
+      if (kept !== null) this.restore(kept);
+    } catch (error) {
+      console.error("Could not read the measurement events of the previous page", error);
     }
     target.addEventListener("pagehide", () => {
-      const unsent = [...(this.#sending ?? []), ...(this.#retry ?? []), ...this.#pending];
-      if (unsent.length > 0) storage.setItem(RELOAD_KEY, JSON.stringify(unsent));
+      const unsent = this.unsent();
+      if (unsent === null) return;
+      try {
+        storage().setItem(RELOAD_KEY, unsent);
+      } catch (error) {
+        console.error("Could not keep the unsent measurement events", error);
+      }
     });
   }
 
@@ -236,4 +256,20 @@ function listingState(patch: Patch): ListingState | undefined {
 
 /** The queue of this page, shared by its windows' sessions. */
 export const measurements = new MeasurementQueue();
-if (typeof window !== "undefined") measurements.keepAcrossReloads(sessionStorage, window);
+if (typeof window !== "undefined") {
+  if (shell.carriesMeasurements) {
+    // A restarted service serves the web core at another address, whose storage this page cannot
+    // reach, so the shell carries the unsent events to the next page.
+    interleaf.unsentMeasurements = () => measurements.unsent();
+    shell.takeMeasurements().then(
+      (kept) => {
+        if (kept !== null) measurements.restore(kept);
+      },
+      (error: unknown) => {
+        console.error("Could not take the unsent measurement events from the shell", error);
+      },
+    );
+  } else {
+    measurements.keepAcrossReloads(() => window.sessionStorage, window);
+  }
+}
