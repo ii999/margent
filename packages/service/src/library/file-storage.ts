@@ -307,6 +307,8 @@ export class FileStorage implements LibraryStorage {
   #ownCopiesRemoved = false;
   /** The sources that a removal record read or written so far names. It never shrinks. */
   readonly #removed = new Set<string>();
+  /** The writes under each source's folder that are running, which its erasure waits for. */
+  readonly #sourceWrites = new Map<string, Set<Promise<unknown>>>();
   #removalObserver: ((read: RemovalsRead) => Promise<void>) | undefined;
 
   constructor(root: string, writerId: string) {
@@ -417,11 +419,10 @@ export class FileStorage implements LibraryStorage {
 
   async eraseSource(sourceId: string): Promise<void> {
     const folder = this.#sourceFolder(sourceId);
-    // A change to a file of the source that is in progress ends first; one queued after it finds
+    // A write under the source's folder that is running ends first; one that starts later finds
     // the source removed and writes nothing.
-    await Promise.all(
-      [...this.#writes].filter(([file]) => file.startsWith(`${folder}/`)).map(([, done]) => done),
-    );
+    const running = this.#sourceWrites.get(sourceId);
+    if (running !== undefined) await Promise.all(running);
     // A recursive `rm` removes a symbolic link itself and never what the link points to.
     await rm(folder, { recursive: true, force: true });
     for (const pending of this.#pendingConversationFolderRemovals) {
@@ -556,21 +557,23 @@ export class FileStorage implements LibraryStorage {
     delete this.#history.maintained;
   }
 
-  async writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void> {
-    const versions = join(this.#sourceFolder(sourceId), "versions");
-    const partial = join(versions, `.${versionId}.${this.#writer}.partial`);
-    await rm(partial, { recursive: true, force: true });
-    try {
-      await mkdir(partial, { recursive: true });
-      await writeFile(join(partial, "version.toml"), versionToml(version.metadata));
-      await writeFile(join(partial, "document.json"), JSON.stringify(version.document));
-      await writeFiles(join(partial, "assets"), version.assets);
-      await writeFiles(join(partial, "original"), version.originals);
-      await rename(partial, join(versions, versionId));
-    } catch (error) {
+  writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void> {
+    return this.#sourceWrite(sourceId, async () => {
+      const versions = join(this.#sourceFolder(sourceId), "versions");
+      const partial = join(versions, `.${versionId}.${this.#writer}.partial`);
       await rm(partial, { recursive: true, force: true });
-      throw error;
-    }
+      try {
+        await mkdir(partial, { recursive: true });
+        await writeFile(join(partial, "version.toml"), versionToml(version.metadata));
+        await writeFile(join(partial, "document.json"), JSON.stringify(version.document));
+        await writeFiles(join(partial, "assets"), version.assets);
+        await writeFiles(join(partial, "original"), version.originals);
+        await rename(partial, join(versions, versionId));
+      } catch (error) {
+        await rm(partial, { recursive: true, force: true });
+        throw error;
+      }
+    });
   }
 
   async readDocument(sourceId: string, versionId: string): Promise<SourceVersion> {
@@ -636,17 +639,21 @@ export class FileStorage implements LibraryStorage {
 
   writeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<boolean> {
     const file = join(this.#fetchedFolder(sourceId, this.#writer), name);
-    return this.#serialized(file, async () => {
-      if (await exists(file)) return false;
-      await mkdir(dirname(file), { recursive: true });
-      await writeFileAtomic(file, bytes);
-      return true;
-    });
+    return this.#serialized(file, () =>
+      this.#sourceWrite(sourceId, async () => {
+        if (await exists(file)) return false;
+        await mkdir(dirname(file), { recursive: true });
+        await writeFileAtomic(file, bytes);
+        return true;
+      }),
+    );
   }
 
   stageFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<void> {
     const file = join(this.#fetchedFolder(sourceId, this.#writer), `${RESTORING_PREFIX}${name}`);
-    return writeFileAtomic(file, bytes, RESTORING_PREFIX.slice(1));
+    return this.#sourceWrite(sourceId, () =>
+      writeFileAtomic(file, bytes, RESTORING_PREFIX.slice(1)),
+    );
   }
 
   async publishFetched(sourceId: string, name: string): Promise<void> {
@@ -709,27 +716,26 @@ export class FileStorage implements LibraryStorage {
   async appendRecords(sourceId: string, records: readonly SourceRecord[]): Promise<void> {
     if (records.length === 0) return;
     const file = this.#recordsFile(sourceId);
-    await this.#serialized(file, async () => {
-      // An append queued behind a removal must not recreate the erased source folder.
-      if (this.#removed.has(sourceId))
-        throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
-      await mkdir(dirname(file), { recursive: true });
-      await this.#removeAbandonedLogCopies(dirname(file), (value) => RecordLine.Check(value));
-      if (records.some(erasesContent)) {
-        // The new records are this writer's newest, so the records they supersede are found among
-        // this writer's own records and the new ones.
-        const own = parseLog((await readTextIfExists(file)) ?? "");
-        await this.#rewriteLog(
-          file,
-          erasuresOf(records),
-          deletedConversations(records),
-          supersededRuleRecord([...own, ...records]),
-          records,
-        );
-        return;
-      }
-      await appendLog(file, records);
-    });
+    await this.#serialized(file, () =>
+      this.#sourceWrite(sourceId, async () => {
+        await mkdir(dirname(file), { recursive: true });
+        await this.#removeAbandonedLogCopies(dirname(file), (value) => RecordLine.Check(value));
+        if (records.some(erasesContent)) {
+          // The new records are this writer's newest, so the records they supersede are found among
+          // this writer's own records and the new ones.
+          const own = parseLog((await readTextIfExists(file)) ?? "");
+          await this.#rewriteLog(
+            file,
+            erasuresOf(records),
+            deletedConversations(records),
+            supersededRuleRecord([...own, ...records]),
+            records,
+          );
+          return;
+        }
+        await appendLog(file, records);
+      }),
+    );
   }
 
   async appendUsage(record: UsageRecord): Promise<void> {
@@ -963,34 +969,36 @@ export class FileStorage implements LibraryStorage {
     options?: Parameters<LibraryStorage["appendConversation"]>[3],
   ): Promise<boolean> {
     const folder = this.#conversationFolder(sourceId, id);
-    return this.#serialized(folder, async () => {
-      if (options?.canAppend() === false) return false;
-      const logs = await this.#conversationLogs(sourceId, id, options?.observe);
-      const stored = [...logs.values()].flatMap(({ records }) => records);
-      if (stored.some((record) => record.kind === "deleted")) return false;
-      const starting = records[0]?.kind === "started";
-      if (starting === stored.some((record) => record.kind === "started")) return false;
-      if (options?.canAppend() === false) return false;
-      await mkdir(folder, { recursive: true });
-      const file = join(folder, `${this.#writer}.jsonl`);
-      const lines = records.map((record) => `${JSON.stringify(record)}\n`).join("");
-      if (starting) {
+    return this.#serialized(folder, () =>
+      this.#sourceWrite(sourceId, async () => {
         if (options?.canAppend() === false) return false;
-        await writeFileAtomic(file, lines);
-      } else {
-        const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+        const logs = await this.#conversationLogs(sourceId, id, options?.observe);
+        const stored = [...logs.values()].flatMap(({ records }) => records);
+        if (stored.some((record) => record.kind === "deleted")) return false;
+        const starting = records[0]?.kind === "started";
+        if (starting === stored.some((record) => record.kind === "started")) return false;
         if (options?.canAppend() === false) return false;
-        const handle = await open(file, "a");
-        try {
+        await mkdir(folder, { recursive: true });
+        const file = join(folder, `${this.#writer}.jsonl`);
+        const lines = records.map((record) => `${JSON.stringify(record)}\n`).join("");
+        if (starting) {
           if (options?.canAppend() === false) return false;
-          await handle.appendFile(prefix + lines);
-          if (records.some((record) => record.kind === "anchored")) await handle.sync();
-        } finally {
-          await handle.close();
+          await writeFileAtomic(file, lines);
+        } else {
+          const prefix = (await endsWithoutNewline(file)) ? "\n" : "";
+          if (options?.canAppend() === false) return false;
+          const handle = await open(file, "a");
+          try {
+            if (options?.canAppend() === false) return false;
+            await handle.appendFile(prefix + lines);
+            if (records.some((record) => record.kind === "anchored")) await handle.sync();
+          } finally {
+            await handle.close();
+          }
         }
-      }
-      return true;
-    });
+        return true;
+      }),
+    );
   }
 
   async eraseConversation(
@@ -1306,15 +1314,38 @@ export class FileStorage implements LibraryStorage {
 
   async writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void> {
     const file = this.#positionsFile(sourceId);
-    await this.#serialized(file, async () => {
-      const positions = new Map(await this.readPositions(sourceId));
-      positions.set(device, position);
-      const devices: Record<string, Record<string, TomlValue>> = {};
-      for (const [name, entry] of [...positions].sort(([a], [b]) => (a < b ? -1 : 1))) {
-        devices[name] = positionToml(entry);
-      }
-      await writeFileAtomic(file, stringify({ devices }));
-    });
+    await this.#serialized(file, () =>
+      this.#sourceWrite(sourceId, async () => {
+        const positions = new Map(await this.readPositions(sourceId));
+        positions.set(device, position);
+        const devices: Record<string, Record<string, TomlValue>> = {};
+        for (const [name, entry] of [...positions].sort(([a], [b]) => (a < b ? -1 : 1))) {
+          devices[name] = positionToml(entry);
+        }
+        await writeFileAtomic(file, stringify({ devices }));
+      }),
+    );
+  }
+
+  /**
+   * Runs a write under a source's folder, unless the source is removed. The source's erasure
+   * waits for the writes that are running, so none of them recreates the folder after it.
+   */
+  async #sourceWrite<T>(sourceId: string, write: () => Promise<T>): Promise<T> {
+    if (this.#removed.has(sourceId))
+      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    const running = write();
+    const settled = running.catch(() => undefined);
+    const writes = this.#sourceWrites.get(sourceId) ?? new Set<Promise<unknown>>();
+    writes.add(settled);
+    this.#sourceWrites.set(sourceId, writes);
+    try {
+      return await running;
+    } finally {
+      writes.delete(settled);
+      if (writes.size === 0 && this.#sourceWrites.get(sourceId) === writes)
+        this.#sourceWrites.delete(sourceId);
+    }
   }
 
   /** Runs the changes to one file of this writer one after another. */

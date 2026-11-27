@@ -265,6 +265,31 @@ it("erases the source's folder and history records without following links, and 
   });
 });
 
+it("lets no write recreate the folder of a source removed while it ran or after", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const stored = await storage.readSource(sourceId);
+  const metadata = stored?.versions[0]?.metadata;
+  if (metadata === undefined) throw new Error("The note has no version.");
+  const version = {
+    metadata,
+    document: await storedDocument(sourceId, versionId),
+    assets: [],
+    originals: [],
+  };
+  // A version publication that is running when the source is removed.
+  const writing = storage.writeVersion(sourceId, "abcdefghij", version);
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
+  await writing;
+  const sourceFolder = join(root, "sources", sourceId);
+  expect(existsSync(sourceFolder)).toBe(false);
+  // Writes that start after the removal write nothing.
+  await expect(storage.writeVersion(sourceId, "abcdefghik", version)).rejects.toThrow(/removed/u);
+  await expect(storage.stageFetched(sourceId, "image.png", new Uint8Array([1]))).rejects.toThrow(
+    /removed/u,
+  );
+  expect(existsSync(sourceFolder)).toBe(false);
+});
+
 it("erases nothing when the removal record cannot be made durable, and succeeds when tried again", async () => {
   const { sourceId } = await importNote("note.md");
   const sourceFolder = join(root, "sources", sourceId);
