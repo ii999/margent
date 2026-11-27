@@ -1794,7 +1794,14 @@ export class Library {
         }),
       [],
     );
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    // The maintenance writes into the source's log, which a concurrent removal refuses; the read
+    // then answers as for a removed source.
+    if (options?.maintain !== false)
+      try {
+        await this.#maintainConversationDeletions(sourceId);
+      } catch (error) {
+        if (!this.#gone(sourceId)) throw error;
+      }
     return this.#live(sourceId, records, []);
   }
 

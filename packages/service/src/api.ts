@@ -399,15 +399,30 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
         typeof params.sourceId === "string"
           ? params.sourceId
           : undefined;
-      if (sourceId === undefined) return handler(params, body, clientId);
+      const operation = typeof params === "object" && params !== null && "operationId" in params;
+      if (sourceId === undefined && !operation) return handler(params, body, clientId);
+      if (sourceId === undefined) {
+        // A route that names an operation acts on that operation's one source, whose removal
+        // storage may know before the library does.
+        try {
+          return await handler(params, body, clientId);
+        } catch (error) {
+          if (error instanceof SourceRemovedError) return SOURCE_REMOVED;
+          throw error;
+        }
+      }
       if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
       let result: HandlerResult<RouteName>;
       try {
         result = await handler(params, body, clientId);
       } catch (error) {
         // A request whose reads failed because the source's files were erased meanwhile, or whose
-        // write storage refused for a removal it knows before the library does.
-        if (library.isSourceRemoved(sourceId) || error instanceof SourceRemovedError)
+        // write storage refused for the removal of this source, which it knows before the library
+        // does. The removal of another source that the request read fails it as any error does.
+        if (
+          library.isSourceRemoved(sourceId) ||
+          (error instanceof SourceRemovedError && error.sourceId === sourceId)
+        )
           return SOURCE_REMOVED;
         throw error;
       }

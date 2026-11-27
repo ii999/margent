@@ -442,13 +442,19 @@ export class FileStorage implements LibraryStorage {
   /**
    * Reads every writer's removal log again where it changed, notes the removed sources, finds the
    * removed sources whose folder is on disk, and passes the read to the observer. A source whose
-   * folder cannot be looked up counts as on disk, so that the observer's erasure tries it.
+   * folder cannot be looked up counts as on disk, so that the observer's erasure tries it, and so
+   * does one with a write running under its folder, which may create the folder again before the
+   * erasure that waits for it.
    */
   async #loadRemovals(): Promise<readonly SourceRemoval[]> {
     const { records, ownLogFailure } = await this.#readRemovalLogs();
     const lingering: string[] = [];
     const unprobed: { sourceId: string; error: unknown }[] = [];
     for (const sourceId of this.#removed) {
+      if (this.#sourceWrites.has(sourceId)) {
+        lingering.push(sourceId);
+        continue;
+      }
       try {
         if (await entryExists(this.#sourceFolder(sourceId))) lingering.push(sourceId);
       } catch (error) {
