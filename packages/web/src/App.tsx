@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
+import { OperationTracker } from "./reader/operations.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
 import { shell, interleaf, type Preferences } from "./shell.js";
 
@@ -145,26 +146,66 @@ export function App() {
       {route.screen === "library" ? (
         <LibraryScreen app={context} />
       ) : (
-        <ReaderScreen
-          key={`${route.sourceId}/${route.versionId ?? ""}/${route.blockId ?? ""}/${String(update.generation)}`}
+        <SourceReader
+          key={route.sourceId}
           app={context}
-          sourceId={route.sourceId}
-          {...(route.versionId === undefined
-            ? {}
-            : {
-                earlier: {
-                  versionId: route.versionId,
-                  ...(route.blockId === undefined ? {} : { blockId: route.blockId }),
-                },
-              })}
+          route={route}
           {...(update.update?.sourceId === route.sourceId && route.versionId === undefined
             ? { update: update.update }
             : {})}
+          generation={update.generation}
           onUpdated={(next) => {
             setUpdate(({ generation }) => ({ generation: generation + 1, update: next }));
           }}
         />
       )}
     </TranslatorProvider>
+  );
+}
+
+/**
+ * The reader of one source. Each version shown, and each new version, mounts the reader screen
+ * again, while the operations on the source stay followed, so that an operation started on one
+ * version reports its outcome on the next.
+ */
+function SourceReader({
+  app,
+  route,
+  update,
+  generation,
+  onUpdated,
+}: {
+  app: AppContext;
+  route: Extract<Route, { screen: "reader" }>;
+  update?: VersionUpdate;
+  generation: number;
+  onUpdated: (update: VersionUpdate) => void;
+}) {
+  const { connection } = app;
+  const tracker = useMemo(() => new OperationTracker(route.sourceId), [route.sourceId]);
+  useEffect(
+    () =>
+      connection.onMessage((message) => {
+        tracker.receive(message);
+      }),
+    [connection, tracker],
+  );
+  return (
+    <ReaderScreen
+      key={`${route.versionId ?? ""}/${route.blockId ?? ""}/${String(generation)}`}
+      app={app}
+      sourceId={route.sourceId}
+      tracker={tracker}
+      {...(route.versionId === undefined
+        ? {}
+        : {
+            earlier: {
+              versionId: route.versionId,
+              ...(route.blockId === undefined ? {} : { blockId: route.blockId }),
+            },
+          })}
+      {...(update === undefined ? {} : { update })}
+      onUpdated={onUpdated}
+    />
   );
 }

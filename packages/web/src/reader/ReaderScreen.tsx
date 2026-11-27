@@ -106,7 +106,7 @@ import {
   type AgentSelection,
 } from "./AgentControls.js";
 import { languageName } from "./languages.js";
-import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
+import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
 import { EarlierVersionBar, UpdateNotice, VersionMenu } from "./VersionControls.js";
 import { useReaderMemory } from "../reader-memory.js";
@@ -131,12 +131,15 @@ type LoadState = "loading" | "ready" | "notFound" | "failed";
 export function ReaderScreen({
   app,
   sourceId,
+  tracker,
   earlier,
   update,
   onUpdated,
 }: {
   app: AppContext;
   sourceId: string;
+  /** The operations on the source, which the window follows while it shows the source. */
+  tracker: OperationTracker;
   /** An earlier version of the source, shown read-only, and the block to open it at. */
   earlier?: { readonly versionId: string; readonly blockId?: string };
   /** The new version this window moved to, whose notice it shows. */
@@ -152,7 +155,6 @@ export function ReaderScreen({
   /** Counts the requests to open the list of detached patches from the update notice. */
   const [showDetached, setShowDetached] = useState(0);
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
-  const tracker = useMemo(() => new OperationTracker(sourceId), [sourceId]);
   const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
   const hostsRef = useRef(threadHosts);
   const [threadToOpen, setThreadToOpen] = useState<string>();
@@ -255,8 +257,8 @@ export function ReaderScreen({
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document.
   const viewLayer = useMemo(
-    () => tracker.provisional(session.layer),
-    [tracker, session, revision, operationRevision],
+    () => tracker.provisional(session.layer, earlierVersion ?? session.versionId),
+    [tracker, session, earlierVersion, revision, operationRevision],
   );
   const composed = useMemo(
     () => (source === undefined ? undefined : compose(source, viewLayer)),
@@ -390,11 +392,12 @@ export function ReaderScreen({
   const streaming = useMemo(
     () =>
       new Map(
-        tracker.running
+        tracker
+          .runningOn(earlierVersion ?? session.versionId)
           .filter((operation) => operation.form === "insertBlocks")
           .map((operation) => [`${PROVISIONAL_PREFIX}${operation.id}`, operation.targetWords]),
       ),
-    [tracker, operationRevision],
+    [tracker, session, earlierVersion, operationRevision],
   );
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
@@ -540,7 +543,6 @@ export function ReaderScreen({
       timer = window.setTimeout(show, Math.max(0, STREAM_FRAME_MS - (performance.now() - shown)));
     });
     const unlisten = app.connection.onMessage((message) => {
-      tracker.receive(message);
       if (message.type === "navigate" && message.sourceId === sourceId) {
         if (message.kind === "jump") callbacks.current.jump(message.target.blockId);
         else {
@@ -748,6 +750,7 @@ export function ReaderScreen({
     readingView.current = view;
     const versionId = versionRef.current;
     if (versionId === undefined) return;
+    rules.viewing(versionId);
     app.connection.send({
       type: "readingWindow",
       sourceId,

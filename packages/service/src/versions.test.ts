@@ -209,6 +209,19 @@ it("makes a version after an edit of an observed file, moving the layer and keep
   ).toMatchObject({ status: 409, body: { error: "versionMismatch", versionId: event.versionId } });
 });
 
+it("summarizes an earlier version with its own title, which prompts built from its layer use", async () => {
+  const { sourceId, versionId } = await importGuide();
+  await writeFile(file, GUIDE.replace("# Guide", "# Handbook"));
+  const answer = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (answer.outcome !== "updated") throw new Error("No version was made.");
+  expect(await library.summary(sourceId)).toMatchObject({
+    versionId: answer.source.versionId,
+    title: "Handbook",
+  });
+  expect(await library.summary(sourceId, versionId)).toMatchObject({ versionId, title: "Guide" });
+  expect(await library.summary(sourceId, "missing000")).toBeUndefined();
+});
+
 it("makes no version for the same bytes or an edit that changes no block, and none for a missing origin", async () => {
   const { sourceId } = await importGuide();
   expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({

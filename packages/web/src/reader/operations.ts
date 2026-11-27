@@ -9,6 +9,10 @@
  * the service's transaction, takes its place.
  *
  * The window that started an operation also shows its popover, its progress, and its outcome.
+ * The window keeps one tracker for a source while it shows the source, across the move to a new
+ * version, so that an operation started on the earlier version still reports its outcome, such as
+ * its failure because the source gained a version. Only the operations on the version on screen
+ * have provisional patches.
  *
  * Each answer to a subscription to the layer, such as after a reconnection, is followed by the
  * operations still running and the popovers the service keeps. What this window held before the
@@ -39,6 +43,8 @@ export const PROVISIONAL_PREFIX = "operation:";
 
 export interface RunningOperation {
   readonly id: string;
+  /** The version the operation reads and commits to. */
+  readonly versionId: string;
   readonly action: Action;
   readonly form: LandingForm;
   readonly anchor: Anchor;
@@ -218,6 +224,7 @@ export class OperationTracker {
         const existing = this.#running.get(message.operationId);
         this.#running.set(message.operationId, {
           id: message.operationId,
+          versionId: message.versionId,
           action: message.action,
           form: message.form,
           anchor: message.anchor,
@@ -338,13 +345,19 @@ export class OperationTracker {
     }
   }
 
+  /** The running operations on a version of the source. */
+  runningOn(versionId: string | undefined): readonly RunningOperation[] {
+    return this.running.filter((operation) => operation.versionId === versionId);
+  }
+
   /**
-   * The layer with a provisional patch for each running operation that lands in the document:
-   * an inserted block for an insertion from its start, and a rewrite once text has arrived.
+   * The layer of a version with a provisional patch for each running operation on that version
+   * that lands in the document: an inserted block for an insertion from its start, and a rewrite
+   * once text has arrived.
    */
-  provisional(layer: PatchLayer): PatchLayer {
+  provisional(layer: PatchLayer, versionId: string | undefined): PatchLayer {
     let current = layer;
-    for (const operation of this.#running.values()) {
+    for (const operation of this.runningOn(versionId)) {
       const patch = provisionalPatch(operation);
       if (patch === undefined) continue;
       const applied = applyTransaction(current, { operations: [{ type: "add", patch }] });

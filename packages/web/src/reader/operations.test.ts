@@ -79,7 +79,7 @@ describe("operations after a reconnection", () => {
     tracker.receive(replayed());
 
     expect(tracker.running).toEqual([]);
-    const shown = tracker.provisional({ patches: [] }).patches;
+    const shown = tracker.provisional({ patches: [] }, "version001").patches;
     expect(shown.filter((patch) => patch.id.startsWith(PROVISIONAL_PREFIX))).toEqual([]);
   });
 

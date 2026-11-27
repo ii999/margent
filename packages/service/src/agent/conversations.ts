@@ -537,7 +537,7 @@ export class Conversations {
     const { library, settings } = this.#options;
     const model = settings.model();
     if (model === undefined) return NO_CREDENTIAL;
-    const summary = await library.summary(sourceId);
+    const summary = await library.summary(sourceId, current.versionId);
     if (summary === undefined) return NOT_FOUND;
     const source = await library.source(sourceId, current.versionId);
     if (anchor !== undefined && !resolveAnchor(source, current.layer, anchor).ok) return UNRESOLVED;

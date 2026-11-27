@@ -516,7 +516,12 @@ test("the rule list's footer shows the reading session's readiness and says when
   await expect(list).toContainText(
     "No model is available, so rules are not applied. Add an API key in Settings.",
   );
-  peer.ruleEvent({ type: "ruleReadiness", sourceId, ready: 18, total: 20 });
+  await expect.poll(() => peer.readingWindows.length).toBeGreaterThan(0);
+  peer.ruleEvent({ type: "ruleReadiness", sourceId, versionId, ready: 18, total: 20 });
+  await expect(list.getByRole("status")).toHaveText("Ready on arrival: 18 of 20 blocks");
+  // Counts about another version, such as a report sent before the window moved, are not shown.
+  peer.ruleEvent({ type: "ruleReadiness", sourceId, versionId: "version000", ready: 3, total: 4 });
+  await page.waitForTimeout(300);
   await expect(list.getByRole("status")).toHaveText("Ready on arrival: 18 of 20 blocks");
 });
 

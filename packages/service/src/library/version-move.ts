@@ -226,9 +226,10 @@ export function planMove({
   for (const rule of rules.values()) records.push({ kind: "rule", rule });
   const entryIds = new Map<string, string>();
   const glossary: UnstampedRuleRecord[] = [];
+  // The glossary belongs to the version: an entry whose rule stays behind still sets the rendering
+  // of its term for the rules that moved, and keeps naming the rule that wrote it.
   for (const entry of ruleSet.glossaryEntries(previous.id)) {
     const copy = rules.get(entry.ruleId);
-    if (copy === undefined) continue;
     const id = copyId("entry", entry.id);
     entryIds.set(entry.id, id);
     glossary.push({
@@ -238,7 +239,7 @@ export function planMove({
       purpose: entry.purpose,
       term: entry.term,
       rendering: entry.rendering,
-      ruleId: copy.id,
+      ruleId: copy?.id ?? entry.ruleId,
       blockId: blocks.get(entry.blockId) ?? entry.blockId,
       ...(entry.untrustedContext === undefined ? {} : { untrustedContext: entry.untrustedContext }),
     });

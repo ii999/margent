@@ -193,6 +193,31 @@ describe("planMove", () => {
     expect(entry).toMatchObject({ versionId: next.id, blockId: "bbbbbbbbbb.1" });
   });
 
+  it("carries the glossary of the version on, including an entry whose rule stays behind", () => {
+    const records = [
+      ...ruleRecords(),
+      stamped({
+        kind: "glossaryEntry",
+        id: "left-entry",
+        versionId: previous.id,
+        purpose: "gloss",
+        term: "unit",
+        rendering: "a measure",
+        ruleId: blockRule,
+        blockId: changeBlock,
+      }),
+    ];
+    const moved = planMove({ previous, next, layer, ruleSet: ruleSetOf(records) });
+    const glossary = ruleSetOf([...records, ...moved.records.map(stamped)]).glossary(
+      next.id,
+      "gloss",
+    );
+    expect(glossary.map(({ term, rendering, ruleId }) => ({ term, rendering, ruleId }))).toEqual([
+      { term: "paragraph", rendering: "a unit of text", ruleId: copies[0]?.id },
+      { term: "unit", rendering: "a measure", ruleId: blockRule },
+    ]);
+  });
+
   it("re-anchors patches whose quotation remains and keeps the others detached", () => {
     const states = compose(next, plan.layer).patches;
     expect(states.get("kept-note")?.status).not.toBe("detached");

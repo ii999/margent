@@ -157,7 +157,7 @@ export class Operations {
       return { status: 422, body: { error: "actionNotOffered" } };
     }
     const current = await documents.current(sourceId);
-    const summary = await library.summary(sourceId);
+    const summary = current && (await library.summary(sourceId, current.versionId));
     if (current === undefined || summary === undefined) {
       return { status: 404, body: { error: "notFound" } };
     }

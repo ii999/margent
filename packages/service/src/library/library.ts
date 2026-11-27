@@ -755,11 +755,20 @@ export class Library {
     return source.chapters.some((chapter) => containsBlock(chapter.blocks, blockId));
   }
 
-  /** The summary of a source, or undefined for an unknown source. */
-  async summary(sourceId: string): Promise<SourceSummary | undefined> {
+  /**
+   * The summary of a source, or undefined for an unknown source. With `versionId`, the title,
+   * fiction default, trust, and scan describe that version, so that a prompt built from one
+   * version's layer takes its metadata from the same version; undefined when it is missing.
+   */
+  async summary(sourceId: string, versionId?: string): Promise<SourceSummary | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) return undefined;
-    return this.#live(sourceId, await this.#summarize(source), undefined);
+    const version =
+      versionId === undefined
+        ? latestVersion(source)
+        : source.versions.find(({ id }) => id === versionId);
+    if (version === undefined) return undefined;
+    return this.#live(sourceId, await this.#summarize(source, version), undefined);
   }
 
   /** The state of a source's standing rewrite rules, read from every writer's log. */
@@ -1679,19 +1688,21 @@ export class Library {
     return bytes === undefined ? undefined : { bytes, mediaType };
   }
 
-  async #summarize(source: StoredSource): Promise<SourceSummary> {
-    const latest = latestVersion(source);
-    const { metadata } = latest;
-    const first = source.versions[0] ?? latest;
+  async #summarize(
+    source: StoredSource,
+    version: StoredVersion = latestVersion(source),
+  ): Promise<SourceSummary> {
+    const { metadata } = version;
+    const first = source.versions[0] ?? version;
     const records = await this.#observeRecords(source.id);
-    const { trust, basis } = await this.#trustOf(records, latest);
+    const { trust, basis } = await this.#trustOf(records, version);
     const fictionMark = records
       .filter((record) => record.kind === "fiction")
       .sort(compareStamped)
       .at(-1)?.fiction;
     return {
       id: source.id,
-      versionId: latest.id,
+      versionId: version.id,
       kind: metadata.kind,
       title: metadata.title,
       authors: [...metadata.authors],
@@ -1705,7 +1716,7 @@ export class Library {
       trustBasis: basis,
       fiction: fictionMark ?? metadata.fiction ?? false,
       fictionBasis: fictionMark == null ? "importer" : "source",
-      scan: this.#scanStatus(source.id, latest.id, trust, records),
+      scan: this.#scanStatus(source.id, version.id, trust, records),
     };
   }
 

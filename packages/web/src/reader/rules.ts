@@ -206,6 +206,8 @@ export class RuleSession {
   /** Failed blocks the reader asked to apply again, as `ruleId blockId`. */
   readonly #retrying = new Set<string>();
   #loads = 0;
+  /** The version whose views the window reported last, whose readiness it shows. */
+  #viewed: string | undefined;
   rules: readonly Rule[] | undefined;
   loadFailed = false;
   readiness: { readonly ready: number; readonly total: number } | undefined;
@@ -254,6 +256,11 @@ export class RuleSession {
     this.#notify();
   }
 
+  /** Notes that the window reports its view of a version, whose readiness it then shows. */
+  viewing(versionId: string): void {
+    this.#viewed = versionId;
+  }
+
   receive(message: ServerMessage): void {
     if (message.type === "hello") {
       // The service sends the calls in flight to a connecting window again, and its reading
@@ -289,6 +296,9 @@ export class RuleSession {
         break;
       }
       case "ruleReadiness":
+        // The counts of a report about another version, such as one the window sent before it
+        // moved to a new version, describe no view of this one.
+        if (message.versionId !== this.#viewed) return;
         this.readiness = { ready: message.ready, total: message.total };
         break;
       default:

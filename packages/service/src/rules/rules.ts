@@ -469,6 +469,8 @@ export class Rules {
   async #takeWindow(session: ReadingSession, message: ReadingWindow): Promise<void> {
     const snapshot = await this.#snapshot(message.sourceId);
     if (snapshot?.versionId !== message.versionId) return;
+    // A window that subscribed again meanwhile, such as to a new version, has a new session.
+    if (this.#sessions.get(sessionKey(session.connection, session.sourceId)) !== session) return;
     const first = snapshot.index.get(message.view.first);
     const last = snapshot.index.get(message.view.last);
     if (first === undefined || last === undefined || !snapshot.index.has(message.ahead)) return;
@@ -493,6 +495,7 @@ export class Rules {
     session.connection.deliver({
       type: "ruleReadiness",
       sourceId: session.sourceId,
+      versionId: message.versionId,
       ready: session.ready,
       total: session.total,
     });
@@ -740,7 +743,7 @@ export class Rules {
     const { documents, library, settings } = this.#options;
     const ended = this.#ended;
     const current = await documents.current(sourceId);
-    const summary = await library.summary(sourceId);
+    const summary = current && (await library.summary(sourceId, current.versionId));
     if (current === undefined || summary === undefined) return undefined;
     const ruleSet = await this.#ruleSet(sourceId);
     const source = await library.source(sourceId, current.versionId);
@@ -1050,7 +1053,9 @@ export class Rules {
         outcome: "failed" as const,
         message: parsed.message,
       }));
-      await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+      await this.exclusive(sourceId, () =>
+        this.#recordResults(call, snapshot.layer, landed, new Map(), []),
+      );
       return landed;
     }
     // The gate reads plain values, so the drafts pass it as a list of entries.
@@ -1062,7 +1067,12 @@ export class Rules {
     );
     for (let attempt = 1; ; attempt += 1) {
       call.controller.signal.throwIfAborted();
-      const outcome = await this.#commitResults(call, drafts, parsed, gate.untrusted);
+      // The patches and the records of a result land together, before or after a new version
+      // copies the rules, never between. The lock is taken before the document queue, as a new
+      // version takes it.
+      const outcome = await this.exclusive(sourceId, () =>
+        this.#commitResults(call, drafts, parsed, gate.untrusted),
+      );
       if (outcome !== "rejected") return outcome;
       if (attempt >= COMMIT_ATTEMPTS) {
         const landed = items.map(({ blockId }) => ({
@@ -1070,7 +1080,9 @@ export class Rules {
           outcome: "failed" as const,
           message: "The result could not be applied, because the block changed meanwhile.",
         }));
-        await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+        await this.exclusive(sourceId, () =>
+          this.#recordResults(call, snapshot.layer, landed, new Map(), []),
+        );
         await this.#options.operations.removeUnusedFetched(sourceId);
         return landed;
       }

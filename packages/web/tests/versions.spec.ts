@@ -100,6 +100,41 @@ test("a window moves to a new version with a notice, and a detached patch leads 
   expect(peer.submissions).toEqual([]);
 });
 
+test("an operation started on the earlier version reports its failure after the move to a new version", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  await select(page, "version001.2", 6, 21);
+  await page.getByRole("button", { name: "Example", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+  const operation = peer.operation("op1", request);
+  operation.start("insertBlocks", 150);
+  operation.output("A partial answer");
+  await expect(page.locator(".inserted-block.streaming")).toContainText("A partial answer");
+
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [] },
+    reanchored: 0,
+    detached: 0,
+  });
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+  // The operation still runs on the earlier version, and the new version shows none of its text.
+  await expect(page.getByRole("status").filter({ hasText: "Example: writing…" })).toBeVisible();
+  await expect(page.getByText("A partial answer")).toHaveCount(0);
+
+  operation.end({ kind: "failed", reason: "sourceUpdated" });
+  await expect(page.getByRole("alert")).toContainText(
+    "Example was not added because the document was updated while the answer was being written.",
+  );
+  await expect(page.getByRole("status").filter({ hasText: "Example: writing…" })).toHaveCount(0);
+});
+
 test("a detached patch is re-anchored to a selected passage, and a deleted one comes back with Undo", async ({
   page,
   context,
