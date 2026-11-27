@@ -7,12 +7,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The service run the windows show, once the service is ready.
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
     private let credentialsWindow = CredentialsWindow()
+    private let updateCheck = UpdateCheck()
     private lazy var supervisor = ServiceSupervisor { [weak self] event in
         self?.handle(event)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
+        updateCheck.onChange = { [weak self] update in
+            for window in self?.windows ?? [] {
+                Task { await window.webCore.updateChanged(update) }
+            }
+        }
         openWindow()
         ModelEndpoints.removeReplacedKeys()
         supervisor.start()
@@ -48,11 +54,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openWindow() {
         let previous = NSApp.keyWindow ?? windows.last?.window
         let window = ReaderWindow(cascadingFrom: windows.isEmpty ? nil : previous)
-        window.webCore.onPreferencesChange = { [weak self, weak window] languageChanged in
-            if languageChanged {
+        window.webCore.onPreferencesChange = { [weak self, weak window] change in
+            if change.language {
                 NSApp.mainMenu = MainMenu.make()
             }
+            if change.updateCheck {
+                self?.updateCheck.apply()
+            }
             self?.preferencesChanged(except: window)
+        }
+        window.webCore.update = { [weak self] in self?.updateCheck.visible }
+        window.webCore.onDismissUpdate = { [weak self] version in
+            self?.updateCheck.dismiss(version)
         }
         window.webCore.onOpenCredentials = { [weak self] provider in
             self?.credentialsWindow.show(adding: provider)
@@ -81,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for window in windows {
                 load(window, from: endpoint, secret: secret)
             }
+            // The first check runs once the service, and with it the web core, is ready.
+            updateCheck.apply()
         case .failed(let error):
             showStartFailure(error)
         }

@@ -10,8 +10,9 @@ import os
 /// policy permits only that origin, and navigation away from the service is cancelled. A link
 /// to an outside address opens in the reader's browser instead.
 ///
-/// The web core asks the shell for file and folder selection, for the device's preferences,
-/// and to open outside addresses, through the `interleaf` script message handler.
+/// The web core asks the shell for file and folder selection, for the device's preferences, for
+/// the newer release the update check found, to save an exported file, and to open outside
+/// addresses, through the `interleaf` script message handler.
 final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     /// The name of the cookie that carries the launch secret; the service reads the same name.
     static let secretCookieName = "interleaf_secret"
@@ -22,9 +23,12 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     let webView: WKWebView
     /// Called when the page's title changes.
     var onTitleChange: ((String) -> Void)?
-    /// Called when the web core changed the device's preferences, with whether the interface
-    /// language changed.
-    var onPreferencesChange: ((_ languageChanged: Bool) -> Void)?
+    /// Called when the web core changed the device's preferences, with what the change changed.
+    var onPreferencesChange: ((DevicePreferences.Change) -> Void)?
+    /// The newer release whose notice the web core shows, if any.
+    var update: (() -> AvailableUpdate?)?
+    /// Called when the reader dismisses the notice of a release, with its version.
+    var onDismissUpdate: ((String) -> Void)?
     /// Called when the web core asks for the credentials window, with the provider whose
     /// credential the reader wants to add, if it names one.
     var onOpenCredentials: ((_ provider: String?) -> Void)?
@@ -120,6 +124,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         titleObservation = nil
         onTitleChange = nil
         onPreferencesChange = nil
+        update = nil
+        onDismissUpdate = nil
         onOpenCredentials = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Self.handlerName,
@@ -128,6 +134,15 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
+    }
+
+    /// Tells the web core that the newer release to show changed.
+    func updateChanged(_ update: AvailableUpdate?) async {
+        _ = try? await webView.callAsyncJavaScript(
+            "window.interleaf?.updateChanged?.(update);",
+            arguments: ["update": update?.message ?? NSNull()],
+            contentWorld: .page
+        )
     }
 
     /// Tells the web core that the device's preferences changed, for example in another window.
@@ -265,6 +280,18 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             let changes = body["preferences"] as? [String: Any] ?? [:]
             onPreferencesChange?(DevicePreferences.update(changes))
             return (nil, nil)
+        case "getUpdate":
+            return (update?()?.message ?? NSNull(), nil)
+        case "dismissUpdate":
+            if let version = body["version"] as? String {
+                onDismissUpdate?(version)
+            }
+            return (nil, nil)
+        case "saveFile":
+            guard let name = body["name"] as? String, let contents = body["contents"] as? String else {
+                return (nil, "saveFile needs a name and contents.")
+            }
+            return (await save(contents, suggesting: name), nil)
         case "openCredentials":
             onOpenCredentials?(body["provider"] as? String)
             return (nil, nil)
@@ -296,6 +323,37 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         }
         guard response == .OK else { return [] }
         return panel.urls.map { $0.path(percentEncoded: false) }
+    }
+
+    /// Asks where to save `contents` as a file, with `name` as the suggested file name, and writes
+    /// it there. Returns whether the file was saved; the reader may cancel.
+    private func save(_ contents: String, suggesting name: String) async -> Bool {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = (name as NSString).lastPathComponent
+        panel.canCreateDirectories = true
+        if let type = UTType(filenameExtension: (name as NSString).pathExtension) {
+            panel.allowedContentTypes = [type]
+        }
+        let response: NSApplication.ModalResponse
+        if let window = webView.window {
+            response = await panel.beginSheetModal(for: window)
+        } else {
+            response = panel.runModal()
+        }
+        guard response == .OK, let url = panel.url else { return false }
+        do {
+            try Data(contents.utf8).write(to: url, options: .atomic)
+            return true
+        } catch {
+            logger.error("The file could not be saved: \(error.localizedDescription, privacy: .public)")
+            let alert = NSAlert(error: error)
+            if let window = webView.window {
+                await alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+            return false
+        }
     }
 
     /// Opens http, https, and mailto addresses in the reader's browser or mail application.

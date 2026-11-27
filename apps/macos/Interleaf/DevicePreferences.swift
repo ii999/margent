@@ -1,7 +1,8 @@
 import Foundation
 
 /// Preferences of this device: the interface language, the theme, the text size of documents,
-/// and the view in which documents are read. They belong to the device and not to the library, so the shell keeps them in
+/// the view in which documents are read, whether the application checks for a newer release, and
+/// whether the reader closed the welcome panel. They belong to the device and not to the library, so the shell keeps them in
 /// its user defaults. The web core reads and changes them through `WebCoreView`.
 nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
@@ -17,6 +18,13 @@ nonisolated enum DevicePreferences {
     private static let insertedBlockStyleKey = "insertedBlockStyle"
     private static let marginNoteStyleKey = "marginNoteStyle"
     private static let viewKey = "view"
+    private static let updateCheckKey = "updateCheck"
+    private static let welcomeClosedKey = "welcomeClosed"
+
+    /// Whether the application asks GitHub for a newer release; on unless the reader switched it off.
+    static var updateCheck: Bool {
+        UserDefaults.standard.object(forKey: updateCheckKey) as? Bool ?? true
+    }
 
     static var language: String? {
         UserDefaults.standard.string(forKey: languageKey).flatMap { languages.contains($0) ? $0 : nil }
@@ -45,15 +53,24 @@ nonisolated enum DevicePreferences {
         if let view = defaults.string(forKey: viewKey), views.contains(view) {
             values[viewKey] = view
         }
+        values[updateCheckKey] = updateCheck
+        values[welcomeClosedKey] = defaults.bool(forKey: welcomeClosedKey)
         return values
     }
 
+    /// What a change of the preferences changed beyond what the web core shows.
+    struct Change {
+        let language: Bool
+        let updateCheck: Bool
+    }
+
     /// Stores the valid values among `changes` and ignores the rest. Returns whether the
-    /// interface language changed.
+    /// interface language and the update check changed.
     @discardableResult
-    static func update(_ changes: [String: Any]) -> Bool {
+    static func update(_ changes: [String: Any]) -> Change {
         let defaults = UserDefaults.standard
         let previousLanguage = language
+        let previousUpdateCheck = updateCheck
         if let language = changes[languageKey] as? String, languages.contains(language) {
             defaults.set(language, forKey: languageKey)
         }
@@ -72,6 +89,13 @@ nonisolated enum DevicePreferences {
         if let view = changes[viewKey] as? String, views.contains(view) {
             defaults.set(view, forKey: viewKey)
         }
-        return language != previousLanguage
+        // A JSON boolean arrives as an NSNumber, which a number also does; only a boolean counts.
+        if let value = changes[updateCheckKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
+            defaults.set(value.boolValue, forKey: updateCheckKey)
+        }
+        if let value = changes[welcomeClosedKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
+            defaults.set(value.boolValue, forKey: welcomeClosedKey)
+        }
+        return Change(language: language != previousLanguage, updateCheck: updateCheck != previousUpdateCheck)
     }
 }

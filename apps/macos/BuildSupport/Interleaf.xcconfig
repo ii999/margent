@@ -6,8 +6,13 @@ MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1
 
 GENERATE_INFOPLIST_FILE = YES
+// Keys that Xcode's generated Info.plist has no setting for; merged into the generated file.
+INFOPLIST_FILE = BuildSupport/Info.plist
 INFOPLIST_KEY_NSPrincipalClass = NSApplication
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
+
+// The GitHub repository whose latest release the update check compares with this version.
+INTERLEAF_RELEASE_REPOSITORY = ii999/interleaf
 
 MACOSX_DEPLOYMENT_TARGET = 15.0
 SWIFT_VERSION = 6.0

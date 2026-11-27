@@ -122,7 +122,8 @@ final class ServiceProcess {
         let configuration = LaunchConfiguration(
             secret: secret.value,
             webRoot: bundle.webRoot.path(percentEncoded: false),
-            dataFolder: dataFolder.path(percentEncoded: false)
+            dataFolder: dataFolder.path(percentEncoded: false),
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         )
         do {
             var line = try JSONEncoder().encode(configuration)
@@ -268,6 +269,8 @@ private struct LaunchConfiguration: Encodable {
     let secret: String
     let webRoot: String
     let dataFolder: String
+    /// The application's version, which the service puts in exported measurements.
+    let version: String?
 }
 
 /// A line the shell writes after the launch configuration: every credential, by provider ID,
