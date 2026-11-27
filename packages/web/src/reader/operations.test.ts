@@ -167,6 +167,56 @@ describe("operations after a reconnection", () => {
     expect(tracker.report).toBeUndefined();
   });
 
+  it("reports each outcome of one replay, and a popover's failure instead of losing it", async () => {
+    const tracker = new OperationTracker(sourceId);
+    const first = await startOwn(tracker);
+    tracker.receive(started("op-1", first, "popover"));
+    let second = "";
+    await tracker.start({
+      request: {
+        versionId: "version001",
+        action: "background",
+        selection: { kind: "prose", anchor, text: "ledger" },
+        readerLanguage: "en",
+      },
+      expect: (id) => {
+        second = id;
+      },
+    });
+    tracker.receive(started("op-2", second, "insertBlocks"));
+
+    tracker.receive(resubscribed);
+    tracker.receive(
+      replayed(
+        [],
+        [
+          {
+            operationId: "op-1",
+            transactionId: first,
+            action: "meaning",
+            outcome: { kind: "failed", reason: "provider", message: "Rate limit reached." },
+          },
+          {
+            operationId: "op-2",
+            transactionId: second,
+            action: "background",
+            outcome: { kind: "failed", reason: "sourceUpdated" },
+          },
+        ],
+      ),
+    );
+    expect(tracker.popover).toBeUndefined();
+    expect(tracker.report).toEqual({
+      kind: "provider",
+      action: "meaning",
+      message: "Rate limit reached.",
+    });
+    tracker.dismissReport();
+    expect(tracker.report).toEqual({ kind: "sourceUpdated", action: "background" });
+    tracker.dismissReport();
+    expect(tracker.report).toBeUndefined();
+  });
+
   it("reports this window's popover as lost when the service no longer keeps its result", async () => {
     const tracker = new OperationTracker(sourceId);
     const transactionId = await startOwn(tracker);

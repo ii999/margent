@@ -151,8 +151,14 @@ export class Operations {
     });
   }
 
-  /** Cancels the running operations of a removed source and drops its kept popovers. */
+  /**
+   * Cancels the running operations of a removed source and drops its kept popovers and the
+   * outcomes of its ended operations.
+   */
   #forget(sourceId: string): void {
+    for (const [operationId, ended] of this.#ended) {
+      if (ended.sourceId === sourceId) this.#ended.delete(operationId);
+    }
     for (const operation of this.#running.values()) {
       if (operation.sourceId === sourceId) operation.controller.abort();
     }
@@ -573,7 +579,8 @@ export class Operations {
       }
       outcome = cancelled ? { kind: "cancelled" } : { kind: "failed", reason: "internal" };
     }
-    if (outcome.kind !== "popover") {
+    // A removed source keeps nothing in memory, an operation that ended at its removal included.
+    if (outcome.kind !== "popover" && !this.#options.library.isSourceRemoved(operation.sourceId)) {
       this.#ended.set(operation.id, {
         sourceId: operation.sourceId,
         transactionId: operation.transactionId,

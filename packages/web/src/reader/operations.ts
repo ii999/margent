@@ -102,7 +102,8 @@ export class OperationTracker {
    */
   #unconfirmed: Set<string> | undefined;
   popover: PopoverState | undefined;
-  report: Report | undefined;
+  /** The outcomes to report, oldest first, so that several that end together are each shown. */
+  #reports: Report[] = [];
 
   constructor(sourceId: string) {
     this.#sourceId = sourceId;
@@ -126,7 +127,7 @@ export class OperationTracker {
     this.#mine.add(transactionId);
     if (options.rect !== undefined) this.#rects.set(transactionId, options.rect);
     options.expect(transactionId);
-    this.report = undefined;
+    this.#reports = [];
     this.#notify();
     try {
       await call(
@@ -141,10 +142,10 @@ export class OperationTracker {
       this.#mine.delete(transactionId);
       this.#rects.delete(transactionId);
       const code = error instanceof ServiceError ? error.code : undefined;
-      this.report = {
+      this.#reports.push({
         kind: code === "noCredential" ? "noCredential" : "unavailable",
         action: options.request.action,
-      };
+      });
       this.#notify();
     }
   }
@@ -165,7 +166,7 @@ export class OperationTracker {
       this.#notify();
       return true;
     } catch {
-      this.report = { kind: "unavailable", action: popover.action };
+      this.#reports.push({ kind: "unavailable", action: popover.action });
       this.#notify();
       return false;
     }
@@ -190,8 +191,13 @@ export class OperationTracker {
     this.#notify();
   }
 
+  /** The outcome the window reports now. */
+  get report(): Report | undefined {
+    return this.#reports[0];
+  }
+
   dismissReport(): void {
-    this.report = undefined;
+    this.#reports.shift();
     this.#notify();
   }
 
@@ -293,7 +299,6 @@ export class OperationTracker {
     for (const entry of ended) {
       if (!this.#mine.has(entry.transactionId)) continue;
       const operation = this.#running.get(entry.operationId);
-      if (operation?.form === "popover") continue;
       changed = true;
       this.#running.delete(entry.operationId);
       this.#mine.delete(entry.transactionId);
@@ -319,7 +324,7 @@ export class OperationTracker {
         this.popover = { ...popover, body };
       } else {
         this.popover = undefined;
-        this.report = { kind: "lost", action: operation.action };
+        this.#reports.push({ kind: "lost", action: operation.action });
       }
     }
     return changed;
@@ -338,30 +343,30 @@ export class OperationTracker {
         return;
       case "cancelled":
         if (popover !== undefined) this.popover = undefined;
-        this.report = { kind: "cancelled", action: operation.action };
+        this.#reports.push({ kind: "cancelled", action: operation.action });
         return;
       case "failed": {
         if (popover !== undefined) this.popover = undefined;
         const { action } = operation;
         switch (outcome.reason) {
           case "provider":
-            this.report = {
+            this.#reports.push({
               kind: "provider",
               action,
               ...(outcome.message === undefined ? {} : { message: outcome.message }),
-            };
+            });
             return;
           case "cutOff":
-            this.report = { kind: "cutOff", action };
+            this.#reports.push({ kind: "cutOff", action });
             return;
           case "rejected":
-            this.report = { kind: "rejected", action };
+            this.#reports.push({ kind: "rejected", action });
             return;
           case "sourceUpdated":
-            this.report = { kind: "sourceUpdated", action };
+            this.#reports.push({ kind: "sourceUpdated", action });
             return;
           case "internal":
-            this.report = { kind: "internal", action };
+            this.#reports.push({ kind: "internal", action });
             return;
         }
       }

@@ -1071,8 +1071,7 @@ export class Rules {
         outcome: "failed" as const,
         message: parsed.message,
       }));
-      await this.#recordFailed(call, landed);
-      return landed;
+      return this.#recordFailed(call, landed);
     }
     // The gate reads plain values, so the drafts pass it as a list of entries.
     const drafts: Drafts = new Map(
@@ -1099,9 +1098,9 @@ export class Rules {
           outcome: "failed" as const,
           message: "The result could not be applied, because the block changed meanwhile.",
         }));
-        await this.#recordFailed(call, landed);
+        const recorded = await this.#recordFailed(call, landed);
         await this.#options.operations.removeUnusedFetched(sourceId);
-        return landed;
+        return recorded;
       }
       this.#options.log(`a result of rule ${rule.id} was rejected and is committed again`);
     }
@@ -1281,12 +1280,16 @@ export class Rules {
     return { ...snapshot, current };
   }
 
-  /** Records results that failed, under the rule lock, while they may still land. */
-  async #recordFailed(call: Call, landed: readonly Landed[]): Promise<void> {
-    await this.exclusive(call.sourceId, async () => {
+  /**
+   * Records results that failed, under the rule lock, while they may still land. Answers the
+   * results it recorded: none when the call, its version, or its rule is no longer current.
+   */
+  #recordFailed(call: Call, landed: Landed[]): Promise<Landed[]> {
+    return this.exclusive(call.sourceId, async () => {
       const snapshot = await this.#current(call);
-      if (snapshot !== undefined)
-        await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+      if (snapshot === undefined) return [];
+      await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+      return landed;
     });
   }
 
