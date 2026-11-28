@@ -8,6 +8,7 @@ import {
   type LeafBlock,
   type Patch,
   type PatchLayer,
+  type PatchOperation,
   type Transaction,
 } from "@interleaf/document";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -82,9 +83,31 @@ export function PatchControls({
   }, [showDetached]);
   const reanchor = async (patch: Patch, anchor: Anchor): Promise<void> => {
     const current = layer.patches.find((entry) => entry.id === patch.id) ?? patch;
-    const success = await submit({
-      operations: [{ type: "replace", expected: current, patch: { ...current, anchor } }],
-    });
+    const operations: PatchOperation[] = [
+      { type: "replace", expected: current, patch: { ...current, anchor } },
+    ];
+    // Moving a detached transform to another block also moves the patches that depend on it,
+    // keeping their transform chain and quotations intact in the same undoable transaction.
+    if (current.kind === "transform" && current.anchor.blockId !== anchor.blockId) {
+      const moved = new Set<string>([current.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const entry of layer.patches) {
+          if (moved.has(entry.id)) continue;
+          if (entry.anchor.transformId !== undefined && moved.has(entry.anchor.transformId)) {
+            moved.add(entry.id);
+            grew = true;
+            operations.push({
+              type: "replace",
+              expected: entry,
+              patch: { ...entry, anchor: { ...entry.anchor, blockId: anchor.blockId } },
+            });
+          }
+        }
+      }
+    }
+    const success = await submit({ operations });
     if (success) {
       setReanchoring(undefined);
       onClearSelection();
@@ -171,7 +194,7 @@ export function PatchControls({
           </Button>
         </div>
       )}
-      {deleted !== undefined && (
+      {deleted !== undefined && !layer.patches.some((entry) => entry.id === deleted.id) && (
         <div
           role="status"
           className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-2 text-[13px] shadow-md"
@@ -310,20 +333,22 @@ export function PatchControls({
                       >
                         {t("patch.reanchor")}
                       </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          void submit({
-                            operations: [{ type: "remove", patchId: entry.id, expected: entry }],
-                          }).then((success) => {
-                            if (!success) return;
-                            setDeleted(entry);
-                            setList(undefined);
-                          });
-                        }}
-                      >
-                        {t("patch.delete")}
-                      </Button>
+                      {entry.operation !== "conversation" && (
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            void submit({
+                              operations: [{ type: "remove", patchId: entry.id, expected: entry }],
+                            }).then((success) => {
+                              if (!success) return;
+                              setDeleted(entry);
+                              setList(undefined);
+                            });
+                          }}
+                        >
+                          {t("patch.delete")}
+                        </Button>
+                      )}
                     </>
                   )}
                   {entry.operation !== "conversation" && (

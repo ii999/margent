@@ -11,6 +11,7 @@ import {
   applyTransaction,
   childBlocks,
   compose,
+  indexLeafBlocks,
   isLeafBlock,
   mapLeafBlocks,
   moveLayer,
@@ -19,8 +20,8 @@ import {
   type PatchLayer,
   type SourceVersion,
 } from "@interleaf/document";
-import type { Rule, RuleScope } from "@interleaf/protocol";
-import { changeTransaction } from "../rules/chain.js";
+import { inRuleScope, type Rule, type RuleScope } from "@interleaf/protocol";
+import { changeTransaction, ruleInput } from "../rules/chain.js";
 import { DECISION_LIMIT, type RuleSet, type UnstampedRuleRecord } from "./rule-records.js";
 
 export interface PlannedMove {
@@ -130,14 +131,18 @@ export function planMove({
 }: MoveInput): PlannedMove {
   const blocks = mapLeafBlocks(previous, next);
   const chapters = mapChapters(previous, next, blocks);
+  const prevLeaves = indexLeafBlocks(previous);
+  const nextLeaves = indexLeafBlocks(next);
+  const prevRules = ruleSet.rules.filter((rule) => rule.versionId === previous.id);
+  const prevPositions = new Map(prevRules.map((rule, index) => [rule.id, index]));
+  const positionOf = (id: string) => prevPositions.get(id);
 
   // Rules, under new IDs. Rules are ordered by creation time and then by ID, so copies created in
   // the same millisecond are a millisecond apart, in the order of the originals.
   const rules = new Map<string, Rule>();
   let rulesLeft = 0;
   let created = -Infinity;
-  for (const rule of ruleSet.rules) {
-    if (rule.versionId !== previous.id) continue;
+  for (const rule of prevRules) {
     const scope = mapScope(rule.scope, blocks, chapters);
     if (scope === undefined) {
       rulesLeft += 1;
@@ -152,20 +157,44 @@ export function planMove({
       createdAt: created,
     });
   }
+  const inScopeTarget = (ruleId: string, oldBlockId: string): string | undefined => {
+    const copy = rules.get(ruleId);
+    const target = blocks.get(oldBlockId);
+    if (copy === undefined || target === undefined) return undefined;
+    const leaf = nextLeaves.get(target);
+    return leaf !== undefined && inRuleScope(leaf, copy.scope) ? target : undefined;
+  };
+  const sameInput = (
+    ruleId: string,
+    oldBlockId: string,
+    newBlockId: string,
+    nextLayer: PatchLayer,
+  ): boolean => {
+    const prevLeaf = prevLeaves.get(oldBlockId);
+    const nextLeaf = nextLeaves.get(newBlockId);
+    const position = prevPositions.get(ruleId);
+    if (prevLeaf === undefined || nextLeaf === undefined || position === undefined) return false;
+    return (
+      ruleInput(previous, layer, prevLeaf.block, position, positionOf).text ===
+      ruleInput(next, nextLayer, nextLeaf.block, position, positionOf).text
+    );
+  };
   const results = [...rules.keys()].flatMap((ruleId) => ruleSet.results(previous.id, ruleId));
 
-  // The unpinned results that cannot move: those of rules left behind, and those whose patches
-  // do not all re-anchor to one block. Removing one moves the patches on it to the text below,
-  // which can change where a result above it lands, so the set grows until it is stable.
-  const ruleSetIds = new Set(
-    ruleSet.rules.filter((rule) => rule.versionId === previous.id).map((rule) => rule.id),
-  );
+  // The unpinned results that cannot move: those of rules left behind, those whose block no longer
+  // lies in the rule's mapped scope, and those whose patches do not all re-anchor to one block
+  // with the same rule input text. Removing one moves the patches on it to the text below, which
+  // can change where a result above it lands or what input it sees, so the set grows until stable.
+  const ruleSetIds = new Set(prevRules.map((rule) => rule.id));
   const stale = new Set<string>(
     layer.patches
       .filter((patch) => {
         const ruleId = ruleOf(patch);
         return (
-          !patch.pinned && ruleId !== undefined && ruleSetIds.has(ruleId) && !rules.has(ruleId)
+          !patch.pinned &&
+          ruleId !== undefined &&
+          ruleSetIds.has(ruleId) &&
+          inScopeTarget(ruleId, patch.anchor.blockId) === undefined
         );
       })
       .map((patch) => patch.id),
@@ -184,9 +213,9 @@ export function planMove({
         moved.layer.patches.find((patch) => patch.id === id),
       );
       const patches = found.filter((patch): patch is Patch => patch !== undefined);
-      const target = blocks.get(result.blockId);
-      // A result moves whole, onto the block whose text is the text it was computed from, and
-      // only while it cites no glossary entry that lost to another writer's.
+      const target = inScopeTarget(result.ruleId, result.blockId);
+      // A result moves whole, onto the block in scope whose input text is the text it was computed
+      // from, and only while it cites no glossary entry that lost to another writer's.
       if (
         target !== undefined &&
         patches.length > 0 &&
@@ -196,7 +225,8 @@ export function planMove({
           (patch) =>
             moved.results.get(patch.id)?.outcome === "reanchored" &&
             patch.anchor.blockId === target,
-        )
+        ) &&
+        sameInput(result.ruleId, result.blockId, target, moved.layer)
       ) {
         landing.set(`${result.ruleId}\u0000${result.blockId}`, target);
         continue;
@@ -248,10 +278,16 @@ export function planMove({
   for (const result of results) {
     const copy = rules.get(result.ruleId);
     if (copy === undefined) continue;
-    const blockId =
+    const candidate =
       result.outcome === "modified"
         ? landing.get(`${result.ruleId}\u0000${result.blockId}`)
-        : blocks.get(result.blockId);
+        : inScopeTarget(result.ruleId, result.blockId);
+    const blockId =
+      candidate !== undefined &&
+      (result.outcome === "modified" ||
+        sameInput(result.ruleId, result.blockId, candidate, moved.layer))
+        ? candidate
+        : undefined;
     if (blockId === undefined || result.glossary.some((id) => ruleSet.losingEntries.has(id)))
       continue;
     records.push({
@@ -271,7 +307,7 @@ export function planMove({
   }
   for (const [ruleId, copy] of rules) {
     for (const blockId of ruleSet.exclusions(previous.id, ruleId)) {
-      const mapped = blocks.get(blockId);
+      const mapped = inScopeTarget(ruleId, blockId);
       if (mapped !== undefined)
         records.push({
           kind: "ruleExcluded",

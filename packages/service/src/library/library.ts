@@ -1207,7 +1207,11 @@ export class Library {
     // missing, so it never supersedes a state that those records already give.
     const present = presentState(records, versionId);
     const ruleRecords = plan.records.filter((record) => !present.has(record));
-    const patches = plan.layer.patches.filter((patch) => !present.patches.has(patch.id));
+    const patches = plan.layer.patches.filter(
+      (patch) =>
+        !present.patches.has(patch.id) &&
+        !(patch.trigger.kind === "rule" && present.deletedRules.has(patch.trigger.ruleId)),
+    );
     this.#assertPresent(sourceId);
     if (ruleRecords.length > 0) await this.recordRules(sourceId, ruleRecords);
     // A removal while the rules were recorded leaves the rest unwritten and unremembered; a write
@@ -1933,6 +1937,7 @@ function renameVersion(document: SourceVersion, from: string, to: string): Sourc
 /** The state of a version that records already give: its rules, results, entries, and patches. */
 function presentState(records: readonly SourceRecord[], versionId: string) {
   const rules = new Set<string>();
+  const deletedRules = new Set<string>();
   const results = new Set<string>();
   const entries = new Set<string>();
   const patches = new Set<string>();
@@ -1942,6 +1947,7 @@ function presentState(records: readonly SourceRecord[], versionId: string) {
         if (record.rule.versionId === versionId) rules.add(record.rule.id);
         break;
       case "ruleDeleted":
+        deletedRules.add(record.ruleId);
         rules.add(record.ruleId);
         break;
       case "ruleResult":
@@ -1965,17 +1971,24 @@ function presentState(records: readonly SourceRecord[], versionId: string) {
   }
   return {
     patches,
+    deletedRules,
     has(record: UnstampedRuleRecord): boolean {
       switch (record.kind) {
         case "rule":
           return rules.has(record.rule.id);
         case "ruleResult":
-          return rules.has(record.ruleId) && results.has(`${record.ruleId}\u0000${record.blockId}`);
+          return (
+            deletedRules.has(record.ruleId) ||
+            results.has(`${record.ruleId}\u0000${record.blockId}`)
+          );
         case "ruleExcluded":
-          return results.has(`excluded\u0000${record.ruleId}\u0000${record.blockId}`);
+          return (
+            deletedRules.has(record.ruleId) ||
+            results.has(`excluded\u0000${record.ruleId}\u0000${record.blockId}`)
+          );
         case "glossaryEntry":
         case "ruleDecision":
-          return entries.has(record.id);
+          return deletedRules.has(record.ruleId) || entries.has(record.id);
         default:
           return false;
       }

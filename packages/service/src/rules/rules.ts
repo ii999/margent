@@ -399,10 +399,17 @@ export class Rules {
     }
   }
 
-  async retry(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+  retry(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+    return this.exclusive(sourceId, () => this.#retryRule(sourceId, ruleId));
+  }
+
+  async #retryRule(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+    await this.#options.documents.current(sourceId);
     const ruleSet = await this.#ruleSet(sourceId);
     const rule = ruleSet.rules.find((candidate) => candidate.id === ruleId);
-    if (rule === undefined) return NOT_FOUND;
+    if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     for (const result of ruleSet.results(rule.versionId, ruleId)) {
       if (result.outcome === "failed")
         this.#retry.add(runningKey(sourceId, ruleId, result.blockId));

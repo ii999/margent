@@ -14,6 +14,8 @@ import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
   readonly source: SourceVersion;
+  /** An earlier version, shown read-only without controls that change patches or start threads. */
+  readonly readOnly?: boolean;
   /**
    * The number of words each running operation's result is expected to have, by the ID of its
    * provisional patch, for the place reserved before its first words arrive.
@@ -70,7 +72,7 @@ export function decorateChapter(
 ): () => void {
   const hosts = new Map<string, HTMLElement>();
   const addFollow = (element: Element, patch: Patch) => {
-    if (patch.author === "agent")
+    if (patch.author === "agent" && !view.readOnly)
       element.append(
         button(view.t("chat.follow"), () => {
           element.closest<HTMLElement>("[popover]")?.hidePopover();
@@ -136,9 +138,13 @@ export function decorateChapter(
       label(t("patch.rewrite")),
       sourceCopy,
       rewriteCopy,
-      button(t("patch.disable"), () => {
-        view.toggle(patch);
-      }),
+      ...(view.readOnly
+        ? []
+        : [
+            button(t("patch.disable"), () => {
+              view.toggle(patch);
+            }),
+          ]),
       button(t("patch.close"), () => {
         comparison.hidden = true;
       }),
@@ -285,13 +291,21 @@ export function decorateChapter(
       popup.append(
         label(t(`patch.author.${patch.author}`)),
         content,
-        button(t(patch.pinned ? "patch.unpin" : "patch.pin"), () => {
-          view.pin(patch);
-        }),
-        button(t("action.dismiss"), () => {
-          popup.hidePopover();
-          if (!patch.pinned) view.dismiss(patch);
-        }),
+        ...(view.readOnly
+          ? [
+              button(t("action.close"), () => {
+                popup.hidePopover();
+              }),
+            ]
+          : [
+              button(t(patch.pinned ? "patch.unpin" : "patch.pin"), () => {
+                view.pin(patch);
+              }),
+              button(t("action.dismiss"), () => {
+                popup.hidePopover();
+                if (!patch.pinned) view.dismiss(patch);
+              }),
+            ]),
         button(t("patch.editDetails"), () => {
           popup.hidePopover();
           view.inspect(patch);
