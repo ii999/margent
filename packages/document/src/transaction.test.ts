@@ -50,6 +50,17 @@ describe("client transactions", () => {
       const result = applyClientTransaction(layer, { operations: [operation] });
       expect(result).toMatchObject({ ok: true, value: { layer: { patches: [off] } } });
     }
+    const reanchored: ConversationPatch = { ...patch, anchor: { blockId: "b1", quote: "beta" } };
+    const moved = applyClientTransaction(layer, {
+      operations: [{ type: "replace", expected: patch, patch: reanchored }],
+    });
+    expect(moved).toMatchObject({ ok: true, value: { layer: { patches: [reanchored] } } });
+    if (moved.ok) {
+      expect(applyClientTransaction(moved.value.layer, moved.value.inverse)).toMatchObject({
+        ok: true,
+        value: { layer },
+      });
+    }
     expect(apply(layer, remove)).toEqual(emptyLayer);
   });
 });

@@ -13,6 +13,7 @@ import type {
   SourceOrigin,
   TrustLevel,
 } from "@interleaf/protocol";
+import { DiagnosticError } from "../diagnostics.js";
 import type { Stamped } from "./clock.js";
 import type { HistoryErasure } from "./memory-records.js";
 import type { AnyRuleRecord } from "./rule-records.js";
@@ -28,6 +29,13 @@ export interface VersionMetadata {
   readonly origin: SourceOrigin;
   /** Milliseconds since the Unix epoch. */
   readonly importedAt: number;
+  /** The version this one was made from when its origin changed. Absent in a first version. */
+  readonly previous?: string;
+  /**
+   * For a Markdown file set, its folder with symbolic links resolved, from which every later
+   * version's text has to come. Absent for other kinds and in versions written before.
+   */
+  readonly folder?: string;
 }
 
 export interface StoredFile {
@@ -51,7 +59,7 @@ export interface StoredVersion {
 
 export interface StoredSource {
   readonly id: string;
-  /** Ordered by time of import, the latest last. */
+  /** Ordered by time of import and then by ID, the latest last. */
   readonly versions: readonly StoredVersion[];
 }
 
@@ -61,7 +69,35 @@ export interface StoredSource {
  * standing rewrite rules are described in rule-records.ts.
  */
 export type SourceRecord =
-  PatchRecord | TrustRecord | FictionRecord | ScanRecord | ConversationDeletion | AnyRuleRecord;
+  | PatchRecord
+  | TrustRecord
+  | FictionRecord
+  | ScanRecord
+  | ConversationDeletion
+  | VersionMoveRecord
+  | FolderBinding
+  | AnyRuleRecord;
+
+/**
+ * Marks that the layer and rules of version `versionId` were moved to it from version `from`,
+ * which the records before it in the same log hold. A version made from another that no writer's
+ * marker names has yet to be moved.
+ */
+export type VersionMoveRecord = Stamped & {
+  readonly kind: "versionMoved";
+  readonly versionId: string;
+  readonly from: string;
+};
+
+/**
+ * The folder, with symbolic links resolved, that a Markdown file set's text has to come from, for
+ * a set whose versions were written before `version.toml` kept it. The first check of such a set
+ * records it, and later checks keep to the earliest record.
+ */
+export type FolderBinding = Stamped & {
+  readonly kind: "folderBound";
+  readonly folder: string;
+};
 
 /**
  * Permanently removes a source from the library, whichever writer's log holds the record. It holds
@@ -242,11 +278,26 @@ export interface LibraryStorage {
    * cannot be read, so that no record of it is lost.
    */
   appendRemoval(record: SourceRemoval): Promise<void>;
-  /** Removes a source's whole folder, every writer's files in it, without following links. */
+  /**
+   * Whether a removal record that storage has written or read names the source, which it knows
+   * before it hands the read to the removal observer.
+   */
+  isSourceRemoved(sourceId: string): boolean;
+  /** How many sources storage knows as removed, which grows with every removal it marks. */
+  removedSourceCount(): number;
+  /**
+   * Removes a source's whole folder, every writer's files in it, without following links. Every
+   * write under the folder refuses a removed source with `SourceRemovedError`, and the erasure
+   * waits for those that are running.
+   */
   eraseSource(sourceId: string): Promise<void>;
   /** Writes a complete version. A version that was not written completely is never listed. */
   writeVersion(sourceId: string, versionId: string, version: NewVersion): Promise<void>;
   readDocument(sourceId: string, versionId: string): Promise<SourceVersion>;
+  /** The names of a version's assets. */
+  listAssets(sourceId: string, versionId: string): Promise<string[]>;
+  /** The original files of a version, as the import read them. */
+  readOriginals(sourceId: string, versionId: string): Promise<StoredFile[]>;
   /** The bytes of an asset, or undefined when the version has no asset of that name. */
   readAsset(sourceId: string, versionId: string, name: string): Promise<Uint8Array | undefined>;
   /**
@@ -294,3 +345,10 @@ export interface LibraryStorage {
 export type StampedConversationRecord = ConversationRecord & Stamped;
 export type StampedProfileRecord = ProfileRecord & Stamped;
 export type StampedHistoryRecord = HistoryRecord & Stamped;
+
+/** A write that storage refused because the source was removed from the library. */
+export class SourceRemovedError extends DiagnosticError {
+  constructor(readonly sourceId: string) {
+    super(`Source ${sourceId} was removed from the library.`);
+  }
+}

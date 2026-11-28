@@ -45,8 +45,11 @@ const resubscribed: ServerMessage = {
   transactions: [],
 };
 
-function replayed(popovers: { operationId: string; body: Block[] }[] = []): ServerMessage {
-  return { type: "operationsReplayed", sourceId, popovers };
+function replayed(
+  popovers: { operationId: string; body: Block[] }[] = [],
+  ended: Extract<ServerMessage, { type: "operationsReplayed" }>["ended"] = [],
+): ServerMessage {
+  return { type: "operationsReplayed", sourceId, popovers, ended };
 }
 
 /** Starts an operation from this window, so that the tracker shows its popover. */
@@ -79,7 +82,7 @@ describe("operations after a reconnection", () => {
     tracker.receive(replayed());
 
     expect(tracker.running).toEqual([]);
-    const shown = tracker.provisional({ patches: [] }).patches;
+    const shown = tracker.provisional({ patches: [] }, "version001").patches;
     expect(shown.filter((patch) => patch.id.startsWith(PROVISIONAL_PREFIX))).toEqual([]);
   });
 
@@ -120,6 +123,97 @@ describe("operations after a reconnection", () => {
 
     expect(tracker.running).toEqual([]);
     expect(tracker.popover).toMatchObject({ operationId: "op-1", body: answer });
+    expect(tracker.report).toBeUndefined();
+  });
+
+  it("reports the outcome of this window's operation that ended while it subscribed again", async () => {
+    const tracker = new OperationTracker(sourceId);
+    let transactionId = "";
+    await tracker.start({
+      request: {
+        versionId: "version001",
+        action: "background",
+        selection: { kind: "prose", anchor, text: "ledger" },
+        readerLanguage: "en",
+      },
+      expect: (id) => {
+        transactionId = id;
+      },
+    });
+    tracker.receive(started("op-1", transactionId, "insertBlocks"));
+    tracker.receive(output("op-1", "A partial answer"));
+
+    // The window opens a new version; the operation fails before its new subscription is answered.
+    tracker.receive(resubscribed);
+    const failed = { kind: "failed", reason: "sourceUpdated" } as const;
+    tracker.receive(
+      replayed(
+        [],
+        [
+          { operationId: "op-1", transactionId, action: "background", outcome: failed },
+          { operationId: "op-2", transactionId: "t-other", action: "meaning", outcome: failed },
+        ],
+      ),
+    );
+    expect(tracker.running).toEqual([]);
+    expect(tracker.report).toEqual({ kind: "sourceUpdated", action: "background" });
+
+    // A later replay repeats the outcome, which the window has already reported.
+    tracker.dismissReport();
+    tracker.receive(resubscribed);
+    tracker.receive(
+      replayed([], [{ operationId: "op-1", transactionId, action: "background", outcome: failed }]),
+    );
+    expect(tracker.report).toBeUndefined();
+  });
+
+  it("reports each outcome of one replay, and a popover's failure instead of losing it", async () => {
+    const tracker = new OperationTracker(sourceId);
+    const first = await startOwn(tracker);
+    tracker.receive(started("op-1", first, "popover"));
+    let second = "";
+    await tracker.start({
+      request: {
+        versionId: "version001",
+        action: "background",
+        selection: { kind: "prose", anchor, text: "ledger" },
+        readerLanguage: "en",
+      },
+      expect: (id) => {
+        second = id;
+      },
+    });
+    tracker.receive(started("op-2", second, "insertBlocks"));
+
+    tracker.receive(resubscribed);
+    tracker.receive(
+      replayed(
+        [],
+        [
+          {
+            operationId: "op-1",
+            transactionId: first,
+            action: "meaning",
+            outcome: { kind: "failed", reason: "provider", message: "Rate limit reached." },
+          },
+          {
+            operationId: "op-2",
+            transactionId: second,
+            action: "background",
+            outcome: { kind: "failed", reason: "sourceUpdated" },
+          },
+        ],
+      ),
+    );
+    expect(tracker.popover).toBeUndefined();
+    expect(tracker.report).toEqual({
+      kind: "provider",
+      action: "meaning",
+      message: "Rate limit reached.",
+    });
+    tracker.dismissReport();
+    expect(tracker.report).toEqual({ kind: "sourceUpdated", action: "background" });
+    tracker.dismissReport();
     expect(tracker.report).toBeUndefined();
   });
 

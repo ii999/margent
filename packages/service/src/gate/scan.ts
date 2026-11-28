@@ -48,6 +48,8 @@ export class Scanner {
   /** Stops the scans of one source version, by `source/version`. */
   readonly #controllers = new Map<string, AbortController>();
   readonly #controller = new AbortController();
+  /** The last decision about each source version's scan, by `source/version`. */
+  readonly #decisions = new Map<string, Promise<unknown>>();
 
   constructor(options: ScannerOptions) {
     this.#options = options;
@@ -59,55 +61,96 @@ export class Scanner {
   }
 
   /**
-   * Runs the scan of a source that was just imported when it is untrusted and the budget mode lets
-   * the scan run, and records why it did not run otherwise.
+   * Runs the scan of a source version that was just imported or made when the source is untrusted
+   * and the budget mode lets the scan run, and records why it did not run otherwise. Without
+   * `versionId` it is the latest version. A version that has a scan outcome or a running scan
+   * keeps it.
    */
-  async afterImport(sourceId: string): Promise<void> {
-    const summary = await this.#options.library.summary(sourceId);
+  async afterImport(sourceId: string, versionId?: string): Promise<void> {
+    const { library, installation, settings } = this.#options;
+    const summary = await library.summary(sourceId);
     if (summary?.trust !== "untrusted") return;
-    if (!this.#options.installation.scansImports) {
-      await this.#options.library.recordScan(sourceId, summary.versionId, {
-        outcome: "skipped",
-        reason: "budget",
-        flagged: [],
-      });
-      return;
-    }
-    if (this.#options.settings.model() === undefined) {
-      await this.#options.library.recordScan(sourceId, summary.versionId, {
-        outcome: "skipped",
-        reason: "noCredential",
-        flagged: [],
-      });
-      return;
-    }
-    await this.start(sourceId);
+    if (versionId !== undefined && summary.versionId !== versionId) return;
+    const version = versionId ?? summary.versionId;
+    await this.#decide(sourceId, version, async () => {
+      const current = await library.summary(sourceId);
+      if (current?.trust !== "untrusted" || current.versionId !== version) return;
+      if (await library.scanRecorded(sourceId, version)) return;
+      if (!installation.scansImports) {
+        await library.recordScan(sourceId, version, {
+          outcome: "skipped",
+          reason: "budget",
+          flagged: [],
+        });
+        return;
+      }
+      const model = settings.model();
+      if (model === undefined) {
+        await library.recordScan(sourceId, version, {
+          outcome: "skipped",
+          reason: "noCredential",
+          flagged: [],
+        });
+        return;
+      }
+      this.#begin(sourceId, version, model);
+    });
   }
 
-  /** Starts the scan of a source's latest version, which the reader asked for. */
-  async start(sourceId: string): Promise<ScanStart> {
+  /**
+   * Starts the scan of a source version, the latest one without `versionId`, which the reader or
+   * an import asked for.
+   */
+  async start(sourceId: string, versionId?: string): Promise<ScanStart> {
     const summary = await this.#options.library.summary(sourceId);
     if (summary === undefined) return "notFound";
     if (summary.trust !== "untrusted") return "notNeeded";
     const model = this.#options.settings.model();
     if (model === undefined) return "noCredential";
-    const key = `${sourceId}/${summary.versionId}`;
+    const version = versionId ?? summary.versionId;
+    return this.#decide(sourceId, version, () =>
+      Promise.resolve(this.#begin(sourceId, version, model)),
+    );
+  }
+
+  /**
+   * Runs the decisions about one source version's scan one after another, so that an automatic
+   * scan sees the outcome or the running scan of one that the reader started.
+   */
+  #decide<T>(sourceId: string, versionId: string, decision: () => Promise<T>): Promise<T> {
+    const key = `${sourceId}/${versionId}`;
+    const next = (this.#decisions.get(key) ?? Promise.resolve()).then(decision);
+    const barrier = next.catch(() => undefined);
+    this.#decisions.set(key, barrier);
+    void barrier.then(() => {
+      if (this.#decisions.get(key) === barrier) this.#decisions.delete(key);
+    });
+    return next;
+  }
+
+  /** Starts the scan of a source version unless it is running. */
+  #begin(
+    sourceId: string,
+    version: string,
+    model: { readonly provider: string; readonly id: string; readonly contextWindow: number },
+  ): ScanStart {
+    const key = `${sourceId}/${version}`;
     if (this.#running.has(key)) return "started";
     const { library } = this.#options;
     const controller = new AbortController();
     this.#controllers.set(key, controller);
-    library.setScanning(sourceId, summary.versionId, true);
+    library.setScanning(sourceId, version, true);
     this.#options.broadcast({ type: "libraryChanged" });
     const signal = AbortSignal.any([this.#controller.signal, controller.signal]);
-    const run = this.#scan(sourceId, summary.versionId, model, signal)
+    const run = this.#scan(sourceId, version, model, signal)
       .catch((error: unknown) => {
         this.#options.log(
           `the scan of a source failed: ${error instanceof Error ? error.name : "error"}`,
         );
-        return library.recordScan(sourceId, summary.versionId, { outcome: "failed", flagged: [] });
+        return library.recordScan(sourceId, version, { outcome: "failed", flagged: [] });
       })
       .finally(() => {
-        library.setScanning(sourceId, summary.versionId, false);
+        library.setScanning(sourceId, version, false);
         this.#running.delete(key);
         this.#controllers.delete(key);
         this.#options.broadcast({ type: "libraryChanged" });

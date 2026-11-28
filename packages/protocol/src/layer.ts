@@ -334,6 +334,13 @@ export const LayerSnapshot = Type.Object({
 });
 export type LayerSnapshot = Static<typeof LayerSnapshot>;
 
+/** The patch layer of an earlier version of a source, which no client changes. */
+export const VersionLayerResponse = Type.Object({
+  versionId: Id,
+  layer: Type.Unsafe<PatchLayer>(Type.Object({ patches: Type.Array(Type.Unknown()) })),
+});
+export type VersionLayerResponse = Static<typeof VersionLayerResponse>;
+
 /**
  * The client's request, over the events connection, to receive the layer of a source and every
  * later transaction of it. `after` names the epoch and the number of the last transaction the

@@ -4,6 +4,7 @@ import {
   isLeafBlock,
   type InsertBlocksPatch,
   type RewritePatch,
+  applyClientTransaction,
   applyTransaction,
   createLayer,
   type Block,
@@ -17,6 +18,7 @@ import {
 import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
 import { termKey } from "@interleaf/protocol";
 import type {
+  UpdateSourceResponse,
   AgentStatus,
   CreateRuleRequest,
   GlossReport,
@@ -331,6 +333,11 @@ export async function library(
     readonly dropFirstGlossResponse?: boolean;
     readonly rules?: readonly Rule[];
     readonly agent?: AgentStatus;
+    readonly conversations?: readonly (ConversationResponse & {
+      readonly title: string;
+      readonly createdAt: number;
+      readonly updatedAt: number;
+    })[];
   } = {},
 ) {
   let rules: Rule[] = [...(options.rules ?? [])];
@@ -345,7 +352,16 @@ export async function library(
   const glossReports: GlossReport[] = [];
   let dropGlossResponse = options.dropFirstGlossResponse;
   const fixtureChapter = options.chapter ?? chapter;
-  const chapters = [fixtureChapter, ...(options.otherChapters ?? [])];
+  let chapters = [fixtureChapter, ...(options.otherChapters ?? [])];
+  /** The version the source's layer belongs to; earlier versions keep their chapters and layer. */
+  let current = versionId;
+  const earlier: {
+    readonly id: string;
+    readonly importedAt: number;
+    readonly chapters: readonly Chapter[];
+    readonly layer: PatchLayer;
+  }[] = [];
+  let updateAnswer: UpdateSourceResponse = { outcome: "unchanged" };
   const profile = new Map(options.profile?.map((entry) => [entry.id, entry]));
   let explained = [...(options.history?.explained ?? [])];
   let passages = options.history?.passages ?? 0;
@@ -364,6 +380,8 @@ export async function library(
     authors: ["Source author"],
     origin: { kind: "path", path: "/fixture.txt" },
     importedAt: 1,
+    versionCount: 1,
+    observed: true,
     trust: "untrusted",
     trustBasis: "default",
     fiction: false,
@@ -384,6 +402,19 @@ export async function library(
   const submissions: SubmitTransactionRequest[] = [];
   const conversations = new Map<string, ConversationResponse>();
   const summaries = new Map<string, ConversationSummary>();
+  for (const chat of options.conversations ?? []) {
+    const { title, createdAt, updatedAt, ...detail } = chat;
+    conversations.set(chat.id, { ...detail, messages: [...chat.messages] });
+    summaries.set(chat.id, {
+      id: chat.id,
+      scope: chat.scope,
+      ...(chat.patchId === undefined ? {} : { patchId: chat.patchId }),
+      title,
+      createdAt,
+      updatedAt,
+      messageCount: chat.messages.length,
+    });
+  }
   const senders = new Map<string, string>();
   const waiting = new Map<string, string>();
   const advance = (chat: ConversationResponse) => {
@@ -425,6 +456,8 @@ export async function library(
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
   const running = new Map<string, { started: OperationMessage; text: string }>();
+  /** The outcomes of ended operations other than popovers, which a replay repeats. */
+  const ended: Extract<ServerMessage, { type: "operationsReplayed" }>["ended"][number][] = [];
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
   };
@@ -437,8 +470,12 @@ export async function library(
   const changeChat = (conversationId: string) => {
     broadcast({ type: "conversationChanged", sourceId, conversationId });
   };
-  const apply = (transaction: Transaction, transactionId: string = crypto.randomUUID()) => {
-    const result = applyTransaction(layer, transaction);
+  const apply = (
+    transaction: Transaction,
+    transactionId: string = crypto.randomUUID(),
+    asClient = false,
+  ) => {
+    const result = (asClient ? applyClientTransaction : applyTransaction)(layer, transaction);
     if (!result.ok) return result;
     layer = result.value.layer;
     sequence += 1;
@@ -449,7 +486,7 @@ export async function library(
         JSON.stringify({
           type: "layerTransaction",
           sourceId,
-          versionId,
+          versionId: current,
           epoch: "test",
           transaction: numbered,
         }),
@@ -469,7 +506,7 @@ export async function library(
               JSON.stringify({
                 type: "layerTransactions",
                 sourceId,
-                versionId,
+                versionId: current,
                 epoch: "test",
                 transactions: log.filter(
                   (entry) => entry.sequence > (message.after?.sequence ?? 0),
@@ -480,7 +517,7 @@ export async function library(
             socket.send(
               JSON.stringify({
                 type: "layerSnapshot",
-                snapshot: { sourceId, versionId, epoch: "test", sequence, layer },
+                snapshot: { sourceId, versionId: current, epoch: "test", sequence, layer },
               }),
             );
           for (const chat of conversations.values())
@@ -515,6 +552,7 @@ export async function library(
                 operationId,
                 body: [...body],
               })),
+              ended,
             } satisfies ServerMessage),
           );
         }
@@ -537,7 +575,82 @@ export async function library(
     const rulesPath = `/api/sources/${sourceId}/rules`;
     const ruleId = path.startsWith(`${rulesPath}/`) ? (path.split("/")[5] ?? "") : "";
     const rule = rules.find((entry) => entry.id === ruleId);
-    if (path === `/api/sources/${sourceId}` && method === "GET" && documentHold !== undefined) {
+    const versionPath = new RegExp(
+      `^/api/sources/${sourceId}/versions(?:/([^/]+)(?:/(layer|chapters/[^/]+))?)?$`,
+      "u",
+    ).exec(path);
+    const blockPath = new RegExp(`^/api/sources/${sourceId}/blocks/([^/]+)$`, "u").exec(path);
+    const versionOf = (id: string | undefined) =>
+      id === current
+        ? { id: current, importedAt: sourceSummary.updatedAt ?? 1, chapters, layer }
+        : earlier.find((entry) => entry.id === id);
+    if (versionPath !== null && method === "GET") {
+      const [, id, part] = versionPath;
+      if (id === undefined) {
+        await route.fulfill({
+          json: {
+            versions: [
+              ...earlier.map((entry) => ({
+                id: entry.id,
+                title: sourceSummary.title,
+                importedAt: entry.importedAt,
+                current: false,
+              })),
+              {
+                id: current,
+                title: sourceSummary.title,
+                importedAt: sourceSummary.updatedAt ?? 1,
+                current: true,
+              },
+            ],
+          },
+        });
+        return;
+      }
+      const version = versionOf(id);
+      if (version === undefined) {
+        await route.fulfill({ status: 404, json: { error: "notFound" } });
+      } else if (part === "layer") {
+        await route.fulfill({ json: { versionId: version.id, layer: version.layer } });
+      } else if (part !== undefined) {
+        const chapterId = part.slice("chapters/".length);
+        await route.fulfill({
+          json: {
+            versionId: version.id,
+            chapter: version.chapters.find((entry) => entry.id === chapterId),
+          },
+        });
+      } else {
+        await route.fulfill({
+          json: {
+            source: sourceSummary,
+            versionId: version.id,
+            chapters: version.chapters.map((ch) => ({ id: ch.id, title: ch.title, headings: [] })),
+            flagged: [],
+          },
+        });
+      }
+    } else if (blockPath !== null && method === "GET") {
+      const blockId = decodeURIComponent(blockPath[1] ?? "");
+      const found = [versionOf(current), ...earlier]
+        .flatMap((version) =>
+          version === undefined
+            ? []
+            : version.chapters
+                .filter((entry) => containsBlock(entry.blocks, blockId))
+                .map((entry) => ({ chapterId: entry.id, versionId: version.id })),
+        )
+        .at(0);
+      await route.fulfill(
+        found === undefined ? { status: 404, json: { error: "notFound" } } : { json: found },
+      );
+    } else if (path === `/api/sources/${sourceId}/update` && method === "POST") {
+      await route.fulfill({ json: updateAnswer });
+    } else if (
+      path === `/api/sources/${sourceId}` &&
+      method === "GET" &&
+      documentHold !== undefined
+    ) {
       documentHold.routes.push(route);
       documentHold.entered();
     } else if (path === `/api/sources/${sourceId}` && method === "GET" && missingOnce) {
@@ -552,7 +665,7 @@ export async function library(
       removeSource();
       await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
     } else if (path === rulesPath && method === "GET") {
-      await route.fulfill({ json: { versionId, rules, failures: [] } });
+      await route.fulfill({ json: { versionId: current, rules, failures: [] } });
     } else if (path === rulesPath && method === "POST") {
       const body = route.request().postDataJSON() as CreateRuleRequest;
       ruleRequests.created.push(body);
@@ -919,7 +1032,7 @@ export async function library(
     } else if (path.endsWith("/transactions")) {
       const body = route.request().postDataJSON() as SubmitTransactionRequest;
       submissions.push(body);
-      const result = apply(body.transaction, body.transactionId);
+      const result = apply(body.transaction, body.transactionId, true);
       await route.fulfill({
         status: result.ok ? 200 : 409,
         json: result.ok
@@ -951,12 +1064,16 @@ export async function library(
       await route.fulfill({ status: 500, json: { error: "internal" } });
     else if (path.includes("/chapters/")) {
       await route.fulfill({
-        json: { versionId, chapter: chapters.find((ch) => ch.id === path.split("/").at(-1)) },
+        json: {
+          versionId: current,
+          chapter: chapters.find((ch) => ch.id === path.split("/").at(-1)),
+        },
       });
     } else {
       await route.fulfill({
         json: {
           source: sourceSummary,
+          versionId: current,
           chapters: chapters.map((ch) => ({ id: ch.id, title: ch.title, headings: [] })),
           flagged,
         },
@@ -970,7 +1087,7 @@ export async function library(
         type: "operationStarted",
         operationId,
         sourceId,
-        versionId,
+        versionId: request.versionId,
         transactionId: request.transactionId,
         action: request.action,
         form,
@@ -992,11 +1109,22 @@ export async function library(
       });
       current.text += text;
     },
-    end(outcome: OperationOutcome, transaction?: Transaction) {
+    /**
+     * Ends the operation. With `unseen`, no window receives the end, as when it ends while the
+     * windows are not subscribed, and only the next replay carries its outcome.
+     */
+    end(outcome: OperationOutcome, transaction?: Transaction, unseen = false) {
       running.delete(operationId);
       if (outcome.kind === "popover") popovers.set(operationId, outcome.body);
+      else
+        ended.push({
+          operationId,
+          transactionId: request.transactionId,
+          action: request.action,
+          outcome,
+        });
       if (transaction !== undefined) apply(transaction, request.transactionId);
-      broadcast({ type: "operationEnded", operationId, sourceId, outcome });
+      if (!unseen) broadcast({ type: "operationEnded", operationId, sourceId, outcome });
     },
   });
   return {
@@ -1105,6 +1233,7 @@ export async function library(
           const event: ServerMessage = {
             type: "conversationPopover",
             sourceId,
+            versionId,
             operationId,
             anchor: { blockId: "p2", quote: "observation" },
             body,
@@ -1214,8 +1343,58 @@ export async function library(
     get layer() {
       return layer;
     },
+    /** Sets the answer of the next checks for a newer version. */
+    answerUpdates(answer: UpdateSourceResponse) {
+      updateAnswer = answer;
+    },
+    /**
+     * Gives the source a new version with these chapters and layer, keeping the current one as an
+     * earlier version, and tells every window, as the service does when the origin changed.
+     */
+    newVersion(next: {
+      readonly id: string;
+      readonly chapters: readonly Chapter[];
+      readonly layer: PatchLayer;
+      readonly reanchored: number;
+      readonly detached: number;
+      readonly rulesLeft?: number;
+    }) {
+      const previous = current;
+      earlier.push({ id: current, importedAt: sourceSummary.updatedAt ?? 1, chapters, layer });
+      current = next.id;
+      chapters = [...next.chapters];
+      layer = next.layer;
+      sequence = 0;
+      log.length = 0;
+      sourceSummary = {
+        ...sourceSummary,
+        versionId: next.id,
+        versionCount: earlier.length + 1,
+        updatedAt: Date.UTC(2026, 10, 20 + earlier.length),
+      };
+      broadcast({
+        type: "sourceUpdated",
+        sourceId,
+        versionId: next.id,
+        previousVersionId: previous,
+        reanchored: next.reanchored,
+        detached: next.detached,
+        rulesLeft: next.rulesLeft ?? 0,
+      });
+      broadcast({ type: "libraryChanged" });
+    },
     get settings() {
       return settings;
     },
   };
+}
+
+function containsBlock(blocks: readonly Block[], id: string): boolean {
+  return blocks.some(
+    (block) =>
+      block.id === id ||
+      (block.type === "list"
+        ? block.items.some((item) => containsBlock(item.blocks, id))
+        : "blocks" in block && containsBlock(block.blocks, id)),
+  );
 }

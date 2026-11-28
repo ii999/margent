@@ -19,6 +19,8 @@ export interface ReaderOutput {
   /** Whether the input declares itself fiction, such as by the subjects of an EPUB file. */
   readonly fiction?: boolean;
   readonly originals: readonly OriginalFile[];
+  /** For a Markdown file set, the resolved folder its text came from. */
+  readonly folder?: string;
 }
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/iu;

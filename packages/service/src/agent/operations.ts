@@ -57,6 +57,12 @@ import type { AgentRuntime, CallUsage } from "./runtime.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
 const KEPT_POPOVERS = 100;
+/**
+ * How long the outcome of an ended operation is replayed to a window that subscribes again, such
+ * as one that opened a new version of the source meanwhile, and how many outcomes are kept.
+ */
+const ENDED_REPLAY_MS = 5 * 60_000;
+const ENDED_KEPT = 100;
 
 interface RunningOperation {
   readonly id: string;
@@ -111,6 +117,17 @@ export class Operations {
   readonly #options: OperationsOptions;
   readonly #running = new Map<string, RunningOperation>();
   readonly #popovers = new Map<string, KeptPopover>();
+  /** The recent outcomes of ended operations, other than popovers, in the order they ended. */
+  readonly #ended = new Map<
+    string,
+    {
+      readonly sourceId: string;
+      readonly transactionId: string;
+      readonly action: Action;
+      readonly outcome: OperationOutcome;
+      readonly endedAt: number;
+    }
+  >();
   /** The operations that have not ended, for tests and shutdown. */
   readonly #settled = new Set<Promise<void>>();
   /**
@@ -134,8 +151,14 @@ export class Operations {
     });
   }
 
-  /** Cancels the running operations of a removed source and drops its kept popovers. */
+  /**
+   * Cancels the running operations of a removed source and drops its kept popovers and the
+   * outcomes of its ended operations.
+   */
   #forget(sourceId: string): void {
+    for (const [operationId, ended] of this.#ended) {
+      if (ended.sourceId === sourceId) this.#ended.delete(operationId);
+    }
     for (const operation of this.#running.values()) {
       if (operation.sourceId === sourceId) operation.controller.abort();
     }
@@ -157,7 +180,7 @@ export class Operations {
       return { status: 422, body: { error: "actionNotOffered" } };
     }
     const current = await documents.current(sourceId);
-    const summary = await library.summary(sourceId);
+    const summary = current && (await library.summary(sourceId, current.versionId));
     if (current === undefined || summary === undefined) {
       return { status: 404, body: { error: "notFound" } };
     }
@@ -556,12 +579,32 @@ export class Operations {
       }
       outcome = cancelled ? { kind: "cancelled" } : { kind: "failed", reason: "internal" };
     }
+    // A removed source keeps nothing in memory, an operation that ended at its removal included.
+    if (outcome.kind !== "popover" && !this.#options.library.isSourceRemoved(operation.sourceId)) {
+      this.#ended.set(operation.id, {
+        sourceId: operation.sourceId,
+        transactionId: operation.transactionId,
+        action: operation.action,
+        outcome,
+        endedAt: Date.now(),
+      });
+      this.#forgetEnded();
+    }
     this.#options.broadcast({
       type: "operationEnded",
       operationId: operation.id,
       sourceId: operation.sourceId,
       outcome,
     });
+  }
+
+  /** Drops the outcomes that are too old or too many to replay. */
+  #forgetEnded(): void {
+    const oldest = Date.now() - ENDED_REPLAY_MS;
+    for (const [operationId, ended] of this.#ended) {
+      if (ended.endedAt >= oldest && this.#ended.size <= ENDED_KEPT) break;
+      this.#ended.delete(operationId);
+    }
   }
 
   /** Commits the result, or keeps it as a popover. */
@@ -633,7 +676,8 @@ export class Operations {
     );
     if (result.status !== 200) {
       await this.removeUnusedFetched(operation.sourceId);
-      return { kind: "failed", reason: "rejected" };
+      const versionChanged = "body" in result && result.body.error === "versionMismatch";
+      return { kind: "failed", reason: versionChanged ? "sourceUpdated" : "rejected" };
     }
     if (patch.operation === "insertBlocks") {
       await this.#recordExplanation(operation, patch.blocks);
@@ -695,6 +739,7 @@ export class Operations {
       type: "conversationPopover",
       operationId,
       sourceId: popover.sourceId,
+      versionId: popover.versionId,
       anchor: popover.anchor,
       body: [...popover.body],
     });
@@ -758,7 +803,16 @@ export class Operations {
     for (const [operationId, popover] of this.#popovers) {
       if (popover.sourceId === sourceId) popovers.push({ operationId, body: [...popover.body] });
     }
-    deliver({ type: "operationsReplayed", sourceId, popovers });
+    this.#forgetEnded();
+    const ended = [...this.#ended]
+      .filter(([, entry]) => entry.sourceId === sourceId)
+      .map(([operationId, { transactionId, action, outcome }]) => ({
+        operationId,
+        transactionId,
+        action,
+        outcome,
+      }));
+    deliver({ type: "operationsReplayed", sourceId, popovers, ended });
   }
 }
 

@@ -61,6 +61,7 @@ import {
   navigate,
   TEXT_SIZES,
   type AppContext,
+  type VersionUpdate,
 } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
@@ -105,12 +106,20 @@ import {
   type AgentSelection,
 } from "./AgentControls.js";
 import { languageName } from "./languages.js";
-import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
+import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
 import { PatchControls } from "./PatchControls.js";
+import { EarlierVersionBar, UpdateNotice, VersionMenu } from "./VersionControls.js";
 import { useReaderMemory } from "../reader-memory.js";
 import { ExplanationCard } from "./ExplanationCard.js";
 import { usePauseReport } from "./pauses.js";
 import type { TermMarker } from "../surface/explained-terms.js";
+
+/** The outline of the source's latest version, or of an earlier version without a position. */
+function readDocument(sourceId: string, versionId: string | undefined) {
+  return versionId === undefined
+    ? call("document", { sourceId }, null)
+    : call("versionDocument", { sourceId, versionId }, null);
+}
 
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
@@ -119,10 +128,35 @@ const STREAM_FRAME_MS = 100;
 
 type LoadState = "loading" | "ready" | "notFound" | "failed";
 
-export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: string }) {
+export function ReaderScreen({
+  app,
+  sourceId,
+  tracker,
+  earlier,
+  update,
+  onUpdated,
+  onDismissUpdate,
+}: {
+  app: AppContext;
+  sourceId: string;
+  /** The operations on the source, which the window follows while it shows the source. */
+  tracker: OperationTracker;
+  /** An earlier version of the source, shown read-only, and the block to open it at. */
+  earlier?: { readonly versionId: string; readonly blockId?: string };
+  /** The new version this window moved to, whose notice it shows. */
+  update?: VersionUpdate;
+  /** Called when the source gained a version, after the passage at the top was stored. */
+  onUpdated: (update: VersionUpdate) => void;
+  /** Called when the reader dismisses the update notice. */
+  onDismissUpdate: () => void;
+}) {
   const t = useT();
+  const readOnly = earlier !== undefined;
+  const earlierVersion = earlier?.versionId;
+  const [checkNotice, setCheckNotice] = useState<string>();
+  /** Counts the requests to open the list of detached patches from the update notice. */
+  const [showDetached, setShowDetached] = useState(0);
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
-  const tracker = useMemo(() => new OperationTracker(sourceId), [sourceId]);
   const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
   const hostsRef = useRef(threadHosts);
   const [threadToOpen, setThreadToOpen] = useState<string>();
@@ -155,7 +189,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     [removeChat],
   );
   const threadIds = chats.entries
-    ?.filter((entry) => entry.scope === "passage" && !entry.passageUnavailable)
+    ?.filter((entry) => entry.scope === "passage" && (readOnly || !entry.passageUnavailable))
     .map(({ id }) => id)
     .sort()
     .join(",");
@@ -223,14 +257,23 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const [page, setPage] = useState<PageReport | undefined>();
   const pageRef = useRef<PageReport | undefined>(undefined);
   // The layer of the view: the session's layer with a provisional patch for each operation that
-  // is streaming into the document.
+  // is streaming into the document. An earlier version shows its stored layer alone.
   const viewLayer = useMemo(
-    () => tracker.provisional(session.layer),
-    [tracker, session, revision, operationRevision],
+    () => (readOnly ? session.layer : tracker.provisional(session.layer, session.versionId)),
+    [tracker, session, readOnly, revision, operationRevision],
   );
   const composed = useMemo(
     () => (source === undefined ? undefined : compose(source, viewLayer)),
     [source, viewLayer],
+  );
+  const detached = useMemo(
+    () =>
+      new Set(
+        [...(composed?.patches ?? [])]
+          .filter(([, status]) => status.status === "detached")
+          .map(([id]) => id),
+      ),
+    [composed],
   );
   const leafIndex = useMemo(
     () => (source === undefined ? undefined : indexLeafBlocks(source)),
@@ -351,11 +394,12 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const streaming = useMemo(
     () =>
       new Map(
-        tracker.running
+        tracker
+          .runningOn(readOnly ? undefined : session.versionId)
           .filter((operation) => operation.form === "insertBlocks")
           .map((operation) => [`${PROVISIONAL_PREFIX}${operation.id}`, operation.targetWords]),
       ),
-    [tracker, operationRevision],
+    [tracker, session, readOnly, operationRevision],
   );
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
@@ -367,6 +411,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         ? undefined
         : {
             source,
+            readOnly,
             layer: viewLayer,
             composed,
             ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
@@ -399,11 +444,12 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
                 operations: [{ type: "remove", patchId: patch.id, expected: patch }],
               });
             },
-            previews,
+            ...(readOnly ? {} : { previews }),
             glosses,
           },
     [
       source,
+      readOnly,
       composed,
       viewLayer,
       document_?.flagged,
@@ -422,14 +468,35 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     const unsubscribe = session.onChange(() => {
       setRevision((value) => value + 1);
     });
+    if (earlierVersion !== undefined) {
+      // An earlier version's layer is read once; no client changes it.
+      void call("versionLayer", { sourceId, versionId: earlierVersion }, null).then(
+        (response) => {
+          if (response !== null)
+            session.receive({
+              type: "layerSnapshot",
+              snapshot: {
+                sourceId,
+                versionId: earlierVersion,
+                epoch: "earlier",
+                sequence: 0,
+                layer: response.layer,
+              },
+            });
+        },
+        () => undefined,
+      );
+      return unsubscribe;
+    }
     app.connection.subscribeLayer(sourceId, session);
     return () => {
       unsubscribe();
       app.connection.closeLayer(sourceId);
     };
-  }, [app.connection, session, sourceId]);
+  }, [app.connection, session, sourceId, earlierVersion]);
 
   useEffect(() => {
+    if (readOnly) return;
     const unsubscribe = rules.onChange(() => {
       setRuleRevision((value) => value + 1);
     });
@@ -444,7 +511,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       unsubscribe();
       unlisten();
     };
-  }, [app.connection, rules]);
+  }, [app.connection, rules, readOnly]);
 
   useEffect(() => {
     surfaceRef.current?.setApplying(rules.applyingBlocks);
@@ -481,7 +548,6 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       timer = window.setTimeout(show, Math.max(0, STREAM_FRAME_MS - (performance.now() - shown)));
     });
     const unlisten = app.connection.onMessage((message) => {
-      tracker.receive(message);
       if (message.type === "navigate" && message.sourceId === sourceId) {
         if (message.kind === "jump") callbacks.current.jump(message.target.blockId);
         else {
@@ -504,7 +570,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const flushPosition = useCallback(async () => {
     const waiting = pending.current;
     const versionId = versionRef.current;
-    if (waiting === undefined || versionId === undefined) {
+    if (waiting === undefined || versionId === undefined || earlierVersion !== undefined) {
       return;
     }
     window.clearTimeout(waiting.timer);
@@ -512,7 +578,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     await call("setPosition", { sourceId }, { versionId, position: waiting.position }).catch(
       () => undefined,
     );
-  }, [sourceId]);
+  }, [sourceId, earlierVersion]);
 
   const reportPosition = useCallback(
     (position: ViewPosition) => {
@@ -587,6 +653,15 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     const top = surfaceRef.current?.topPosition();
     return top && chapterRef.current ? { chapterId: chapterRef.current, ...top } : undefined;
   };
+  // The handler of a new version runs from a long-lived listener, so it reads these through refs.
+  const positionRef = useRef(() => surfaceRef.current?.topPosition());
+  positionRef.current = () => surfaceRef.current?.topPosition();
+  const reportPositionRef = useRef(reportPosition);
+  reportPositionRef.current = reportPosition;
+  const flushPositionRef = useRef(flushPosition);
+  flushPositionRef.current = flushPosition;
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
   const jump = (blockId: string) => {
     const chapter = locations.get(blockId)?.chapter;
     if (!chapter || !source) return;
@@ -679,7 +754,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
   const reportView = (view: ReadingView): void => {
     readingView.current = view;
     const versionId = versionRef.current;
-    if (versionId === undefined) return;
+    if (versionId === undefined || readOnly) return;
+    rules.viewing(versionId);
     app.connection.send({
       type: "readingWindow",
       sourceId,
@@ -913,7 +989,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
 
   /** Reads the document again, and returns to the library when its source was removed. */
   const refreshDocument = useCallback(() => {
-    void call("document", { sourceId }, null).then(
+    void readDocument(sourceId, earlierVersion).then(
       (response) => {
         if (response !== null) setDocument(response);
       },
@@ -922,7 +998,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         if (isSourceRemoved(error)) setRemoved(true);
       },
     );
-  }, [sourceId]);
+  }, [sourceId, earlierVersion]);
 
   // Load the document and open it at the stored position.
   useEffect(() => {
@@ -944,7 +1020,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
       else setState(failure);
     };
-    call("document", { sourceId }, null).then(
+    readDocument(sourceId, earlierVersion).then(
       async (response) => {
         if (cancelled() || response === null) {
           return;
@@ -956,7 +1032,13 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         // whether every chapter loaded.
         let failed = false;
         const requests = response.chapters.map((chapter) =>
-          call("chapter", { sourceId, chapterId: chapter.id }, null),
+          earlierVersion === undefined
+            ? call("chapter", { sourceId, chapterId: chapter.id }, null)
+            : call(
+                "versionChapter",
+                { sourceId, versionId: earlierVersion, chapterId: chapter.id },
+                null,
+              ),
         );
         for (const pending of requests) {
           void pending.catch((error: unknown) => {
@@ -997,12 +1079,30 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     return () => {
       request.cancelled = true;
     };
-  }, [sourceId, session, loadAttempt, connection, refreshDocument]);
+  }, [sourceId, session, loadAttempt, connection, refreshDocument, earlierVersion]);
 
   useEffect(() => {
-    return connection.onMessage((message) => {
+    let active = true;
+    const unlisten = connection.onMessage((message) => {
       if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
         setRemoved(true);
+      } else if (
+        message.type === "sourceUpdated" &&
+        message.sourceId === sourceId &&
+        earlierVersion === undefined
+      ) {
+        // The passage at the top is stored first, so that the new version opens at it.
+        const top = positionRef.current();
+        if (top !== undefined) reportPositionRef.current(top);
+        void flushPositionRef.current().then(() => {
+          if (!active) return;
+          onUpdatedRef.current({
+            sourceId,
+            reanchored: message.reanchored,
+            detached: message.detached,
+            rulesLeft: message.rulesLeft,
+          });
+        });
       } else if (
         message.type === "hello" &&
         (stateRef.current === "failed" || stateRef.current === "notFound")
@@ -1016,7 +1116,11 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         refreshDocument();
       }
     });
-  }, [connection, sourceId, refreshDocument]);
+    return () => {
+      active = false;
+      unlisten();
+    };
+  }, [connection, sourceId, refreshDocument, earlierVersion]);
 
   const opened = useRef(false);
   useEffect(() => {
@@ -1027,12 +1131,18 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     surfaceRef.current?.setFontSize(textSize);
     const position = document_.position;
     const first = document_.chapters[0];
-    if (position !== undefined) {
+    const target =
+      earlier?.blockId === undefined || source === undefined
+        ? undefined
+        : indexLeafBlocks(source).get(earlier.blockId);
+    if (target !== undefined && earlier?.blockId !== undefined) {
+      openChapter(target.chapterId, { blockId: earlier.blockId, offset: 0 }, true);
+    } else if (position !== undefined) {
       openChapter(position.chapterId, { blockId: position.blockId, offset: position.offset });
     } else if (first !== undefined) {
       openChapter(first.id);
     }
-  }, [document_, openChapter, textSize, patchView]);
+  }, [document_, openChapter, textSize, patchView, earlier?.blockId, source]);
 
   useEffect(() => {
     const chapter = composed?.chapters.find((entry) => entry.id === chapterRef.current);
@@ -1052,8 +1162,8 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
     };
     window.document.addEventListener("visibilitychange", onHidden);
     interleaf.prepareToClose = flushPosition;
-    interleaf.undo = async () => (isEditing() ? false : session.undo());
-    interleaf.redo = async () => (isEditing() ? false : session.redo());
+    interleaf.undo = async () => (isEditing() || readOnly ? false : session.undo());
+    interleaf.redo = async () => (isEditing() || readOnly ? false : session.redo());
     const onKey = (event: KeyboardEvent): void => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z" || isEditing())
         return;
@@ -1069,7 +1179,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       interleaf.redo = () => Promise.resolve(false);
       void flushPosition();
     };
-  }, [flushPosition, session]);
+  }, [flushPosition, session, readOnly]);
 
   const allowBlocked = async (): Promise<void> => {
     if (activeBlocked === undefined) return;
@@ -1222,6 +1332,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
       id={id}
       reader={chatReader}
       thread={thread}
+      readOnly={readOnly}
       replyDisabled={chats.entries?.find((entry) => entry.id === id)?.passagePending === true}
       onClose={closeConversation}
       preview={
@@ -1338,16 +1449,18 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         >
           <PlusIcon />
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={chatOpen}
-          onClick={() => {
-            setChatOpen(!chatOpen);
-          }}
-        >
-          {t("chat.panel")}
-        </Button>
+        {!readOnly && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={chatOpen}
+            onClick={() => {
+              setChatOpen(!chatOpen);
+            }}
+          >
+            {t("chat.panel")}
+          </Button>
+        )}
         {history.length > 0 && (
           <Button
             size="sm"
@@ -1365,6 +1478,13 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             {t("chat.back")}
           </Button>
         )}
+        {document_ !== undefined && (
+          <VersionMenu
+            source={document_.source}
+            shownVersion={earlierVersion ?? document_.versionId}
+            onChecked={setCheckNotice}
+          />
+        )}
         <ThemeMenu
           preferences={app.preferences}
           setPreferences={app.setPreferences}
@@ -1373,26 +1493,25 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             app.setPreferences({ theme });
           }}
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-haspopup="dialog"
-          onClick={() => {
-            setListView(readingView.current);
-            setRulesOpen(true);
-          }}
-        >
-          {t("rules.button", { count: rules.rules?.length ?? 0 })}
-        </Button>
+        {!readOnly && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setListView(readingView.current);
+              setRulesOpen(true);
+            }}
+          >
+            {t("rules.button", { count: rules.rules?.length ?? 0 })}
+          </Button>
+        )}
         <PatchControls
+          sourceId={sourceId}
+          readOnly={readOnly}
+          showDetached={showDetached}
           layer={session.layer}
-          detached={
-            new Set(
-              [...(composed?.patches ?? [])]
-                .filter(([, status]) => status.status === "detached")
-                .map(([id]) => id),
-            )
-          }
+          detached={detached}
           selected={draft || ruleDraft ? undefined : selection?.anchor}
           inspected={inspected}
           onInspect={setInspected}
@@ -1448,6 +1567,36 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         />
       </header>
       <div className="col-span-full">
+        {earlierVersion !== undefined && (
+          <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
+        )}
+        {update !== undefined && (
+          <UpdateNotice
+            update={update}
+            detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
+            onShowDetached={() => {
+              setShowDetached((count) => count + 1);
+            }}
+            onDismiss={onDismissUpdate}
+          />
+        )}
+        {checkNotice !== undefined && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-3 border-b border-line bg-chrome px-4 py-2 text-[13px]"
+          >
+            <span className="min-w-0 flex-1">{checkNotice}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setCheckNotice(undefined);
+              }}
+            >
+              {t("action.dismiss")}
+            </Button>
+          </div>
+        )}
         {draft && (
           <div className="selection-actions chat-question" key={JSON.stringify(draft)}>
             <Composer
@@ -1520,7 +1669,7 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
         <ConnectionNotice state={app.connectionState} />
         {/* Over the document rather than above it, so that it never moves the text. */}
         <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
-          <RunningOperations tracker={tracker} />
+          {!readOnly && <RunningOperations tracker={tracker} />}
           {ruleNotice !== undefined && (
             <div
               role="alert"
@@ -1547,37 +1696,41 @@ export function ReaderScreen({ app, sourceId }: { app: AppContext; sourceId: str
             />
           )}
         </div>
-        {tracker.popover !== undefined && (
-          <AnswerPopover
-            popover={tracker.popover}
-            context={context}
-            onFollow={() => {
-              const answer = tracker.popover;
-              if (answer)
-                setDraft({
-                  anchor: answer.anchor,
-                  seed: { kind: "operation", operationId: answer.operationId },
+        {/* A popover belongs to the version it explains; an earlier version shows none. */}
+        {tracker.popover !== undefined &&
+          !readOnly &&
+          tracker.popover.versionId === session.versionId && (
+            <AnswerPopover
+              popover={tracker.popover}
+              context={context}
+              onFollow={() => {
+                const answer = tracker.popover;
+                if (answer)
+                  setDraft({
+                    anchor: answer.anchor,
+                    seed: { kind: "operation", operationId: answer.operationId },
+                  });
+              }}
+              onPin={() => {
+                void tracker.pin((transactionId) => {
+                  session.expect(transactionId);
                 });
-            }}
-            onPin={() => {
-              void tracker.pin((transactionId) => {
-                session.expect(transactionId);
-              });
-            }}
-            onDismiss={() => {
-              tracker.dismissPopover();
-            }}
-            onBlocked={(blocked, operationId) => {
-              openBlocked(blocked, operationId);
-            }}
-            onLink={(link) => {
-              surfaceRef.current?.followLink(link);
-            }}
-          />
-        )}
+              }}
+              onDismiss={() => {
+                tracker.dismissPopover();
+              }}
+              onBlocked={(blocked, operationId) => {
+                openBlocked(blocked, operationId);
+              }}
+              onLink={(link) => {
+                surfaceRef.current?.followLink(link);
+              }}
+            />
+          )}
         {activeBlocked !== undefined && (
           <BlockedActionCard
             item={activeBlocked}
+            readOnly={readOnly}
             error={allowError}
             allowing={allowing}
             onAllow={() => {

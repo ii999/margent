@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
+import { OperationTracker } from "./reader/operations.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
 import { shell, interleaf, type Preferences } from "./shell.js";
 
@@ -18,17 +19,44 @@ export const MIN_TEXT_SIZE = 14;
 export const MAX_TEXT_SIZE = 32;
 
 type Route =
-  { readonly screen: "library" } | { readonly screen: "reader"; readonly sourceId: string };
+  | { readonly screen: "library" }
+  | {
+      readonly screen: "reader";
+      readonly sourceId: string;
+      /** An earlier version, read-only, and the block to open it at. */
+      readonly versionId?: string;
+      readonly blockId?: string;
+    };
 
 function routeOf(hash: string): Route {
-  const match = /^#\/read\/([a-z0-9]{10})$/u.exec(hash);
-  return match?.[1] === undefined
-    ? { screen: "library" }
-    : { screen: "reader", sourceId: match[1] };
+  const match = /^#\/read\/([a-z0-9]{10})(?:\/([a-z0-9]{10})(?:\/([^/]+))?)?$/u.exec(hash);
+  if (match?.[1] === undefined) return { screen: "library" };
+  return {
+    screen: "reader",
+    sourceId: match[1],
+    ...(match[2] === undefined ? {} : { versionId: match[2] }),
+    ...(match[3] === undefined ? {} : { blockId: decodeURIComponent(match[3]) }),
+  };
 }
 
 export function navigate(route: Route): void {
-  window.location.hash = route.screen === "library" ? "#/" : `#/read/${route.sourceId}`;
+  if (route.screen === "library") {
+    window.location.hash = "#/";
+    return;
+  }
+  const version =
+    route.versionId === undefined
+      ? ""
+      : `/${route.versionId}${route.blockId === undefined ? "" : `/${encodeURIComponent(route.blockId)}`}`;
+  window.location.hash = `#/read/${route.sourceId}${version}`;
+}
+
+/** What a window that moved to a new version of its source tells the reader. */
+export interface VersionUpdate {
+  readonly sourceId: string;
+  readonly reanchored: number;
+  readonly detached: number;
+  readonly rulesLeft: number;
 }
 
 export interface AppContext {
@@ -47,9 +75,24 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  /** Each new version of the open source mounts the reader again, with its notice. */
+  const [update, setUpdate] = useState<{ generation: number; update?: VersionUpdate }>({
+    generation: 0,
+  });
 
   useEffect(() => {
-    if (route.screen === "reader") setNotice(undefined);
+    if (route.screen === "reader") {
+      setNotice(undefined);
+      setUpdate((current) =>
+        current.update === undefined || current.update.sourceId === route.sourceId
+          ? current
+          : { generation: current.generation },
+      );
+    } else {
+      setUpdate((current) =>
+        current.update === undefined ? current : { generation: current.generation },
+      );
+    }
   }, [route]);
 
   useEffect(() => {
@@ -114,8 +157,72 @@ export function App() {
       {route.screen === "library" ? (
         <LibraryScreen app={context} />
       ) : (
-        <ReaderScreen key={route.sourceId} app={context} sourceId={route.sourceId} />
+        <SourceReader
+          key={route.sourceId}
+          app={context}
+          route={route}
+          {...(update.update?.sourceId === route.sourceId && route.versionId === undefined
+            ? { update: update.update }
+            : {})}
+          generation={update.generation}
+          onUpdated={(next) => {
+            setUpdate(({ generation }) => ({ generation: generation + 1, update: next }));
+          }}
+          onDismissUpdate={() => {
+            setUpdate(({ generation }) => ({ generation }));
+          }}
+        />
       )}
     </TranslatorProvider>
+  );
+}
+
+/**
+ * The reader of one source. Each version shown, and each new version, mounts the reader screen
+ * again, while the operations on the source stay followed, so that an operation started on one
+ * version reports its outcome on the next.
+ */
+function SourceReader({
+  app,
+  route,
+  update,
+  generation,
+  onUpdated,
+  onDismissUpdate,
+}: {
+  app: AppContext;
+  route: Extract<Route, { screen: "reader" }>;
+  update?: VersionUpdate;
+  generation: number;
+  onUpdated: (update: VersionUpdate) => void;
+  onDismissUpdate: () => void;
+}) {
+  const { connection } = app;
+  const tracker = useMemo(() => new OperationTracker(route.sourceId), [route.sourceId]);
+  useEffect(
+    () =>
+      connection.onMessage((message) => {
+        tracker.receive(message);
+      }),
+    [connection, tracker],
+  );
+  return (
+    <ReaderScreen
+      key={`${route.versionId ?? ""}/${route.blockId ?? ""}/${String(generation)}`}
+      app={app}
+      sourceId={route.sourceId}
+      tracker={tracker}
+      {...(route.versionId === undefined
+        ? {}
+        : {
+            earlier: {
+              versionId: route.versionId,
+              ...(route.blockId === undefined ? {} : { blockId: route.blockId }),
+            },
+          })}
+      {...(update === undefined ? {} : { update })}
+      onUpdated={onUpdated}
+      onDismissUpdate={onDismissUpdate}
+    />
   );
 }

@@ -11,7 +11,7 @@
  * The files are only read. The product never writes to a file that the reader keeps on disk.
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Result } from "@interleaf/document";
 import type { Link, Nodes } from "mdast";
@@ -182,6 +182,7 @@ function mkdocsNav(nav: unknown, out: IndexEntry[], title?: string): void {
 }
 
 async function markdownIndex(
+  base: string,
   folder: string,
   root: string,
   file: string,
@@ -192,38 +193,112 @@ async function markdownIndex(
     indexFile: toPosix(path.relative(folder, file)),
     indexInRoot: toPosix(path.relative(root, file)),
     kind,
-    entries: indexLinks(await readFile(file, "utf8")),
+    entries: indexLinks(await readTextInside(base, file)),
   };
 }
 
-/** Finds the content root of a set and its index, if it has one. */
-async function findIndex(folder: string): Promise<SetIndex> {
+/** A file of a Markdown set that resolves outside the folder the reader imported. */
+class OutsideFolder extends Error {
+  constructor(readonly file: string) {
+    super(`${file} lies outside the imported folder.`);
+  }
+}
+
+function within(base: string, resolved: string): boolean {
+  const relative = path.relative(base, resolved);
+  return !(relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative));
+}
+
+/**
+ * Refuses a file or folder that resolves, through symbolic links, outside `base`, the resolved
+ * folder of the set. A path that does not exist is left to the read that follows.
+ */
+async function insideFolder(base: string, file: string): Promise<void> {
+  let resolved: string;
+  try {
+    resolved = await realpath(file);
+  } catch {
+    return;
+  }
+  if (!within(base, resolved)) throw new OutsideFolder(file);
+}
+
+/**
+ * Reads a file of the set. The file that was opened has to be the one that its path resolves to
+ * inside `base` after the opening, so that a link put in place between a check and the read
+ * cannot lead the read elsewhere.
+ */
+async function readInside(base: string, file: string): Promise<Uint8Array> {
+  const handle = await open(file, "r");
+  try {
+    const opened = await handle.stat();
+    const resolved = await realpath(file);
+    if (!within(base, resolved)) throw new OutsideFolder(file);
+    const named = await stat(resolved);
+    if (named.dev !== opened.dev || named.ino !== opened.ino) throw new OutsideFolder(file);
+    return new Uint8Array(await handle.readFile());
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readTextInside(base: string, file: string): Promise<string> {
+  return decodeText(await readInside(base, file)).text;
+}
+
+/** Reads a file of the set as `readBytes` does, through `readInside`. */
+async function readSetBytes(base: string, file: string): Promise<Result<Uint8Array, ImportError>> {
+  try {
+    return { ok: true, value: await readInside(base, file) };
+  } catch (error) {
+    if (error instanceof OutsideFolder) throw error;
+    const code = (error as { code?: string }).code;
+    return code === "ENOENT"
+      ? { ok: false, error: { kind: "notFound", path: file } }
+      : { ok: false, error: { kind: "unreadable", path: file, reason: code ?? String(error) } };
+  }
+}
+
+/**
+ * Finds the content root of a set and its index, if it has one. The settings, the index, and the
+ * content root lie inside the set's folder, so that no text from elsewhere on disk is imported.
+ */
+async function findIndex(folder: string, base: string): Promise<SetIndex> {
+  const index = await locateIndex(folder, base);
+  await insideFolder(base, index.root);
+  if (index.indexFile !== undefined) await insideFolder(base, path.join(folder, index.indexFile));
+  return index;
+}
+
+async function locateIndex(folder: string, base: string): Promise<SetIndex> {
   const bookToml = path.join(folder, "book.toml");
   if (await exists(bookToml)) {
-    const config = await readFile(bookToml, "utf8");
+    const config = await readTextInside(base, bookToml);
     const source = /^\s*src\s*=\s*"([^"]+)"/mu.exec(config)?.[1] ?? "src";
     const root = path.resolve(folder, source);
+    await insideFolder(base, root);
     const summary = path.join(root, "SUMMARY.md");
     if (await exists(summary)) {
-      return markdownIndex(folder, root, summary, "summary");
+      return markdownIndex(base, folder, root, summary, "summary");
     }
   }
   const summary = path.join(folder, "SUMMARY.md");
   if (await exists(summary)) {
-    return markdownIndex(folder, folder, summary, "summary");
+    return markdownIndex(base, folder, folder, summary, "summary");
   }
   for (const root of [folder, path.join(folder, "docs")]) {
     const sidebar = path.join(root, "_sidebar.md");
     if (await exists(sidebar)) {
-      return markdownIndex(folder, root, sidebar, "docsify");
+      return markdownIndex(base, folder, root, sidebar, "docsify");
     }
   }
   for (const name of ["mkdocs.yml", "mkdocs.yaml"]) {
     const configFile = path.join(folder, name);
     if (await exists(configFile)) {
+      const text = await readTextInside(base, configFile);
       let config: unknown;
       try {
-        config = parseYaml(await readFile(configFile, "utf8"), {
+        config = parseYaml(text, {
           logLevel: "silent",
           strict: false,
         });
@@ -371,6 +446,7 @@ function resolveSetLink(href: string, from: string, files: ReadonlySet<string>):
  * MkDocs literate-nav plugin reads them, then the folder's other files.
  */
 async function listedFiles(
+  base: string,
   index: SetIndex,
   available: readonly string[],
 ): Promise<Map<string, string | undefined>> {
@@ -405,7 +481,7 @@ async function listedFiles(
       if (file !== undefined) {
         add(file, entry.title);
         if (depth < 4) {
-          const text = await readFile(path.join(index.root, file), "utf8");
+          const text = await readTextInside(base, path.join(index.root, file));
           await visit(indexLinks(text), file, depth + 1);
         }
       }
@@ -420,11 +496,40 @@ async function listedFiles(
   return listed;
 }
 
+/**
+ * Imports a folder of Markdown files. `authorized` is the resolved folder that an earlier version
+ * of the set came from; a folder that resolves elsewhere now, such as after it was replaced by a
+ * link, is not read.
+ */
 export async function importMarkdownSet(
   folder: string,
   environment: Environment,
+  authorized?: string,
 ): Promise<Result<ReaderOutput, ImportError>> {
-  const index = await findIndex(folder);
+  try {
+    return await readMarkdownSet(folder, environment, authorized);
+  } catch (error) {
+    if (error instanceof OutsideFolder)
+      return { ok: false, error: { kind: "outsideFolder", path: error.file, folder } };
+    throw error;
+  }
+}
+
+async function readMarkdownSet(
+  folder: string,
+  environment: Environment,
+  authorized: string | undefined,
+): Promise<Result<ReaderOutput, ImportError>> {
+  let base: string;
+  let index: SetIndex;
+  try {
+    base = await realpath(folder);
+    if (authorized !== undefined && base !== authorized) throw new OutsideFolder(base);
+    index = await findIndex(folder, base);
+  } catch (error) {
+    if (error instanceof OutsideFolder) throw error;
+    return { ok: false, error: { kind: "unreadable", path: folder, reason: String(error) } };
+  }
   let available: string[];
   try {
     available = await folderOrder(index.root);
@@ -440,7 +545,7 @@ export async function importMarkdownSet(
   );
   const availableSet = new Set(available);
   const warnings: ImportWarning[] = [];
-  const listed = await listedFiles(index, available);
+  const listed = await listedFiles(base, index, available);
   const ordered = [...listed.keys()];
   // The index page of the set's folder is its home page, which generators show first whether or
   // not the index lists it.
@@ -462,14 +567,14 @@ export async function importMarkdownSet(
 
   const originals: OriginalFile[] = [];
   if (index.indexFile !== undefined) {
-    const bytes = await readBytes(path.join(folder, index.indexFile));
+    const bytes = await readSetBytes(base, path.join(folder, index.indexFile));
     if (bytes.ok) {
       originals.push({ path: index.indexFile, bytes: bytes.value });
     }
   }
   const parsed: { file: string; markdown: MarkdownDocument }[] = [];
   for (const file of ordered) {
-    const bytes = await readBytes(path.join(index.root, file));
+    const bytes = await readSetBytes(base, path.join(index.root, file));
     if (!bytes.ok) {
       return bytes;
     }
@@ -504,6 +609,7 @@ export async function importMarkdownSet(
     ok: true,
     value: {
       kind: "markdownSet",
+      folder: base,
       chapters: conversion.chapters,
       warnings: [...warnings, ...conversion.warnings],
       title: path.basename(folder),

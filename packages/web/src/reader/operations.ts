@@ -9,6 +9,10 @@
  * the service's transaction, takes its place.
  *
  * The window that started an operation also shows its popover, its progress, and its outcome.
+ * The window keeps one tracker for a source while it shows the source, across the move to a new
+ * version, so that an operation started on the earlier version still reports its outcome, such as
+ * its failure because the source gained a version. Only the operations on the version on screen
+ * have provisional patches.
  *
  * Each answer to a subscription to the layer, such as after a reconnection, is followed by the
  * operations still running and the popovers the service keeps. What this window held before the
@@ -39,6 +43,8 @@ export const PROVISIONAL_PREFIX = "operation:";
 
 export interface RunningOperation {
   readonly id: string;
+  /** The version the operation reads and commits to. */
+  readonly versionId: string;
   readonly action: Action;
   readonly form: LandingForm;
   readonly anchor: Anchor;
@@ -51,6 +57,8 @@ export interface RunningOperation {
 
 /** A popover of this window: streaming, or ended and waiting for the reader to pin or dismiss. */
 export interface PopoverState {
+  /** The version whose passage the popover explains, the only one it is shown on. */
+  readonly versionId: string;
   readonly anchor: Anchor;
   readonly operationId: string;
   readonly action: Action | "conversation";
@@ -67,6 +75,8 @@ export type Report =
   | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
   | { readonly kind: "cutOff"; readonly action: Action }
   | { readonly kind: "rejected"; readonly action: Action }
+  /** The source gained a new version while the answer was written. */
+  | { readonly kind: "sourceUpdated"; readonly action: Action }
   | { readonly kind: "internal"; readonly action: Action }
   | { readonly kind: "cancelled"; readonly action: Action }
   /** The popover's operation ended while the window was disconnected, and its result is gone. */
@@ -92,7 +102,8 @@ export class OperationTracker {
    */
   #unconfirmed: Set<string> | undefined;
   popover: PopoverState | undefined;
-  report: Report | undefined;
+  /** The outcomes to report, oldest first, so that several that end together are each shown. */
+  #reports: Report[] = [];
 
   constructor(sourceId: string) {
     this.#sourceId = sourceId;
@@ -116,7 +127,7 @@ export class OperationTracker {
     this.#mine.add(transactionId);
     if (options.rect !== undefined) this.#rects.set(transactionId, options.rect);
     options.expect(transactionId);
-    this.report = undefined;
+    this.#reports = [];
     this.#notify();
     try {
       await call(
@@ -131,10 +142,10 @@ export class OperationTracker {
       this.#mine.delete(transactionId);
       this.#rects.delete(transactionId);
       const code = error instanceof ServiceError ? error.code : undefined;
-      this.report = {
+      this.#reports.push({
         kind: code === "noCredential" ? "noCredential" : "unavailable",
         action: options.request.action,
-      };
+      });
       this.#notify();
     }
   }
@@ -155,7 +166,7 @@ export class OperationTracker {
       this.#notify();
       return true;
     } catch {
-      this.report = { kind: "unavailable", action: popover.action };
+      this.#reports.push({ kind: "unavailable", action: popover.action });
       this.#notify();
       return false;
     }
@@ -180,8 +191,13 @@ export class OperationTracker {
     this.#notify();
   }
 
+  /** The outcome the window reports now. */
+  get report(): Report | undefined {
+    return this.#reports[0];
+  }
+
   dismissReport(): void {
-    this.report = undefined;
+    this.#reports.shift();
     this.#notify();
   }
 
@@ -190,6 +206,7 @@ export class OperationTracker {
       if (message.sourceId !== this.#sourceId) return;
       this.dismissPopover();
       this.popover = {
+        versionId: message.versionId,
         anchor: message.anchor,
         operationId: message.operationId,
         action: "conversation",
@@ -216,6 +233,7 @@ export class OperationTracker {
         const existing = this.#running.get(message.operationId);
         this.#running.set(message.operationId, {
           id: message.operationId,
+          versionId: message.versionId,
           action: message.action,
           form: message.form,
           anchor: message.anchor,
@@ -227,6 +245,7 @@ export class OperationTracker {
         if (mine && message.form === "popover") {
           const rect = this.#rects.get(message.transactionId);
           this.popover = {
+            versionId: message.versionId,
             anchor: message.anchor,
             operationId: message.operationId,
             action: message.action,
@@ -258,22 +277,37 @@ export class OperationTracker {
       }
       case "operationsReplayed":
         // Most replays change nothing; a notification would display the chapter again.
-        if (!this.#endReplay(message.popovers)) return;
+        if (!this.#endReplay(message.popovers, message.ended)) return;
         break;
     }
     this.#notify();
   }
 
   /**
-   * Drops the operations that ended while the window was not subscribed. Returns whether it
-   * dropped any.
+   * Drops the operations that ended while the window was not subscribed, and reports the outcome
+   * of those this window started. Returns whether it changed anything.
    */
   #endReplay(
     kept: readonly { readonly operationId: string; readonly body: readonly Block[] }[],
+    ended: Extract<OperationMessage, { type: "operationsReplayed" }>["ended"],
   ): boolean {
     const unconfirmed = this.#unconfirmed;
     this.#unconfirmed = undefined;
     let changed = false;
+    // An operation of this window that ended before the window saw it start, or after it last
+    // saw it, has its outcome in the replay. Its live end, if it arrived, already removed it.
+    for (const entry of ended) {
+      if (!this.#mine.has(entry.transactionId)) continue;
+      const operation = this.#running.get(entry.operationId);
+      changed = true;
+      this.#running.delete(entry.operationId);
+      this.#mine.delete(entry.transactionId);
+      this.#rects.delete(entry.transactionId);
+      this.#end(
+        operation ?? { id: entry.operationId, action: entry.action, mine: true },
+        entry.outcome,
+      );
+    }
     for (const id of unconfirmed ?? []) {
       const operation = this.#running.get(id);
       if (operation === undefined) continue;
@@ -290,13 +324,16 @@ export class OperationTracker {
         this.popover = { ...popover, body };
       } else {
         this.popover = undefined;
-        this.report = { kind: "lost", action: operation.action };
+        this.#reports.push({ kind: "lost", action: operation.action });
       }
     }
     return changed;
   }
 
-  #end(operation: RunningOperation, outcome: OperationOutcome): void {
+  #end(
+    operation: Pick<RunningOperation, "id" | "action" | "mine">,
+    outcome: OperationOutcome,
+  ): void {
     const popover = this.popover?.operationId === operation.id ? this.popover : undefined;
     switch (outcome.kind) {
       case "popover":
@@ -306,40 +343,49 @@ export class OperationTracker {
         return;
       case "cancelled":
         if (popover !== undefined) this.popover = undefined;
-        this.report = { kind: "cancelled", action: operation.action };
+        this.#reports.push({ kind: "cancelled", action: operation.action });
         return;
       case "failed": {
         if (popover !== undefined) this.popover = undefined;
         const { action } = operation;
         switch (outcome.reason) {
           case "provider":
-            this.report = {
+            this.#reports.push({
               kind: "provider",
               action,
               ...(outcome.message === undefined ? {} : { message: outcome.message }),
-            };
+            });
             return;
           case "cutOff":
-            this.report = { kind: "cutOff", action };
+            this.#reports.push({ kind: "cutOff", action });
             return;
           case "rejected":
-            this.report = { kind: "rejected", action };
+            this.#reports.push({ kind: "rejected", action });
+            return;
+          case "sourceUpdated":
+            this.#reports.push({ kind: "sourceUpdated", action });
             return;
           case "internal":
-            this.report = { kind: "internal", action };
+            this.#reports.push({ kind: "internal", action });
             return;
         }
       }
     }
   }
 
+  /** The running operations on a version of the source. */
+  runningOn(versionId: string | undefined): readonly RunningOperation[] {
+    return this.running.filter((operation) => operation.versionId === versionId);
+  }
+
   /**
-   * The layer with a provisional patch for each running operation that lands in the document:
-   * an inserted block for an insertion from its start, and a rewrite once text has arrived.
+   * The layer of a version with a provisional patch for each running operation on that version
+   * that lands in the document: an inserted block for an insertion from its start, and a rewrite
+   * once text has arrived.
    */
-  provisional(layer: PatchLayer): PatchLayer {
+  provisional(layer: PatchLayer, versionId: string | undefined): PatchLayer {
     let current = layer;
-    for (const operation of this.#running.values()) {
+    for (const operation of this.runningOn(versionId)) {
       const patch = provisionalPatch(operation);
       if (patch === undefined) continue;
       const applied = applyTransaction(current, { operations: [{ type: "add", patch }] });

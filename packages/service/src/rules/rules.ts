@@ -118,6 +118,8 @@ export interface RulesOptions {
 interface ReadingSession {
   readonly connection: EventsConnection;
   readonly sourceId: string;
+  /** The version of the layer the window subscribed to, the only one whose views it counts. */
+  readonly versionId: string;
   view?: ReadingWindow;
   readonly seen: Set<string>;
   ready: number;
@@ -152,6 +154,8 @@ interface Snapshot {
   readonly patches: ReadonlyMap<string, readonly Patch[]>;
   readonly model: ModelInfo | undefined;
   readonly states: Map<string, ItemState>;
+  /** The calls that had ended when the snapshot began to be read. */
+  readonly ended: number;
 }
 
 interface BatchItem {
@@ -178,6 +182,12 @@ interface Landed {
 }
 
 type Drafts = ReadonlyMap<string, DraftResult>;
+
+/** The results a commit landed, and the verifications of its rewritten listings to start. */
+interface Committed {
+  readonly landed: Landed[];
+  readonly verifications: readonly (() => Promise<void>)[];
+}
 
 /** A block's result with its content through the gate, before it is anchored. */
 type DraftResult =
@@ -209,6 +219,8 @@ export class Rules {
   /** Items in calls, by `source / rule / block`. */
   readonly #running = new Set<string>();
   readonly #runningPerRule = new Map<string, number>();
+  /** Counts the calls that ended, so that a pass does not start work from an older snapshot. */
+  #ended = 0;
   readonly #backoff = new Map<string, { attempts: number; until: number }>();
   /** Failed items that the retry route applies again. */
   readonly #retry = new Set<string>();
@@ -223,12 +235,13 @@ export class Rules {
   #turn = 0;
   #timer: NodeJS.Timeout | undefined;
   #stopped = false;
+  /** The running change of each source's rules, which the next one waits for. */
+  readonly #mutations = new Map<string, Promise<unknown>>();
 
   constructor(options: RulesOptions) {
     this.#options = options;
-    options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) => {
+    options.documents.onClientCommitted = (sourceId, versionId, previous, transaction) =>
       this.#clientCommitted(sourceId, versionId, previous, transaction);
-    };
     options.documents.settleLoaded = (sourceId, versionId, layer) =>
       this.#withoutDeletedRules(sourceId, versionId, layer);
     options.library.onSourceRemoved((sourceId) => {
@@ -278,7 +291,13 @@ export class Rules {
     return { status: 200, body: { versionId, rules: [...rules], failures } };
   }
 
-  async create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+  create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+    return this.exclusive(sourceId, () => this.#create(sourceId, body));
+  }
+
+  async #create(sourceId: string, body: CreateRuleRequest): Promise<HandlerResult<"createRule">> {
+    // Reading the current document moves a new version's rules to it first.
+    await this.#options.documents.current(sourceId);
     const { library, settings } = this.#options;
     const versionId = await library.currentVersion(sourceId);
     if (versionId === undefined) return NOT_FOUND;
@@ -288,7 +307,8 @@ export class Rules {
     const scopeError = checkScope(source, body.parameters, body.scope);
     if (scopeError !== undefined) return { status: 422, body: { error: scopeError } };
     const ruleSet = await this.#ruleSet(sourceId);
-    if (ruleSet.rules.length >= RULE_LIMIT) return { status: 409, body: { error: "tooManyRules" } };
+    if (ruleSet.rules.filter((rule) => rule.versionId === versionId).length >= RULE_LIMIT)
+      return { status: 409, body: { error: "tooManyRules" } };
     if (settings.model() === undefined) return { status: 409, body: { error: "noCredential" } };
     const now = this.#now();
     const rule: Rule = {
@@ -308,14 +328,25 @@ export class Rules {
     return { status: 201, body: { rule } };
   }
 
-  async update(
+  update(
+    sourceId: string,
+    ruleId: string,
+    body: UpdateRuleRequest,
+  ): Promise<HandlerResult<"updateRule">> {
+    return this.exclusive(sourceId, () => this.#update(sourceId, ruleId, body));
+  }
+
+  async #update(
     sourceId: string,
     ruleId: string,
     body: UpdateRuleRequest,
   ): Promise<HandlerResult<"updateRule">> {
     const { library } = this.#options;
+    await this.#options.documents.current(sourceId);
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     const source = await library.source(sourceId, rule.versionId);
     if (body.scope !== undefined) {
       const scopeError = checkScope(source, rule.parameters, body.scope);
@@ -340,10 +371,17 @@ export class Rules {
     return { status: 200, body: { rule: next } };
   }
 
-  async delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+  delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+    return this.exclusive(sourceId, () => this.#delete(sourceId, ruleId));
+  }
+
+  async #delete(sourceId: string, ruleId: string): Promise<HandlerResult<"deleteRule">> {
+    await this.#options.documents.current(sourceId);
     const { library } = this.#options;
     const rule = (await this.#ruleSet(sourceId)).rules.find((candidate) => candidate.id === ruleId);
     if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     this.#deleting.add(ruleId);
     try {
       for (const call of this.#calls.values()) {
@@ -361,10 +399,17 @@ export class Rules {
     }
   }
 
-  async retry(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+  retry(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+    return this.exclusive(sourceId, () => this.#retryRule(sourceId, ruleId));
+  }
+
+  async #retryRule(sourceId: string, ruleId: string): Promise<HandlerResult<"retryRule">> {
+    await this.#options.documents.current(sourceId);
     const ruleSet = await this.#ruleSet(sourceId);
     const rule = ruleSet.rules.find((candidate) => candidate.id === ruleId);
-    if (rule === undefined) return NOT_FOUND;
+    if (rule === undefined || this.#deleting.has(ruleId)) return NOT_FOUND;
+    const earlier = await this.#earlierVersion(sourceId, rule);
+    if (earlier !== undefined) return earlier;
     for (const result of ruleSet.results(rule.versionId, ruleId)) {
       if (result.outcome === "failed")
         this.#retry.add(runningKey(sourceId, ruleId, result.blockId));
@@ -402,12 +447,22 @@ export class Rules {
 
   // Reading sessions.
 
-  /** Starts a window's reading session of a source when it subscribes to the source's layer. */
-  openSession(sourceId: string, connection: EventsConnection): void {
+  /**
+   * Starts a window's reading session of a source when it subscribes to a version of the source's
+   * layer. A subscription to another version on the same connection ends the earlier session.
+   */
+  openSession(sourceId: string, versionId: string, connection: EventsConnection): void {
     const key = sessionKey(connection, sourceId);
-    if (!this.#sessions.has(key)) {
-      this.#sessions.set(key, { connection, sourceId, seen: new Set(), ready: 0, total: 0 });
-    }
+    if (this.#sessions.get(key)?.versionId === versionId) return;
+    this.closeSession(sourceId, connection);
+    this.#sessions.set(key, {
+      connection,
+      sourceId,
+      versionId,
+      seen: new Set(),
+      ready: 0,
+      total: 0,
+    });
   }
 
   /** Ends a window's reading session and logs its readiness. */
@@ -428,7 +483,7 @@ export class Rules {
   /** Takes a window's report of its view, counts its readiness, and schedules its near blocks. */
   readingWindow(message: ReadingWindow, connection: EventsConnection): void {
     const session = this.#sessions.get(sessionKey(connection, message.sourceId));
-    if (session === undefined) return;
+    if (session?.versionId !== message.versionId) return;
     this.#track(
       this.#takeWindow(session, message).catch((error: unknown) => {
         this.#options.log(`a reading window was not taken: ${describeError(error)}`);
@@ -438,7 +493,9 @@ export class Rules {
 
   async #takeWindow(session: ReadingSession, message: ReadingWindow): Promise<void> {
     const snapshot = await this.#snapshot(message.sourceId);
-    if (snapshot?.versionId !== message.versionId) return;
+    if (snapshot?.versionId !== session.versionId) return;
+    // A window that subscribed again meanwhile, such as to a new version, has a new session.
+    if (this.#sessions.get(sessionKey(session.connection, session.sourceId)) !== session) return;
     const first = snapshot.index.get(message.view.first);
     const last = snapshot.index.get(message.view.last);
     if (first === undefined || last === undefined || !snapshot.index.has(message.ahead)) return;
@@ -463,6 +520,7 @@ export class Rules {
     session.connection.deliver({
       type: "ruleReadiness",
       sourceId: session.sourceId,
+      versionId: session.versionId,
       ready: session.ready,
       total: session.total,
     });
@@ -635,10 +693,14 @@ export class Rules {
   }
 
   /**
-   * Whether an item can start: it has work, is not running or waiting for a retry, and no active
-   * rule created before its rule still has work on the block, because it applies to their result.
+   * Whether an item can start: the snapshot is not older than the end of a call, the item has
+   * work, is not running or waiting for a retry, and no active rule created before its rule still
+   * has work on the block, because it applies to their result.
    */
   #ready(snapshot: Snapshot, rule: Rule, blockId: string): boolean {
+    // A call that ended while the snapshot was read recorded results that the snapshot lacks; the
+    // wake at its end runs another pass.
+    if (snapshot.ended !== this.#ended) return false;
     const key = runningKey(snapshot.sourceId, rule.id, blockId);
     if (this.#running.has(key)) return false;
     const backoff = this.#backoff.get(key);
@@ -704,8 +766,9 @@ export class Rules {
 
   async #snapshot(sourceId: string): Promise<Snapshot | undefined> {
     const { documents, library, settings } = this.#options;
+    const ended = this.#ended;
     const current = await documents.current(sourceId);
-    const summary = await library.summary(sourceId);
+    const summary = current && (await library.summary(sourceId, current.versionId));
     if (current === undefined || summary === undefined) return undefined;
     const ruleSet = await this.#ruleSet(sourceId);
     const source = await library.source(sourceId, current.versionId);
@@ -742,6 +805,7 @@ export class Rules {
       patches,
       model: settings.model(),
       states: new Map(),
+      ended,
     };
   }
 
@@ -777,6 +841,7 @@ export class Rules {
           type: "ruleApplied",
           sourceId: call.sourceId,
           ruleId: rule.id,
+          blockIds: items.map(({ blockId }) => blockId),
           results: items.map(({ blockId }) => ({
             blockId,
             outcome: "failed" as const,
@@ -791,6 +856,7 @@ export class Rules {
         const left = (this.#runningPerRule.get(rule.id) ?? 1) - 1;
         if (left > 0) this.#runningPerRule.set(rule.id, left);
         else this.#runningPerRule.delete(rule.id);
+        this.#ended += 1;
         this.wake();
       });
     this.#track(run);
@@ -827,7 +893,13 @@ export class Rules {
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, sourceId);
     if (completion.kind === "cancelled" || call.controller.signal.aborted) {
-      this.#options.broadcast({ type: "ruleApplied", sourceId, ruleId: rule.id, results: [] });
+      this.#options.broadcast({
+        type: "ruleApplied",
+        sourceId,
+        ruleId: rule.id,
+        blockIds: items.map(({ blockId }) => blockId),
+        results: [],
+      });
       return;
     }
     if (completion.kind === "failed") {
@@ -838,6 +910,7 @@ export class Rules {
         type: "ruleApplied",
         sourceId,
         ruleId: rule.id,
+        blockIds: items.map(({ blockId }) => blockId),
         results: items.map(({ blockId }) => ({
           blockId,
           outcome: "failed" as const,
@@ -874,6 +947,7 @@ export class Rules {
       type: "ruleApplied",
       sourceId,
       ruleId: rule.id,
+      blockIds: items.map(({ blockId }) => blockId),
       results: landed.map(({ blockId, outcome, message }) => ({
         blockId,
         outcome,
@@ -1013,8 +1087,7 @@ export class Rules {
         outcome: "failed" as const,
         message: parsed.message,
       }));
-      await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
-      return landed;
+      return this.#recordFailed(call, landed);
     }
     // The gate reads plain values, so the drafts pass it as a list of entries.
     const drafts: Drafts = new Map(
@@ -1025,17 +1098,25 @@ export class Rules {
     );
     for (let attempt = 1; ; attempt += 1) {
       call.controller.signal.throwIfAborted();
-      const outcome = await this.#commitResults(call, drafts, parsed, gate.untrusted);
-      if (outcome !== "rejected") return outcome;
+      // The patches and the records of a result land together, before or after a new version
+      // copies the rules, never between. The lock is taken before the document queue, as a new
+      // version takes it, and the verification of rewritten listings starts after it is released.
+      const outcome = await this.exclusive(sourceId, () =>
+        this.#commitResults(call, drafts, parsed, gate.untrusted),
+      );
+      if (outcome !== "rejected") {
+        for (const verify of outcome.verifications) this.#track(verify());
+        return outcome.landed;
+      }
       if (attempt >= COMMIT_ATTEMPTS) {
         const landed = items.map(({ blockId }) => ({
           blockId,
           outcome: "failed" as const,
           message: "The result could not be applied, because the block changed meanwhile.",
         }));
-        await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+        const recorded = await this.#recordFailed(call, landed);
         await this.#options.operations.removeUnusedFetched(sourceId);
-        return landed;
+        return recorded;
       }
       this.#options.log(`a result of rule ${rule.id} was rejected and is committed again`);
     }
@@ -1048,19 +1129,13 @@ export class Rules {
     parsed: Extract<ReturnType<typeof parseAnswer>, { ok: true }>,
     /** Whether the call held untrusted material, which its glossary entries and decisions carry on. */
     untrusted: boolean,
-  ): Promise<Landed[] | "rejected"> {
+  ): Promise<Committed | "rejected"> {
     const taint = untrusted ? { untrustedContext: true as const } : {};
     const { documents, library } = this.#options;
     const { rule, items, sourceId, versionId } = call;
-    const snapshot = await this.#snapshot(sourceId);
-    const current = snapshot?.rules.find((candidate) => candidate.id === rule.id);
-    if (
-      snapshot?.versionId !== versionId ||
-      current?.revision !== rule.revision ||
-      this.#deleting.has(rule.id)
-    ) {
-      return [];
-    }
+    const snapshot = await this.#current(call);
+    if (snapshot === undefined) return { landed: [], verifications: [] };
+    const current = snapshot.current;
     const purpose = glossaryPurpose(rule.parameters);
     const stopped = new Set(
       [...glossMeetings(await library.readerMemory.history())]
@@ -1128,7 +1203,7 @@ export class Rules {
       );
       if (result.status !== 200) {
         if (result.status === 409 && result.body.error === "transactionRejected") return "rejected";
-        return [];
+        return { landed: [], verifications: [] };
       }
       this.#options.library.trackCommittedFetched(sourceId, put);
     }
@@ -1181,25 +1256,57 @@ export class Rules {
       });
     }
     await this.#recordResults(call, snapshot.layer, landed, added, entries, patchIds);
+    const verifications: (() => Promise<void>)[] = [];
     for (const patch of put) {
       if (patch.operation === "rewrite" && patch.verification?.state === "pending") {
         const item = items.find(({ blockId }) => blockId === patch.anchor.blockId);
         const draft = drafts.get(patch.anchor.blockId);
         if (item === undefined || draft?.form !== "code") continue;
-        this.#track(
-          this.#verifyListing(call, patch, {
-            language:
-              rule.parameters.kind === "codeTranslation"
-                ? rule.parameters.language
-                : item.input.block.type === "codeListing"
-                  ? (item.input.block.language ?? "")
-                  : "",
-            runnable: draft.runnable,
-          }),
-        );
+        const listing = {
+          language:
+            rule.parameters.kind === "codeTranslation"
+              ? rule.parameters.language
+              : item.input.block.type === "codeListing"
+                ? (item.input.block.language ?? "")
+                : "",
+          runnable: draft.runnable,
+        };
+        verifications.push(() => this.#verifyListing(call, patch, listing));
       }
     }
-    return landed;
+    return { landed, verifications };
+  }
+
+  /**
+   * The snapshot on which a call's results may land, with the current state of its rule: none
+   * when the call ended, its version was replaced, or its rule changed or is being deleted.
+   */
+  async #current(call: Call): Promise<(Snapshot & { readonly current: Rule }) | undefined> {
+    if (call.controller.signal.aborted) return undefined;
+    const snapshot = await this.#snapshot(call.sourceId);
+    const current = snapshot?.rules.find((candidate) => candidate.id === call.rule.id);
+    if (
+      snapshot === undefined ||
+      current === undefined ||
+      snapshot.versionId !== call.versionId ||
+      current.revision !== call.rule.revision ||
+      this.#deleting.has(call.rule.id)
+    )
+      return undefined;
+    return { ...snapshot, current };
+  }
+
+  /**
+   * Records results that failed, under the rule lock, while they may still land. Answers the
+   * results it recorded: none when the call, its version, or its rule is no longer current.
+   */
+  #recordFailed(call: Call, landed: Landed[]): Promise<Landed[]> {
+    return this.exclusive(call.sourceId, async () => {
+      const snapshot = await this.#current(call);
+      if (snapshot === undefined) return [];
+      await this.#recordResults(call, snapshot.layer, landed, new Map(), []);
+      return landed;
+    });
   }
 
   /** The new patches of one block's result, or why the result cannot land. */
@@ -1550,7 +1657,7 @@ export class Rules {
     versionId: string,
     previous: PatchLayer,
     transaction: Transaction,
-  ): void {
+  ): Promise<void> {
     const excluded = new Map<string, UnstampedRuleRecord>();
     for (const operation of transaction.operations) {
       if (operation.type !== "remove") continue;
@@ -1564,20 +1671,45 @@ export class Rules {
         blockId: patch.anchor.blockId,
       });
     }
-    if (excluded.size === 0) return;
-    this.#track(
-      this.#options.library
-        .recordRules(sourceId, [...excluded.values()])
-        .then(() => {
-          this.wake();
-        })
-        .catch((error: unknown) => {
-          this.#options.log(`an exclusion of a rule was not recorded: ${describeError(error)}`);
-        }),
-    );
+    if (excluded.size === 0) return Promise.resolve();
+    const recorded = this.#options.library
+      .recordRules(sourceId, [...excluded.values()])
+      .then(() => {
+        this.wake();
+      })
+      .catch((error: unknown) => {
+        this.#options.log(`an exclusion of a rule was not recorded: ${describeError(error)}`);
+      });
+    this.#track(recorded);
+    return recorded;
+  }
+
+  /**
+   * Runs work that no creation, change, or deletion of the source's rules interleaves with, such
+   * as the making of a new version, which copies the rules.
+   */
+  exclusive<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.#mutations.get(sourceId) ?? Promise.resolve()).then(work);
+    const barrier = next.catch(() => undefined);
+    this.#mutations.set(sourceId, barrier);
+    void barrier.then(() => {
+      if (this.#mutations.get(sourceId) === barrier) this.#mutations.delete(sourceId);
+    });
+    return next;
   }
 
   // Helpers.
+
+  /** The rejection of a change to a rule of an earlier version, which no client changes. */
+  async #earlierVersion(
+    sourceId: string,
+    rule: Rule,
+  ): Promise<{ status: 409; body: { error: "versionMismatch"; versionId: string } } | undefined> {
+    const versionId = await this.#options.library.currentVersion(sourceId);
+    return versionId === undefined || versionId === rule.versionId
+      ? undefined
+      : { status: 409, body: { error: "versionMismatch", versionId } };
+  }
 
   /** Reads a source's rules and tells the windows when another writer changed them. */
   async #ruleSet(sourceId: string): Promise<RuleSet> {

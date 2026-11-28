@@ -208,10 +208,13 @@ describe("rule protocol", () => {
         type: "ruleApplied",
         sourceId,
         ruleId,
+        blockIds: ["p1"],
         results: [{ blockId: "p1", outcome: "failed", message: "The answer was not JSON." }],
       }),
     ).toBe(true);
-    expect(server.Check({ type: "ruleReadiness", sourceId, ready: 18, total: 20 })).toBe(true);
+    expect(server.Check({ type: "ruleReadiness", sourceId, versionId, ready: 18, total: 20 })).toBe(
+      true,
+    );
 
     const client = Compile(ClientMessage);
     expect(

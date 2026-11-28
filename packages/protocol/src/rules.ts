@@ -230,11 +230,15 @@ export const RuleMessage = Type.Union([
     ruleId: RuleId,
     blockIds: Type.Array(BlockId, { minItems: 1 }),
   }),
-  /** The call ended with these results. A `modified` block's patches are already in the layer. */
+  /**
+   * The call on blocks `blockIds` ended with these results, which may cover fewer blocks or none,
+   * as for a cancelled call. A `modified` block's patches are already in the layer.
+   */
   object({
     type: Type.Literal("ruleApplied"),
     sourceId: Id,
     ruleId: RuleId,
+    blockIds: Type.Array(BlockId),
     results: Type.Array(
       object({
         blockId: BlockId,
@@ -245,11 +249,13 @@ export const RuleMessage = Type.Union([
   }),
   /**
    * The readiness of the receiving window's reading session: of the `total` blocks with an active
-   * rule in scope that entered its view, `ready` had every such rule's result when they did.
+   * rule in scope that entered its view, `ready` had every such rule's result when they did. The
+   * counts are those of the views the window reported for version `versionId`.
    */
   object({
     type: Type.Literal("ruleReadiness"),
     sourceId: Id,
+    versionId: Id,
     ready: Type.Integer({ minimum: 0 }),
     total: Type.Integer({ minimum: 0 }),
   }),

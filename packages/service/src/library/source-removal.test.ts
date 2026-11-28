@@ -21,6 +21,7 @@ import type { SourceVersion } from "@interleaf/document";
 import type { ServerMessage } from "@interleaf/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type Handlers, type Parts } from "../api.js";
+import { SourceRemovedError } from "./storage.js";
 import { Listings } from "../agent/listings.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
 import { Verifier, WORKSPACE_FOLDER } from "../verify/index.js";
@@ -76,7 +77,7 @@ vi.mock("./files.js", async (importOriginal) => {
 /** A storage whose reads of a source's document or records can be held, to interleave a removal. */
 class HoldingStorage extends FileStorage {
   readonly holds = new Map<
-    "readDocument" | "readRecords",
+    "readDocument" | "readRecords" | "readPositions",
     { entered: () => void; until: Promise<void> }
   >();
 
@@ -93,7 +94,12 @@ class HoldingStorage extends FileStorage {
     return super.readRecords(sourceId, options);
   }
 
-  async #held(kind: "readDocument" | "readRecords"): Promise<void> {
+  override async readPositions(sourceId: string): ReturnType<FileStorage["readPositions"]> {
+    await this.#held("readPositions");
+    return super.readPositions(sourceId);
+  }
+
+  async #held(kind: "readDocument" | "readRecords" | "readPositions"): Promise<void> {
     const hold = this.holds.get(kind);
     if (hold === undefined) return;
     this.holds.delete(kind);
@@ -102,7 +108,10 @@ class HoldingStorage extends FileStorage {
   }
 
   /** Holds the next read of the kind; answers when it is held, and a release. */
-  hold(kind: "readDocument" | "readRecords"): { entered: Promise<void>; release: () => void } {
+  hold(kind: "readDocument" | "readRecords" | "readPositions"): {
+    entered: Promise<void>;
+    release: () => void;
+  } {
     let entered: () => void = () => undefined;
     let release: () => void = () => undefined;
     const reached = new Promise<void>((resolve) => {
@@ -263,6 +272,137 @@ it("erases the source's folder and history records without following links, and 
     status: 404,
     body: { error: "notFound" },
   });
+});
+
+it("lets no write recreate the folder of a source removed while it ran or after", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const stored = await storage.readSource(sourceId);
+  const metadata = stored?.versions[0]?.metadata;
+  if (metadata === undefined) throw new Error("The note has no version.");
+  const version = {
+    metadata,
+    document: await storedDocument(sourceId, versionId),
+    assets: [],
+    originals: [],
+  };
+  // A version publication that is running when the source is removed.
+  const writing = storage.writeVersion(sourceId, "abcdefghij", version);
+  expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
+  await writing;
+  const sourceFolder = join(root, "sources", sourceId);
+  expect(existsSync(sourceFolder)).toBe(false);
+  // Writes that start after the removal write nothing.
+  await expect(storage.writeVersion(sourceId, "abcdefghik", version)).rejects.toThrow(/removed/u);
+  await expect(storage.stageFetched(sourceId, "image.png", new Uint8Array([1]))).rejects.toThrow(
+    /removed/u,
+  );
+  expect(existsSync(sourceFolder)).toBe(false);
+});
+
+it("erases a folder that a running write recreates after another writer removed it", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const document = await storedDocument(sourceId, versionId);
+  const chapter = document.chapters[0];
+  const peer = await openPeer();
+  // A position write that is running, held after it entered storage's write boundary.
+  const held = storage.hold("readPositions");
+  const writing = storage.writePosition(sourceId, "desktop", {
+    versionId,
+    chapterId: chapter?.id ?? "",
+    blockId: chapter?.blocks[0]?.id ?? "",
+    quote: "A note",
+    edge: "start",
+    updatedAt: 1,
+  });
+  await held.entered;
+  // The other writer removes the source and its folder, and this writer reads the removal.
+  expect(await peer.library.removeSource(sourceId)).toBe(true);
+  const sourceFolder = join(root, "sources", sourceId);
+  expect(existsSync(sourceFolder)).toBe(false);
+  const listing = library.list();
+  // The read decides which removed folders to erase while the write is still held.
+  while (!storage.isSourceRemoved(sourceId)) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  held.release();
+  expect((await listing).map(({ id }) => id)).not.toContain(sourceId);
+  await writing.catch(() => undefined);
+  expect(existsSync(sourceFolder)).toBe(false);
+});
+
+it("answers 410 to an operation's route whose write storage refused for its removal, and to no other source's removal", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  vi.spyOn(parts.operations, "pin").mockRejectedValueOnce(new SourceRemovedError(sourceId));
+  expect(await handlers.pinPopover({ operationId: "popover" }, { transactionId: "pin" })).toEqual({
+    status: 410,
+    body: { error: "sourceRemoved" },
+  });
+  const document = await storedDocument(sourceId, versionId);
+  const chapter = document.chapters[0];
+  vi.spyOn(library, "setPosition").mockRejectedValueOnce(new SourceRemovedError("othersourc"));
+  await expect(
+    handlers.setPosition(
+      { sourceId },
+      {
+        versionId,
+        position: {
+          chapterId: chapter?.id ?? "",
+          blockId: chapter?.blocks[0]?.id ?? "",
+          offset: 0,
+        },
+      },
+    ),
+  ).rejects.toThrow(SourceRemovedError);
+});
+
+it("answers 410 to a request whose write storage refused for a removal the library has not seen", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const document = await storedDocument(sourceId, versionId);
+  const blockId = document.chapters[0]?.blocks[0]?.id ?? "";
+  vi.spyOn(library, "setPosition").mockRejectedValueOnce(new SourceRemovedError(sourceId));
+  expect(
+    await handlers.setPosition(
+      { sourceId },
+      { versionId, position: { chapterId: document.chapters[0]?.id ?? "", blockId, offset: 0 } },
+    ),
+  ).toEqual({ status: 410, body: { error: "sourceRemoved" } });
+});
+
+it("counts a source as removed once storage holds its removal record, before the library observed it", async () => {
+  const { sourceId, versionId } = await importNote("note.md");
+  const document = await storedDocument(sourceId, versionId);
+  await ask(library, sourceId, versionId);
+  // A memory snapshot captured before the removal, whose filtered form is cached.
+  const captured = await library.readerMemory.snapshot();
+  const explained = (snapshot: typeof captured) =>
+    snapshot.history.filter((event) => event.sourceId === sourceId).length;
+  expect(explained(library.liveMemory(captured))).toBeGreaterThan(0);
+  await storage.appendRemoval({
+    kind: "sourceRemoved",
+    sourceId,
+    time: Date.now(),
+    counter: 0,
+    writer: installation.writerId,
+  });
+  expect(library.isSourceRemoved(sourceId)).toBe(true);
+  expect(explained(library.liveMemory(captured))).toBe(0);
+  // The library's own write guard refuses with the same typed error as storage.
+  await expect(library.storeFetched(sourceId, "image.png", new Uint8Array([1]))).rejects.toThrow(
+    SourceRemovedError,
+  );
+  const chapter = document.chapters[0];
+  expect(
+    await handlers.setPosition(
+      { sourceId },
+      {
+        versionId,
+        position: {
+          chapterId: chapter?.id ?? "",
+          blockId: chapter?.blocks[0]?.id ?? "",
+          offset: 0,
+        },
+      },
+    ),
+  ).toEqual({ status: 410, body: { error: "sourceRemoved" } });
 });
 
 it("erases nothing when the removal record cannot be made durable, and succeeds when tried again", async () => {

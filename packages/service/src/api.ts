@@ -21,7 +21,9 @@ import type { Documents } from "./documents.js";
 import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
+import { SourceRemovedError } from "./library/storage.js";
 import type { Rules } from "./rules/rules.js";
+import { Versions } from "./versions.js";
 
 /**
  * The device whose reading positions a request reads and writes. Every client of this stage is the
@@ -66,6 +68,17 @@ export type Handlers = {
 
 const NOT_FOUND = { status: 404, body: { error: "notFound" } } as const;
 
+/** The work after a source gained a version: the import scan of an untrusted version, and rules. */
+export async function afterVersion(
+  sourceId: string,
+  versionId: string,
+  scanner: Scanner,
+  rules: Rules,
+): Promise<void> {
+  rules.wake();
+  await scanner.afterImport(sourceId, versionId);
+}
+
 export interface Parts {
   readonly library: Library;
   readonly installation: Installation;
@@ -76,6 +89,9 @@ export interface Parts {
   readonly scanner: Scanner;
   readonly rules: Rules;
   readonly broadcast: (message: ServerMessage) => void;
+  /** New versions of sources; created here without observation when absent. */
+  readonly versions?: Versions;
+  readonly log?: (message: string) => void;
 }
 
 export function createHandlers(parts: Parts): Handlers {
@@ -90,6 +106,16 @@ export function createHandlers(parts: Parts): Handlers {
     rules,
     broadcast,
   } = parts;
+  const versions =
+    parts.versions ??
+    new Versions({
+      library,
+      documents,
+      broadcast,
+      log: parts.log ?? (() => undefined),
+      afterUpdate: (sourceId, versionId) => afterVersion(sourceId, versionId, scanner, rules),
+      exclusive: (sourceId, work) => rules.exclusive(sourceId, work),
+    });
   const memory = library.readerMemory;
   memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
@@ -102,10 +128,10 @@ export function createHandlers(parts: Parts): Handlers {
   });
   return answeringRemovedSources(library, {
     subscribeLayer: async (request, deliver, connection) => {
-      const found = await documents.subscribe(request, deliver, () => {
+      const found = await documents.subscribe(request, deliver, (versionId) => {
         conversations.replay(request.sourceId, deliver);
         rules.replay(request.sourceId, deliver);
-        rules.openSession(request.sourceId, connection);
+        rules.openSession(request.sourceId, versionId, connection);
       });
       if (found) await conversations.open(request.sourceId);
       return found;
@@ -135,6 +161,7 @@ export function createHandlers(parts: Parts): Handlers {
       const response = await library.import(body.input);
       if (response.ok) {
         await scanner.afterImport(response.source.id);
+        await versions.refresh();
         broadcast({ type: "libraryChanged" });
         const source = await library.summary(response.source.id);
         return { status: 200, body: { ...response, source: source ?? response.source } };
@@ -222,8 +249,35 @@ export function createHandlers(parts: Parts): Handlers {
     },
 
     locate: async (params) => {
-      const chapterId = await library.locate(params.sourceId, params.blockId);
-      return chapterId === undefined ? NOT_FOUND : { status: 200, body: { chapterId } };
+      const located = await library.locate(params.sourceId, params.blockId);
+      return located === undefined ? NOT_FOUND : { status: 200, body: located };
+    },
+
+    updateSource: async (params) => {
+      const outcome = await versions.update(params.sourceId);
+      return outcome === undefined ? NOT_FOUND : { status: 200, body: outcome };
+    },
+
+    versions: async (params) => {
+      const list = await library.versionList(params.sourceId);
+      return list === undefined ? NOT_FOUND : { status: 200, body: { versions: list } };
+    },
+
+    versionDocument: async (params) => {
+      const document = await library.versionDocument(params.sourceId, params.versionId);
+      return document === undefined ? NOT_FOUND : { status: 200, body: document };
+    },
+
+    versionChapter: async (params) => {
+      const chapter = await library.chapter(params.sourceId, params.chapterId, params.versionId);
+      return chapter === undefined ? NOT_FOUND : { status: 200, body: chapter };
+    },
+
+    versionLayer: async (params) => {
+      const layer = await library.versionLayer(params.sourceId, params.versionId);
+      return layer === undefined
+        ? NOT_FOUND
+        : { status: 200, body: { versionId: params.versionId, layer } };
     },
 
     setPosition: async (params, body) => {
@@ -345,14 +399,31 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
         typeof params.sourceId === "string"
           ? params.sourceId
           : undefined;
-      if (sourceId === undefined) return handler(params, body, clientId);
+      const operation = typeof params === "object" && params !== null && "operationId" in params;
+      if (sourceId === undefined && !operation) return handler(params, body, clientId);
+      if (sourceId === undefined) {
+        // A route that names an operation acts on that operation's one source, whose removal
+        // storage may know before the library does.
+        try {
+          return await handler(params, body, clientId);
+        } catch (error) {
+          if (error instanceof SourceRemovedError) return SOURCE_REMOVED;
+          throw error;
+        }
+      }
       if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
       let result: HandlerResult<RouteName>;
       try {
         result = await handler(params, body, clientId);
       } catch (error) {
-        // A request whose reads failed because the source's files were erased meanwhile.
-        if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
+        // A request whose reads failed because the source's files were erased meanwhile, or whose
+        // write storage refused for the removal of this source, which it knows before the library
+        // does. The removal of another source that the request read fails it as any error does.
+        if (
+          library.isSourceRemoved(sourceId) ||
+          (error instanceof SourceRemovedError && error.sourceId === sourceId)
+        )
+          return SOURCE_REMOVED;
         throw error;
       }
       // A successful removal is answered as the route defines; any other answer about a source

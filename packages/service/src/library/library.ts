@@ -1,8 +1,13 @@
 // The library: its sources, their import, their trust, the scan of untrusted sources, the images
 // fetched for agent output, the reading positions of each device, and the removal of sources.
 
+import { realpath, stat } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   createLayer,
+  indexLeafBlocks,
+  relocateAnchor,
+  type Anchor,
   type PatchLayer,
   type Transaction,
   type Patch,
@@ -30,6 +35,8 @@ import {
   type SourceSummary,
   type TrustBasis,
   type TrustLevel,
+  type ImportError,
+  type VersionSummary,
 } from "@interleaf/protocol";
 import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
@@ -63,9 +70,29 @@ import type {
   ScanRecord,
   SourceRecord,
   StampedConversationRecord,
+  StoredFile,
   StoredSource,
   StoredVersion,
+  NewVersion,
+  VersionMetadata,
 } from "./storage.js";
+import { SourceRemovedError } from "./storage.js";
+import { planMove, type PlannedMove } from "./version-move.js";
+
+/** A new version of a source whose origin changed, before it is written. */
+export interface OriginUpdate {
+  readonly versionId: string;
+  /** The block tree of the latest version, which the new one follows. */
+  readonly previous: SourceVersion;
+  readonly next: SourceVersion;
+  readonly version: NewVersion & { readonly metadata: { readonly previous: string } };
+}
+
+/** The outcome of reading a source's origin again. */
+export type OriginCheck =
+  | { readonly outcome: "changed"; readonly update: OriginUpdate }
+  | { readonly outcome: "unchanged" }
+  | { readonly outcome: "failed"; readonly error: ImportError };
 import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
@@ -150,6 +177,12 @@ export class Library {
   readonly #patchStamps = new Map<string, Map<string, Timestamp>>();
   /** The latest record read or written of each conversation, by `source/conversation`. */
   readonly #conversationStamps = new Map<string, Timestamp>();
+  /** The running moves of layers to new versions, by `source/version`. */
+  readonly #settling = new Map<string, Promise<PlannedMove | undefined>>();
+  readonly #moveListeners: ((
+    sourceId: string,
+    move: { readonly versionId: string; readonly from: string; readonly plan: PlannedMove },
+  ) => void)[] = [];
 
   constructor(options: LibraryOptions) {
     this.#storage = options.storage;
@@ -192,12 +225,14 @@ export class Library {
    * hold that history, so every use of a snapshot filters it first.
    */
   liveMemory(snapshot: ReaderMemorySnapshot): ReaderMemorySnapshot {
-    const removed = this.#removedSources.size;
+    // Storage marks every removal this library knows, and one read from another writer's log
+    // before the library observes it, so its count tells when the filter must run again.
+    const removed = this.#storage.removedSourceCount();
     const erasure = this.readerMemory.erasure;
     const cached = this.#liveMemory.get(snapshot);
     if (cached?.removed === removed && cached.erasure === erasure) return cached.live;
     const history = snapshot.history.filter(
-      (event) => !this.#removedSources.has(event.sourceId) && !erasure(event),
+      (event) => !this.#gone(event.sourceId) && !erasure(event),
     );
     const live = history.length === snapshot.history.length ? snapshot : { ...snapshot, history };
     this.#liveMemory.set(snapshot, { removed, erasure, live });
@@ -206,7 +241,15 @@ export class Library {
 
   /** Whether a removal record that this writer has written or read names the source. */
   isSourceRemoved(sourceId: string): boolean {
-    return this.#removedSources.has(sourceId);
+    return this.#gone(sourceId);
+  }
+
+  /**
+   * Whether the source is removed, here or in storage, which marks a removal it reads from
+   * another writer's log before this library has observed it and stopped the source's work.
+   */
+  #gone(sourceId: string): boolean {
+    return this.#removedSources.has(sourceId) || this.#storage.isSourceRemoved(sourceId);
   }
 
   /**
@@ -349,7 +392,7 @@ export class Library {
 
   async #isRemoved(sourceId: string): Promise<boolean> {
     await this.#observeRemovals();
-    return this.#removedSources.has(sourceId);
+    return this.#gone(sourceId);
   }
 
   /**
@@ -357,7 +400,7 @@ export class Library {
    * `removed`. Every read that returns content of a source passes its result through here.
    */
   #live<T, R>(sourceId: string, value: T, removed: R): T | R {
-    return this.#removedSources.has(sourceId) ? removed : value;
+    return this.#gone(sourceId) ? removed : value;
   }
 
   /**
@@ -368,15 +411,14 @@ export class Library {
     try {
       return this.#live(sourceId, await read(), removed);
     } catch (error) {
-      if (this.#removedSources.has(sourceId)) return removed;
+      if (this.#gone(sourceId)) return removed;
       throw error;
     }
   }
 
   /** Refuses a write into a removed source, which would create its folder again. */
   #assertPresent(sourceId: string): void {
-    if (this.#removedSources.has(sourceId))
-      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    if (this.#gone(sourceId)) throw new SourceRemovedError(sourceId);
   }
 
   async currentVersion(sourceId: string): Promise<string | undefined> {
@@ -520,8 +562,7 @@ export class Library {
     id: string,
     records: readonly ConversationRecord[],
   ): Promise<boolean> {
-    if (this.#removedSources.has(sourceId) || this.isConversationDeleted(sourceId, id))
-      return false;
+    if (this.#gone(sourceId) || this.isConversationDeleted(sourceId, id)) return false;
     // A conversation folds its records in order, so each new record follows every record of the
     // conversation this writer has read.
     let previous = this.#conversationStamps.get(`${sourceId}/${id}`);
@@ -531,8 +572,7 @@ export class Library {
       return { ...record, ...stamp };
     });
     const saved = await this.#storage.appendConversation(sourceId, id, stamped, {
-      canAppend: () =>
-        !this.#removedSources.has(sourceId) && !this.isConversationDeleted(sourceId, id),
+      canAppend: () => !this.#gone(sourceId) && !this.isConversationDeleted(sourceId, id),
       observe: (record) => {
         this.#observeConversationRecord(sourceId, id, record);
       },
@@ -542,7 +582,7 @@ export class Library {
   }
 
   async eraseConversation(sourceId: string, id: string): Promise<void> {
-    if (this.#removedSources.has(sourceId)) return;
+    if (this.#gone(sourceId)) return;
     const record = await this.#persistConversationDeletion(sourceId, id);
     const deletion = this.#observeDeletion(sourceId, id, { record });
     await this.#eraseObservedConversation(sourceId, id, deletion);
@@ -585,7 +625,7 @@ export class Library {
 
   async #maintainConversationDeletions(sourceId: string): Promise<void> {
     const deleted = this.#deletedConversations.get(sourceId);
-    if (deleted === undefined || this.#removedSources.has(sourceId)) return;
+    if (deleted === undefined || this.#gone(sourceId)) return;
     const present = new Set(await this.#storage.conversationIds(sourceId));
     await Promise.all(
       [...deleted]
@@ -723,11 +763,20 @@ export class Library {
     return source.chapters.some((chapter) => containsBlock(chapter.blocks, blockId));
   }
 
-  /** The summary of a source, or undefined for an unknown source. */
-  async summary(sourceId: string): Promise<SourceSummary | undefined> {
+  /**
+   * The summary of a source, or undefined for an unknown source. With `versionId`, the title,
+   * fiction default, trust, and scan describe that version, so that a prompt built from one
+   * version's layer takes its metadata from the same version; undefined when it is missing.
+   */
+  async summary(sourceId: string, versionId?: string): Promise<SourceSummary | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) return undefined;
-    return this.#live(sourceId, await this.#summarize(source), undefined);
+    const version =
+      versionId === undefined
+        ? latestVersion(source)
+        : source.versions.find(({ id }) => id === versionId);
+    if (version === undefined) return undefined;
+    return this.#live(sourceId, await this.#summarize(source, version), undefined);
   }
 
   /** The state of a source's standing rewrite rules, read from every writer's log. */
@@ -743,7 +792,7 @@ export class Library {
    */
   async recordRules(sourceId: string, records: readonly UnstampedRuleRecord[]): Promise<void> {
     // A rule call that lands after its source was removed leaves no record.
-    if (this.#removedSources.has(sourceId)) return;
+    if (this.#gone(sourceId)) return;
     const erasing = records.some(
       (record) => record.kind === "rule" || record.kind === "ruleDeleted",
     );
@@ -758,14 +807,15 @@ export class Library {
       if (state !== undefined && (known === undefined || compareTimestamps(record, known) > 0))
         latest.set(state, record);
     }
-    if (this.#removedSources.has(sourceId)) return;
-    let previous: Timestamp | undefined;
+    if (this.#gone(sourceId)) return;
+    // A record follows the latest earlier record of its own state, including one of this batch,
+    // so that a state dated far ahead does not carry its time to the records of other states.
     await this.#storage.appendRecords(
       sourceId,
       records.map((record) => {
         const state = ruleStateOf(record);
-        const stamp = this.#stamp(previous, state === undefined ? undefined : latest.get(state));
-        previous = stamp;
+        const stamp = this.#stamp(state === undefined ? undefined : latest.get(state));
+        if (state !== undefined) latest.set(state, stamp);
         return { ...record, ...stamp };
       }),
     );
@@ -787,7 +837,7 @@ export class Library {
     const sources = await this.#storage.listSources();
     const summaries = await Promise.all(sources.map((source) => this.#summarize(source)));
     return summaries
-      .filter(({ id }) => !this.#removedSources.has(id))
+      .filter(({ id }) => !this.#gone(id))
       .sort((a, b) => b.importedAt - a.importedAt);
   }
 
@@ -813,6 +863,7 @@ export class Library {
         fiction: metadata.fiction,
         origin: metadata.origin,
         importedAt: metadata.importedAt,
+        ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
       },
       document: version,
       assets: assets.map((asset) => ({ path: asset.name, bytes: asset.bytes })),
@@ -835,7 +886,7 @@ export class Library {
       return undefined;
     }
     const records = await this.#observeRecords(sourceId);
-    if (this.#removedSources.has(sourceId)) return undefined;
+    if (this.#gone(sourceId)) return undefined;
     const record: SourceRecord = {
       ...this.#stamp(latestOf(records.filter((record) => record.kind === "trust"))),
       kind: "trust",
@@ -855,7 +906,7 @@ export class Library {
       return undefined;
     }
     const records = await this.#observeRecords(sourceId);
-    if (this.#removedSources.has(sourceId)) return undefined;
+    if (this.#gone(sourceId)) return undefined;
     await this.#storage.appendRecord(sourceId, {
       ...this.#stamp(latestOf(records.filter((record) => record.kind === "fiction"))),
       kind: "fiction",
@@ -878,26 +929,360 @@ export class Library {
     const document = await this.#version(sourceId, latest.id);
     const stored = (await this.#storage.readPositions(sourceId)).get(device);
     let position: SourcePosition | undefined;
-    if (stored?.versionId === latest.id) {
-      const resolved = resolvePosition(document, {
-        anchor: {
-          blockId: stored.blockId,
-          quote: stored.quote,
-          ...(stored.prefix === undefined ? {} : { prefix: stored.prefix }),
-          ...(stored.suffix === undefined ? {} : { suffix: stored.suffix }),
-        },
-        edge: stored.edge,
-      });
-      if (resolved.ok) {
-        position = { chapterId: stored.chapterId, ...resolved.value };
+    if (stored !== undefined) {
+      const anchor: Anchor = {
+        blockId: stored.blockId,
+        quote: stored.quote,
+        ...(stored.prefix === undefined ? {} : { prefix: stored.prefix }),
+        ...(stored.suffix === undefined ? {} : { suffix: stored.suffix }),
+      };
+      // A position stored in an earlier version is found in the latest one by its quotation.
+      const relocated =
+        stored.versionId === latest.id
+          ? ({ ok: true, value: anchor } as const)
+          : relocateAnchor(document, anchor);
+      const resolved = relocated.ok
+        ? resolvePosition(document, { anchor: relocated.value, edge: stored.edge })
+        : undefined;
+      const chapterId =
+        stored.versionId === latest.id
+          ? stored.chapterId
+          : relocated.ok
+            ? indexLeafBlocks(document).get(relocated.value.blockId)?.chapterId
+            : undefined;
+      if (resolved?.ok === true && chapterId !== undefined) {
+        position = { chapterId, ...resolved.value };
       }
     }
     return {
       source: await this.#summarize(source),
+      versionId: latest.id,
       chapters: document.chapters.map(outlineOf),
       ...(position === undefined ? {} : { position }),
       flagged: await this.flagged(sourceId, latest.id),
     };
+  }
+
+  /** The versions of a source, the latest last, or undefined for an unknown source. */
+  async versionList(sourceId: string): Promise<VersionSummary[] | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source === undefined) return undefined;
+    const latest = latestVersion(source);
+    return source.versions.map((version) => ({
+      id: version.id,
+      title: version.metadata.title,
+      importedAt: version.metadata.importedAt,
+      current: version.id === latest.id,
+    }));
+  }
+
+  /** The outline of one version of a source, without a reading position. */
+  async versionDocument(
+    sourceId: string,
+    versionId: string,
+  ): Promise<DocumentResponse | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source?.versions.some((version) => version.id === versionId) !== true) return undefined;
+    return this.#liveRead(
+      sourceId,
+      async () => {
+        const document = await this.#version(sourceId, versionId);
+        return {
+          source: await this.#summarize(source),
+          versionId,
+          chapters: document.chapters.map(outlineOf),
+          flagged: await this.flagged(sourceId, versionId),
+        };
+      },
+      undefined,
+    );
+  }
+
+  /** The stored patch layer of one version of a source, or undefined for an unknown version. */
+  async versionLayer(sourceId: string, versionId: string): Promise<PatchLayer | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source?.versions.some((version) => version.id === versionId) !== true) return undefined;
+    await this.settleVersion(sourceId, versionId);
+    return this.#liveRead(sourceId, () => this.loadLayer(sourceId, versionId), undefined);
+  }
+
+  /**
+   * Imports the origin of a source again and compares it with the latest version. The origin has
+   * changed when its original files differ from the latest version's and the imported document
+   * or its metadata differ as well, so an unchanged file makes no version, also after the importer
+   * changed, and a web page whose markup changed around the same content makes none either.
+   */
+  async checkOrigin(sourceId: string): Promise<OriginCheck | undefined> {
+    const source = await this.#readSource(sourceId);
+    if (source === undefined) return undefined;
+    const latest = latestVersion(source);
+    const origin = latest.metadata.origin;
+    const versionId = newId();
+    const binding = await this.#setFolder(sourceId, latest.metadata);
+    if (binding !== undefined && "error" in binding)
+      return { outcome: "failed", error: binding.error };
+    const folder = binding?.folder;
+    const load = (fetch: typeof globalThis.fetch | undefined) =>
+      importSource(
+        origin.kind === "path"
+          ? { kind: "path", path: origin.path }
+          : { kind: "address", url: origin.url },
+        {
+          versionId,
+          importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
+          ownWriting: this.#installation.settings.ownWriting,
+          ...(fetch === undefined ? {} : { fetch }),
+          // A Markdown set's text keeps coming from the folder it was bound to.
+          ...(folder === undefined ? {} : { folder }),
+        },
+      );
+    // A file or folder is first read without fetching its remote images, so that a check of an
+    // unchanged origin sends no request; the images are fetched when its files changed.
+    if (origin.kind === "path") {
+      const offline = await load(refuseFetch);
+      if (!offline.ok) return { outcome: "failed", error: offline.error };
+      const unchanged = await this.#liveRead(
+        sourceId,
+        async () =>
+          sameFiles(
+            await this.#storage.readOriginals(sourceId, latest.id),
+            offline.value.originals,
+          ),
+        undefined,
+      );
+      if (unchanged === undefined) return undefined;
+      if (unchanged) return { outcome: "unchanged" };
+    }
+    const imported = await load(this.#fetch);
+    if (!imported.ok) return { outcome: "failed", error: imported.error };
+    return this.#liveRead(
+      sourceId,
+      async (): Promise<OriginCheck> => {
+        const { metadata, version, assets, originals } = imported.value;
+        const stored = await this.#storage.readOriginals(sourceId, latest.id);
+        if (sameFiles(stored, originals)) return { outcome: "unchanged" };
+        const storedAssets = await this.#storage.listAssets(sourceId, latest.id);
+        const previous = await this.#version(sourceId, latest.id);
+        if (
+          isDeepStrictEqual(renameVersion(previous, latest.id, versionId), version) &&
+          metadata.title === latest.metadata.title &&
+          isDeepStrictEqual(metadata.authors, latest.metadata.authors) &&
+          metadata.language === latest.metadata.language &&
+          metadata.kind === latest.metadata.kind &&
+          isDeepStrictEqual([...storedAssets].sort(), assets.map((asset) => asset.name).sort())
+        )
+          return { outcome: "unchanged" };
+        return {
+          outcome: "changed",
+          update: {
+            versionId,
+            previous,
+            next: version,
+            version: {
+              metadata: {
+                kind: metadata.kind,
+                title: metadata.title,
+                authors: metadata.authors,
+                ...(metadata.language === undefined ? {} : { language: metadata.language }),
+                fiction: metadata.fiction,
+                origin: metadata.origin,
+                importedAt: metadata.importedAt,
+                previous: latest.id,
+                ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
+              },
+              document: version,
+              assets: assets.map((asset) => ({ path: asset.name, bytes: asset.bytes })),
+              originals,
+            },
+          },
+        };
+      },
+      undefined,
+    );
+  }
+
+  /**
+   * Makes a new version of a source from a changed origin and moves the layer and rules of the
+   * version it was made from to it. Answers the move, or undefined when another writer's move
+   * of the version was already read.
+   */
+  async publishVersion(sourceId: string, update: OriginUpdate): Promise<PlannedMove | undefined> {
+    this.#assertPresent(sourceId);
+    const source = await this.#readSource(sourceId);
+    if (source === undefined)
+      throw new DiagnosticError(`Source ${sourceId} was removed from the library.`);
+    if (latestVersion(source).id !== update.version.metadata.previous)
+      throw new DiagnosticError(`Source ${sourceId} gained another version during the update.`);
+    await this.settleVersion(sourceId, update.version.metadata.previous);
+    // A removal during the settlement leaves no new version.
+    this.#assertPresent(sourceId);
+    await this.#storage.writeVersion(sourceId, update.versionId, update.version);
+    return this.settleVersion(sourceId, update.versionId);
+  }
+
+  /**
+   * The folder that a Markdown file set's text has to come from: the one its latest version
+   * keeps, or the earliest binding in the logs. A set written before either existed is bound
+   * now to the folder its origin resolves to, also when its check finds no change; an origin that
+   * cannot be resolved or that resolves to something other than a folder fails the check and
+   * binds nothing, so that the next check tries again. Undefined for other sources.
+   */
+  async #setFolder(
+    sourceId: string,
+    metadata: VersionMetadata,
+  ): Promise<{ readonly folder: string } | { readonly error: ImportError } | undefined> {
+    if (metadata.kind !== "markdownSet" || metadata.origin.kind !== "path") return undefined;
+    if (metadata.folder !== undefined) return { folder: metadata.folder };
+    const bound = (await this.#observeRecords(sourceId))
+      .filter((record) => record.kind === "folderBound")
+      .sort(compareStamped)
+      .at(0)?.folder;
+    if (bound !== undefined) return { folder: bound };
+    const origin = metadata.origin.path;
+    let folder: string;
+    try {
+      folder = await realpath(origin);
+      if (!(await stat(folder)).isDirectory())
+        return { error: { kind: "outsideFolder", path: folder, folder: origin } };
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      return {
+        error:
+          code === "ENOENT"
+            ? { kind: "notFound", path: origin }
+            : { kind: "unreadable", path: origin, reason: code ?? describeError(error) },
+      };
+    }
+    this.#assertPresent(sourceId);
+    await this.#storage.appendRecords(sourceId, [
+      { kind: "folderBound", folder, ...this.#stamp() },
+    ]);
+    return { folder };
+  }
+
+  /**
+   * Moves the layer and rules of the version that `versionId` was made from to it, unless a
+   * writer's `versionMoved` record says that this happened. The version is on disk before its
+   * records are written, so records never name a version that is not there, and the move is
+   * derived from the records of the earlier version alone: a writer that finds the version before
+   * the records of the writer that made it, through synchronization or after an interruption,
+   * writes the same records. Answers the move it wrote, or undefined.
+   */
+  settleVersion(sourceId: string, versionId: string): Promise<PlannedMove | undefined> {
+    const key = `${sourceId}/${versionId}`;
+    let settling = this.#settling.get(key);
+    if (settling === undefined) {
+      settling = this.#settleVersion(sourceId, versionId).finally(() => {
+        this.#settling.delete(key);
+      });
+      this.#settling.set(key, settling);
+    }
+    return settling;
+  }
+
+  async #settleVersion(sourceId: string, versionId: string): Promise<PlannedMove | undefined> {
+    const source = await this.#readSource(sourceId);
+    const from = source?.versions.find((version) => version.id === versionId)?.metadata.previous;
+    if (source === undefined || from === undefined) return undefined;
+    if (!source.versions.some((version) => version.id === from)) return undefined;
+    const moved = (records: readonly SourceRecord[]) =>
+      records.some((record) => record.kind === "versionMoved" && record.versionId === versionId);
+    // A settled version needs no walk through the versions before it.
+    if (moved(await this.#observeRecords(sourceId))) return undefined;
+    // The earlier version is complete before its layer moves on.
+    await this.settleVersion(sourceId, from);
+    const records = await this.#observeRecords(sourceId);
+    if (moved(records)) return undefined;
+    const [previous, next] = await Promise.all([
+      this.#version(sourceId, from),
+      this.#version(sourceId, versionId),
+    ]);
+    const plan = planMove({
+      previous,
+      next,
+      layer: layerOf(records, from, this.#deletedConversations.get(sourceId)),
+      ruleSet: ruleSetOf(records),
+    });
+    // A move that was interrupted after part of its records were written fills in only what is
+    // missing, so it never supersedes a state that those records already give.
+    const present = presentState(records, versionId);
+    const ruleRecords = plan.records.filter((record) => !present.has(record));
+    const patches = plan.layer.patches.filter(
+      (patch) =>
+        !present.patches.has(patch.id) &&
+        !(patch.trigger.kind === "rule" && present.deletedRules.has(patch.trigger.ruleId)),
+    );
+    this.#assertPresent(sourceId);
+    if (ruleRecords.length > 0) await this.recordRules(sourceId, ruleRecords);
+    // A removal while the rules were recorded leaves the rest unwritten and unremembered; a write
+    // that a removal overtakes leaves at the next read of the removal logs.
+    this.#assertPresent(sourceId);
+    const appended: SourceRecord[] = [];
+    if (patches.length > 0) {
+      const record: PatchRecord = {
+        kind: "patches",
+        versionId,
+        ...this.#stamp(),
+        states: patches.map((patch) => ({ patchId: patch.id, erase: false, patch })),
+      };
+      this.#notePatchStamps(sourceId, record);
+      appended.push(record);
+    }
+    // The marker follows the records it vouches for in the same log.
+    appended.push({ kind: "versionMoved", versionId, from, ...this.#stamp() });
+    await this.#storage.appendRecords(sourceId, appended);
+    // Nothing is announced of a source removed meanwhile.
+    if (this.#gone(sourceId)) return plan;
+    for (const listener of this.#moveListeners) {
+      try {
+        listener(sourceId, { versionId, from, plan });
+      } catch (error) {
+        this.#log(`a part of the service did not follow a new version: ${describeError(error)}`);
+      }
+    }
+    return plan;
+  }
+
+  /**
+   * Registers a listener that is called after this writer moved the layer and rules of a source
+   * to a new version, whether it made the version or found it without its move.
+   */
+  onVersionMoved(
+    listener: (
+      sourceId: string,
+      move: { readonly versionId: string; readonly from: string; readonly plan: PlannedMove },
+    ) => void,
+  ): void {
+    this.#moveListeners.push(listener);
+  }
+
+  /** Whether a source version has a scan outcome or a running scan. */
+  async scanRecorded(sourceId: string, versionId: string): Promise<boolean> {
+    if (this.#scanning.has(`${sourceId}/${versionId}`)) return true;
+    return latestScan(await this.#observeRecords(sourceId), versionId) !== undefined;
+  }
+
+  /**
+   * The latest version of a source when it still awaits its import scan: the source is untrusted,
+   * the version was made from another one, a writer recorded its move, and it has no scan outcome
+   * and no running scan. The work after its move then failed or did not run.
+   */
+  async awaitingScan(sourceId: string): Promise<string | undefined> {
+    const summary = await this.summary(sourceId);
+    if (
+      summary?.trust !== "untrusted" ||
+      summary.versionCount < 2 ||
+      summary.scan.state !== "notScanned" ||
+      summary.scan.reason !== "notRun"
+    )
+      return undefined;
+    const records = await this.#observeRecords(sourceId);
+    const moved = records.some(
+      (record) => record.kind === "versionMoved" && record.versionId === summary.versionId,
+    );
+    return moved && latestScan(records, summary.versionId) === undefined
+      ? summary.versionId
+      : undefined;
   }
 
   /** The passages of a source version that its latest complete scan flagged. */
@@ -925,7 +1310,7 @@ export class Library {
     const scans = records.filter(
       (record) => record.kind === "scan" && record.versionId === versionId,
     );
-    if (this.#removedSources.has(sourceId)) return;
+    if (this.#gone(sourceId)) return;
     await this.#storage.appendRecord(sourceId, {
       ...this.#stamp(latestOf(scans)),
       kind: "scan",
@@ -940,7 +1325,7 @@ export class Library {
   async versions(): Promise<{ sourceId: string; versionId: string }[]> {
     await this.#observeRemovals();
     return (await this.#storage.listSources())
-      .filter(({ id }) => !this.#removedSources.has(id))
+      .filter(({ id }) => !this.#gone(id))
       .map((source) => ({ sourceId: source.id, versionId: latestVersion(source).id }));
   }
 
@@ -1071,7 +1456,7 @@ export class Library {
 
   /** Discards stages left by failed submissions while preserving earlier committed restores. */
   async discardUncommittedStagedFetched(sourceId: string): Promise<void> {
-    if (this.#removedSources.has(sourceId)) return;
+    if (this.#gone(sourceId)) return;
     const { staged } = await this.#storage.listFetched(sourceId);
     if (staged.length === 0) {
       this.#committedStaged.delete(sourceId);
@@ -1205,12 +1590,19 @@ export class Library {
     return used;
   }
 
-  async chapter(sourceId: string, chapterId: string): Promise<ChapterResponse | undefined> {
+  /** A chapter of the latest version, or of the version `versionId`. */
+  async chapter(
+    sourceId: string,
+    chapterId: string,
+    versionId?: string,
+  ): Promise<ChapterResponse | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) {
       return undefined;
     }
-    const versionId = latestVersion(source).id;
+    if (versionId !== undefined && !source.versions.some((version) => version.id === versionId))
+      return undefined;
+    versionId ??= latestVersion(source).id;
     const document = await this.#liveRead(
       sourceId,
       () => this.#version(sourceId, versionId),
@@ -1220,18 +1612,32 @@ export class Library {
     return chapter === undefined ? undefined : { versionId, chapter };
   }
 
-  /** The chapter of the latest version that holds a block, or undefined. */
-  async locate(sourceId: string, blockId: string): Promise<string | undefined> {
+  /**
+   * The chapter that holds a block, and its version: the latest version, or the earlier version
+   * whose ID begins the block's ID, since block IDs are derived from their version's ID.
+   */
+  async locate(
+    sourceId: string,
+    blockId: string,
+  ): Promise<{ chapterId: string; versionId: string } | undefined> {
     const source = await this.#readSource(sourceId);
     if (source === undefined) {
       return undefined;
     }
-    const document = await this.#liveRead(
-      sourceId,
-      () => this.#version(sourceId, latestVersion(source).id),
-      undefined,
-    );
-    return document?.chapters.find((chapter) => containsBlock(chapter.blocks, blockId))?.id;
+    const latest = latestVersion(source).id;
+    const named = source.versions.find((version) => blockId.startsWith(`${version.id}.`))?.id;
+    for (const versionId of named === undefined || named === latest ? [latest] : [latest, named]) {
+      const document = await this.#liveRead(
+        sourceId,
+        () => this.#version(sourceId, versionId),
+        undefined,
+      );
+      const chapterId = document?.chapters.find((chapter) =>
+        containsBlock(chapter.blocks, blockId),
+      )?.id;
+      if (chapterId !== undefined) return { chapterId, versionId };
+    }
+    return undefined;
   }
 
   /** Stores the position at the top of a device's view as an anchor in the source version. */
@@ -1263,7 +1669,7 @@ export class Library {
       return "unresolved";
     }
     const { anchor, edge } = anchored.value;
-    if (this.#removedSources.has(sourceId)) return "notFound";
+    if (this.#gone(sourceId)) return "notFound";
     await this.#storage.writePosition(sourceId, device, {
       versionId,
       chapterId: position.chapterId,
@@ -1294,29 +1700,35 @@ export class Library {
     return bytes === undefined ? undefined : { bytes, mediaType };
   }
 
-  async #summarize(source: StoredSource): Promise<SourceSummary> {
-    const latest = latestVersion(source);
-    const { metadata } = latest;
+  async #summarize(
+    source: StoredSource,
+    version: StoredVersion = latestVersion(source),
+  ): Promise<SourceSummary> {
+    const { metadata } = version;
+    const first = source.versions[0] ?? version;
     const records = await this.#observeRecords(source.id);
-    const { trust, basis } = await this.#trustOf(records, latest);
+    const { trust, basis } = await this.#trustOf(records, version);
     const fictionMark = records
       .filter((record) => record.kind === "fiction")
       .sort(compareStamped)
       .at(-1)?.fiction;
     return {
       id: source.id,
-      versionId: latest.id,
+      versionId: version.id,
       kind: metadata.kind,
       title: metadata.title,
       authors: [...metadata.authors],
       ...(metadata.language === undefined ? {} : { language: metadata.language }),
       origin: metadata.origin,
-      importedAt: metadata.importedAt,
+      importedAt: first.metadata.importedAt,
+      ...(source.versions.length > 1 ? { updatedAt: metadata.importedAt } : {}),
+      versionCount: source.versions.length,
+      observed: isObserved(metadata),
       trust,
       trustBasis: basis,
       fiction: fictionMark ?? metadata.fiction ?? false,
       fictionBasis: fictionMark == null ? "importer" : "source",
-      scan: this.#scanStatus(source.id, latest.id, trust, records),
+      scan: this.#scanStatus(source.id, version.id, trust, records),
     };
   }
 
@@ -1378,7 +1790,7 @@ export class Library {
           ...options,
           observe: (record) => {
             this.#clock.observe(record);
-            if (this.#removedSources.has(sourceId)) return;
+            if (this.#gone(sourceId)) return;
             if (record.kind === "patches") this.#notePatchStamps(sourceId, record);
             if (record.kind === "conversationDeleted")
               this.#observeDeletion(sourceId, record.conversationId, { record });
@@ -1386,7 +1798,15 @@ export class Library {
         }),
       [],
     );
-    if (options?.maintain !== false) await this.#maintainConversationDeletions(sourceId);
+    // The maintenance writes into the source's log, which a concurrent removal refuses; the read
+    // then answers as for a removed source.
+    if (options?.maintain !== false)
+      try {
+        await this.#maintainConversationDeletions(sourceId);
+      } catch (error) {
+        // Only the refusal of this source's own removal; any other failure stays a failure.
+        if (!(error instanceof SourceRemovedError && error.sourceId === sourceId)) throw error;
+      }
     return this.#live(sourceId, records, []);
   }
 
@@ -1434,6 +1854,10 @@ export class Library {
   }
 }
 
+/** A fetch that sends nothing, for reading a local origin without its remote images. */
+const refuseFetch: typeof globalThis.fetch = () =>
+  Promise.reject(new Error("Remote images are not fetched while an origin is compared."));
+
 function latestScan(records: readonly SourceRecord[], versionId: string): ScanRecord | undefined {
   return records
     .filter(
@@ -1467,6 +1891,113 @@ export function fetchedAssets(value: unknown): string[] {
   visit(value);
   return assets;
 }
+
+/** Whether the service follows a version's origin for changes. */
+export function isObserved(metadata: VersionMetadata): boolean {
+  return (
+    metadata.origin.kind === "path" &&
+    (metadata.kind === "markdown" ||
+      metadata.kind === "markdownSet" ||
+      metadata.kind === "plainText")
+  );
+}
+
+function sameFiles(a: readonly StoredFile[], b: readonly StoredFile[]): boolean {
+  if (a.length !== b.length) return false;
+  const byPath = new Map(a.map((file) => [file.path, file.bytes]));
+  return b.every((file) => {
+    const bytes = byPath.get(file.path);
+    return bytes !== undefined && Buffer.from(bytes).equals(Buffer.from(file.bytes));
+  });
+}
+
+/**
+ * A version's block tree with the IDs of version `from` renamed to those of version `to`. Chapter
+ * and block IDs are the version's ID followed by a counter, so an unchanged document imported as
+ * `to` equals the renamed tree.
+ */
+function renameVersion(document: SourceVersion, from: string, to: string): SourceVersion {
+  const prefix = `${from}.`;
+  const renameId = (value: string): string =>
+    value === from ? to : value.startsWith(prefix) ? `${to}.${value.slice(prefix.length)}` : value;
+  const rename = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rename);
+    if (typeof value === "object" && value !== null)
+      return Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [
+          key,
+          typeof child === "string" && ID_FIELDS.has(key) ? renameId(child) : rename(child),
+        ]),
+      );
+    return value;
+  };
+  return rename(document) as SourceVersion;
+}
+
+/** The state of a version that records already give: its rules, results, entries, and patches. */
+function presentState(records: readonly SourceRecord[], versionId: string) {
+  const rules = new Set<string>();
+  const deletedRules = new Set<string>();
+  const results = new Set<string>();
+  const entries = new Set<string>();
+  const patches = new Set<string>();
+  for (const record of records) {
+    switch (record.kind) {
+      case "rule":
+        if (record.rule.versionId === versionId) rules.add(record.rule.id);
+        break;
+      case "ruleDeleted":
+        deletedRules.add(record.ruleId);
+        rules.add(record.ruleId);
+        break;
+      case "ruleResult":
+        if (record.versionId === versionId) results.add(`${record.ruleId}\u0000${record.blockId}`);
+        break;
+      case "ruleExcluded":
+        if (record.versionId === versionId)
+          results.add(`excluded\u0000${record.ruleId}\u0000${record.blockId}`);
+        break;
+      case "glossaryEntry":
+      case "ruleDecision":
+        if (record.versionId === versionId) entries.add(record.id);
+        break;
+      case "patches":
+        if (record.versionId === versionId)
+          for (const state of record.states) patches.add(state.patchId);
+        break;
+      default:
+        break;
+    }
+  }
+  return {
+    patches,
+    deletedRules,
+    has(record: UnstampedRuleRecord): boolean {
+      switch (record.kind) {
+        case "rule":
+          return rules.has(record.rule.id);
+        case "ruleResult":
+          return (
+            deletedRules.has(record.ruleId) ||
+            results.has(`${record.ruleId}\u0000${record.blockId}`)
+          );
+        case "ruleExcluded":
+          return (
+            deletedRules.has(record.ruleId) ||
+            results.has(`excluded\u0000${record.ruleId}\u0000${record.blockId}`)
+          );
+        case "glossaryEntry":
+        case "ruleDecision":
+          return deletedRules.has(record.ruleId) || entries.has(record.id);
+        default:
+          return false;
+      }
+    },
+  };
+}
+
+/** The fields of a block tree that hold a chapter, block, or footnote ID, or the version's ID. */
+const ID_FIELDS: ReadonlySet<string> = new Set(["id", "blockId", "chapterId", "footnoteId"]);
 
 function latestVersion(source: StoredSource): StoredVersion {
   const latest = source.versions.at(-1);

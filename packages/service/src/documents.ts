@@ -47,7 +47,7 @@ export class Documents {
     versionId: string,
     previous: PatchLayer,
     transaction: Transaction,
-  ) => void = () => undefined;
+  ) => Promise<void> | void = () => undefined;
   /**
    * Called with a layer just read from the library, before any client receives it, for a change
    * that records outside the layer's own logs call for, such as removing the patches of a rule
@@ -96,6 +96,27 @@ export class Documents {
     });
   }
 
+  /**
+   * Makes a new version of a source in its queue, so that no transaction of the source is
+   * committed between reading the current layer and publishing the version. The open document
+   * is read again at the next use, at the new version and with a new epoch. Answers null for an
+   * unknown source.
+   */
+  replaceVersion<T>(
+    sourceId: string,
+    make: (current: { versionId: string; layer: PatchLayer }) => Promise<T>,
+  ): Promise<T | null> {
+    return this.#run(sourceId, async () => {
+      const document = await this.#load(sourceId);
+      if (document === undefined) return null;
+      try {
+        return await make({ versionId: document.versionId, layer: document.layer });
+      } finally {
+        this.#open.delete(sourceId);
+      }
+    });
+  }
+
   #run<T>(sourceId: string, action: () => T | Promise<T>): Promise<T> {
     const next = (this.#queues.get(sourceId) ?? Promise.resolve()).then(action);
     const barrier = next.catch(() => undefined);
@@ -111,6 +132,11 @@ export class Documents {
     if (versionId === undefined) return undefined;
     const existing = this.#open.get(sourceId);
     if (existing?.versionId === versionId) return existing;
+    // A version whose move no writer recorded, as after an interruption or when the version
+    // arrived through synchronization before its records, is moved before its layer is read. A
+    // move that fails leaves the document unread, so that nothing reads or changes a version
+    // whose layer is incomplete, and the next read tries again.
+    await this.library.settleVersion(sourceId, versionId);
     const read = await this.library.loadLayer(sourceId, versionId);
     // A removal while the layer was read leaves nothing to open.
     if (this.library.isSourceRemoved(sourceId)) return undefined;
@@ -264,7 +290,13 @@ export class Documents {
         request.transaction,
       );
       if (apply === applyClientTransaction) {
-        this.onClientCommitted(sourceId, document.versionId, previous, request.transaction);
+        // In the source's queue, so that what follows from the change, such as an exclusion of a
+        // rule's block, is recorded before a new version copies the rules.
+        try {
+          await this.onClientCommitted(sourceId, document.versionId, previous, request.transaction);
+        } catch (error) {
+          this.log(`a follow-up of a change to source ${sourceId} failed: ${describeError(error)}`);
+        }
       }
       return { status: 200, body: { epoch: document.epoch, sequence: document.sequence } };
     });
@@ -367,7 +399,8 @@ export class Documents {
   subscribe(
     request: SubscribeLayer,
     deliver: (message: ServerMessage) => void,
-    replay?: () => void,
+    /** Called after the answer, with the version it is of. */
+    replay?: (versionId: string) => void,
   ): Promise<boolean> {
     return this.#run(request.sourceId, async () => {
       if (request.after === undefined && !this.#subscribed.has(request.sourceId)) {
@@ -397,7 +430,7 @@ export class Documents {
         });
       }
       this.onSubscribed(sourceId, deliver);
-      replay?.();
+      replay?.(versionId);
       return true;
     });
   }

@@ -21,7 +21,7 @@ import type {
   RuleScope,
   ServerMessage,
 } from "@interleaf/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../agent/context.js";
 import type { ListingVerifier } from "../agent/listings.js";
 import { createHandlers, type EventsConnection, type Handlers, type Parts } from "../api.js";
@@ -442,6 +442,7 @@ describe("the scheduler", () => {
       type: "ruleApplied",
       sourceId,
       ruleId: rule.id,
+      blockIds: [paragraph],
       results: [{ blockId: paragraph, outcome: "modified" }],
     });
   });
@@ -970,13 +971,20 @@ describe("readiness", () => {
     handlers.readingWindow(view(order[firstIndex] ?? "", order[secondIndex] ?? ""), connection);
     await settle();
     // The first two paragraphs entered the view before their results existed.
-    expect(windowMessages).toContainEqual({ type: "ruleReadiness", sourceId, ready: 0, total: 2 });
+    expect(windowMessages).toContainEqual({
+      type: "ruleReadiness",
+      sourceId,
+      versionId,
+      ready: 0,
+      total: 2,
+    });
     handlers.readingWindow(view(order[secondIndex + 1] ?? "", order.at(-1) ?? ""), connection);
     await settle();
     const total = paragraphs.length;
     expect(windowMessages.at(-1)).toEqual({
       type: "ruleReadiness",
       sourceId,
+      versionId,
       ready: total - 2,
       total,
     });
@@ -984,6 +992,76 @@ describe("readiness", () => {
     expect(logged).toContain(
       `rule readiness of source ${sourceId}: ${String(total - 2)} of ${String(total)} blocks ready on arrival (${String(Math.round((100 * (total - 2)) / total))}%)`,
     );
+  });
+});
+
+describe("landing beside a new version", () => {
+  it("writes a result's patches and records before work that copies the rules runs", async () => {
+    const commit = parts.documents.commit.bind(parts.documents);
+    let entered = (): void => undefined;
+    const committing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi
+      .spyOn(parts.documents, "commit")
+      .mockImplementation(async (...args: Parameters<typeof commit>) => {
+        entered();
+        await held;
+        return commit(...args);
+      });
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const rule = await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const [paragraph] = blocks("paragraph");
+    handlers.readingWindow(view(paragraph ?? "", paragraph ?? ""), connection);
+    await committing;
+    // A new version copies the rules under the same lock.
+    const copied = parts.rules.exclusive(sourceId, async () => {
+      const ruleSet = await library.ruleSet(sourceId);
+      return ruleSet.result(versionId, rule.id, paragraph ?? "")?.outcome;
+    });
+    release();
+    expect(await copied).toBe("modified");
+    spy.mockRestore();
+    await settle();
+  });
+});
+
+describe("readiness of an ended session", () => {
+  it("delivers no counts of a session that ended while its report was read", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraphs = blocks("paragraph");
+    handlers.readingWindow(view(paragraphs[0] ?? "", paragraphs[1] ?? ""), connection);
+    // The window subscribes again, as it does when it opens a new version, before the report of
+    // its earlier session is taken.
+    handlers.unsubscribeLayer(sourceId, connection);
+    await subscribe();
+    await settle();
+    expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toEqual([]);
+  });
+
+  it("starts a new session when the connection subscribes to another version", async () => {
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    const paragraphs = blocks("paragraph");
+    handlers.readingWindow(view(paragraphs[0] ?? "", paragraphs[0] ?? ""), connection);
+    await settle();
+    expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toHaveLength(1);
+    // A fresh subscription on the same connection, answered with another version.
+    parts.rules.openSession(sourceId, "nextvrsion", connection);
+    expect(logged).toContain(
+      `rule readiness of source ${sourceId}: 0 of 1 blocks ready on arrival (0%)`,
+    );
+    handlers.readingWindow(view(paragraphs[1] ?? "", paragraphs[1] ?? ""), connection);
+    await settle();
+    expect(windowMessages.filter((message) => message.type === "ruleReadiness")).toHaveLength(1);
   });
 });
 

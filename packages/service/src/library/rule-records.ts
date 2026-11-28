@@ -189,6 +189,10 @@ export interface RuleSet {
   /** Every latest result of a rule in a version. */
   results(versionId: string, ruleId: string): readonly RuleResultRecord[];
   excluded(versionId: string, ruleId: string, blockId: string): boolean;
+  /** The blocks of a version that the reader excluded from a rule. */
+  exclusions(versionId: string, ruleId: string): readonly string[];
+  /** Every glossary entry of a version that applies, in the order of the clock. */
+  glossaryEntries(versionId: string): readonly GlossaryEntryRecord[];
   /** The glossary entries of a version that apply, by purpose. */
   glossary(versionId: string, purpose: string): readonly GlossaryEntryRecord[];
   /** Whether an entry for the purpose and term exists in the version. */
@@ -206,6 +210,7 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
   const rules = new Map<string, Rule>();
   const results = new Map<string, Map<string, RuleResultRecord>>();
   const excluded = new Set<string>();
+  const exclusions = new Map<string, Set<string>>();
   const winners = new Map<string, GlossaryEntryRecord>();
   const losingEntries = new Set<string>();
   const decisions = new Map<string, RuleDecisionRecord[]>();
@@ -224,19 +229,26 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
         results.set(key, byBlock);
         break;
       }
-      case "ruleExcluded":
+      case "ruleExcluded": {
         excluded.add(`${record.versionId}\u0000${itemKey(ruleId, record.blockId)}`);
+        const key = `${record.versionId}\u0000${ruleId}`;
+        const blocks = exclusions.get(key) ?? new Set<string>();
+        blocks.add(record.blockId);
+        exclusions.set(key, blocks);
         break;
+      }
       case "glossaryEntry": {
         const key = glossaryKey(record.versionId, record.purpose, record.term);
-        if (winners.has(key)) losingEntries.add(record.id);
-        else winners.set(key, record);
+        // Writers that move one layer to a new version write the same entry under the same ID.
+        const winner = winners.get(key);
+        if (winner === undefined) winners.set(key, record);
+        else if (winner.id !== record.id) losingEntries.add(record.id);
         break;
       }
       case "ruleDecision": {
         const key = `${record.versionId}\u0000${ruleId}`;
         const list = decisions.get(key) ?? [];
-        list.unshift(record);
+        if (!list.some((known) => known.id === record.id)) list.unshift(record);
         decisions.set(key, list);
         break;
       }
@@ -261,6 +273,9 @@ export function ruleSetOf(records: readonly SourceRecord[]): RuleSet {
     ],
     excluded: (versionId, ruleId, blockId) =>
       excluded.has(`${versionId}\u0000${itemKey(ruleId, blockId)}`),
+    exclusions: (versionId, ruleId) => [...(exclusions.get(`${versionId}\u0000${ruleId}`) ?? [])],
+    glossaryEntries: (versionId) =>
+      [...winners.values()].filter((entry) => entry.versionId === versionId),
     glossary: (versionId, purpose) => glossaryByPurpose.get(`${versionId}\u0000${purpose}`) ?? [],
     hasGlossaryEntry: (versionId, purpose, term) =>
       winners.has(glossaryKey(versionId, purpose, term)),
@@ -311,13 +326,22 @@ export function supersededRuleRecord(
         break;
     }
   }
-  // The oldest decision kept of each rule and version beyond the limit. A record older than it
-  // leaves; a record that these records do not hold, such as one of a copy arriving during a
-  // rewrite, stays unless it is older.
+  // The oldest decision kept of each rule and version beyond the limit, counted by decision ID,
+  // since writers that move one layer to a new version copy a decision under the same ID; a
+  // decision takes the place of its earliest record, as in the fold. A record older than the
+  // cutoff leaves; a record that these records do not hold, such as one of a copy arriving during
+  // a rewrite, stays unless it is older.
+  const earliestDecision = new Map<string, RuleDecisionRecord>();
   const decisionCutoffs = new Map<string, Stamped>();
   for (const [key, list] of decisions) {
-    if (list.length <= DECISION_LIMIT) continue;
-    const cutoff = list.sort((a, b) => compareStamped(b, a))[DECISION_LIMIT - 1];
+    const earliest = new Map<string, RuleDecisionRecord>();
+    for (const record of list) {
+      const known = earliest.get(record.id);
+      if (known === undefined || compareStamped(record, known) < 0) earliest.set(record.id, record);
+    }
+    for (const [id, record] of earliest) earliestDecision.set(id, record);
+    if (earliest.size <= DECISION_LIMIT) continue;
+    const cutoff = [...earliest.values()].sort((a, b) => compareStamped(b, a))[DECISION_LIMIT - 1];
     if (cutoff !== undefined) decisionCutoffs.set(key, cutoff);
   }
   return (record) => {
@@ -331,7 +355,8 @@ export function supersededRuleRecord(
         return isOlder(record, latestResult.get(resultKey(record)));
       case "ruleDecision": {
         const cutoff = decisionCutoffs.get(`${record.versionId}\u0000${record.ruleId}`);
-        return cutoff !== undefined && compareStamped(record, cutoff) < 0;
+        const first = earliestDecision.get(record.id);
+        return cutoff !== undefined && compareStamped(first ?? record, cutoff) < 0;
       }
       default:
         return false;

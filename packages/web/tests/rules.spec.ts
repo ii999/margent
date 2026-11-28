@@ -318,6 +318,7 @@ test("Make a rule previews a rule on the selected block, and its promotion contr
     type: "ruleApplied",
     sourceId,
     ruleId: created.id,
+    blockIds: ["c1"],
     results: [{ blockId: "c1", outcome: "modified" }],
   });
   const promotion = page.getByRole("group", { name: "Preview of “Code in Rust”" });
@@ -374,6 +375,7 @@ test("a failed preview reports its message", async ({ page, context }) => {
     type: "ruleApplied",
     sourceId,
     ruleId: created.id,
+    blockIds: ["g1"],
     results: [{ blockId: "g1", outcome: "failed", message: "The answer was not valid JSON." }],
   });
   const control = previewOf(page, created.id);
@@ -447,6 +449,7 @@ test("the rule list pauses, restricts, rewords, retries, and deletes a rule, and
     type: "ruleApplied",
     sourceId,
     ruleId: RUST,
+    blockIds: ["c5"],
     results: [
       { blockId: "c5", outcome: "failed", message: "The listing was missing from the answer." },
     ],
@@ -516,7 +519,12 @@ test("the rule list's footer shows the reading session's readiness and says when
   await expect(list).toContainText(
     "No model is available, so rules are not applied. Add an API key in Settings.",
   );
-  peer.ruleEvent({ type: "ruleReadiness", sourceId, ready: 18, total: 20 });
+  await expect.poll(() => peer.readingWindows.length).toBeGreaterThan(0);
+  peer.ruleEvent({ type: "ruleReadiness", sourceId, versionId, ready: 18, total: 20 });
+  await expect(list.getByRole("status")).toHaveText("Ready on arrival: 18 of 20 blocks");
+  // Counts about another version, such as a report sent before the window moved, are not shown.
+  peer.ruleEvent({ type: "ruleReadiness", sourceId, versionId: "version000", ready: 3, total: 4 });
+  await page.waitForTimeout(300);
   await expect(list.getByRole("status")).toHaveText("Ready on arrival: 18 of 20 blocks");
 });
 
@@ -538,10 +546,15 @@ test("a block in view shows a faint progress mark while a rule applies to it", a
     type: "ruleApplied",
     sourceId,
     ruleId: RUST,
+    blockIds: ["c2"],
     results: [{ blockId: "c2", outcome: "unchanged" }],
   });
   await expect(block).not.toHaveClass(/rule-applying/u);
   await expect(page.locator('[data-block="c3"]')).toHaveClass(/rule-applying/u);
+  // A call that ends without a result, such as one cancelled or left behind by a change of its
+  // rule, ends the mark of its blocks as well.
+  peer.ruleEvent({ type: "ruleApplied", sourceId, ruleId: RUST, blockIds: ["c3"], results: [] });
+  await expect(page.locator('[data-block="c3"]')).not.toHaveClass(/rule-applying/u);
 });
 
 test("only a verified listing shows a check mark; a failed one shows its diagnostic and the source on request", async ({

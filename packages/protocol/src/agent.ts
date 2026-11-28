@@ -209,8 +209,9 @@ export type OperationRejection = Static<typeof OperationRejection>;
  * - `failed`: nothing was committed. `provider` means the model provider refused or failed the
  *   request, and `message` is its explanation; `cutOff` means the answer stopped at the call's
  *   output limit, so it may be incomplete; `rejected` means the result could not be applied to
- *   the layer, because the selection changed while the model was writing; `internal` is a defect
- *   of the service.
+ *   the layer, because the selection changed while the model was writing; `sourceUpdated` means the
+ *   source gained a new version, which the operation's selection does not belong to; `internal`
+ *   is a defect of the service.
  * - `cancelled`: the reader cancelled it, and nothing was committed.
  */
 export const OperationOutcome = Type.Union([
@@ -222,6 +223,7 @@ export const OperationOutcome = Type.Union([
       Type.Literal("provider"),
       Type.Literal("cutOff"),
       Type.Literal("rejected"),
+      Type.Literal("sourceUpdated"),
       Type.Literal("internal"),
     ]),
     message: Type.Optional(Type.String()),
@@ -261,15 +263,25 @@ export const OperationMessage = Type.Union([
   /**
    * Ends the state the service sends after it answers a subscription to the layer: an
    * `operationStarted`, and an `operationOutput` with the text so far, for each operation still
-   * running, then this message with the popovers the service keeps for the source. A client drops
-   * its provisional state at the answer to the subscription and rebuilds it from these messages,
-   * so that an operation that ended while the client was not subscribed leaves nothing behind.
+   * running, then this message with the popovers the service keeps for the source and the
+   * outcomes of the operations that ended recently, other than as a popover. A client drops its
+   * provisional state at the answer to the subscription and rebuilds it from these messages, so
+   * that an operation that ended while the client was not subscribed leaves nothing behind, and
+   * the window that started such an operation reports its outcome.
    */
   Type.Object({
     type: Type.Literal("operationsReplayed"),
     sourceId: Id,
     popovers: Type.Array(
       Type.Object({ operationId: Type.String(), body: Type.Array(BlockSchema) }),
+    ),
+    ended: Type.Array(
+      Type.Object({
+        operationId: Type.String(),
+        transactionId: Type.String(),
+        action: Action,
+        outcome: OperationOutcome,
+      }),
     ),
   }),
 ]);

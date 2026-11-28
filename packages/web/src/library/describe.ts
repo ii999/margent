@@ -8,8 +8,9 @@ import type {
   InputKind,
   ScanStatus,
   SourceSummary,
+  UpdateSourceResponse,
 } from "@interleaf/protocol";
-import { ServiceError } from "../api.js";
+import { call, ServiceError } from "../api.js";
 import type { Translator } from "../i18n/i18n.js";
 
 export function kindLabel(t: Translator, kind: InputKind): string {
@@ -55,6 +56,8 @@ export function describeImportError(t: Translator, error: ImportError): string {
       return t("importError.malformedEpub", { path: error.path, reason: error.reason });
     case "emptyFolder":
       return t("importError.emptyFolder", { path: error.path });
+    case "outsideFolder":
+      return t("importError.outsideFolder", { path: error.path, folder: error.folder });
     case "fetchFailed":
       return t("importError.fetchFailed", { url: error.url, reason: error.reason });
     case "notWebPage":
@@ -124,5 +127,31 @@ export function describeScanError(t: Translator, error: unknown): string {
       return t("scan.error.notFound");
     default:
       return t("scan.error.unavailable");
+  }
+}
+
+/** The outcome of a check for a newer version of a source, as a sentence. */
+export function describeUpdate(
+  t: Translator,
+  title: string,
+  outcome: UpdateSourceResponse,
+): string {
+  switch (outcome.outcome) {
+    case "updated":
+      return t("update.updated", { title });
+    case "unchanged":
+      return t("update.unchanged", { title });
+    case "failed":
+      return t("update.failed", { title, reason: describeImportError(t, outcome.error) });
+  }
+}
+
+/** Asks the service for a newer version of a source and describes the outcome. */
+export async function checkForUpdate(t: Translator, source: SourceSummary): Promise<string> {
+  try {
+    const outcome = await call("updateSource", { sourceId: source.id }, null);
+    return outcome === null ? t("update.unavailable") : describeUpdate(t, source.title, outcome);
+  } catch {
+    return t("update.unavailable");
   }
 }

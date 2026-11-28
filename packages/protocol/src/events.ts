@@ -23,6 +23,20 @@ export const ServerMessage = Type.Union([
    * library. Every window receives it, whether or not it subscribes to the source.
    */
   Type.Object({ type: Type.Literal("sourceRemoved"), sourceId: Id }),
+  /**
+   * A source has a new version, made when its origin changed. Its layer moved to the new version:
+   * `reanchored` and `detached` count the patches attached and detached in it, and `rulesLeft` the
+   * rules that stayed with the earlier version. Every window receives it.
+   */
+  Type.Object({
+    type: Type.Literal("sourceUpdated"),
+    sourceId: Id,
+    versionId: Id,
+    previousVersionId: Id,
+    reanchored: Type.Integer({ minimum: 0 }),
+    detached: Type.Integer({ minimum: 0 }),
+    rulesLeft: Type.Integer({ minimum: 0 }),
+  }),
   /** The settings changed. */
   Type.Object({ type: Type.Literal("settingsChanged") }),
   /** The providers with a credential, the agreed providers, or the chosen model changed. */

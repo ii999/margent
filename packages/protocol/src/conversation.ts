@@ -203,6 +203,8 @@ export const ConversationEvent = Type.Union([
   object({
     type: Type.Literal("conversationPopover"),
     sourceId: Id,
+    /** The version whose passage the popover explains. */
+    versionId: Id,
     operationId: Type.String({ minLength: 1, maxLength: 100 }),
     anchor: AnchorSchema,
     body: Type.Array(BlockSchema),

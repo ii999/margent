@@ -296,6 +296,7 @@ export function describeAllowError(t: Translator, error: unknown): string {
 
 export function BlockedActionCard({
   item,
+  readOnly = false,
   error,
   allowing,
   onAllow,
@@ -303,6 +304,7 @@ export function BlockedActionCard({
   onDismiss,
 }: {
   item: ActiveBlockedItem;
+  readOnly?: boolean;
   error: string | undefined;
   allowing: boolean;
   onAllow: () => void;
@@ -364,21 +366,25 @@ export function BlockedActionCard({
           {error}
         </p>
       )}
-      <a
-        href="#settings-gate"
-        className="text-xs underline"
-        style={{ color: "var(--link)" }}
-        onClick={(event) => {
-          event.preventDefault();
-          onOpenSettings();
-        }}
-      >
-        {t(item.kind === "link" ? "gate.settingsLink.link" : "gate.settingsLink.image")}
-      </a>
+      {!readOnly && (
+        <a
+          href="#settings-gate"
+          className="text-xs underline"
+          style={{ color: "var(--link)" }}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpenSettings();
+          }}
+        >
+          {t(item.kind === "link" ? "gate.settingsLink.link" : "gate.settingsLink.image")}
+        </a>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={allowing} onClick={onAllow}>
-          {t(item.kind === "link" ? "gate.allowLink" : "gate.allowImage")}
-        </Button>
+        {!readOnly && (
+          <Button size="sm" disabled={allowing} onClick={onAllow}>
+            {t(item.kind === "link" ? "gate.allowLink" : "gate.allowImage")}
+          </Button>
+        )}
         <Button size="sm" variant="outline" onClick={onDismiss}>
           {t("action.dismiss")}
         </Button>

@@ -22,6 +22,12 @@ export interface ImportOptions {
   readonly ownWriting: readonly string[];
   /** The network client for web pages and remote images. Defaults to the global `fetch`. */
   readonly fetch?: typeof globalThis.fetch;
+  /**
+   * The resolved folder that a Markdown file set's text must come from, kept from the version
+   * that a new import of the same origin is compared with. Without it the selected folder is
+   * resolved.
+   */
+  readonly folder?: string;
 }
 
 export interface SourceMetadata {
@@ -34,6 +40,8 @@ export interface SourceMetadata {
   readonly fiction: boolean;
   readonly origin: SourceOrigin;
   readonly importedAt: number;
+  /** For a Markdown file set, the resolved folder its text came from. */
+  readonly folder?: string;
 }
 
 /** A local copy of an image. Figures refer to it by `name`, which is unique within the version. */
@@ -76,6 +84,8 @@ export function describeImportError(error: ImportError): string {
       return `${error.path} is not a valid EPUB file: ${error.reason}`;
     case "emptyFolder":
       return `${error.path} contains no Markdown files.`;
+    case "outsideFolder":
+      return `${error.path} leads outside ${error.folder}, so it was not read.`;
     case "fetchFailed":
       return `${error.url} could not be fetched: ${error.reason}`;
     case "notWebPage":
