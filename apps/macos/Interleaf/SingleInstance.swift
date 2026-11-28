@@ -20,7 +20,7 @@ enum SingleInstance {
     nonisolated(unsafe) private static var descriptor: Int32 = -1
 
     static func acquire() -> Outcome {
-        let folder = URL.applicationSupportDirectory.appending(path: "Interleaf", directoryHint: .isDirectory)
+        let folder = DataFolder.url
         let file = folder.appending(path: "app.lock")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -63,7 +63,7 @@ enum SingleInstance {
         alert.messageText = Localized.systemString("alert.lockFailed.title")
         alert.informativeText = Localized.systemString(
             "alert.lockFailed.body",
-            URL.applicationSupportDirectory.appending(path: "Interleaf").path,
+            DataFolder.url.path,
             reason
         )
         alert.addButton(withTitle: Localized.systemString("alert.quit"))

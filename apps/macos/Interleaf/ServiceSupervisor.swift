@@ -94,7 +94,7 @@ final class ServiceSupervisor {
     /// The installation's data folder, `~/Library/Application Support/Interleaf`, created if
     /// it is missing.
     private static func dataFolder() throws -> URL {
-        let folder = URL.applicationSupportDirectory.appending(path: "Interleaf", directoryHint: .isDirectory)
+        let folder = DataFolder.url
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
