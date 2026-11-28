@@ -288,8 +288,7 @@ function Usage({ summary }: { summary: UsageSummary }) {
   return (
     <div className="grid gap-2 text-xs">
       <p className="m-0 text-ink2">
-        {t("settings.usage.total", {
-          calls: summary.total.calls,
+        {t.plural("settings.usage.total", summary.total.calls, {
           cost: money.format(summary.total.cost),
         })}
       </p>
