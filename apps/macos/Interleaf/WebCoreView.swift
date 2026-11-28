@@ -70,15 +70,6 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// of an earlier run of the service, the new run opens the same page.
     func load(from endpoint: ServiceEndpoint, secret: LaunchSecret) async throws {
         let previous = self.endpoint
-        // The new run serves the web core at another port, whose storage the page cannot reach,
-        // so the shell carries the page's unsent measurement events to the next page.
-        if let previous, let current = webView.url, Self.url(current, isServedBy: previous) {
-            let unsent = try? await webView.callAsyncJavaScript(
-                "return window.interleaf?.unsentMeasurements?.() ?? null;",
-                contentWorld: .page
-            )
-            keptMeasurements = unsent as? String ?? keptMeasurements
-        }
         try await restrictRequests(to: endpoint)
         self.endpoint = endpoint
         let store = webView.configuration.websiteDataStore.httpCookieStore
@@ -87,6 +78,16 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         }
         await store.setCookie(Self.secretCookie(secret))
 
+        // The new run serves the web core at another port, whose storage the page cannot reach,
+        // so the shell carries the page's unsent measurement events to the next page. Taking them
+        // is the page's last step: its queue records nothing more, and the next page loads at once.
+        if let previous, let current = webView.url, Self.url(current, isServedBy: previous) {
+            let unsent = try? await webView.callAsyncJavaScript(
+                "return window.interleaf?.unsentMeasurements?.() ?? null;",
+                contentWorld: .page
+            )
+            keptMeasurements = unsent as? String ?? keptMeasurements
+        }
         webView.load(URLRequest(url: Self.webCoreURL(of: endpoint, continuing: webView.url, from: previous)))
     }
 

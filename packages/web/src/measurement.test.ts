@@ -164,6 +164,16 @@ it("keeps the unsent events across a reload of the page", async () => {
   expect(delivered.map((event) => event.kind)).toEqual(["sessionOpened", "patchOpened"]);
   expect(stored.size).toBe(0);
 
+  // A page whose events the shell took records nothing more, so none stays behind.
+  const leaving = new MeasurementQueue(() => Promise.reject(new Error("offline")));
+  const reader = new MeasurementSession("source0001", leaving, () => 1_000);
+  await vi.advanceTimersByTimeAsync(0);
+  await leaving.flush();
+  const handed = leaving.retire();
+  reader.opened("late", "open");
+  expect(JSON.parse(handed ?? "[]")).toHaveLength(1);
+  expect(leaving.unsent()).toBeNull();
+
   // Without usable storage, measurement goes on in memory.
   const denied = (): Storage => {
     throw new DOMException("The storage is disallowed", "SecurityError");

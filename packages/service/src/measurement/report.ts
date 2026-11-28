@@ -64,11 +64,25 @@ export function measurementReport(
   const inPeriod = (time: number): boolean =>
     (period.from === null || time >= period.from) && (period.to === null || time < period.to);
 
-  // The span of each window session, from the window's own events; a start that the service
-  // accepted after the window left does not lengthen the session.
-  const spans = new Map<string, { sourceId: string; start: number; end: number }>();
+  // The source of each window session: the source it opened, or without its opening the source of
+  // its earliest event. An event of the session about another source counts nowhere.
+  const sourceOf = new Map<string, { sourceId: string; at: number; opened: boolean }>();
   for (const record of records) {
     if (!("id" in record)) continue;
+    const opened = record.kind === "sessionOpened";
+    const known = sourceOf.get(record.sessionId);
+    if (
+      known === undefined ||
+      (opened && !known.opened) ||
+      (opened === known.opened && record.at < known.at)
+    )
+      sourceOf.set(record.sessionId, { sourceId: record.sourceId, at: record.at, opened });
+  }
+  // The span of each window session, from the window's own events of its source; a start that the
+  // service accepted after the window left does not lengthen the session.
+  const spans = new Map<string, { sourceId: string; start: number; end: number }>();
+  for (const record of records) {
+    if (!("id" in record) || sourceOf.get(record.sessionId)?.sourceId !== record.sourceId) continue;
     const span = spans.get(record.sessionId);
     if (span === undefined)
       spans.set(record.sessionId, { sourceId: record.sourceId, start: record.at, end: record.at });

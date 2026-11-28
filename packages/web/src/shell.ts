@@ -75,9 +75,9 @@ export const interleaf = {
     for (const listener of updateListeners) listener(updateOf(update));
   },
   /**
-   * Called by the shell before it loads the web core of a restarted service, whose address
+   * Called by the shell right before it loads the web core of a restarted service, whose address
    * differs: the measurement events this page has not sent, as JSON, which the shell hands to
-   * the next page (`shell.takeMeasurements`).
+   * the next page (`shell.takeMeasurements`). The page records no measurement afterwards.
    */
   unsentMeasurements: (): string | null => null,
 };

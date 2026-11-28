@@ -177,6 +177,10 @@ describe("the measurement report", () => {
       // names a session of another source.
       at(day + 8 * MINUTE, { kind: "started", sourceId: SOURCE, what: "operation" }),
       at(day + 8 * MINUTE, { ...rule, sourceId: "bbbbbbbbbb" }),
+      // A window event of another source under the first session's ID neither lengthens that
+      // reading nor counts, whether it comes before or after the session's own events.
+      shown(SESSION_1, day - 30 * MINUTE, "x1", { sourceId: "bbbbbbbbbb" }),
+      shown(SESSION_1, day + 20 * MINUTE, "x2", { sourceId: "bbbbbbbbbb" }),
       // A start the service accepted after the window left does not lengthen the reading.
       at(day + 20 * MINUTE, rule),
       // A later reading of the same source.

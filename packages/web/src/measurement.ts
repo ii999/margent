@@ -39,6 +39,8 @@ export class MeasurementQueue {
   #sending: MeasurementEvent[] | undefined;
   /** The batch whose send failed, which goes first in the next drain. */
   #retry: MeasurementEvent[] | undefined;
+  /** Whether another page took over the events, after which this queue keeps and sends none. */
+  #retired = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #draining: Promise<void> | undefined;
 
@@ -57,6 +59,20 @@ export class MeasurementQueue {
   unsent(): string | null {
     const unsent = [...(this.#sending ?? []), ...(this.#retry ?? []), ...this.#pending];
     return unsent.length === 0 ? null : JSON.stringify(unsent);
+  }
+
+  /**
+   * Hands the unsent events to the page that replaces this one (`unsent`), and records and sends
+   * nothing after, so no event stays behind in a page that is leaving.
+   */
+  retire(): string | null {
+    const unsent = this.unsent();
+    this.#retired = true;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#pending = [];
+    this.#retry = undefined;
+    return unsent;
   }
 
   /** Takes up the events that an earlier page left unsent (`unsent`). */
@@ -95,6 +111,7 @@ export class MeasurementQueue {
   }
 
   add(event: MeasurementEvent): void {
+    if (this.#retired) return;
     this.#pending.push(event);
     if (this.#pending.length > KEPT_LIMIT) {
       this.#pending.splice(0, this.#pending.length - KEPT_LIMIT);
@@ -137,7 +154,8 @@ export class MeasurementQueue {
           continue;
         }
         console.error("Could not record measurement events", error);
-        this.#retry = batch;
+        // A retired queue handed the batch to the next page already.
+        if (!this.#retired) this.#retry = batch;
         return;
       } finally {
         this.#sending = undefined;
@@ -260,7 +278,7 @@ if (typeof window !== "undefined") {
   if (shell.carriesMeasurements) {
     // A restarted service serves the web core at another address, whose storage this page cannot
     // reach, so the shell carries the unsent events to the next page.
-    interleaf.unsentMeasurements = () => measurements.unsent();
+    interleaf.unsentMeasurements = () => measurements.retire();
     shell.takeMeasurements().then(
       (kept) => {
         if (kept !== null) measurements.restore(kept);
