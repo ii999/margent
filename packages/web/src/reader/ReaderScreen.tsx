@@ -1,5 +1,7 @@
 /**
- * The reader: a document in the scrolling view, with its table of contents.
+ * The reader: a full-bleed warm paper document surface with floating Liquid Glass controls,
+ * zero fixed sidebars, anchored overlays, centered Folio workbench, non-modal floating chat,
+ * and instant Cmd+K command palette.
  *
  * The view shows one chapter at a time. The passage at the top of the view is sent to the service
  * shortly after scrolling stops, when the reader leaves the document, and when the shell asks
@@ -12,8 +14,10 @@ import {
   isRuleCandidate,
   selectionKind,
   termKey,
+  type Action,
+  type ConversationSeed,
+  type ConversationSummary,
   type DocumentResponse,
-  type OutlineChapter,
   type Rule,
   type RuleParameters,
   type SourcePosition,
@@ -22,18 +26,11 @@ import {
   compose,
   createAnchor,
   indexLeafBlocks,
+  type Anchor,
   type Patch,
   type SourceVersion,
 } from "@interleaf/document";
-import type { Action } from "@interleaf/protocol";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ListIcon,
-  MinusIcon,
-  PaletteIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -43,21 +40,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import type { Anchor } from "@interleaf/document";
-import { indexLocations, historyFor, remember, takeBookmark } from "./locations.js";
-import type { ConversationSeed } from "@interleaf/protocol";
-import {
-  Blocks,
-  Composer,
-  Conversation,
-  useConversationList,
-  type ChatReader,
-} from "./Conversations.js";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
 import {
   DEFAULT_TEXT_SIZE,
-  MAX_TEXT_SIZE,
-  MIN_TEXT_SIZE,
   navigate,
   TEXT_SIZES,
   type AppContext,
@@ -65,16 +50,15 @@ import {
 } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
+import { GlassPill } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
-import { cn } from "../lib/utils.js";
+import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
-import { shell, interleaf, isEditing, type Theme, type Preferences } from "../shell.js";
+import { measurements, type MeasurementSession } from "../measurement.js";
+import { useReaderMemory } from "../reader-memory.js";
+import { interleaf, isEditing, shell, type FolioTab } from "../shell.js";
+import type { TermMarker } from "../surface/explained-terms.js";
+import type { PreviewState, RulePreviews } from "../surface/patches.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
 import {
   DocumentSurface,
@@ -82,9 +66,38 @@ import {
   type ReadingView,
   type ViewPosition,
 } from "../surface/surface.js";
-import type { PreviewState, RulePreviews } from "../surface/patches.js";
+import {
+  AnswerPopover,
+  BlockedActionCard,
+  describeAllowError,
+  OperationReport,
+  RunningOperations,
+  selectionRect,
+  type ActiveBlockedItem,
+  type AgentSelection,
+} from "./AgentControls.js";
+import { AppearancePopover } from "./AppearancePopover.js";
+import { CommandPalette } from "./CommandPalette.js";
+import { Blocks, Conversation, useConversationList, type ChatReader } from "./Conversations.js";
+import { ExplanationCard } from "./ExplanationCard.js";
+import { FloatingChat } from "./FloatingChat.js";
+import { FolioDialog } from "./FolioDialog.js";
 import { GlossTracker } from "./glosses.js";
-import { MakeRulePanel, RuleList, useModelAvailable, WordingDialog } from "./RuleControls.js";
+import { IndexPopover } from "./IndexPopover.js";
+import { languageName } from "./languages.js";
+import { historyFor, indexLocations, remember, takeBookmark } from "./locations.js";
+import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
+import {
+  NoteEditorDialog,
+  paragraphs,
+  PatchInspectDialog,
+  PatchStatusToasts,
+  type NoteEditorState,
+} from "./PatchControls.js";
+import { usePauseReport } from "./pauses.js";
+import { ReaderChrome } from "./ReaderChrome.js";
+import { ReadingScrubber } from "./ReadingScrubber.js";
+import { MakeRulePanel, useModelAvailable, WordingDialog } from "./RuleControls.js";
 import {
   describeRuleError,
   hasKind,
@@ -94,26 +107,8 @@ import {
   RuleSession,
   type KindOptions,
 } from "./rules.js";
-import {
-  AnswerPopover,
-  BlockedActionCard,
-  describeAllowError,
-  OperationReport,
-  RunningOperations,
-  SelectionActions,
-  selectionRect,
-  type ActiveBlockedItem,
-  type AgentSelection,
-} from "./AgentControls.js";
-import { languageName } from "./languages.js";
-import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
-import { PatchControls } from "./PatchControls.js";
-import { EarlierVersionBar, UpdateNotice, VersionMenu } from "./VersionControls.js";
-import { useReaderMemory } from "../reader-memory.js";
-import { measurements, type MeasurementSession } from "../measurement.js";
-import { ExplanationCard } from "./ExplanationCard.js";
-import { usePauseReport } from "./pauses.js";
-import type { TermMarker } from "../surface/explained-terms.js";
+import { currentSelectionBox, SelectionPill, type AnchorBox } from "./SelectionPill.js";
+import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
 
 /** The outline of the source's latest version, or of an earlier version without a position. */
 function readDocument(sourceId: string, versionId: string | undefined) {
@@ -156,8 +151,12 @@ export function ReaderScreen({
   const earlierVersion = earlier?.versionId;
   const [updateNotice, setUpdateNotice] = useState(update);
   const [checkNotice, setCheckNotice] = useState<string>();
-  /** Counts the requests to open the list of detached patches from the update notice. */
-  const [showDetached, setShowDetached] = useState(0);
+  const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
+  const [tocOpen, setTocOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [chromeQuiet, setChromeQuiet] = useState(false);
+
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
   const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
   const hostsRef = useRef(threadHosts);
@@ -170,6 +169,7 @@ export function ReaderScreen({
       setThreadToOpen(undefined);
     }
   }, [threadToOpen, threadHosts]);
+
   const [draft, setDraft] = useState<{ anchor: Anchor; seed?: ConversationSeed }>();
   const [chatOpen, setChatOpen] = useState(false);
   const [activeChat, setActiveChat] = useState<string>();
@@ -235,11 +235,17 @@ export function ReaderScreen({
     )
       closeMarker();
   }, [openMarker, openTerm, sourceId, memoryVersion, closeMarker]);
+
   const [readingBlock, setReadingBlock] = useState<string>();
   usePauseReport(app.connection, sourceId, memoryVersion, readingBlock);
   const locations = useMemo(() => indexLocations(source), [source]);
   const [selection, setSelection] = useState<AgentSelection | undefined>();
+  const [selectionBox, setSelectionBox] = useState<AnchorBox | undefined>();
   const [inspected, setInspected] = useState<string | undefined>();
+  const [noteEditor, setNoteEditor] = useState<NoteEditorState | undefined>();
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [reanchoring, setReanchoring] = useState<Patch | undefined>();
+  const [deletedPatch, setDeletedPatch] = useState<Patch | undefined>();
   const [activeBlocked, setActiveBlocked] = useState<ActiveBlockedItem | undefined>();
   const [allowError, setAllowError] = useState<string | undefined>();
   const [allowing, setAllowing] = useState(false);
@@ -247,7 +253,6 @@ export function ReaderScreen({
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
   const [chapterId, setChapterId] = useState<string | undefined>();
-  const [tocOpen, setTocOpen] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
@@ -258,6 +263,7 @@ export function ReaderScreen({
   const viewForm = app.preferences.view ?? "scroll";
   const [page, setPage] = useState<PageReport | undefined>();
   const pageRef = useRef<PageReport | undefined>(undefined);
+
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document. An earlier version shows its stored layer alone.
   const viewLayer = useMemo(
@@ -285,6 +291,14 @@ export function ReaderScreen({
     () => new Map([...(leafIndex ?? [])].map(([id, entry]) => [id, entry.chapterId])),
     [leafIndex],
   );
+  const chapterBlockIds = useMemo(() => {
+    if (chapterId === undefined || leafIndex === undefined) return [];
+    const ids: string[] = [];
+    for (const [id, entry] of leafIndex) {
+      if (entry.chapterId === chapterId) ids.push(id);
+    }
+    return ids;
+  }, [chapterId, leafIndex]);
   const documentOptions = useMemo(
     () => kindOptions([...(leafIndex?.values() ?? [])].map((entry) => entry.block)),
     [leafIndex],
@@ -295,11 +309,10 @@ export function ReaderScreen({
   }, [rules, measurement]);
   const [ruleRevision, setRuleRevision] = useState(0);
   const modelAvailable = useModelAvailable(app.connection);
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [ruleDraft, setRuleDraft] = useState<{ blockId: string; options: KindOptions }>();
   const [wordingRule, setWordingRule] = useState<string>();
   const [ruleNotice, setRuleNotice] = useState<string>();
-  /** The reading view when the rule list opened, for restricting a rule to a block in view. */
+  /** The reading view when the Folio opened, for restricting a rule to a block in view. */
   const [listView, setListView] = useState<ReadingView>();
   const readingView = useRef<ReadingView | undefined>(undefined);
   const glossRef = useRef<GlossTracker | undefined>(undefined);
@@ -338,6 +351,7 @@ export function ReaderScreen({
       rules.retry(id).catch(reportRuleError);
     },
   };
+
   // What each previewed block shows. The surface displays the chapter again only when this
   // changes, not with every message about the rules.
   const previewList: [string, PreviewState][] = [];
@@ -428,6 +442,7 @@ export function ReaderScreen({
             },
             follow: (patch: Patch) => {
               measurement?.opened(patch.id, "follow");
+              setSelectionBox(undefined);
               setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
             },
             t,
@@ -543,6 +558,19 @@ export function ReaderScreen({
     glossRef.current?.setVersion(source?.id);
   }, [app.connection, sourceId, source?.id]);
 
+  // Dim center paper title gently while scrolled into a chapter.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    const onScroll = (): void => {
+      setChromeQuiet(container.scrollTop > 56);
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
   // Streamed text is displayed at most once per frame interval.
   useEffect(() => {
     let timer = 0;
@@ -645,7 +673,7 @@ export function ReaderScreen({
         }
       }
     },
-    [sourceId, document_?.source.language, reportPosition, closeMarker],
+    [sourceId, document_?.source.language, reportPosition, closeMarker, t],
   );
 
   const followLink = useCallback(
@@ -662,7 +690,6 @@ export function ReaderScreen({
     const top = surfaceRef.current?.topPosition();
     return top && chapterRef.current ? { chapterId: chapterRef.current, ...top } : undefined;
   };
-  // The handler of a new version runs from a long-lived listener, so it reads these through refs.
   const positionRef = useRef(() => surfaceRef.current?.topPosition());
   positionRef.current = () => surfaceRef.current?.topPosition();
   const reportPositionRef = useRef(reportPosition);
@@ -671,6 +698,7 @@ export function ReaderScreen({
   flushPositionRef.current = flushPosition;
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
+
   const jump = (blockId: string) => {
     const chapter = locations.get(blockId)?.chapter;
     if (!chapter || !source) return;
@@ -748,7 +776,6 @@ export function ReaderScreen({
     });
   }, []);
 
-  // The surface lives as long as the screen; its callbacks read the latest functions from refs.
   const fiction = document_?.source.fiction ?? false;
   const revealChat = (id: string) => {
     const thread = hostsRef.current.get(id)?.closest("details");
@@ -803,6 +830,7 @@ export function ReaderScreen({
     reportView,
     reportShown,
   };
+
   useEffect(() => {
     const container = containerRef.current;
     const host = hostRef.current;
@@ -851,14 +879,17 @@ export function ReaderScreen({
         const view = currentView.current;
         if (view === undefined || selected === undefined) {
           setSelection(undefined);
+          setSelectionBox(undefined);
           return;
         }
         const created = createAnchor(view.source, view.layer, selected);
         if (!created.ok || created.value.anchor.transformId?.startsWith(PROVISIONAL_PREFIX)) {
           setSelection(undefined);
+          setSelectionBox(undefined);
           return;
         }
         const anchor = created.value.anchor;
+        setSelectionBox(currentSelectionBox());
         setSelection({
           anchor,
           text: anchor.quote,
@@ -871,7 +902,7 @@ export function ReaderScreen({
       surface.destroy();
       surfaceRef.current = undefined;
     };
-  }, []);
+  }, [closeMarker]);
 
   useEffect(() => {
     surfaceRef.current?.setFontSize(textSize);
@@ -935,8 +966,6 @@ export function ReaderScreen({
     let locked = false;
     const onWheel = (event: WheelEvent): void => {
       if (event.ctrlKey) return;
-      // A code listing, a table, a formula, or a long margin thread that scrolls along the
-      // gesture keeps the gesture, also at its end, so that reading it never turns the page.
       if (
         event.target instanceof Element &&
         (event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null ||
@@ -945,7 +974,6 @@ export function ReaderScreen({
         return;
       event.preventDefault();
       window.clearTimeout(quiet);
-      // One gesture turns one page: the wheel unlocks once it has been still for a moment.
       quiet = window.setTimeout(() => {
         wheel = 0;
         locked = false;
@@ -985,8 +1013,6 @@ export function ReaderScreen({
     if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
   }, [terms, sourceId, memoryVersion]);
 
-  // The source was removed, by this window, another one, or another computer: the window returns
-  // to the library with a notice naming the document.
   const [removed, setRemoved] = useState(false);
   const titleRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -1000,8 +1026,6 @@ export function ReaderScreen({
     navigate({ screen: "library" });
   }, [removed, setNotice, t]);
 
-  // The initial reads are made again when they failed and a reconnection followed, since the
-  // window may have missed a removal while it was disconnected.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const stateRef = useRef(state);
   useEffect(() => {
@@ -1009,14 +1033,12 @@ export function ReaderScreen({
   }, [state]);
   const { connection } = app;
 
-  /** Reads the document again, and returns to the library when its source was removed. */
   const refreshDocument = useCallback(() => {
     void readDocument(sourceId, earlierVersion).then(
       (response) => {
         if (response !== null) setDocument(response);
       },
       (error: unknown) => {
-        // Any other failure leaves the open document as it is.
         if (isSourceRemoved(error)) setRemoved(true);
       },
     );
@@ -1026,13 +1048,8 @@ export function ReaderScreen({
   useEffect(() => {
     const request = { cancelled: false };
     const cancelled = (): boolean => request.cancelled;
-    // Reads that began before a reconnection may have missed the removal of the source while the
-    // window was disconnected, so their outcome is checked again.
     const reconnections = connection.reconnections;
     const reconnected = (): boolean => connection.reconnections !== reconnections;
-    // A removal answered for the source counts whenever it arrives: the window shows one source
-    // for as long as it is mounted, so a newer load attempt changes nothing about it. Other
-    // outcomes of a superseded attempt are dropped.
     const fail = (error: unknown, failure: LoadState): void => {
       if (isSourceRemoved(error)) {
         setRemoved(true);
@@ -1048,10 +1065,6 @@ export function ReaderScreen({
           return;
         }
         titleRef.current = response.source.title;
-        // Each chapter's failure is handled as it arrives: a removal answered for any chapter
-        // returns to the library, also after another chapter's failure was shown or a newer
-        // attempt began, and the first other failure shows the load error. The batch only tells
-        // whether every chapter loaded.
         let failed = false;
         const requests = response.chapters.map((chapter) =>
           earlierVersion === undefined
@@ -1112,7 +1125,6 @@ export function ReaderScreen({
         message.sourceId === sourceId &&
         earlierVersion === undefined
       ) {
-        // The passage at the top is stored first, so that the new version opens at it.
         const top = positionRef.current();
         if (top !== undefined) reportPositionRef.current(top);
         void flushPositionRef.current().then(() => {
@@ -1132,7 +1144,6 @@ export function ReaderScreen({
         message.type === "libraryChanged" ||
         (message.type === "hello" && titleRef.current !== undefined)
       ) {
-        // A window that was disconnected during the removal learns of it when it connects again.
         refreshDocument();
       }
     });
@@ -1168,8 +1179,38 @@ export function ReaderScreen({
     }
   }, [composed, context, patchView, closeMarker]);
 
-  // Store the position when the reader leaves the document or the page is hidden, and let the
-  // shell ask for it before it quits.
+  const stepTextSize = useCallback(
+    (direction: 1 | -1): void => {
+      const sizes: readonly number[] = TEXT_SIZES;
+      const current = sizes.indexOf(textSize);
+      const target =
+        sizes[Math.min(sizes.length - 1, Math.max(0, (current === -1 ? 2 : current) + direction))];
+      if (target !== undefined) {
+        app.setPreferences({ textSize: target });
+      }
+    },
+    [textSize, app],
+  );
+
+  const openFolio = useCallback((tab: FolioTab) => {
+    setTocOpen(false);
+    setAppearanceOpen(false);
+    if (tab === "rules") setListView(readingView.current);
+    setFolioTab(tab);
+  }, []);
+
+  const goBackHistory = useCallback(() => {
+    const last = history.at(-1);
+    if (!last || !source) return;
+    const targetPos = takeBookmark(last, source, session.layer);
+    setPreview(undefined);
+    openChapter(targetPos.chapterId, targetPos);
+    if (last.screenOffset !== undefined)
+      surfaceRef.current?.restoreOffset(targetPos, last.screenOffset);
+    setHistory(historyFor(sourceId));
+  }, [history, source, session.layer, openChapter, sourceId]);
+
+  // Global keyboard shortcuts (undo/redo, Cmd+K palette, Cmd+Shift+O contents, Cmd+J chat).
   useEffect(() => {
     const onHidden = (): void => {
       if (window.document.visibilityState === "hidden") {
@@ -1184,22 +1225,113 @@ export function ReaderScreen({
     interleaf.undo = async () => (isEditing() || readOnly ? false : session.undo());
     interleaf.redo = async () => (isEditing() || readOnly ? false : session.redo());
     const onKey = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z" || isEditing())
-        return;
-      event.preventDefault();
-      void (event.shiftKey ? interleaf.redo() : interleaf.undo());
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !isEditing()) {
+        event.preventDefault();
+        void (event.shiftKey ? interleaf.redo() : interleaf.undo());
+      } else if (key === "k" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        setTocOpen(false);
+        setAppearanceOpen(false);
+        setCommandsOpen((open) => !open);
+      } else if (key === "o" && event.shiftKey && !isEditing() && !shell.usesNativeChrome) {
+        event.preventDefault();
+        setAppearanceOpen(false);
+        setTocOpen((open) => !open);
+      } else if (key === "j" && !event.shiftKey && !isEditing() && !readOnly) {
+        event.preventDefault();
+        setChatOpen((open) => !open);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("keydown", onKey);
-      // The library sends what the window measured before the application quits.
       interleaf.prepareToClose = () => measurements.flush();
       interleaf.undo = () => Promise.resolve(false);
       interleaf.redo = () => Promise.resolve(false);
       void flushPosition();
     };
   }, [flushPosition, session, readOnly, measurement]);
+
+  // Push toolbar state to native macOS shell when running with native chrome.
+  const chapters = document_?.chapters ?? [];
+  const ruleCount = rules.rules?.length ?? 0;
+  useEffect(() => {
+    shell.updateChromeState({
+      screen: "reader",
+      title: document_?.source.title ?? "",
+      authors: document_?.source.authors ?? [],
+      chapters: chapters.map((chapter, index) => ({
+        id: chapter.id,
+        title: chapter.title || t("reader.untitledChapter", { number: index + 1 }),
+        headings: chapter.headings.filter((heading) => heading.level <= 3),
+      })),
+      chapterId,
+      readOnly,
+      canGoBack: history.length > 0,
+      detachedCount: detached.size,
+      ruleCount,
+      patchCount: session.layer.patches.length,
+      chatOpen,
+    });
+  }, [
+    document_?.source.title,
+    document_?.source.authors,
+    chapters,
+    chapterId,
+    readOnly,
+    history.length,
+    detached.size,
+    ruleCount,
+    session.layer.patches.length,
+    chatOpen,
+    t,
+  ]);
+
+  // Handle commands dispatched by native macOS toolbar items, popovers, or menu items.
+  useEffect(() => {
+    return shell.onAction((action) => {
+      switch (action.type) {
+        case "navigateLibrary":
+          navigate({ screen: "library" });
+          break;
+        case "openChapter":
+          openChapter(
+            action.chapterId,
+            action.blockId === undefined ? undefined : { blockId: action.blockId, offset: 0 },
+            action.blockId !== undefined,
+          );
+          break;
+        case "goBack":
+          goBackHistory();
+          break;
+        case "openFolio":
+          openFolio(action.tab);
+          break;
+        case "toggleChat":
+          if (!readOnly) setChatOpen((open) => !open);
+          break;
+        case "openCommandPalette":
+          setCommandsOpen((open) => !open);
+          break;
+        case "stepTextSize":
+          stepTextSize(action.direction);
+          break;
+        case "checkForUpdates":
+          if (document_?.source !== undefined) {
+            void checkForUpdate(t, document_.source).then(setCheckNotice);
+          }
+          break;
+        case "setLibraryFilter":
+        case "setLibrarySearch":
+        case "import":
+          break;
+      }
+    });
+  }, [openChapter, goBackHistory, openFolio, readOnly, stepTextSize, document_?.source, t]);
 
   const allowBlocked = async (): Promise<void> => {
     if (activeBlocked === undefined) return;
@@ -1241,10 +1373,69 @@ export function ReaderScreen({
     }
   };
 
-  const clearSelection = (): void => {
+  const clearSelection = useCallback((): void => {
     window.getSelection()?.removeAllRanges();
     setSelectedMarker(undefined);
     setSelection(undefined);
+    setSelectionBox(undefined);
+  }, []);
+
+  const addReaderPatch = async (anchor: Anchor, note?: string): Promise<boolean> => {
+    const header = {
+      id: crypto.randomUUID(),
+      anchor,
+      author: "reader" as const,
+      trigger: { kind: "readerAction" as const },
+      enabled: true,
+      pinned: false,
+      createdAt: Date.now(),
+      kind: "annotation" as const,
+    };
+    return session.change({
+      operations: [
+        {
+          type: "add",
+          patch:
+            note === undefined
+              ? { ...header, operation: "highlight" }
+              : { ...header, operation: "marginNote", note: paragraphs(note) },
+        },
+      ],
+    });
+  };
+
+  const saveNote = async (): Promise<void> => {
+    if (noteEditor === undefined || noteEditor.text.trim() === "") return;
+    setNoteSaving(true);
+    const expected = noteEditor.expected;
+    const success =
+      expected?.operation === "marginNote"
+        ? await session.change({
+            operations: [
+              {
+                type: "replace",
+                expected,
+                patch: { ...expected, note: paragraphs(noteEditor.text) },
+              },
+            ],
+          })
+        : await addReaderPatch(noteEditor.anchor, noteEditor.text);
+    setNoteSaving(false);
+    if (success) {
+      setNoteEditor(undefined);
+      clearSelection();
+    }
+  };
+
+  const reanchorPatch = async (patch: Patch, anchor: Anchor): Promise<void> => {
+    const current = session.layer.patches.find((entry) => entry.id === patch.id) ?? patch;
+    const success = await session.change({
+      operations: [{ type: "replace", expected: current, patch: { ...current, anchor } }],
+    });
+    if (success) {
+      setReanchoring(undefined);
+      clearSelection();
+    }
   };
 
   const startOperation = (action: Action, language?: string): void => {
@@ -1302,6 +1493,7 @@ export function ReaderScreen({
       setNewChat(false);
     }
   };
+
   const chatReader: ChatReader = {
     sourceId,
     versionId: source?.id ?? "",
@@ -1321,34 +1513,43 @@ export function ReaderScreen({
       });
     },
   };
+
   const target = preview && locations.get(preview.blockId);
   const card = preview && target && (
     <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
-      <strong>{target.chapter.title}</strong>
+      <strong className="mb-1 block text-[12.5px] font-semibold text-ink">
+        {target.chapter.title}
+      </strong>
       <Blocks
         blocks={target.siblings.slice(Math.max(0, target.index - 1), target.index + 2)}
         context={context}
         onLink={chatReader.onLink}
       />
-      <Button
-        size="sm"
-        onClick={() => {
-          jump(preview.blockId);
-        }}
-      >
-        {t("chat.go")}
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => {
-          setPreview(undefined);
-        }}
-      >
-        {t("action.close")}
-      </Button>
+      <div className="mt-2.5 flex gap-2">
+        <Button
+          size="sm"
+          variant="prominent"
+          className="h-7 rounded-full px-3 text-[12px]"
+          onClick={() => {
+            jump(preview.blockId);
+          }}
+        >
+          {t("chat.go")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 rounded-full px-2.5 text-[12px]"
+          onClick={() => {
+            setPreview(undefined);
+          }}
+        >
+          {t("action.close")}
+        </Button>
+      </div>
     </aside>
   );
+
   const conversation = (id: string, thread: boolean) => (
     <Conversation
       key={id}
@@ -1364,6 +1565,39 @@ export function ReaderScreen({
       }
     />
   );
+
+  const openChatEntry = async (entry: ConversationSummary): Promise<void> => {
+    const patch = entry.passageUnavailable
+      ? undefined
+      : session.layer.patches.find(
+          (candidate) =>
+            candidate.id === entry.patchId &&
+            candidate.operation === "conversation" &&
+            candidate.conversationId === entry.id,
+        );
+    const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
+    const status = patch && composed?.patches.get(patch.id)?.status;
+    const unavailable =
+      entry.scope === "passage" && (!chapter || status === "collapsed" || status === "detached");
+    if (!patch || unavailable) {
+      if (entry.patchId !== undefined) measurement?.opened(entry.patchId, "open");
+      setActiveChat(entry.id);
+      return;
+    }
+    if (
+      !patch.enabled &&
+      !(await session.change({
+        operations: [{ type: "setEnabled", patchId: patch.id, enabled: true }],
+      }))
+    ) {
+      return;
+    }
+    if (chapter) openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
+    setChatOpen(false);
+    setThreadToOpen(entry.id);
+    measurement?.opened(patch.id, "open");
+  };
+
   const selectedBlock =
     selection === undefined ? undefined : leafIndex?.get(selection.anchor.blockId)?.block;
   const selectedOptions = selectedBlock === undefined ? undefined : kindOptions([selectedBlock]);
@@ -1391,404 +1625,73 @@ export function ReaderScreen({
     setRuleDraft(undefined);
     clearSelection();
   };
-  const chapters = document_?.chapters ?? [];
+
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
   const chapterTitle = (id: string): string => {
-    const position = chapters.findIndex((chapter) => chapter.id === id);
-    const title = chapters[position]?.title;
+    const pos = chapters.findIndex((chapter) => chapter.id === id);
+    const title = chapters[pos]?.title;
     return title !== undefined && title !== ""
       ? title
-      : t("reader.untitledChapter", { number: Math.max(position, 0) + 1 });
+      : t("reader.untitledChapter", { number: Math.max(pos, 0) + 1 });
   };
+  const currentChapterTitle = chapterId === undefined ? undefined : chapterTitle(chapterId);
   const previous = index > 0 ? chapters[index - 1] : undefined;
   const next = index >= 0 ? chapters[index + 1] : undefined;
 
-  const stepTextSize = (direction: 1 | -1): void => {
-    const sizes: readonly number[] = TEXT_SIZES;
-    const current = sizes.indexOf(textSize);
-    const target =
-      sizes[Math.min(sizes.length - 1, Math.max(0, (current === -1 ? 2 : current) + direction))];
-    if (target !== undefined) {
-      app.setPreferences({ textSize: target });
-    }
-  };
+  const inspectedPatch =
+    noteEditor === undefined
+      ? session.layer.patches.find((entry) => entry.id === inspected)
+      : undefined;
+
+  const hasTopBanner =
+    earlierVersion !== undefined ||
+    updateNotice !== undefined ||
+    checkNotice !== undefined ||
+    app.connectionState !== "connected" ||
+    session.error !== undefined;
 
   return (
-    <div
-      style={{ gridTemplateColumns: chatOpen ? "auto minmax(0,1fr) min(34vw,380px)" : undefined }}
-      className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)]"
-    >
-      <header className="col-span-full flex h-12 min-w-0 items-center gap-1.5 border-b border-line bg-chrome px-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            navigate({ screen: "library" });
-          }}
-        >
-          <ChevronLeftIcon />
-          {t("library.title")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.contents")}
-          title={t("reader.contents")}
-          aria-pressed={tocOpen}
-          onClick={() => {
-            setTocOpen((open) => !open);
-          }}
-        >
-          <ListIcon />
-        </Button>
-        <p className="m-0 min-w-0 flex-1 truncate text-center text-[13px]">
-          {document_?.source.title}
-          {document_ !== undefined && document_.source.authors.length > 0 && (
-            <span className="ml-1.5 text-ink2">{document_.source.authors.join(", ")}</span>
-          )}
-        </p>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.smallerText")}
-          title={t("reader.smallerText")}
-          disabled={textSize <= MIN_TEXT_SIZE}
-          onClick={() => {
-            stepTextSize(-1);
-          }}
-        >
-          <MinusIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.largerText")}
-          title={t("reader.largerText")}
-          disabled={textSize >= MAX_TEXT_SIZE}
-          onClick={() => {
-            stepTextSize(1);
-          }}
-        >
-          <PlusIcon />
-        </Button>
-        {!readOnly && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={chatOpen}
-            onClick={() => {
-              setChatOpen(!chatOpen);
-            }}
-          >
-            {t("chat.panel")}
-          </Button>
-        )}
-        {history.length > 0 && (
-          <Button
-            size="sm"
-            onClick={() => {
-              const last = history.at(-1);
-              if (!last || !source) return;
-              const position = takeBookmark(last, source, session.layer);
-              setPreview(undefined);
-              openChapter(position.chapterId, position);
-              if (last.screenOffset !== undefined)
-                surfaceRef.current?.restoreOffset(position, last.screenOffset);
-              setHistory(historyFor(sourceId));
-            }}
-          >
-            {t("chat.back")}
-          </Button>
-        )}
-        {document_ !== undefined && (
-          <VersionMenu
-            source={document_.source}
-            shownVersion={earlierVersion ?? document_.versionId}
-            onChecked={setCheckNotice}
-          />
-        )}
-        <ThemeMenu
-          preferences={app.preferences}
-          setPreferences={app.setPreferences}
-          theme={app.preferences.theme ?? "light"}
-          onChange={(theme) => {
-            app.setPreferences({ theme });
-          }}
-        />
-        {!readOnly && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-haspopup="dialog"
-            onClick={() => {
-              setListView(readingView.current);
-              setRulesOpen(true);
-            }}
-          >
-            {t("rules.button", { count: rules.rules?.length ?? 0 })}
-          </Button>
-        )}
-        <PatchControls
-          sourceId={sourceId}
-          readOnly={readOnly}
-          showDetached={showDetached}
-          layer={session.layer}
-          detached={detached}
-          selected={draft || ruleDraft ? undefined : selection?.anchor}
-          inspected={inspected}
-          onInspect={(patchId) => {
-            if (patchId !== undefined) measurement?.opened(patchId, "inspect");
-            setInspected(patchId);
-          }}
-          onClearSelection={clearSelection}
-          firstSelectionAction={
-            selectedMarker &&
-            !draft &&
-            !ruleDraft && (
-              <Button
-                onClick={() => {
-                  setOpenMarker(selectedMarker);
-                }}
-              >
-                {t("memory.before")}
-              </Button>
-            )
-          }
-          selectionActions={
-            selection === undefined ? undefined : (
-              <>
-                <SelectionActions selection={selection} onAction={startOperation} />
-                <Button
-                  onClick={() => {
-                    setDraft({ anchor: selection.anchor });
-                  }}
-                >
-                  {t("chat.ask")}
-                </Button>
-                {selectionRuleOptions !== undefined && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setRuleDraft({
-                        blockId: selection.anchor.blockId,
-                        options: selectionRuleOptions,
-                      });
-                    }}
-                  >
-                    {t("rules.make")}
-                  </Button>
-                )}
-              </>
-            )
-          }
-          submit={(transaction) => session.change(transaction)}
-          context={context}
-          onLink={(link) => {
-            surfaceRef.current?.followLink(link, false);
-          }}
-          onBlocked={(blocked) => {
-            openBlocked(blocked);
-          }}
-        />
-      </header>
-      <div className="col-span-full">
-        {earlierVersion !== undefined && (
-          <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
-        )}
-        {updateNotice !== undefined && (
-          <UpdateNotice
-            update={updateNotice}
-            detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
-            onShowDetached={() => {
-              setShowDetached((count) => count + 1);
-            }}
-            onDismiss={() => {
-              setUpdateNotice(undefined);
-            }}
-          />
-        )}
-        {checkNotice !== undefined && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center gap-3 border-b border-line bg-chrome px-4 py-2 text-[13px]"
-          >
-            <span className="min-w-0 flex-1">{checkNotice}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setCheckNotice(undefined);
-              }}
-            >
-              {t("action.dismiss")}
-            </Button>
-          </div>
-        )}
-        {draft && (
-          <div className="selection-actions chat-question" key={JSON.stringify(draft)}>
-            <Composer
-              focus
-              closesOnSend
-              label={t(draft.seed ? "chat.follow" : "chat.ask")}
-              send={(message) => startChat(message, draft)}
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setDraft(undefined);
-              }}
-            >
-              {t("action.close")}
-            </Button>
-          </div>
-        )}
-        {ruleDraft && (
-          <MakeRulePanel
-            key={ruleDraft.blockId}
-            options={ruleDraft.options}
-            onSubmit={createPreview}
-            onClose={() => {
-              setRuleDraft(undefined);
-            }}
-          />
-        )}
-        <RuleList
-          open={rulesOpen}
-          onOpenChange={setRulesOpen}
-          session={rules}
-          versionId={session.versionId ?? source?.id}
-          layer={session.layer}
-          composed={composed}
-          chapterOf={chapterOf}
-          chapterId={chapterId}
-          chapterTitle={chapterTitle}
-          documentOptions={documentOptions}
-          blockInView={blockInView}
-          modelAvailable={modelAvailable}
-          onEditWording={(rule) => {
-            setWordingRule(rule.id);
-          }}
-        />
-        <WordingDialog
-          rule={wordingRule === undefined ? undefined : ruleById(wordingRule)}
-          onClose={() => {
-            setWordingRule(undefined);
-          }}
-          onSave={async (rule, wording) => {
-            await rules.update(rule, { wording });
-            setWordingRule(undefined);
-          }}
-        />
-        {preview?.origin && createPortal(card, preview.origin)}
-        {openMarker && openTerm && memoryVersion && (
-          <ExplanationCard
-            entry={openTerm}
-            range={openMarker.range}
-            sourceId={sourceId}
-            versionId={memoryVersion}
-            context={context}
-            onLink={chatReader.onLink}
-            close={closeMarker}
-          />
-        )}
-        {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
-        <ConnectionNotice state={app.connectionState} />
-        {/* Over the document rather than above it, so that it never moves the text. */}
-        <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
-          {!readOnly && <RunningOperations tracker={tracker} />}
-          {ruleNotice !== undefined && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-md"
-            >
-              <span className="min-w-0 flex-1">{ruleNotice}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setRuleNotice(undefined);
-                }}
-              >
-                {t("action.dismiss")}
-              </Button>
-            </div>
-          )}
-          {tracker.report !== undefined && (
-            <OperationReport
-              report={tracker.report}
-              onDismiss={() => {
-                tracker.dismissReport();
-              }}
-            />
-          )}
-        </div>
-        {/* A popover belongs to the version it explains; an earlier version shows none. */}
-        {tracker.popover !== undefined &&
-          !readOnly &&
-          tracker.popover.versionId === session.versionId && (
-            <AnswerPopover
-              popover={tracker.popover}
-              context={context}
-              onFollow={() => {
-                const answer = tracker.popover;
-                if (answer)
-                  setDraft({
-                    anchor: answer.anchor,
-                    seed: { kind: "operation", operationId: answer.operationId },
-                  });
-              }}
-              onPin={() => {
-                void tracker.pin((transactionId) => {
-                  session.expect(transactionId);
-                });
-              }}
-              onDismiss={() => {
-                tracker.dismissPopover();
-              }}
-              onBlocked={(blocked, operationId) => {
-                openBlocked(blocked, operationId);
-              }}
-              onLink={(link) => {
-                surfaceRef.current?.followLink(link);
-              }}
-            />
-          )}
-        {activeBlocked !== undefined && (
-          <BlockedActionCard
-            item={activeBlocked}
-            error={allowError}
-            allowing={allowing}
-            onAllow={() => {
-              void allowBlocked();
-            }}
-            onOpenSettings={() => {
-              setActiveBlocked(undefined);
-              setSettingsOpen(true);
-            }}
-            onDismiss={() => {
-              setActiveBlocked(undefined);
-              setAllowError(undefined);
-            }}
-          />
-        )}
-        <SettingsDialog app={app} open={settingsOpen} onOpenChange={setSettingsOpen} />
-        {session.error !== undefined && (
-          <p role="alert" className="m-0 bg-warn-tint px-4 py-2 text-warn">
-            {t(`patch.error.${session.error}`)}
-          </p>
-        )}
-      </div>
+    <div className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+      <ReaderChrome
+        title={document_?.source.title}
+        authors={document_?.source.authors ?? []}
+        chapterTitle={currentChapterTitle}
+        readOnly={readOnly}
+        canGoBack={history.length > 0}
+        tocOpen={tocOpen}
+        appearanceOpen={appearanceOpen}
+        chatOpen={chatOpen}
+        quiet={chromeQuiet && !tocOpen && !appearanceOpen}
+        patchCount={session.layer.patches.length}
+        detachedCount={detached.size}
+        ruleCount={ruleCount}
+        onBackToLibrary={() => {
+          navigate({ screen: "library" });
+        }}
+        onGoBack={goBackHistory}
+        onToggleToc={() => {
+          setAppearanceOpen(false);
+          setTocOpen((open) => !open);
+        }}
+        onToggleAppearance={() => {
+          setTocOpen(false);
+          setAppearanceOpen((open) => !open);
+        }}
+        onOpenFolio={openFolio}
+        onToggleChat={() => {
+          setChatOpen((open) => !open);
+        }}
+        onOpenCommands={() => {
+          setTocOpen(false);
+          setAppearanceOpen(false);
+          setCommandsOpen(true);
+        }}
+      />
 
-      {tocOpen ? (
-        <nav
-          aria-label={t("reader.contents")}
-          className="w-60 overflow-y-auto border-r border-line bg-chrome px-2.5 py-3.5 text-[13px]"
-        >
-          <h2 className="mx-2 mt-1 mb-2 text-[11px] font-semibold tracking-wide text-ink3">
-            {t("reader.contents")}
-          </h2>
-          <TableOfContents
+      {!shell.usesNativeChrome && (
+        <>
+          <IndexPopover
+            open={tocOpen}
             chapters={chapters}
             current={chapterId}
             onSelect={(chapter, blockId) => {
@@ -1798,39 +1701,97 @@ export function ReaderScreen({
                 blockId !== undefined,
               );
             }}
+            onClose={() => {
+              setTocOpen(false);
+            }}
           />
-        </nav>
-      ) : (
-        <div />
+          <AppearancePopover
+            open={appearanceOpen}
+            textSize={textSize}
+            preferences={app.preferences}
+            onStepTextSize={stepTextSize}
+            onSetPreferences={app.setPreferences}
+            onClose={() => {
+              setAppearanceOpen(false);
+            }}
+          />
+        </>
+      )}
+
+      {hasTopBanner && (
+        <div className="relative z-20 grid shrink-0 gap-2 px-4 pt-[60px] pb-1.5">
+          {earlierVersion !== undefined && (
+            <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
+          )}
+          {updateNotice !== undefined && (
+            <UpdateNotice
+              update={updateNotice}
+              detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
+              onShowDetached={() => {
+                openFolio("detached");
+              }}
+              onDismiss={() => {
+                setUpdateNotice(undefined);
+              }}
+            />
+          )}
+          {checkNotice !== undefined && (
+            <GlassPill className="mx-auto max-w-[min(740px,100%)] px-3.5 py-1.5">
+              <div role="status" className="flex w-full flex-wrap items-center gap-3 text-[13px]">
+                <span className="min-w-0 flex-1 text-ink">{checkNotice}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 rounded-full px-2.5 text-[12px]"
+                  onClick={() => {
+                    setCheckNotice(undefined);
+                  }}
+                >
+                  {t("action.dismiss")}
+                </Button>
+              </div>
+            </GlassPill>
+          )}
+          <ConnectionNotice state={app.connectionState} />
+          {session.error !== undefined && (
+            <p
+              role="alert"
+              className="mx-auto m-0 w-full max-w-[740px] rounded-[12px] border border-warn/25 bg-warn-tint px-4 py-2 text-[13px] text-warn"
+            >
+              {t(`patch.error.${session.error}`)}
+            </p>
+          )}
+        </div>
       )}
 
       <div
         ref={containerRef}
         data-view={viewForm}
-        className="reader-scroll relative min-h-0 overflow-y-auto"
+        className="reader-scroll relative min-h-0 flex-1 overflow-y-auto"
       >
         {state === "notFound" && (
-          <p className="mt-16 text-center text-ink2">{t("reader.notFound")}</p>
+          <p className="mt-28 text-center text-ink2">{t("reader.notFound")}</p>
         )}
         {state === "failed" && (
-          <p className="mt-16 text-center text-warn">{t("reader.loadFailed")}</p>
+          <p className="mt-28 text-center text-warn">{t("reader.loadFailed")}</p>
         )}
-        <div className="reader-page px-11 pt-11">
+        <div className={hasTopBanner ? "reader-page px-11 pt-5" : "reader-page px-11 pt-[88px]"}>
           <div ref={hostRef} />
         </div>
         {state === "ready" && viewForm === "pages" && (
           <PageControls page={page} onTurn={turnPage} />
         )}
         {state === "ready" && viewForm === "scroll" && (
-          <div className="mx-auto flex max-w-[680px] justify-between gap-4 px-11 pt-6 pb-40">
+          <div className="mx-auto flex max-w-[680px] justify-between gap-4 px-11 pt-8 pb-40">
             {previous !== undefined ? (
               <Button
                 variant="outline"
+                className="rounded-full bg-surface/90 px-4"
                 onClick={() => {
                   openChapter(previous.id);
                 }}
               >
-                <ChevronLeftIcon />
+                <ChevronLeftIcon className="size-4" />
                 <span className="max-w-60 truncate">
                   {previous.title || t("reader.previousChapter")}
                 </span>
@@ -1841,111 +1802,353 @@ export function ReaderScreen({
             {next !== undefined && (
               <Button
                 variant="outline"
+                className="rounded-full bg-surface/90 px-4"
                 onClick={() => {
                   openChapter(next.id);
                 }}
               >
                 <span className="max-w-60 truncate">{next.title || t("reader.nextChapter")}</span>
-                <ChevronRightIcon />
+                <ChevronRightIcon className="size-4" />
               </Button>
             )}
           </div>
         )}
       </div>
-      {chatOpen && (
-        <aside className="chat-panel" aria-label={t("chat.panel")}>
-          <div className="flex gap-2">
+
+      <ReadingScrubber
+        containerRef={containerRef}
+        blockIds={chapterBlockIds}
+        patches={session.layer.patches}
+        visible={state === "ready" && viewForm === "scroll"}
+      />
+
+      <SelectionPill
+        readOnly={readOnly}
+        reanchoring={reanchoring !== undefined}
+        selection={ruleDraft !== undefined ? undefined : selection}
+        anchorBox={selectionBox}
+        draft={draft}
+        hasRuleOption={selectionRuleOptions !== undefined}
+        firstSelectionAction={
+          selectedMarker &&
+          !draft &&
+          !ruleDraft && (
             <Button
+              variant="inset"
               size="sm"
+              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-agent"
               onClick={() => {
-                setNewChat(true);
-                setActiveChat(undefined);
+                setOpenMarker(selectedMarker);
               }}
             >
-              {t("chat.new")}
+              {t("memory.before")}
             </Button>
-            {(newChat || activeChat) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setNewChat(false);
-                  setActiveChat(undefined);
-                }}
-              >
-                {t("chat.list")}
-              </Button>
-            )}
-          </div>
-          {newChat ? (
-            <Composer
-              focus
-              closesOnSend
-              label={t("chat.question")}
-              send={(message) => startChat(message)}
-            />
-          ) : activeChat ? (
-            conversation(activeChat, false)
-          ) : (
-            <>
-              {chats.error && <p role="alert">{t("chat.error.unavailable")}</p>}
-              {chats.entries?.map((entry) => {
-                const patch = entry.passageUnavailable
-                  ? undefined
-                  : session.layer.patches.find(
-                      (patch) =>
-                        patch.id === entry.patchId &&
-                        patch.operation === "conversation" &&
-                        patch.conversationId === entry.id,
-                    );
-                const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
-                const status = patch && composed?.patches.get(patch.id)?.status;
-                const unavailable =
-                  entry.scope === "passage" &&
-                  (!chapter || status === "collapsed" || status === "detached");
-                const openEntry = async () => {
-                  if (!patch || unavailable) {
-                    // A passage conversation whose passage is not shown opens in the panel. Its
-                    // patch counts by its ID, also when the patch is no longer in the layer.
-                    if (entry.patchId !== undefined) measurement?.opened(entry.patchId, "open");
-                    setActiveChat(entry.id);
-                    return;
-                  }
+          )
+        }
+        onAnchorHere={(anchor) => {
+          if (reanchoring !== undefined) void reanchorPatch(reanchoring, anchor);
+        }}
+        onHighlight={(anchor) => {
+          void addReaderPatch(anchor).then((success) => {
+            if (success) clearSelection();
+          });
+        }}
+        onAddNote={(anchor) => {
+          setNoteEditor({ anchor, text: "" });
+        }}
+        onAgentAction={startOperation}
+        onOpenAsk={(anchor) => {
+          setDraft({ anchor });
+        }}
+        onOpenRule={(blockId) => {
+          if (selectionRuleOptions !== undefined) {
+            setRuleDraft({ blockId, options: selectionRuleOptions });
+          }
+        }}
+        onSendAsk={(message) => startChat(message, draft)}
+        onCloseAsk={() => {
+          setDraft(undefined);
+        }}
+        onClearSelection={clearSelection}
+      />
 
-                  if (
-                    !patch.enabled &&
-                    !(await session.change({
-                      operations: [{ type: "setEnabled", patchId: patch.id, enabled: true }],
-                    }))
-                  )
-                    return;
-                  if (chapter)
-                    openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
-                  setChatOpen(false);
-                  setThreadToOpen(entry.id);
-                  measurement?.opened(patch.id, "open");
-                };
-                return (
-                  <button
-                    className="chat-list-item"
-                    key={entry.id}
-                    onClick={() => {
-                      void openEntry();
-                    }}
-                  >
-                    {unavailable ? entry.title : (patch?.anchor.quote ?? entry.title)}
-                    {unavailable ? (
-                      <small>{t("chat.passageUnavailable")}</small>
-                    ) : (
-                      patch && <small>{entry.title}</small>
-                    )}
-                  </button>
-                );
-              })}
-            </>
-          )}
-        </aside>
+      {ruleDraft && (
+        <MakeRulePanel
+          key={ruleDraft.blockId}
+          options={ruleDraft.options}
+          onSubmit={createPreview}
+          onClose={() => {
+            setRuleDraft(undefined);
+          }}
+        />
       )}
+
+      <FolioDialog
+        tab={folioTab}
+        onTabChange={(nextTab) => {
+          if (nextTab === "rules") setListView(readingView.current);
+          setFolioTab(nextTab);
+        }}
+        onClose={() => {
+          setFolioTab(undefined);
+        }}
+        sourceId={sourceId}
+        source={document_?.source}
+        shownVersion={earlierVersion ?? document_?.versionId}
+        readOnly={readOnly}
+        layer={session.layer}
+        detached={detached}
+        composed={composed}
+        context={context}
+        ruleProps={{
+          session: rules,
+          versionId: session.versionId ?? source?.id,
+          layer: session.layer,
+          composed,
+          chapterOf,
+          chapterId,
+          chapterTitle,
+          documentOptions,
+          blockInView,
+          modelAvailable,
+          onEditWording: (rule) => {
+            setWordingRule(rule.id);
+          },
+        }}
+        onInspectPatch={(id) => {
+          measurement?.opened(id, "inspect");
+          setInspected(id);
+        }}
+        onStartReanchor={(patch) => {
+          setReanchoring(patch);
+          clearSelection();
+        }}
+        onDeleteDetached={(patch) => {
+          setDeletedPatch(patch);
+        }}
+        submit={(transaction) => session.change(transaction)}
+        onLink={(link) => {
+          surfaceRef.current?.followLink(link, false);
+        }}
+        onBlocked={(blocked) => {
+          openBlocked(blocked);
+        }}
+        onVersionChecked={setCheckNotice}
+      />
+
+      <PatchInspectDialog
+        patch={inspectedPatch}
+        readOnly={readOnly}
+        context={context}
+        onClose={() => {
+          setInspected(undefined);
+        }}
+        onEditNote={setNoteEditor}
+        submit={(transaction) => session.change(transaction)}
+        onLink={(link) => {
+          surfaceRef.current?.followLink(link, false);
+        }}
+        onBlocked={(blocked) => {
+          openBlocked(blocked);
+        }}
+      />
+
+      <NoteEditorDialog
+        editor={noteEditor}
+        saving={noteSaving}
+        onChange={(text) => {
+          setNoteEditor((current) => (current === undefined ? undefined : { ...current, text }));
+        }}
+        onSave={() => {
+          void saveNote();
+        }}
+        onClose={() => {
+          setNoteEditor(undefined);
+        }}
+      />
+
+      <PatchStatusToasts
+        reanchoring={reanchoring}
+        deleted={deletedPatch}
+        onCancelReanchor={() => {
+          setReanchoring(undefined);
+        }}
+        onUndoDelete={() => {
+          if (deletedPatch === undefined) return;
+          const patch = deletedPatch;
+          setDeletedPatch(undefined);
+          void session.change({ operations: [{ type: "add", patch }] });
+        }}
+        onDismissDeleted={() => {
+          setDeletedPatch(undefined);
+        }}
+      />
+
+      <WordingDialog
+        rule={wordingRule === undefined ? undefined : ruleById(wordingRule)}
+        onClose={() => {
+          setWordingRule(undefined);
+        }}
+        onSave={async (rule, wording) => {
+          await rules.update(rule, { wording });
+          setWordingRule(undefined);
+        }}
+      />
+
+      <FloatingChat
+        open={chatOpen && !readOnly}
+        newChat={newChat}
+        activeChat={activeChat}
+        entries={chats.entries}
+        error={chats.error}
+        layer={session.layer}
+        composed={composed}
+        locations={locations}
+        renderConversation={(id) => conversation(id, false)}
+        onNewChat={() => {
+          setNewChat(true);
+          setActiveChat(undefined);
+        }}
+        onShowList={() => {
+          setNewChat(false);
+          setActiveChat(undefined);
+        }}
+        onClose={() => {
+          setChatOpen(false);
+        }}
+        onStartGlobalChat={(message) => startChat(message)}
+        onOpenEntry={openChatEntry}
+      />
+
+      <CommandPalette
+        open={commandsOpen}
+        chapters={chapters}
+        readOnly={readOnly}
+        preferences={app.preferences}
+        onClose={() => {
+          setCommandsOpen(false);
+        }}
+        onSelectChapter={(chapter, blockId) => {
+          openChapter(
+            chapter,
+            blockId === undefined ? undefined : { blockId, offset: 0 },
+            blockId !== undefined,
+          );
+        }}
+        onSetPreferences={app.setPreferences}
+        onOpenFolio={openFolio}
+        onToggleChat={() => {
+          if (!readOnly) setChatOpen((open) => !open);
+        }}
+        onToggleContents={() => {
+          setTocOpen((open) => !open);
+        }}
+        onBackToLibrary={() => {
+          navigate({ screen: "library" });
+        }}
+      />
+
+      {preview?.origin && createPortal(card, preview.origin)}
+      {openMarker && openTerm && memoryVersion && (
+        <ExplanationCard
+          entry={openTerm}
+          range={openMarker.range}
+          sourceId={sourceId}
+          versionId={memoryVersion}
+          context={context}
+          onLink={chatReader.onLink}
+          close={closeMarker}
+        />
+      )}
+      {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
+
+      {/* Over the document rather than above it, so that it never moves the text. */}
+      <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
+        {!readOnly && <RunningOperations tracker={tracker} />}
+        {ruleNotice !== undefined && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-[var(--shadow)]"
+          >
+            <span className="min-w-0 flex-1">{ruleNotice}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 rounded-full"
+              onClick={() => {
+                setRuleNotice(undefined);
+              }}
+            >
+              {t("action.dismiss")}
+            </Button>
+          </div>
+        )}
+        {tracker.report !== undefined && (
+          <OperationReport
+            report={tracker.report}
+            onDismiss={() => {
+              tracker.dismissReport();
+            }}
+          />
+        )}
+      </div>
+
+      {/* A popover belongs to the version it explains; an earlier version shows none. */}
+      {tracker.popover !== undefined &&
+        !readOnly &&
+        tracker.popover.versionId === session.versionId && (
+          <AnswerPopover
+            popover={tracker.popover}
+            context={context}
+            onFollow={() => {
+              const answer = tracker.popover;
+              if (answer) {
+                setSelectionBox(undefined);
+                setDraft({
+                  anchor: answer.anchor,
+                  seed: { kind: "operation", operationId: answer.operationId },
+                });
+              }
+            }}
+            onPin={() => {
+              void tracker.pin((transactionId) => {
+                session.expect(transactionId);
+              });
+            }}
+            onDismiss={() => {
+              tracker.dismissPopover();
+            }}
+            onBlocked={(blocked, operationId) => {
+              openBlocked(blocked, operationId);
+            }}
+            onLink={(link) => {
+              surfaceRef.current?.followLink(link);
+            }}
+          />
+        )}
+
+      {activeBlocked !== undefined && (
+        <BlockedActionCard
+          item={activeBlocked}
+          error={allowError}
+          allowing={allowing}
+          onAllow={() => {
+            void allowBlocked();
+          }}
+          onOpenSettings={() => {
+            setActiveBlocked(undefined);
+            if (!shell.openSettings("safety")) {
+              setSettingsOpen(true);
+            }
+          }}
+          onDismiss={() => {
+            setActiveBlocked(undefined);
+            setAllowError(undefined);
+          }}
+        />
+      )}
+
+      <SettingsDialog app={app} open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }
@@ -1989,140 +2192,6 @@ function renderContext(
   };
 }
 
-function TableOfContents({
-  chapters,
-  current,
-  onSelect,
-}: {
-  chapters: readonly OutlineChapter[];
-  current: string | undefined;
-  onSelect: (chapterId: string, blockId?: string) => void;
-}) {
-  const t = useT();
-  return (
-    <ol className="m-0 list-none p-0">
-      {chapters.map((chapter, index) => {
-        const headings = chapter.headings.filter((heading) => heading.level <= 3);
-        // A chapter whose first heading repeats its title shows the title once.
-        const shown = headings[0]?.text === chapter.title ? headings.slice(1) : headings;
-        return (
-          <li key={chapter.id}>
-            <button
-              type="button"
-              className={cn(
-                "block w-full cursor-pointer rounded-md px-2 py-1.5 text-left leading-snug text-ink2 hover:bg-ink/6",
-                chapter.id === current && "bg-ink/8 font-semibold text-ink",
-              )}
-              onClick={() => {
-                onSelect(chapter.id);
-              }}
-            >
-              {chapter.title || t("reader.untitledChapter", { number: index + 1 })}
-            </button>
-            {chapter.id === current && shown.length > 0 && (
-              <ol className="m-0 mb-1 list-none p-0">
-                {shown.map((heading) => (
-                  <li key={heading.blockId}>
-                    <button
-                      type="button"
-                      className="block w-full cursor-pointer truncate rounded-md py-1 pr-2 text-left text-xs text-ink2 hover:bg-ink/6"
-                      style={{ paddingLeft: `${String(8 + (heading.level - 1) * 10)}px` }}
-                      title={heading.text}
-                      onClick={() => {
-                        onSelect(chapter.id, heading.blockId);
-                      }}
-                    >
-                      {heading.text}
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function ThemeMenu({
-  theme,
-  onChange,
-  preferences,
-  setPreferences,
-}: {
-  theme: Theme;
-  onChange: (theme: Theme) => void;
-  preferences: Preferences;
-  setPreferences: (preferences: Preferences) => void;
-}) {
-  const t = useT();
-  const themes: readonly Theme[] = ["light", "sepia", "dark"];
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.theme")}
-          title={t("reader.theme")}
-        >
-          <PaletteIcon />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {themes.map((option) => (
-          <DropdownMenuItem
-            key={option}
-            onSelect={() => {
-              onChange(option);
-            }}
-            className={cn(option === theme && "font-semibold")}
-          >
-            {t(`theme.${option}`)}
-          </DropdownMenuItem>
-        ))}
-        <p className="px-2 py-1 text-xs text-ink2">{t("reader.view")}</p>
-        {(["scroll", "pages"] as const).map((form) => (
-          <DropdownMenuItem
-            key={form}
-            className={cn((preferences.view ?? "scroll") === form && "font-semibold")}
-            onSelect={() => {
-              setPreferences({ view: form });
-            }}
-          >
-            {t(`reader.view.${form}`)}
-          </DropdownMenuItem>
-        ))}
-        <p className="px-2 py-1 text-xs text-ink2">{t("patch.insertedStyle")}</p>
-        {(["rule", "sheet", "indented"] as const).map((style) => (
-          <DropdownMenuItem
-            key={style}
-            className={cn((preferences.insertedBlockStyle ?? "rule") === style && "font-semibold")}
-            onSelect={() => {
-              setPreferences({ insertedBlockStyle: style });
-            }}
-          >
-            {t(`patch.style.${style}`)}
-          </DropdownMenuItem>
-        ))}
-        <p className="px-2 py-1 text-xs text-ink2">{t("patch.noteStyle")}</p>
-        {(["rule", "card", "plain"] as const).map((style) => (
-          <DropdownMenuItem
-            key={style}
-            className={cn((preferences.marginNoteStyle ?? "rule") === style && "font-semibold")}
-            onSelect={() => {
-              setPreferences({ marginNoteStyle: style });
-            }}
-          >
-            {t(`patch.style.${style}`)}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 /**
  * The controls of the paginated form: the strips at the left and right edges of the view, which
  * turn the page without changing the selection, and the foot with the page number.
@@ -2161,35 +2230,44 @@ function PageControls({
           onTurn(1);
         }}
       />
-      <div className="page-foot">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.previousPage")}
-          title={t("reader.previousPage")}
-          onPointerDown={keep}
-          onClick={() => {
-            onTurn(-1);
-          }}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        <p className="m-0 min-w-36 text-center text-xs text-ink2 tabular-nums" aria-live="polite">
-          {page === undefined ? "" : t("reader.pageOf", { number: page.number, count: page.count })}
-        </p>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("reader.nextPage")}
-          title={t("reader.nextPage")}
-          data-last={String(page?.last ?? false)}
-          onPointerDown={keep}
-          onClick={() => {
-            onTurn(1);
-          }}
-        >
-          <ChevronRightIcon />
-        </Button>
+      <div className="page-foot pointer-events-none">
+        <GlassPill className="pointer-events-auto gap-1 px-1.5 py-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 rounded-full text-ink"
+            aria-label={t("reader.previousPage")}
+            title={t("reader.previousPage")}
+            onPointerDown={keep}
+            onClick={() => {
+              onTurn(-1);
+            }}
+          >
+            <ChevronLeftIcon className="size-3.5" />
+          </Button>
+          <p
+            className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
+            aria-live="polite"
+          >
+            {page === undefined
+              ? ""
+              : t("reader.pageOf", { number: page.number, count: page.count })}
+          </p>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 rounded-full text-ink"
+            aria-label={t("reader.nextPage")}
+            title={t("reader.nextPage")}
+            data-last={String(page?.last ?? false)}
+            onPointerDown={keep}
+            onClick={() => {
+              onTurn(1);
+            }}
+          >
+            <ChevronRightIcon className="size-3.5" />
+          </Button>
+        </GlassPill>
       </div>
     </>
   );

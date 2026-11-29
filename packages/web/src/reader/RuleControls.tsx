@@ -18,6 +18,7 @@ import { call } from "../api.js";
 import type { Connection } from "../connection.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
+import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import {
   describeRuleError,
@@ -343,14 +344,24 @@ export function MakeRulePanel({
 }) {
   const t = useT();
   return (
-    <div className="selection-actions rule-draft" role="dialog" aria-label={t("rules.make")}>
-      <strong className="text-[13px]">{t("rules.make")}</strong>
-      <RuleForm
-        options={options}
-        submitLabel={t("rules.preview")}
-        onSubmit={(parameters, wording) => onSubmit(parameters, wording)}
-        onCancel={onClose}
-      />
+    <div
+      className="selection-actions rule-draft fixed bottom-6 left-1/2 z-45 -translate-x-1/2"
+      role="dialog"
+      aria-label={t("rules.make")}
+    >
+      <GlassSurface radius={20} className="block w-[min(456px,calc(100vw-28px))] p-3.5">
+        <div className="grid w-full gap-2.5">
+          <strong className="px-0.5 text-[13.5px] font-semibold text-ink">{t("rules.make")}</strong>
+          <div className="max-h-[min(68vh,500px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
+            <RuleForm
+              options={options}
+              submitLabel={t("rules.preview")}
+              onSubmit={(parameters, wording) => onSubmit(parameters, wording)}
+              onCancel={onClose}
+            />
+          </div>
+        </div>
+      </GlassSurface>
     </div>
   );
 }
@@ -424,9 +435,7 @@ function WordingEditor({
   );
 }
 
-export interface RuleListProps {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
+export interface RuleListContentProps {
   readonly session: RuleSession;
   readonly versionId: string | undefined;
   readonly layer: PatchLayer;
@@ -440,14 +449,19 @@ export interface RuleListProps {
   readonly blockInView: (rule: Rule) => string | undefined;
   readonly modelAvailable: boolean | undefined;
   readonly onEditWording: (rule: Rule) => void;
+  readonly onRequestDelete: (rule: Rule) => void;
 }
 
-/** The list of the document's rules, opened from the toolbar of the document view. */
-export function RuleList(props: RuleListProps) {
+export interface RuleListProps extends Omit<RuleListContentProps, "onRequestDelete"> {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}
+
+/** Body content of the Rules tab, rendered inside the centered Folio workbench. */
+export function RuleListBody(props: RuleListContentProps) {
   const t = useT();
-  const { session, open, onOpenChange } = props;
+  const { session, onRequestDelete } = props;
   const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<Rule>();
   const [error, setError] = useState<string>();
   const rules = session.rules;
   const run = (action: Promise<unknown>): void => {
@@ -458,96 +472,101 @@ export function RuleList(props: RuleListProps) {
   };
   const readiness = session.readiness;
   return (
+    <div className="grid gap-3">
+      {session.loadFailed && (
+        <p role="alert" className="m-0 text-[13px] text-warn">
+          {t("rules.loadFailed")}{" "}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void session.load();
+            }}
+          >
+            {t("rules.reload")}
+          </Button>
+        </p>
+      )}
+      {error !== undefined && (
+        <p role="alert" className="m-0 rounded-[10px] bg-warn-tint px-3 py-2 text-xs text-warn">
+          {error}
+        </p>
+      )}
+      {rules?.length === 0 && !creating && (
+        <p className="m-0 rounded-[12px] border border-line bg-paper px-4 py-6 text-center text-[13px] text-ink2">
+          {t("rules.empty")}
+        </p>
+      )}
+      {rules?.map((rule) => (
+        <RuleEntry
+          key={rule.id}
+          rule={rule}
+          list={props}
+          run={run}
+          onDelete={() => {
+            onRequestDelete(rule);
+          }}
+        />
+      ))}
+      {creating ? (
+        <section className="rule-entry" aria-label={t("rules.new")} data-author="agent">
+          <h3>{t("rules.new")}</h3>
+          <RuleForm
+            options={props.documentOptions}
+            scopeChoice
+            submitLabel={t("rules.create")}
+            onCancel={() => {
+              setCreating(false);
+            }}
+            onSubmit={async (parameters, wording, scope) => {
+              const versionId = props.versionId;
+              const chapterId = props.chapterId;
+              if (versionId === undefined || chapterId === undefined) return;
+              const target: RuleScope =
+                scope === "chapter" ? { kind: "chapter", chapterId } : { kind: "document" };
+              await session.create({ versionId, parameters, wording, scope: target });
+              setCreating(false);
+            }}
+          />
+        </section>
+      ) : (
+        <Button
+          variant="outline"
+          className="justify-self-start rounded-full"
+          disabled={props.versionId === undefined}
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
+          {t("rules.new")}
+        </Button>
+      )}
+      {(readiness !== undefined || props.modelAvailable === false) && (
+        <footer className="grid gap-1 border-t border-line pt-3 text-xs text-ink2">
+          {readiness !== undefined && (
+            <p className="m-0 tabular-nums" role="status">
+              {t.plural("rules.readiness", readiness.total, { ready: readiness.ready })}
+            </p>
+          )}
+          {props.modelAvailable === false && <p className="m-0 text-warn">{t("rules.noModel")}</p>}
+        </footer>
+      )}
+    </div>
+  );
+}
+
+/** The list of the document's rules, opened from the toolbar of the document view. */
+export function RuleList(props: RuleListProps) {
+  const t = useT();
+  const { session, open, onOpenChange } = props;
+  const [deleting, setDeleting] = useState<Rule>();
+  return (
     <>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) {
-            setCreating(false);
-            setError(undefined);
-          }
-          onOpenChange(next);
-        }}
-      >
-        <DialogContent closeLabel={t("action.close")} className="w-[min(600px,calc(100vw-32px))]">
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent closeLabel={t("action.close")} size="lg">
           <DialogTitle>{t("rules.title")}</DialogTitle>
           <DialogDescription>{t("rules.description")}</DialogDescription>
-          {session.loadFailed && (
-            <p role="alert" className="m-0 text-[13px] text-warn">
-              {t("rules.loadFailed")}{" "}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void session.load();
-                }}
-              >
-                {t("rules.reload")}
-              </Button>
-            </p>
-          )}
-          {error !== undefined && (
-            <p role="alert" className="m-0 rounded-md bg-warn-tint px-2.5 py-1.5 text-xs text-warn">
-              {error}
-            </p>
-          )}
-          {rules?.length === 0 && !creating && (
-            <p className="m-0 text-[13px] text-ink2">{t("rules.empty")}</p>
-          )}
-          {rules?.map((rule) => (
-            <RuleEntry
-              key={rule.id}
-              rule={rule}
-              list={props}
-              run={run}
-              onDelete={() => {
-                setDeleting(rule);
-              }}
-            />
-          ))}
-          {creating ? (
-            <section className="rule-entry" aria-label={t("rules.new")} data-author="agent">
-              <h3>{t("rules.new")}</h3>
-              <RuleForm
-                options={props.documentOptions}
-                scopeChoice
-                submitLabel={t("rules.create")}
-                onCancel={() => {
-                  setCreating(false);
-                }}
-                onSubmit={async (parameters, wording, scope) => {
-                  const versionId = props.versionId;
-                  const chapterId = props.chapterId;
-                  if (versionId === undefined || chapterId === undefined) return;
-                  const target: RuleScope =
-                    scope === "chapter" ? { kind: "chapter", chapterId } : { kind: "document" };
-                  await session.create({ versionId, parameters, wording, scope: target });
-                  setCreating(false);
-                }}
-              />
-            </section>
-          ) : (
-            <Button
-              variant="outline"
-              className="justify-self-start"
-              disabled={props.versionId === undefined}
-              onClick={() => {
-                setCreating(true);
-              }}
-            >
-              {t("rules.new")}
-            </Button>
-          )}
-          <footer className="grid gap-1 border-t border-line pt-3 text-xs text-ink2">
-            {readiness !== undefined && (
-              <p className="m-0" role="status">
-                {t.plural("rules.readiness", readiness.total, { ready: readiness.ready })}
-              </p>
-            )}
-            {props.modelAvailable === false && (
-              <p className="m-0 text-warn">{t("rules.noModel")}</p>
-            )}
-          </footer>
+          <RuleListBody {...props} onRequestDelete={setDeleting} />
         </DialogContent>
       </Dialog>
       <DeleteRuleDialog
@@ -572,7 +591,7 @@ function RuleEntry({
   onDelete,
 }: {
   rule: Rule;
-  list: RuleListProps;
+  list: RuleListContentProps;
   run: (action: Promise<unknown>) => void;
   onDelete: () => void;
 }) {
@@ -689,7 +708,7 @@ function RuleEntry({
   );
 }
 
-function DeleteRuleDialog({
+export function DeleteRuleDialog({
   rule,
   layer,
   onClose,

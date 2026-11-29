@@ -476,5 +476,20 @@
   "settings.usage.operation.review": "安全门审查",
   "settings.usage.operation.scan": "导入扫描",
   "settings.usage.operation.session": "智能体会话",
-  "settings.usage.operation.unknown": "其他"
+  "settings.usage.operation.unknown": "其他",
+  "reader.contentsFilter": "筛选章节与小节标题…",
+  "reader.contentsEmpty": "没有匹配的章节或标题。",
+  "reader.textSize": "字号",
+  "reader.folio": "活页夹",
+  "reader.folioTabs": "文档活页夹",
+  "reader.commands": "命令面板",
+  "reader.commandsPlaceholder": "跳转章节、切换主题或执行命令…",
+  "reader.commandsEmpty": "没有匹配的命令。",
+  "reader.commandsSection.chapters": "章节",
+  "reader.commandsSection.appearance": "外观",
+  "reader.commandsSection.tools": "工具",
+  "reader.scrubber": "阅读进度",
+  "chat.empty": "还没有对话。可以发起新对话，或在正文中划词提问。",
+  "versions.description": "检查此文档是否有更新版本，或以只读方式打开历史版本。",
+  "versions.onlyOne": "此文档目前仅保存了当前版本。"
 }

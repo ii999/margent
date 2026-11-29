@@ -476,5 +476,20 @@
   "settings.usage.operation.review": "Gate reviews",
   "settings.usage.operation.scan": "Import scans",
   "settings.usage.operation.session": "Agent sessions",
-  "settings.usage.operation.unknown": "Other"
+  "settings.usage.operation.unknown": "Other",
+  "reader.contentsFilter": "Filter chapters and headings…",
+  "reader.contentsEmpty": "No matching chapters or headings.",
+  "reader.textSize": "Text size",
+  "reader.folio": "Folio",
+  "reader.folioTabs": "Document folio",
+  "reader.commands": "Commands",
+  "reader.commandsPlaceholder": "Jump to chapter, switch theme, or run a command…",
+  "reader.commandsEmpty": "No matching commands.",
+  "reader.commandsSection.chapters": "Chapters",
+  "reader.commandsSection.appearance": "Appearance",
+  "reader.commandsSection.tools": "Tools",
+  "reader.scrubber": "Reading progress",
+  "chat.empty": "No conversations yet. Start a new chat or select any passage to ask a question.",
+  "versions.description": "Check for a newer copy of this source or open an earlier version read-only.",
+  "versions.onlyOne": "Only the current version is stored for this document."
 }

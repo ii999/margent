@@ -241,6 +241,9 @@ test("Check for updates reports a source that is up to date", async ({ page, con
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
   await page.getByRole("button", { name: "Versions" }).click();
-  await page.getByRole("menuitem", { name: "Check for updates" }).click();
+  await page
+    .getByRole("dialog", { name: "Versions" })
+    .getByRole("button", { name: "Check for updates" })
+    .click();
   await expect(page.getByText("“A fixed chapter” is up to date.")).toBeVisible();
 });

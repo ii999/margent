@@ -10,9 +10,10 @@ import {
   type PatchLayer,
   type Transaction,
 } from "@interleaf/document";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
+import { GlassPill } from "../components/ui/glass.js";
 import { call } from "../api.js";
 import { navigate } from "../App.js";
 import { useT } from "../i18n/i18n.js";
@@ -23,484 +24,443 @@ import {
   type RenderContext,
 } from "../surface/render.js";
 
-export function PatchControls({
-  sourceId,
-  readOnly = false,
-  showDetached = 0,
-  layer,
-  detached,
-  selected,
-  inspected,
-  onInspect,
-  onClearSelection,
-  submit,
-  context,
-  onLink,
-  onBlocked,
-  selectionActions,
-  firstSelectionAction,
-}: {
-  sourceId: string;
-  /** An earlier version: the patches are shown and none can be changed. */
-  readOnly?: boolean;
-  /** Opens the list of detached patches each time it grows. */
-  showDetached?: number;
-  layer: PatchLayer;
-  detached: ReadonlySet<string>;
-  selected: Anchor | undefined;
-  inspected: string | undefined;
-  onInspect: (id: string | undefined) => void;
-  onClearSelection: () => void;
-  submit: (transaction: Transaction) => Promise<boolean>;
-  context: RenderContext;
-  /** Follows a link in patch content; dialogs close first when it leads into the document. */
-  onLink: (link: HTMLAnchorElement) => void;
-  onBlocked?: (blocked: BlockedChip) => void;
-  /** The agent's actions for the selection, shown after the reader's own. */
-  selectionActions?: ReactNode;
-  firstSelectionAction?: ReactNode;
-}) {
-  const t = useT();
-  const followLink = (link: HTMLAnchorElement): void => {
-    if (link.dataset["external"] === undefined) {
-      setList(undefined);
-      onInspect(undefined);
-    }
-    onLink(link);
-  };
-  const [list, setList] = useState<"all" | "detached" | undefined>();
-  const [editor, setEditor] = useState<
-    { anchor: Anchor; expected?: Patch; text: string } | undefined
-  >();
-  const [saving, setSaving] = useState(false);
-  /** The detached patch the reader is choosing a passage for. */
-  const [reanchoring, setReanchoring] = useState<Patch>();
-  /** The patch the reader deleted from the detached list, which Undo adds again. */
-  const [deleted, setDeleted] = useState<Patch>();
-  useEffect(() => {
-    if (showDetached > 0) setList("detached");
-  }, [showDetached]);
-  const reanchor = async (patch: Patch, anchor: Anchor): Promise<void> => {
-    const current = layer.patches.find((entry) => entry.id === patch.id) ?? patch;
-    const success = await submit({
-      operations: [{ type: "replace", expected: current, patch: { ...current, anchor } }],
-    });
-    if (success) {
-      setReanchoring(undefined);
-      onClearSelection();
-    }
-  };
-  const patch = layer.patches.find((entry) => entry.id === inspected);
-  const add = async (anchor: Anchor, note?: string): Promise<boolean> => {
-    const header = {
-      id: crypto.randomUUID(),
-      anchor,
-      author: "reader" as const,
-      trigger: { kind: "readerAction" as const },
-      enabled: true,
-      pinned: false,
-      createdAt: Date.now(),
-      kind: "annotation" as const,
-    };
-    return submit({
-      operations: [
-        {
-          type: "add",
-          patch:
-            note === undefined
-              ? { ...header, operation: "highlight" }
-              : { ...header, operation: "marginNote", note: paragraphs(note) },
-        },
-      ],
-    });
-  };
-  const save = async (): Promise<void> => {
-    if (editor === undefined || editor.text.trim() === "") return;
-    setSaving(true);
-    const expected = editor.expected;
-    const success =
-      expected?.operation === "marginNote"
-        ? await submit({
-            operations: [
-              { type: "replace", expected, patch: { ...expected, note: paragraphs(editor.text) } },
-            ],
-          })
-        : await add(editor.anchor, editor.text);
-    setSaving(false);
-    if (success) {
-      setEditor(undefined);
-      onClearSelection();
-    }
-  };
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => {
-          setList("all");
-        }}
-      >
-        {t("patch.layer")}
-      </Button>
-      {detached.size > 0 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setList("detached");
-          }}
-        >
-          {t("patch.detached", { count: detached.size })}
-        </Button>
-      )}
-      {reanchoring !== undefined && (
-        <div
-          role="status"
-          className="fixed top-14 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-2 text-[13px] shadow-md"
-        >
-          <span>{t("patch.reanchorPrompt")}</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setReanchoring(undefined);
-            }}
-          >
-            {t("patch.cancelReanchor")}
-          </Button>
-        </div>
-      )}
-      {deleted !== undefined && (
-        <div
-          role="status"
-          className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-2 text-[13px] shadow-md"
-        >
-          <span>{t("patch.deleted")}</span>
-          <Button
-            size="sm"
-            onClick={() => {
-              const patch = deleted;
-              setDeleted(undefined);
-              void submit({ operations: [{ type: "add", patch }] });
-            }}
-          >
-            {t("patch.undoDelete")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setDeleted(undefined);
-            }}
-          >
-            {t("action.dismiss")}
-          </Button>
-        </div>
-      )}
-      {reanchoring !== undefined && selected !== undefined && (
-        <div
-          className="selection-actions"
-          role="toolbar"
-          aria-label={t("patch.selection")}
-          onPointerDown={(event) => {
-            event.preventDefault();
-          }}
-        >
-          <Button
-            onClick={() => {
-              void reanchor(reanchoring, selected);
-            }}
-          >
-            {t("patch.anchorHere")}
-          </Button>
-        </div>
-      )}
-      {reanchoring === undefined &&
-        !readOnly &&
-        (selected !== undefined || firstSelectionAction) && (
-          <div
-            className="selection-actions"
-            role="toolbar"
-            aria-label={t("patch.selection")}
-            onBlur={(event) => {
-              if (
-                !event.currentTarget.contains(event.relatedTarget) &&
-                !event.relatedTarget?.closest(".explanation-card") &&
-                window.getSelection()?.isCollapsed
-              ) {
-                onClearSelection();
-              }
-            }}
-            onPointerDown={(event) => {
-              event.preventDefault();
-            }}
-          >
-            {firstSelectionAction}
-            {selected !== undefined && (
-              <>
-                <Button
-                  onClick={() => {
-                    void add(selected).then((success) => {
-                      if (success) onClearSelection();
-                    });
-                  }}
-                >
-                  {t("patch.highlight")}
-                </Button>
-                <Button
-                  onClick={() => {
-                    setEditor({ anchor: selected, text: "" });
-                  }}
-                >
-                  {t("patch.addNote")}
-                </Button>
-                {selectionActions}
-              </>
-            )}
-          </div>
-        )}
-      <Dialog
-        open={list !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setList(undefined);
-        }}
-      >
-        <DialogContent closeLabel={t("action.close")}>
-          <DialogTitle>
-            {list === "detached" ? t("patch.detached", { count: detached.size }) : t("patch.layer")}
-          </DialogTitle>
-          <DialogDescription>{t("patch.layerDescription")}</DialogDescription>
-          {layer.patches
-            .filter((entry) => list !== "detached" || detached.has(entry.id))
-            .map((entry) => (
-              <section key={entry.id} className="patch-list-entry" data-author={entry.author}>
-                <h3>
-                  {t(`patch.author.${entry.author}`)} · {t(`patch.${entry.operation}`)}
-                </h3>
-                <blockquote>{entry.anchor.quote}</blockquote>
-                {detached.has(entry.id) && (
-                  <FormerPassage
-                    sourceId={sourceId}
-                    anchor={entry.anchor}
-                    onOpen={() => {
-                      setList(undefined);
-                    }}
-                  />
-                )}
-                <PatchContent
-                  patch={entry}
-                  context={context}
-                  onLink={followLink}
-                  onBlocked={(blocked) => {
-                    setList(undefined);
-                    onInspect(undefined);
-                    onBlocked?.(blocked);
-                  }}
-                />
-                <div className="flex flex-wrap gap-2">
-                  {!readOnly && detached.has(entry.id) && (
-                    <>
-                      <Button
-                        onClick={() => {
-                          setReanchoring(entry);
-                          setList(undefined);
-                          onClearSelection();
-                        }}
-                      >
-                        {t("patch.reanchor")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          void submit({
-                            operations: [{ type: "remove", patchId: entry.id, expected: entry }],
-                          }).then((success) => {
-                            if (!success) return;
-                            setDeleted(entry);
-                            setList(undefined);
-                          });
-                        }}
-                      >
-                        {t("patch.delete")}
-                      </Button>
-                    </>
-                  )}
-                  {entry.operation !== "conversation" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        onInspect(entry.id);
-                        setList(undefined);
-                      }}
-                    >
-                      {t("patch.editDetails")}
-                    </Button>
-                  )}
-                  {!readOnly && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        void submit({
-                          operations: [
-                            { type: "setEnabled", patchId: entry.id, enabled: !entry.enabled },
-                          ],
-                        });
-                      }}
-                    >
-                      {t(entry.enabled ? "patch.disable" : "patch.enable")}
-                    </Button>
-                  )}
-                </div>
-              </section>
-            ))}
-          {layer.patches.length === 0 && <p>{t("patch.empty")}</p>}
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={patch !== undefined && editor === undefined}
-        onOpenChange={(open) => {
-          if (!open) onInspect(undefined);
-        }}
-      >
-        <DialogContent closeLabel={t("action.close")}>
-          <DialogTitle>{patch === undefined ? "" : t(`patch.${patch.operation}`)}</DialogTitle>
-          <DialogDescription>{patch?.anchor.quote}</DialogDescription>
-          {patch !== undefined && (
-            <div data-author={patch.author}>
-              <p>{t(`patch.author.${patch.author}`)}</p>
-              <PatchContent
-                patch={patch}
-                context={context}
-                onLink={followLink}
-                onBlocked={(blocked) => {
-                  onInspect(undefined);
-                  onBlocked?.(blocked);
-                }}
-              />
-              {!readOnly && (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    onClick={() => {
-                      void submit({
-                        operations: [
-                          { type: "setEnabled", patchId: patch.id, enabled: !patch.enabled },
-                        ],
-                      });
-                    }}
-                  >
-                    {t(patch.enabled ? "patch.disable" : "patch.enable")}
-                  </Button>
-                  {patch.author === "agent" && (
-                    <Button
-                      variant="outline"
-                      disabled={!patch.enabled}
-                      onClick={() => {
-                        void submit({
-                          operations: [{ type: "setEnabled", patchId: patch.id, enabled: false }],
-                        });
-                      }}
-                    >
-                      {t("patch.revert")}
-                    </Button>
-                  )}
-                  {patch.author === "agent" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        void submit({
-                          operations: [
-                            { type: "setPinned", patchId: patch.id, pinned: !patch.pinned },
-                          ],
-                        });
-                      }}
-                    >
-                      {t(patch.pinned ? "patch.unpin" : "patch.pin")}
-                    </Button>
-                  )}
-                  {patch.operation === "marginNote" && patch.author === "reader" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setEditor({
-                          anchor: patch.anchor,
-                          expected: patch,
-                          text: plainText(patch.note),
-                        });
-                      }}
-                    >
-                      {t("patch.edit")}
-                    </Button>
-                  )}
-                  {patch.operation !== "conversation" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        void submit({
-                          operations: [{ type: "remove", patchId: patch.id, expected: patch }],
-                        }).then((success) => {
-                          if (success) onInspect(undefined);
-                        });
-                      }}
-                    >
-                      {t("patch.delete")}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={editor !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setEditor(undefined);
-        }}
-      >
-        <DialogContent closeLabel={t("action.close")}>
-          <DialogTitle>
-            {t(editor?.expected === undefined ? "patch.addNote" : "patch.edit")}
-          </DialogTitle>
-          <DialogDescription>{editor?.anchor.quote}</DialogDescription>
-          <label htmlFor="note-text">{t("patch.marginNote")}</label>
-          <textarea
-            id="note-text"
-            className="note-editor"
-            value={editor?.text ?? ""}
-            onChange={(event) => {
-              setEditor((current) =>
-                current === undefined ? undefined : { ...current, text: event.target.value },
-              );
-            }}
-          />
-          <Button
-            disabled={saving || editor?.text.trim() === ""}
-            onClick={() => {
-              void save();
-            }}
-          >
-            {t("patch.save")}
-          </Button>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
+export interface NoteEditorState {
+  readonly anchor: Anchor;
+  readonly expected?: Patch;
+  readonly text: string;
 }
 
-function paragraphs(text: string): Block[] {
+export function paragraphs(text: string): Block[] {
   return text.split(/\n\s*\n/u).map((paragraph) => ({
     type: "paragraph",
     id: crypto.randomUUID(),
     content: [{ type: "text", text: paragraph }],
   }));
 }
-function plainText(blocks: readonly Block[]): string {
+
+export function plainText(blocks: readonly Block[]): string {
   return blocks
     .map((block) => (isLeafBlock(block) ? blockText(block) : plainText(childBlocks(block))))
     .join("\n\n");
 }
-function PatchContent({
+
+/**
+ * Renders the patch list (all patches or detached patches) inside the centered Folio workbench.
+ */
+export function PatchListTab({
+  sourceId,
+  readOnly,
+  mode,
+  layer,
+  detached,
+  context,
+  onCloseFolio,
+  onInspect,
+  onStartReanchor,
+  onDeleteDetached,
+  submit,
+  onLink,
+  onBlocked,
+}: {
+  readonly sourceId: string;
+  readonly readOnly: boolean;
+  readonly mode: "all" | "detached";
+  readonly layer: PatchLayer;
+  readonly detached: ReadonlySet<string>;
+  readonly context: RenderContext;
+  readonly onCloseFolio: () => void;
+  readonly onInspect: (id: string) => void;
+  readonly onStartReanchor: (patch: Patch) => void;
+  readonly onDeleteDetached: (patch: Patch) => void;
+  readonly submit: (transaction: Transaction) => Promise<boolean>;
+  readonly onLink: (link: HTMLAnchorElement) => void;
+  readonly onBlocked?: (blocked: BlockedChip) => void;
+}) {
+  const t = useT();
+  const entries = layer.patches.filter((entry) => mode !== "detached" || detached.has(entry.id));
+
+  const followLink = (link: HTMLAnchorElement): void => {
+    if (link.dataset["external"] === undefined) {
+      onCloseFolio();
+    }
+    onLink(link);
+  };
+
+  if (entries.length === 0) {
+    return (
+      <p className="m-0 rounded-[12px] border border-line bg-paper px-4 py-8 text-center text-[13px] text-ink2">
+        {t("patch.empty")}
+      </p>
+    );
+  }
+
+  return (
+    <div className="grid gap-3">
+      {entries.map((entry) => (
+        <section
+          key={entry.id}
+          className="patch-list-entry rounded-[12px] border border-line bg-paper p-3.5"
+          data-author={entry.author}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
+              <span
+                aria-hidden="true"
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: "var(--author-line)" }}
+              />
+              <span>
+                {t(`patch.author.${entry.author}`)} · {t(`patch.${entry.operation}`)}
+              </span>
+            </h3>
+            {!entry.enabled && (
+              <span className="rounded-full bg-chrome px-2 py-0.5 text-[11px] font-medium text-ink3">
+                {t("rules.paused")}
+              </span>
+            )}
+          </div>
+          <blockquote>{entry.anchor.quote}</blockquote>
+          {detached.has(entry.id) && (
+            <FormerPassage sourceId={sourceId} anchor={entry.anchor} onOpen={onCloseFolio} />
+          )}
+          <PatchContent
+            patch={entry}
+            context={context}
+            onLink={followLink}
+            onBlocked={(blocked) => {
+              onCloseFolio();
+              onBlocked?.(blocked);
+            }}
+          />
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {!readOnly && detached.has(entry.id) && (
+              <>
+                <Button
+                  size="sm"
+                  variant="prominent"
+                  className="rounded-full"
+                  onClick={() => {
+                    onStartReanchor(entry);
+                  }}
+                >
+                  {t("patch.reanchor")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full"
+                  onClick={() => {
+                    void submit({
+                      operations: [{ type: "remove", patchId: entry.id, expected: entry }],
+                    }).then((success) => {
+                      if (success) onDeleteDetached(entry);
+                    });
+                  }}
+                >
+                  {t("patch.delete")}
+                </Button>
+              </>
+            )}
+            {entry.operation !== "conversation" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => {
+                  onInspect(entry.id);
+                }}
+              >
+                {t("patch.editDetails")}
+              </Button>
+            )}
+            {!readOnly && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => {
+                  void submit({
+                    operations: [
+                      { type: "setEnabled", patchId: entry.id, enabled: !entry.enabled },
+                    ],
+                  });
+                }}
+              >
+                {t(entry.enabled ? "patch.disable" : "patch.enable")}
+              </Button>
+            )}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** Modal inspection sheet for a single patch. */
+export function PatchInspectDialog({
+  patch,
+  readOnly,
+  context,
+  onClose,
+  onEditNote,
+  submit,
+  onLink,
+  onBlocked,
+}: {
+  readonly patch: Patch | undefined;
+  readonly readOnly: boolean;
+  readonly context: RenderContext;
+  readonly onClose: () => void;
+  readonly onEditNote: (editor: NoteEditorState) => void;
+  readonly submit: (transaction: Transaction) => Promise<boolean>;
+  readonly onLink: (link: HTMLAnchorElement) => void;
+  readonly onBlocked?: (blocked: BlockedChip) => void;
+}) {
+  const t = useT();
+  const followLink = (link: HTMLAnchorElement): void => {
+    if (link.dataset["external"] === undefined) onClose();
+    onLink(link);
+  };
+  return (
+    <Dialog
+      open={patch !== undefined}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent closeLabel={t("action.close")}>
+        <DialogTitle>{patch === undefined ? "" : t(`patch.${patch.operation}`)}</DialogTitle>
+        <DialogDescription>{patch?.anchor.quote}</DialogDescription>
+        {patch !== undefined && (
+          <div className="grid gap-3" data-author={patch.author}>
+            <p className="m-0 flex items-center gap-2 text-[12.5px] font-semibold">
+              <span
+                aria-hidden="true"
+                className="size-2 rounded-full"
+                style={{ backgroundColor: "var(--author-line)" }}
+              />
+              {t(`patch.author.${patch.author}`)}
+            </p>
+            <div className="rounded-[12px] border border-line bg-paper p-3">
+              <PatchContent
+                patch={patch}
+                context={context}
+                onLink={followLink}
+                onBlocked={(blocked) => {
+                  onClose();
+                  onBlocked?.(blocked);
+                }}
+              />
+            </div>
+            {!readOnly && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="prominent"
+                  className="rounded-full"
+                  onClick={() => {
+                    void submit({
+                      operations: [
+                        { type: "setEnabled", patchId: patch.id, enabled: !patch.enabled },
+                      ],
+                    });
+                  }}
+                >
+                  {t(patch.enabled ? "patch.disable" : "patch.enable")}
+                </Button>
+                {patch.author === "agent" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                    disabled={!patch.enabled}
+                    onClick={() => {
+                      void submit({
+                        operations: [{ type: "setEnabled", patchId: patch.id, enabled: false }],
+                      });
+                    }}
+                  >
+                    {t("patch.revert")}
+                  </Button>
+                )}
+                {patch.author === "agent" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => {
+                      void submit({
+                        operations: [
+                          { type: "setPinned", patchId: patch.id, pinned: !patch.pinned },
+                        ],
+                      });
+                    }}
+                  >
+                    {t(patch.pinned ? "patch.unpin" : "patch.pin")}
+                  </Button>
+                )}
+                {patch.operation === "marginNote" && patch.author === "reader" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => {
+                      onEditNote({
+                        anchor: patch.anchor,
+                        expected: patch,
+                        text: plainText(patch.note),
+                      });
+                    }}
+                  >
+                    {t("patch.edit")}
+                  </Button>
+                )}
+                {patch.operation !== "conversation" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full text-warn hover:text-warn"
+                    onClick={() => {
+                      void submit({
+                        operations: [{ type: "remove", patchId: patch.id, expected: patch }],
+                      }).then((success) => {
+                        if (success) onClose();
+                      });
+                    }}
+                  >
+                    {t("patch.delete")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Modal editor for creating or updating a reader margin note. */
+export function NoteEditorDialog({
+  editor,
+  saving,
+  onChange,
+  onSave,
+  onClose,
+}: {
+  readonly editor: NoteEditorState | undefined;
+  readonly saving: boolean;
+  readonly onChange: (text: string) => void;
+  readonly onSave: () => void;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  return (
+    <Dialog
+      open={editor !== undefined}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent closeLabel={t("action.close")}>
+        <DialogTitle>
+          {t(editor?.expected === undefined ? "patch.addNote" : "patch.edit")}
+        </DialogTitle>
+        <DialogDescription>{editor?.anchor.quote}</DialogDescription>
+        <label htmlFor="note-text" className="text-xs font-semibold text-ink2">
+          {t("patch.marginNote")}
+        </label>
+        <textarea
+          id="note-text"
+          className="note-editor"
+          autoFocus
+          value={editor?.text ?? ""}
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+        />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" className="rounded-full" onClick={onClose}>
+            {t("rules.cancel")}
+          </Button>
+          <Button
+            variant="prominent"
+            className="rounded-full"
+            disabled={saving || editor?.text.trim() === ""}
+            onClick={onSave}
+          >
+            {t("patch.save")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Floating Liquid Glass status pills for re-anchoring and deleted-patch Undo. */
+export function PatchStatusToasts({
+  reanchoring,
+  deleted,
+  onCancelReanchor,
+  onUndoDelete,
+  onDismissDeleted,
+}: {
+  readonly reanchoring: Patch | undefined;
+  readonly deleted: Patch | undefined;
+  readonly onCancelReanchor: () => void;
+  readonly onUndoDelete: () => void;
+  readonly onDismissDeleted: () => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      {reanchoring !== undefined && (
+        <div className="fixed top-[60px] left-1/2 z-40 -translate-x-1/2">
+          <GlassPill className="px-3.5 py-1.5">
+            <div role="status" className="flex items-center gap-3 text-[13px] text-ink">
+              <span>{t("patch.reanchorPrompt")}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 rounded-full px-2.5 text-[12px]"
+                onClick={onCancelReanchor}
+              >
+                {t("patch.cancelReanchor")}
+              </Button>
+            </div>
+          </GlassPill>
+        </div>
+      )}
+      {deleted !== undefined && (
+        <div className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2">
+          <GlassPill className="px-3.5 py-1.5">
+            <div role="status" className="flex items-center gap-2.5 text-[13px] text-ink">
+              <span>{t("patch.deleted")}</span>
+              <Button
+                size="sm"
+                variant="prominent"
+                className="h-7 rounded-full px-3 text-[12px]"
+                onClick={onUndoDelete}
+              >
+                {t("patch.undoDelete")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 rounded-full px-2.5 text-[12px]"
+                onClick={onDismissDeleted}
+              >
+                {t("action.dismiss")}
+              </Button>
+            </div>
+          </GlassPill>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function PatchContent({
   patch,
   context,
   onLink,
@@ -626,6 +586,7 @@ function FormerPassage({
         <Button
           variant="ghost"
           size="sm"
+          className="mt-1 rounded-full"
           onClick={() => {
             onOpen();
             navigate({

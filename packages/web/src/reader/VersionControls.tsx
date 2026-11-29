@@ -1,21 +1,15 @@
 /**
- * The versions of a source in the reader: the menu that lists them and checks for a newer one,
- * the bar above an earlier version, and the notice after the window moved to a new version.
+ * The versions of a source in the reader: the Folio tab that lists them and checks for a newer
+ * one, the bar above an earlier version, and the notice after the window moved to a new version.
  */
 
 import type { SourceSummary, VersionSummary } from "@interleaf/protocol";
-import { HistoryIcon, RefreshCwIcon } from "lucide-react";
+import { CheckCircle2Icon, HistoryIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call } from "../api.js";
 import { navigate, type VersionUpdate } from "../App.js";
 import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
+import { GlassPill } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import { checkForUpdate } from "../library/describe.js";
 
@@ -40,62 +34,102 @@ export function useVersions(
   return versions;
 }
 
-export function VersionMenu({
+/** Versions tab rendered inside the centered Folio workbench. */
+export function VersionsTab({
   source,
   shownVersion,
   onChecked,
+  onNavigate,
 }: {
-  source: SourceSummary;
+  readonly source: SourceSummary;
   /** The version the window shows. */
-  shownVersion: string | undefined;
-  onChecked: (notice: string) => void;
+  readonly shownVersion: string | undefined;
+  readonly onChecked: (notice: string) => void;
+  readonly onNavigate: () => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const versions = useVersions(source.id, open ? source.versionId : undefined);
+  const [checking, setChecking] = useState(false);
+  const versions = useVersions(source.id, source.versionId);
+
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
-          <HistoryIcon />
-          {t("versions.menu")}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem
-          onSelect={() => {
-            void checkForUpdate(t, source).then(onChecked);
+    <div className="grid gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-line bg-paper p-3.5">
+        <div className="min-w-0 flex-1">
+          <p className="m-0 text-[13px] font-medium text-ink">{source.title}</p>
+          <p className="m-0 mt-0.5 text-[12px] text-ink2">{t("versions.description")}</p>
+        </div>
+        <Button
+          variant="prominent"
+          size="sm"
+          className="rounded-full"
+          disabled={checking}
+          onClick={() => {
+            setChecking(true);
+            void checkForUpdate(t, source)
+              .then((notice) => {
+                onChecked(notice);
+                onNavigate();
+              })
+              .finally(() => {
+                setChecking(false);
+              });
           }}
         >
-          <RefreshCwIcon />
+          <RefreshCwIcon className="size-3.5" />
           {t("update.check")}
-        </DropdownMenuItem>
-        {versions !== undefined && versions.length > 1 && <DropdownMenuSeparator />}
-        {versions !== undefined &&
-          versions.length > 1 &&
-          [...versions].reverse().map((version) => (
-            <DropdownMenuItem
-              key={version.id}
-              disabled={version.id === shownVersion}
-              onSelect={() => {
-                navigate(
-                  version.current
-                    ? { screen: "reader", sourceId: source.id }
-                    : { screen: "reader", sourceId: source.id, versionId: version.id },
-                );
-              }}
-            >
-              {version.current
-                ? t("versions.current", { date: t.date(version.importedAt) })
-                : t.date(version.importedAt)}
-            </DropdownMenuItem>
-          ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </Button>
+      </div>
+
+      {versions !== undefined && versions.length <= 1 && (
+        <p className="m-0 rounded-[12px] border border-line bg-paper px-4 py-6 text-center text-[13px] text-ink2">
+          {t("versions.onlyOne")}
+        </p>
+      )}
+
+      {versions !== undefined && versions.length > 1 && (
+        <div className="settings-group">
+          {[...versions].reverse().map((version) => {
+            const isShown = version.id === shownVersion;
+            return (
+              <div key={version.id} className="settings-row">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {version.current ? (
+                    <CheckCircle2Icon className="size-4 shrink-0 text-agent" aria-hidden="true" />
+                  ) : (
+                    <HistoryIcon className="size-4 shrink-0 text-ink3" aria-hidden="true" />
+                  )}
+                  <span className="truncate text-[13px] font-medium text-ink">
+                    {version.current
+                      ? t("versions.current", { date: t.date(version.importedAt) })
+                      : t.date(version.importedAt)}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant={isShown ? "inset" : "outline"}
+                  className="rounded-full"
+                  disabled={isShown}
+                  onClick={() => {
+                    onNavigate();
+                    navigate(
+                      version.current
+                        ? { screen: "reader", sourceId: source.id }
+                        : { screen: "reader", sourceId: source.id, versionId: version.id },
+                    );
+                  }}
+                >
+                  {version.current ? t("versions.openCurrent") : t("patch.openVersion")}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
-/** The bar above an earlier version, which is read-only. */
+/** The banner above an earlier version, which is read-only. */
 export function EarlierVersionBar({
   sourceId,
   versionId,
@@ -107,22 +141,24 @@ export function EarlierVersionBar({
   const versions = useVersions(sourceId, versionId);
   const version = versions?.find((entry) => entry.id === versionId);
   return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-3 border-b border-line bg-chrome px-4 py-2 text-[13px]"
-    >
-      <span className="min-w-0 flex-1">
-        {version === undefined ? "" : t("versions.earlier", { date: t.date(version.importedAt) })}
-      </span>
-      <Button
-        size="sm"
-        onClick={() => {
-          navigate({ screen: "reader", sourceId });
-        }}
-      >
-        {t("versions.openCurrent")}
-      </Button>
-    </div>
+    <GlassPill className="mx-auto max-w-[min(740px,100%)] px-3.5 py-1.5">
+      <div role="status" className="flex w-full flex-wrap items-center gap-3 text-[13px] text-ink">
+        <HistoryIcon className="size-4 shrink-0 text-ink2" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          {version === undefined ? "" : t("versions.earlier", { date: t.date(version.importedAt) })}
+        </span>
+        <Button
+          size="sm"
+          variant="prominent"
+          className="h-7 rounded-full px-3 text-[12px]"
+          onClick={() => {
+            navigate({ screen: "reader", sourceId });
+          }}
+        >
+          {t("versions.openCurrent")}
+        </Button>
+      </div>
+    </GlassPill>
   );
 }
 
@@ -147,19 +183,31 @@ export function UpdateNotice({
   else if (update.reanchored > 0 || update.detached > 0) sentences.push(t("update.moved"));
   if (update.rulesLeft > 0) sentences.push(t.plural("update.rulesLeft", update.rulesLeft));
   return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-3 border-b border-line bg-chrome px-4 py-2 text-[13px]"
-    >
-      <span className="min-w-0 flex-1">{sentences.join(" ")}</span>
-      {detached > 0 && (
-        <Button size="sm" variant="outline" onClick={onShowDetached}>
-          {t("update.showDetached")}
+    <GlassPill className="mx-auto max-w-[min(760px,100%)] px-3.5 py-1.5">
+      <div
+        role="status"
+        className="flex w-full flex-wrap items-center gap-2.5 text-[13px] text-ink"
+      >
+        <span className="min-w-0 flex-1">{sentences.join(" ")}</span>
+        {detached > 0 && (
+          <Button
+            size="sm"
+            variant="inset"
+            className="h-7 rounded-full px-3 text-[12px]"
+            onClick={onShowDetached}
+          >
+            {t("update.showDetached")}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 rounded-full px-2.5 text-[12px]"
+          onClick={onDismiss}
+        >
+          {t("action.dismiss")}
         </Button>
-      )}
-      <Button size="sm" variant="ghost" onClick={onDismiss}>
-        {t("action.dismiss")}
-      </Button>
-    </div>
+      </div>
+    </GlassPill>
   );
 }

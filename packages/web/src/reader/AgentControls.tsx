@@ -16,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
+import { GlassPill } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
 import { shell } from "../shell.js";
 import {
@@ -65,9 +66,13 @@ export function SelectionActions({
     action === "translation" ? (
       <DropdownMenu key={action}>
         <DropdownMenuTrigger asChild>
-          <Button variant={primary ? "default" : "outline"}>
+          <Button
+            variant={primary ? "prominent" : "inset"}
+            size="sm"
+            className="h-8 rounded-full px-2.5 text-[12.5px]"
+          >
             {actionLabel(t, action)}
-            <ChevronDownIcon />
+            <ChevronDownIcon className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" aria-label={t("agent.translateInto")}>
@@ -86,12 +91,14 @@ export function SelectionActions({
     ) : (
       <Button
         key={action}
-        variant={primary ? "default" : "outline"}
+        variant={primary ? "prominent" : "inset"}
+        size="sm"
+        className="h-8 rounded-full px-2.5 text-[12.5px]"
         onClick={() => {
           onAction(action);
         }}
       >
-        {primary && <SparklesIcon />}
+        {primary && <SparklesIcon className="size-3.5" />}
         {actionLabel(t, action)}
       </Button>
     );
@@ -109,25 +116,29 @@ export function RunningOperations({ tracker }: { tracker: OperationTracker }) {
   const mine = tracker.running.filter((operation) => operation.mine);
   if (mine.length === 0) return null;
   return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-3 rounded-lg border border-agent-line bg-agent-tint px-4 py-1.5 text-[13px] text-agent shadow-md"
-    >
-      {mine.map((operation) => (
-        <span key={operation.id} className="inline-flex items-center gap-2">
-          {t("agent.running", { action: actionLabel(t, operation.action) })}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void tracker.cancel(operation.id);
-            }}
-          >
-            {t("agent.cancel")}
-          </Button>
-        </span>
-      ))}
-    </div>
+    <GlassPill className="px-3.5 py-1.5">
+      <div
+        role="status"
+        className="flex flex-wrap items-center gap-3 text-[13px] font-medium text-agent"
+      >
+        {mine.map((operation) => (
+          <span key={operation.id} className="inline-flex items-center gap-2">
+            <span className="size-2 animate-pulse rounded-full bg-agent" aria-hidden="true" />
+            {t("agent.running", { action: actionLabel(t, operation.action) })}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 rounded-full px-2.5 text-[12px] text-ink2"
+              onClick={() => {
+                void tracker.cancel(operation.id);
+              }}
+            >
+              {t("agent.cancel")}
+            </Button>
+          </span>
+        ))}
+      </div>
+    </GlassPill>
   );
 }
 
@@ -144,13 +155,14 @@ export function OperationReport({ report, onDismiss }: { report: Report; onDismi
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-md"
+      className="flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2.5 text-[13px] text-warn shadow-[var(--shadow)]"
     >
       <span className="min-w-0 flex-1">{text}</span>
       {report.kind === "noCredential" && shell.canOpenCredentials && (
         <Button
           variant="outline"
           size="sm"
+          className="h-7 rounded-full"
           onClick={() => {
             shell.openCredentials();
           }}
@@ -158,7 +170,7 @@ export function OperationReport({ report, onDismiss }: { report: Report; onDismi
           {t("agent.addCredential")}
         </Button>
       )}
-      <Button variant="ghost" size="sm" onClick={onDismiss}>
+      <Button variant="ghost" size="sm" className="h-7 rounded-full" onClick={onDismiss}>
         {t("action.dismiss")}
       </Button>
     </div>

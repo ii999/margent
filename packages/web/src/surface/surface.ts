@@ -718,7 +718,10 @@ export class DocumentSurface {
       if (top === undefined || top < edge - 0.5) low = middle + 1;
       else high = middle;
     }
-    const target = rangeAt(leaf, Math.min(low, length));
+    // When clamping a downward drag (`below`), `low` is the first character on the hidden line
+    // below `band.bottom`; step back by one character so the caret stays on the last visible line.
+    const clamped = below ? Math.max(0, low - 1) : Math.min(low, length);
+    const target = rangeAt(leaf, clamped);
     selection.setBaseAndExtent(
       selection.anchorNode,
       selection.anchorOffset,

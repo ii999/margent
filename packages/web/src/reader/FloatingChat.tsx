@@ -1,0 +1,160 @@
+import type { ComposedDocument, PatchLayer } from "@interleaf/document";
+import type { ConversationSummary } from "@interleaf/protocol";
+import { ArrowLeftIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "../components/ui/button.js";
+import { GlassSurface } from "../components/ui/glass.js";
+import { useT } from "../i18n/i18n.js";
+import type { indexLocations } from "./locations.js";
+import { Composer } from "./Conversations.js";
+
+/**
+ * Non-modal floating Liquid Glass conversation sheet anchored at the bottom-right corner.
+ * Replaces the fixed 380px right sidebar so opening chat never shifts the reading canvas and
+ * the underlying document remains scrollable and selectable.
+ */
+export function FloatingChat({
+  open,
+  newChat,
+  activeChat,
+  entries,
+  error,
+  layer,
+  composed,
+  locations,
+  renderConversation,
+  onNewChat,
+  onShowList,
+  onClose,
+  onStartGlobalChat,
+  onOpenEntry,
+}: {
+  readonly open: boolean;
+  readonly newChat: boolean;
+  readonly activeChat: string | undefined;
+  readonly entries: readonly ConversationSummary[] | undefined;
+  readonly error: boolean;
+  readonly layer: PatchLayer;
+  readonly composed: ComposedDocument | undefined;
+  readonly locations: ReturnType<typeof indexLocations>;
+  readonly renderConversation: (id: string) => ReactNode;
+  readonly onNewChat: () => void;
+  readonly onShowList: () => void;
+  readonly onClose: () => void;
+  readonly onStartGlobalChat: (message: string) => Promise<void>;
+  readonly onOpenEntry: (entry: ConversationSummary) => Promise<void>;
+}) {
+  const t = useT();
+
+  if (!open) return null;
+
+  return (
+    <aside
+      aria-label={t("chat.panel")}
+      className="chat-panel fixed right-4 bottom-4 z-35 w-[min(404px,calc(100vw-32px))]"
+    >
+      <GlassSurface radius={20} className="block w-full p-2.5">
+        <div className="flex max-h-[min(600px,calc(100vh-104px))] w-full flex-col">
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 px-1 pb-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {(newChat || activeChat !== undefined) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 rounded-full px-2 text-[12px] text-ink"
+                  onClick={onShowList}
+                >
+                  <ArrowLeftIcon className="size-3.5" />
+                  {t("chat.list")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant={newChat ? "inset" : "prominent"}
+                className="h-7 rounded-full px-2.5 text-[12px]"
+                onClick={onNewChat}
+              >
+                <MessageSquarePlusIcon className="size-3.5" />
+                {t("chat.new")}
+              </Button>
+            </div>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 rounded-full text-ink2"
+              aria-label={t("action.close")}
+              title={t("action.close")}
+              onClick={onClose}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </div>
+
+          <div className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
+            {newChat ? (
+              <Composer focus closesOnSend label={t("chat.question")} send={onStartGlobalChat} />
+            ) : activeChat !== undefined ? (
+              renderConversation(activeChat)
+            ) : (
+              <div className="grid gap-1.5">
+                {error && (
+                  <p
+                    role="alert"
+                    className="m-0 rounded-[10px] bg-warn-tint px-3 py-2 text-xs text-warn"
+                  >
+                    {t("chat.error.unavailable")}
+                  </p>
+                )}
+                {entries?.length === 0 && !error && (
+                  <p className="m-0 px-2 py-8 text-center text-[13px] leading-relaxed text-ink3">
+                    {t("chat.empty")}
+                  </p>
+                )}
+                {entries?.map((entry) => {
+                  const patch = entry.passageUnavailable
+                    ? undefined
+                    : layer.patches.find(
+                        (candidate) =>
+                          candidate.id === entry.patchId &&
+                          candidate.operation === "conversation" &&
+                          candidate.conversationId === entry.id,
+                      );
+                  const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
+                  const status = patch && composed?.patches.get(patch.id)?.status;
+                  const unavailable =
+                    entry.scope === "passage" &&
+                    (!chapter || status === "collapsed" || status === "detached");
+                  return (
+                    <button
+                      type="button"
+                      className="chat-list-item rounded-[10px] border border-transparent px-3 py-2.5 text-left transition-colors hover:border-line hover:bg-surface"
+                      key={entry.id}
+                      onClick={() => {
+                        void onOpenEntry(entry);
+                      }}
+                    >
+                      <span className="block line-clamp-2 text-[13px] leading-snug font-medium text-ink">
+                        {unavailable ? entry.title : (patch?.anchor.quote ?? entry.title)}
+                      </span>
+                      {unavailable ? (
+                        <small className="mt-1 block text-[11.5px] text-warn">
+                          {t("chat.passageUnavailable")}
+                        </small>
+                      ) : (
+                        patch && (
+                          <small className="mt-1 block truncate text-[11.5px] text-ink2">
+                            {entry.title}
+                          </small>
+                        )
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </GlassSurface>
+    </aside>
+  );
+}

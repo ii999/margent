@@ -225,6 +225,7 @@ test("the rule list counts the blocks a rule's enabled patches modify in the cur
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
 
+  await page.getByRole("button", { name: "Contents" }).click();
   await page
     .getByRole("navigation", { name: "Contents" })
     .getByRole("button", { name: "Later" })

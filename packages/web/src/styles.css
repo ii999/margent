@@ -11,7 +11,7 @@
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --agent: #176870;
+  --agent: #1c6e77;
   --agent-line: #38929b;
   --agent-tint: #e5f2f2;
   --paper: #faf8f3;
@@ -508,6 +508,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .doc .patch-row,
 .doc .rewrite-block {
@@ -529,21 +531,27 @@ body {
   font-family: var(--doc-serif, "Iowan Old Style", "Songti SC");
 }
 .origin-badge {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   width: max-content;
-  min-height: 28px;
+  min-height: 26px;
   margin: 0 0 4px;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid color-mix(in oklab, var(--author-line) 34%, transparent);
   border-radius: 999px;
   background: var(--author-tint);
   color: var(--author-color);
-  font: 11px/1.2 var(--font-sans);
+  font: 500 11px/1.2 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
+  transition:
+    transform 120ms var(--ease-out),
+    background-color 150ms ease;
+}
+.origin-badge:active {
+  transform: scale(0.97);
 }
 /* A mark lies on the source text, so it keeps the source typeface and shows its author by color. */
 .patch-mark {
@@ -611,15 +619,41 @@ body {
 }
 .doc button:not(.origin-badge),
 .patch-popover button {
-  font: 12px/1.4 var(--font-sans);
+  font: 500 12px/1.4 var(--font-sans);
   border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 5px 8px;
+  border-radius: 999px;
+  padding: 4px 10px;
   min-height: 28px;
-  margin: 4px 4px 4px 0;
+  margin: 4px 6px 4px 0;
   cursor: pointer;
   background: var(--surface);
   color: var(--ink2);
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--ease-out);
+}
+.doc button:not(.origin-badge):hover,
+.patch-popover button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.doc button:not(.origin-badge):active,
+.patch-popover button:active {
+  transform: scale(0.97);
+}
+@media (hover: hover) and (pointer: fine) {
+  .doc .inserted-block > button,
+  .margin-note > button {
+    opacity: 0.62;
+  }
+  .doc .inserted-block:hover > button,
+  .doc .inserted-block:focus-within > button,
+  .margin-note:hover > button,
+  .margin-note:focus-within > button {
+    opacity: 1;
+  }
 }
 .collapsed-patches {
   padding: 6px 0;
@@ -666,12 +700,17 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px 16px;
   margin-top: 12px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .patch-comparison > strong {
-  font: 12px/1.4 var(--font-sans);
-  color: var(--ink2);
+  font: 600 11.5px/1.4 var(--font-sans);
+  letter-spacing: 0.02em;
+  color: var(--ink3);
+  text-transform: uppercase;
 }
 .patch-ghost {
   position: absolute !important;
@@ -681,24 +720,35 @@ body {
   margin: 0 !important;
 }
 .chat-panel {
-  overflow: auto;
-  border-left: 1px solid var(--line);
-  background: var(--surface);
-  padding: 14px;
+  overscroll-behavior: contain;
 }
 .chat-compose,
 .conversation {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.6rem;
+}
+.chat-compose label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink2);
 }
 .chat-compose textarea {
-  min-height: 3.25em;
+  min-height: 3.5em;
   resize: vertical;
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 0.45rem;
+  border-radius: 11px;
+  padding: 0.55rem 0.7rem;
   background: var(--surface);
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 150ms ease;
+}
+.chat-compose textarea:focus-visible {
+  border-color: var(--agent-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--agent) 20%, transparent);
 }
 .chat-compose button,
 .conversation > button {
@@ -708,8 +758,7 @@ body {
   display: block;
   width: 100%;
   text-align: start;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--line);
+  cursor: pointer;
 }
 .chat-list-item small {
   display: block;
@@ -717,14 +766,26 @@ body {
 .chat-message {
   color: var(--author-color);
   overflow-wrap: anywhere;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0.65rem 0.8rem;
+}
+.chat-message[data-author="reader"] {
+  background: color-mix(in oklab, var(--reader-tint) 50%, var(--surface));
+  border-color: color-mix(in oklab, var(--reader-line) 28%, transparent);
+}
+.chat-message > strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 .chat-message > p {
+  margin: 0;
   white-space: pre-wrap;
-}
-.chat-question.selection-actions {
-  z-index: 45;
-  width: min(440px, 90vw);
-  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.55;
 }
 .chat-question form {
   flex: 1;
@@ -732,44 +793,35 @@ body {
 .location-preview {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
+  box-shadow: var(--card-shadow);
   margin: 0.5rem 0;
-  padding: 0.8rem;
+  padding: 0.85rem;
   width: min(100%, 34rem);
 }
 .location-preview .patch-content {
   font-size: 0.9em;
 }
-.selection-actions {
-  position: fixed;
-  z-index: 40;
-  bottom: max(24px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
 .note-editor {
   min-height: 140px;
-  padding: 10px;
+  padding: 12px;
   font:
     16px/1.6 "Reader Latin",
     "Kaiti SC",
     serif;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 12px;
   background: var(--paper);
   color: var(--reader);
   resize: vertical;
+  outline: none;
+}
+.note-editor:focus-visible {
+  border-color: var(--reader-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--reader) 20%, transparent);
 }
 .patch-list-entry {
-  padding: 12px;
-  border-left: 2px solid var(--author-line);
+  border-left: 2.5px solid var(--author-line);
 }
 .patch-list-entry h3 {
   font-size: 13px;
@@ -778,14 +830,15 @@ body {
 .patch-list-entry blockquote {
   margin: 8px 0;
   padding-left: 10px;
-  border-left: 1px solid var(--line);
+  border-left: 2px solid var(--line);
   font-family: "Iowan Old Style", "Songti SC";
   color: var(--ink2);
 }
 .former-passage {
   margin: 8px 0;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   background: var(--chrome);
   font-size: 13px;
 }
@@ -802,19 +855,31 @@ body {
 .former-passage mark {
   background: var(--reader-tint);
   color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
 }
 .patch-popover {
   position: fixed;
   inset: auto;
-  max-width: min(360px, calc(100vw - 24px));
-  max-height: min(420px, 65vh);
+  max-width: min(376px, calc(100vw - 24px));
+  max-height: min(440px, 65vh);
   overflow: auto;
-  padding: 14px;
-  border: 1px solid var(--line);
+  overscroll-behavior: contain;
+  padding: 15px 16px;
+  border: 1px solid var(--glass-border);
   border-top: 2px solid var(--author-line);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border-radius: 16px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  backdrop-filter: blur(22px) saturate(1.45);
+  box-shadow: var(--glass-shadow);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .patch-popover {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--surface);
+  }
 }
 @container (min-width: 980px) {
   .reader-page {
@@ -1086,15 +1151,6 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.rule-draft.selection-actions {
-  z-index: 45;
-  flex-direction: column;
-  align-items: stretch;
-  width: min(440px, calc(100vw - 32px));
-  max-height: min(72vh, 600px);
-  padding: 12px 14px;
-  overflow: auto;
-}
 .rule-form {
   display: grid;
   gap: 12px;
@@ -1118,19 +1174,27 @@ body {
 }
 .rule-wording {
   min-height: 4.5em;
-  padding: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
   font: 13px/1.5 var(--font-sans);
   resize: vertical;
+  outline: none;
+}
+.rule-wording:focus-visible {
+  border-color: var(--agent-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--agent) 20%, transparent);
 }
 .rule-entry {
   display: grid;
-  gap: 6px;
-  padding: 12px;
-  border-left: 2px solid var(--author-line);
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-left: 2.5px solid var(--author-line);
+  border-radius: 12px;
+  background: var(--paper);
   color: var(--ink);
 }
 .rule-entry h3 {
@@ -1203,9 +1267,18 @@ body {
   border-radius: 20px;
 }
 
-.lg.interleaf-glass-pill .lg__content,
-.lg.interleaf-glass-surface .lg__content {
+.lg.interleaf-glass-pill > .lg__content {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: inherit;
+  gap: inherit;
   height: auto;
+  width: 100%;
+}
+
+.lg.interleaf-glass-surface > .lg__content {
+  height: auto;
+  width: 100%;
 }
 
 :root[data-theme="sepia"] .lg.interleaf-glass-pill,
