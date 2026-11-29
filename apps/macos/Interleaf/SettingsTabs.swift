@@ -549,8 +549,25 @@ struct SafetySettingsTab: View {
                 }
             } else {
                 Section {
-                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                    HStack {
+                        if store.isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(verbatim: Localized.string(
+                            store.serviceReady && !store.isLoading
+                                ? "settings.error.request"
+                                : "credentials.serviceStarting"
+                        ))
                         .foregroundStyle(.secondary)
+                        Spacer()
+                        if store.serviceReady {
+                            Button(Localized.string("settings.insights.refresh")) {
+                                Task { await store.loadSettings() }
+                            }
+                            .disabled(store.isLoading)
+                        }
+                    }
                 }
             }
         }

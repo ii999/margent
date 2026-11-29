@@ -214,6 +214,7 @@ final class SettingsStore {
     // Serial FIFO settings mutation state.
     private var settingsMutationQueue: [SettingsMutation] = []
     private var settingsMutationTask: Task<Void, Never>?
+    private var settingsRecoveryTask: Task<Void, Never>?
     private var acknowledgedSettings: ServiceSettings?
 
     // Monotonic response guards so an older fetch cannot clobber a newer response.
@@ -262,6 +263,8 @@ final class SettingsStore {
         eventTask = nil
         settingsMutationTask?.cancel()
         settingsMutationTask = nil
+        settingsRecoveryTask?.cancel()
+        settingsRecoveryTask = nil
         settingsMutationQueue.removeAll()
         acknowledgedSettings = nil
         client?.invalidate()
@@ -288,7 +291,11 @@ final class SettingsStore {
                     switch event {
                     case .connected:
                         await self.loadAgent()
-                        if self.settingsWarning == .pendingVerification {
+                        if self.settings == nil
+                            && (self.selectedTab == .safety
+                                || self.selectedTab == .general
+                                || self.settingsWarning == .pendingVerification)
+                        {
                             await self.loadSettings()
                         }
                     case .agentChanged:
@@ -359,6 +366,8 @@ final class SettingsStore {
             if settingsMutationTask == nil && settingsMutationQueue.isEmpty {
                 acknowledgedSettings = loaded
                 settings = loaded
+                settingsRecoveryTask?.cancel()
+                settingsRecoveryTask = nil
                 if settingsWarning == .pendingVerification {
                     settingsWarning = .reviewConfirmed
                 }
@@ -451,8 +460,30 @@ final class SettingsStore {
                     settingsSequence &+= 1
                     self.error = nil
                     settingsWarning = .pendingVerification
+                    scheduleSettingsRecovery(generation: generation)
                     return
                 }
+            }
+        }
+    }
+
+    /// Retries loading authoritative settings with bounded backoff independently of whether the
+    /// reader dismissed the interruption banner, so controls restore automatically if the live
+    /// service recovers from a transient failure.
+    private func scheduleSettingsRecovery(generation: UInt64) {
+        settingsRecoveryTask?.cancel()
+        settingsRecoveryTask = Task { [weak self] in
+            let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(12)]
+            for delay in delays {
+                try? await Task.sleep(for: delay)
+                guard let self, self.serviceGeneration == generation, !Task.isCancelled else { return }
+                guard self.settings == nil else { return }
+                await self.loadSettings()
+                guard self.serviceGeneration == generation, !Task.isCancelled else { return }
+                if self.settings != nil { return }
+            }
+            if let self, self.serviceGeneration == generation {
+                self.settingsRecoveryTask = nil
             }
         }
     }
