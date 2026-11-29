@@ -5,6 +5,8 @@ import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
+import { SegmentedControl } from "../components/ui/segmented.js";
+import { Switch } from "../components/ui/switch.js";
 import { useT, type MessageKey, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
@@ -18,23 +20,24 @@ export function UpdateSettings({ app }: { app: AppContext }) {
   const t = useT();
   return (
     <section className="grid gap-2">
-      <h3 className="m-0 text-[13px] font-semibold">{t("settings.updates")}</h3>
-      <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={t("settings.updates.check")}
-          className="mt-0.5 accent-ink"
-          checked={app.preferences.updateCheck ?? true}
-          onChange={(event) => {
-            app.setPreferences({ updateCheck: event.target.checked });
-          }}
-        />
-        <span className="grid gap-0.5 text-xs">
-          <span className="font-medium text-ink">{t("settings.updates.check")}</span>
-          <span className="text-ink2">{t("settings.updates.description")}</span>
-        </span>
-      </label>
+      <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+        {t("settings.updates")}
+      </h3>
+      <div className="settings-group">
+        <div className="settings-row">
+          <span className="grid gap-0.5 text-xs">
+            <span className="font-medium text-ink">{t("settings.updates.check")}</span>
+            <span className="text-ink2">{t("settings.updates.description")}</span>
+          </span>
+          <Switch
+            aria-label={t("settings.updates.check")}
+            checked={app.preferences.updateCheck ?? true}
+            onCheckedChange={(updateCheck) => {
+              app.setPreferences({ updateCheck });
+            }}
+          />
+        </div>
+      </div>
     </section>
   );
 }
@@ -44,7 +47,6 @@ export function MeasurementSettings() {
   const t = useT();
   const [choice, setChoice] = useState<PeriodChoice>("month");
   const [dates, setDates] = useState({ from: "", to: "" });
-  // The choice names the period; a relative period is measured up to the time it is read.
   const key = `${choice}/${dates.from}/${dates.to}`;
   const [report, setReport] = useState<{ key: string; value?: MeasurementReport; failed?: true }>();
   const [usage, setUsage] = useState<{ key: string; value?: UsageSummary; failed?: true }>();
@@ -101,39 +103,57 @@ export function MeasurementSettings() {
   const shownUsage = usage?.key === key ? usage : undefined;
   return (
     <>
-      <section className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("settings.measurement")}</h3>
-        <p className="m-0 text-xs text-ink2">{t("settings.measurement.description")}</p>
-        <div
-          className="flex flex-wrap gap-1.5"
-          role="radiogroup"
-          aria-label={t("settings.measurement.period")}
-        >
-          {(["week", "month", "all", "dates"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={choice === option}
-              className={cn(
-                "h-7 rounded-md border border-line px-2.5 text-[13px]",
-                choice === option ? "border-ink bg-ink text-paper" : "bg-surface hover:border-ink3",
-              )}
-              onClick={() => {
-                setChoice(option);
-              }}
-            >
-              {t(`settings.measurement.period.${option}`)}
-            </button>
-          ))}
+      <section className="grid gap-3">
+        <div className="grid gap-0.5">
+          <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+            {t("settings.measurement")}
+          </h3>
+          <p className="m-0 text-xs text-ink2">{t("settings.measurement.description")}</p>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <SegmentedControl
+            ariaLabel={t("settings.measurement.period")}
+            value={choice}
+            onValueChange={setChoice}
+            options={(["week", "month", "all", "dates"] as const).map((option) => ({
+              value: option,
+              label: t(`settings.measurement.period.${option}`),
+            }))}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              disabled={periodOf(choice, dates) === undefined}
+              onClick={() => void exportReport()}
+            >
+              <DownloadIcon className="size-3.5" />
+              {t("settings.measurement.export")}
+            </Button>
+            {exported !== undefined && (
+              <span
+                role="status"
+                className={cn("text-xs", exported === "failed" ? "text-warn" : "text-agent")}
+              >
+                {t(
+                  exported === "saved"
+                    ? "settings.measurement.exported"
+                    : "settings.measurement.exportFailed",
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+
         {choice === "dates" && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <label className="flex items-center gap-1.5">
               {t("settings.measurement.from")}
               <Input
                 type="date"
-                className="h-7 w-40"
+                className="h-8 w-40"
                 value={dates.from}
                 onChange={(event) => {
                   setDates((current) => ({ ...current, from: event.target.value }));
@@ -144,7 +164,7 @@ export function MeasurementSettings() {
               {t("settings.measurement.to")}
               <Input
                 type="date"
-                className="h-7 w-40"
+                className="h-8 w-40"
                 value={dates.to}
                 onChange={(event) => {
                   setDates((current) => ({ ...current, to: event.target.value }));
@@ -153,36 +173,17 @@ export function MeasurementSettings() {
             </label>
           </div>
         )}
+
         {shownReport?.failed === true && (
           <p className="m-0 text-xs text-warn">{t("settings.measurement.failed")}</p>
         )}
         {shownReport?.value !== undefined && <Report report={shownReport.value} />}
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={periodOf(choice, dates) === undefined}
-            onClick={() => void exportReport()}
-          >
-            <DownloadIcon />
-            {t("settings.measurement.export")}
-          </Button>
-          {exported !== undefined && (
-            <span
-              role="status"
-              className={cn("text-xs", exported === "failed" ? "text-warn" : "text-ink2")}
-            >
-              {t(
-                exported === "saved"
-                  ? "settings.measurement.exported"
-                  : "settings.measurement.exportFailed",
-              )}
-            </span>
-          )}
-        </div>
       </section>
-      <section className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("settings.usage")}</h3>
+
+      <section className="grid gap-2.5">
+        <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+          {t("settings.usage")}
+        </h3>
         {shownUsage?.failed === true && (
           <p className="m-0 text-xs text-warn">{t("settings.usage.failed")}</p>
         )}
@@ -204,7 +205,7 @@ function Report({ report }: { report: MeasurementReport }) {
     ["settings.measurement.ready", pace.ready],
   ];
   return (
-    <div className="grid gap-1.5 text-xs">
+    <div className="grid gap-2.5 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
       <p className="m-0 text-ink2">
         {sessions.count === 0
           ? t("settings.measurement.noSessions")
@@ -220,33 +221,59 @@ function Report({ report }: { report: MeasurementReport }) {
       </p>
       <table className="w-full border-collapse">
         <tbody>
-          {rows.map(([label, share]) => (
-            <tr key={label} className="border-t border-line">
-              <th scope="row" className="py-1.5 pr-2 text-left font-normal text-ink">
-                {t(label)}
-              </th>
-              <td className="py-1.5 pr-2 text-right whitespace-nowrap tabular-nums">
-                {share.of === 0
-                  ? t("settings.measurement.noData")
-                  : t("settings.measurement.share", {
-                      count: share.count,
-                      of: share.of,
-                      percent: percent(share.count / share.of, t),
-                    })}
-              </td>
-              <td className="py-1.5 text-right whitespace-nowrap text-ink2">
-                {t(
-                  share.bound === "atLeast"
-                    ? "settings.measurement.atLeast"
-                    : "settings.measurement.atMost",
-                  { percent: percent(share.threshold, t) },
-                )}
-              </td>
-            </tr>
-          ))}
+          {rows.map(([label, share]) => {
+            const ratio = share.of > 0 ? share.count / share.of : undefined;
+            const met =
+              ratio !== undefined &&
+              (share.bound === "atLeast" ? ratio >= share.threshold : ratio <= share.threshold);
+            return (
+              <tr key={label} className="border-t border-line">
+                <th scope="row" className="py-2 pr-3 text-left font-normal text-ink">
+                  <div>{t(label)}</div>
+                  {ratio !== undefined && (
+                    <div
+                      aria-hidden="true"
+                      className="relative mt-1.5 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-chrome"
+                    >
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${String(Math.min(100, Math.round(ratio * 100)))}%`,
+                          backgroundColor: met ? "var(--agent-line)" : "var(--reader-line)",
+                        }}
+                      />
+                      <span
+                        className="absolute inset-y-0 w-[1.5px] bg-ink2/60"
+                        style={{ left: `${String(Math.round(share.threshold * 100))}%` }}
+                      />
+                    </div>
+                  )}
+                </th>
+                <td className="py-2 pr-3 text-right align-top whitespace-nowrap tabular-nums">
+                  {share.of === 0
+                    ? t("settings.measurement.noData")
+                    : t("settings.measurement.share", {
+                        count: share.count,
+                        of: share.of,
+                        percent: percent(share.count / share.of, t),
+                      })}
+                </td>
+                <td className="py-2 text-right align-top whitespace-nowrap text-ink2">
+                  {t(
+                    share.bound === "atLeast"
+                      ? "settings.measurement.atLeast"
+                      : "settings.measurement.atMost",
+                    { percent: percent(share.threshold, t) },
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
-      <p className="m-0 text-ink2">{t("settings.measurement.listings", accuracy.listings)}</p>
+      <p className="m-0 border-t border-line pt-2 text-ink2 tabular-nums">
+        {t("settings.measurement.listings", accuracy.listings)}
+      </p>
     </div>
   );
 }
@@ -254,7 +281,11 @@ function Report({ report }: { report: MeasurementReport }) {
 function Usage({ summary }: { summary: UsageSummary }) {
   const t = useT();
   if (summary.total.calls === 0) {
-    return <p className="m-0 text-xs text-ink3">{t("settings.usage.none")}</p>;
+    return (
+      <p className="m-0 rounded-[13px] border border-line bg-paper px-4 py-5 text-center text-xs text-ink3">
+        {t("settings.usage.none")}
+      </p>
+    );
   }
   const money = new Intl.NumberFormat(t.language, {
     style: "currency",
@@ -268,26 +299,26 @@ function Usage({ summary }: { summary: UsageSummary }) {
     totals: { calls: number; input: number; output: number; cost: number },
   ) => (
     <tr key={key} className="border-t border-line">
-      <th scope="row" className="max-w-0 truncate py-1.5 pr-2 text-left font-normal" title={label}>
+      <th scope="row" className="max-w-0 truncate py-2 pr-2 text-left font-normal" title={label}>
         {label}
       </th>
-      <td className="py-1.5 pr-2 text-right whitespace-nowrap tabular-nums">
+      <td className="py-2 pr-2 text-right whitespace-nowrap tabular-nums">
         {t.plural("settings.usage.calls", totals.calls)}
       </td>
-      <td className="py-1.5 pr-2 text-right whitespace-nowrap tabular-nums">
+      <td className="py-2 pr-2 text-right whitespace-nowrap text-ink2 tabular-nums">
         {t("settings.usage.tokens", {
           input: tokens.format(totals.input),
           output: tokens.format(totals.output),
         })}
       </td>
-      <td className="py-1.5 text-right whitespace-nowrap tabular-nums">
+      <td className="py-2 text-right font-medium whitespace-nowrap tabular-nums">
         {money.format(totals.cost)}
       </td>
     </tr>
   );
   return (
-    <div className="grid gap-2 text-xs">
-      <p className="m-0 text-ink2">
+    <div className="grid gap-3 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
+      <p className="m-0 font-medium text-ink tabular-nums">
         {t.plural("settings.usage.total", summary.total.calls, {
           cost: money.format(summary.total.cost),
         })}
@@ -296,7 +327,9 @@ function Usage({ summary }: { summary: UsageSummary }) {
         className="w-full table-fixed border-collapse"
         aria-label={t("settings.usage.byOperation")}
       >
-        <caption className="pb-1 text-left font-medium">{t("settings.usage.byOperation")}</caption>
+        <caption className="pb-1.5 text-left text-[11px] font-semibold tracking-wide text-ink2 uppercase">
+          {t("settings.usage.byOperation")}
+        </caption>
         <tbody>
           {summary.byOperation.map((entry) =>
             row(entry.operation, operationLabel(entry.operation, t), entry),
@@ -307,7 +340,9 @@ function Usage({ summary }: { summary: UsageSummary }) {
         className="w-full table-fixed border-collapse"
         aria-label={t("settings.usage.bySource")}
       >
-        <caption className="pb-1 text-left font-medium">{t("settings.usage.bySource")}</caption>
+        <caption className="pb-1.5 text-left text-[11px] font-semibold tracking-wide text-ink2 uppercase">
+          {t("settings.usage.bySource")}
+        </caption>
         <tbody>
           {summary.bySource.map((entry) =>
             row(entry.sourceId, entry.title ?? t("settings.usage.removed"), entry),
@@ -353,7 +388,6 @@ function periodOf(choice: PeriodChoice, dates: { from: string; to: string }): Pe
   const from = localDay(dates.from);
   const to = localDay(dates.to, 1);
   if (from === undefined || to === undefined || to <= from) return undefined;
-  // The second date is included: the period ends at the start of the next day.
   return { from, to };
 }
 

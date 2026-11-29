@@ -58,6 +58,7 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
   const profile = page.getByRole("region", { name: "Reader profile" });
   await expect(profile).toContainText("Inferred · A fixed chapter");
   await expect(profile).toContainText("Inferred · Source not in this library");
@@ -102,6 +103,7 @@ test("reading history refreshes on events and supports removing an explanation a
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
   const history = page.getByRole("region", { name: "Reading history" });
   await expect(history).toContainText("2 passages");
   peer.explain({

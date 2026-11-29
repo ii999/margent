@@ -140,6 +140,7 @@ test("the settings show the measurement report and usage over a period and expor
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "Insights & Usage" }).click();
   await expect(
     dialog.getByText("4 reading sessions, 2 of them 10 minutes or longer"),
   ).toBeVisible();

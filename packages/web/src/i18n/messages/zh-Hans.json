@@ -491,5 +491,18 @@
   "reader.scrubber": "阅读进度",
   "chat.empty": "还没有对话。可以发起新对话，或在正文中划词提问。",
   "versions.description": "检查此文档是否有更新版本，或以只读方式打开历史版本。",
-  "versions.onlyOne": "此文档目前仅保存了当前版本。"
+  "versions.onlyOne": "此文档目前仅保存了当前版本。",
+  "library.filter": "筛选文库",
+  "library.filter.all": "全部",
+  "library.filter.books": "书籍",
+  "library.filter.docs": "文档",
+  "library.filter.own": "我的写作",
+  "library.search": "搜索文库…",
+  "library.noMatches": "没有符合条件的文档。",
+  "settings.tabs": "设置分类",
+  "settings.tab.general": "通用",
+  "settings.tab.models": "模型与隐私",
+  "settings.tab.memory": "读者记忆",
+  "settings.tab.safety": "预算与安全",
+  "settings.tab.insights": "洞察与用量"
 }

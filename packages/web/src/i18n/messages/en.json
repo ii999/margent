@@ -491,5 +491,18 @@
   "reader.scrubber": "Reading progress",
   "chat.empty": "No conversations yet. Start a new chat or select any passage to ask a question.",
   "versions.description": "Check for a newer copy of this source or open an earlier version read-only.",
-  "versions.onlyOne": "Only the current version is stored for this document."
+  "versions.onlyOne": "Only the current version is stored for this document.",
+  "library.filter": "Filter library",
+  "library.filter.all": "All",
+  "library.filter.books": "Books",
+  "library.filter.docs": "Documents",
+  "library.filter.own": "My writing",
+  "library.search": "Search library…",
+  "library.noMatches": "No documents match this filter.",
+  "settings.tabs": "Settings sections",
+  "settings.tab.general": "General",
+  "settings.tab.models": "Models & Privacy",
+  "settings.tab.memory": "Memory",
+  "settings.tab.safety": "Budget & Safety",
+  "settings.tab.insights": "Insights & Usage"
 }
