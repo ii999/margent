@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import type { FolioTab, Preferences, Theme } from "../shell.js";
+import { shell, type FolioTab, type Preferences, type Theme } from "../shell.js";
 
 interface PaletteItem {
   readonly id: string;
@@ -70,13 +70,17 @@ export function CommandPalette({
 
   const items = useMemo((): readonly PaletteItem[] => {
     const tools: PaletteItem[] = [
-      {
-        id: "tool-contents",
-        section: "tools",
-        label: t("reader.contents"),
-        icon: <ListIcon className="size-4 text-ink2" />,
-        run: onToggleContents,
-      },
+      ...(!shell.usesNativeChrome
+        ? [
+            {
+              id: "tool-contents",
+              section: "tools" as const,
+              label: t("reader.contents"),
+              icon: <ListIcon className="size-4 text-ink2" />,
+              run: onToggleContents,
+            },
+          ]
+        : []),
       {
         id: "tool-patches",
         section: "tools",
@@ -148,15 +152,33 @@ export function CommandPalette({
       })),
     ];
 
-    const chapterItems: PaletteItem[] = chapters.map((chapter, index) => ({
-      id: `chapter-${chapter.id}`,
-      section: "chapters",
-      label: chapter.title || t("reader.untitledChapter", { number: index + 1 }),
-      icon: <BookOpenIcon className="size-4 text-ink3" />,
-      run: () => {
-        onSelectChapter(chapter.id);
-      },
-    }));
+    const chapterItems: PaletteItem[] = [];
+    for (const [index, chapter] of chapters.entries()) {
+      const chapterLabel = chapter.title || t("reader.untitledChapter", { number: index + 1 });
+      chapterItems.push({
+        id: `chapter-${chapter.id}`,
+        section: "chapters",
+        label: chapterLabel,
+        icon: <BookOpenIcon className="size-4 text-ink3" />,
+        run: () => {
+          onSelectChapter(chapter.id);
+        },
+      });
+      for (const heading of chapter.headings) {
+        if (heading.level > 3) continue;
+        if (heading.text.trim() === chapterLabel.trim()) continue;
+        chapterItems.push({
+          id: `heading-${chapter.id}-${heading.blockId}`,
+          section: "chapters",
+          label: heading.text,
+          ...(chapters.length > 1 ? { detail: chapterLabel } : {}),
+          icon: <ListIcon className="size-3.5 text-ink3" />,
+          run: () => {
+            onSelectChapter(chapter.id, heading.blockId);
+          },
+        });
+      }
+    }
 
     return [...tools, ...appearance, ...chapterItems];
   }, [

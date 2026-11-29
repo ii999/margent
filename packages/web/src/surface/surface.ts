@@ -86,6 +86,8 @@ export interface SurfaceOptions {
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
 const TOP_INSET = 4;
+/** Extra top clearance for explicit reader jumps (TOC, command palette, links) below the floating toolbar. */
+const JUMP_TOP_INSET = 72;
 /** How long the view stays still before it counts as settled after scrolling. */
 const SETTLE_MS = 150;
 /** The shortest interval between two reports of the reading view. */
@@ -1181,14 +1183,13 @@ export class DocumentSurface {
     // measure. Showing it for the measurement lays it out; once it is in the view it stays so.
     const block = topLevelBlock(element);
     block.style.contentVisibility = "visible";
+    const inset = options.flash === true ? JUMP_TOP_INSET : TOP_INSET;
     const place = (): void => {
       const top =
         (position.offset > 0 && element.dataset["leaf"] !== undefined
           ? lineTopAt(element, position.offset)
           : undefined) ?? element.getBoundingClientRect().top;
-      this.#setScroll(
-        container.scrollTop + top - container.getBoundingClientRect().top - TOP_INSET,
-      );
+      this.#setScroll(container.scrollTop + top - container.getBoundingClientRect().top - inset);
     };
     // The first placement lays out the blocks around the target; their actual heights may differ
     // from the prediction, so the target is placed again once they are known.
