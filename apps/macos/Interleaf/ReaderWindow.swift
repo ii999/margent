@@ -1,37 +1,102 @@
 import AppKit
+import SwiftUI
 
-/// One window of the application, holding its own web view of the web core.
+/// One window of the application, fusing a full-bleed warm paper `WKWebView` with native macOS 27
+/// Liquid Glass `NSToolbar` controls and native `NSPopover` navigation/appearance surfaces.
 ///
-/// Every window shows the web core of the same service run. A window gives its web core a
-/// moment to store what it has not yet sent to the service before it closes, and it offers the
-/// Edit menu's Undo and Redo to the web core first, so that they revert the reader's changes to
-/// the document made in this window. The web core declines while the reader edits text, and the
-/// web view's own text editing then undoes the typing.
-final class ReaderWindow: NSObject, NSWindowDelegate {
+/// Every window shows the web core of the same service run. A window gives its web core a moment
+/// to store what it has not yet sent to the service before it closes, offers the Edit menu's Undo
+/// and Redo to the web core first, and switches its toolbar seamlessly between the Library Reading
+/// Room and the zero-sidebar Reader.
+final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSMenuItemValidation {
     /// The frame name under which the first window keeps its size and position.
     private static let frameName = "Main"
+    private static let toolbarIdentifier = NSToolbar.Identifier("InterleafMainToolbar")
+
+    private enum ToolbarMode {
+        case library
+        case reader
+    }
 
     let webCore = WebCoreView()
     let window: NSWindow
     /// Called after the window has closed.
     var onClose: ((ReaderWindow) -> Void)?
+    /// Called when the reader clicks Settings in the native toolbar.
+    var onOpenSettings: ((SettingsTab) -> Void)?
+    /// Called when the reader adjusts appearance settings inside the native `Aa` popover.
+    var onLocalPreferencesChange: ((DevicePreferences.Change) -> Void)?
 
     private var isPreparedToClose = false
+    private var toolbar: NSToolbar!
+    private var toolbarMode: ToolbarMode = .library
+    private var chromeState: ChromeState = .library(LibraryChromeState(filter: .all, search: "", totalCount: 0))
+    private var isSyncingSearch = false
+
+    // Retained toolbar items for in-place updates without tearing down the toolbar.
+    private var libraryFilterGroup: NSToolbarItemGroup?
+    private var librarySearchItem: NSSearchToolbarItem?
+    private var libraryImportItem: NSMenuToolbarItem?
+    private var librarySettingsItem: NSToolbarItem?
+
+    private var readerBackItem: NSToolbarItem?
+    private var readerGoBackItem: NSToolbarItem?
+    private var readerContentsItem: NSToolbarItem?
+    private var readerAppearanceItem: NSToolbarItem?
+    private var readerDetachedItem: NSToolbarItem?
+    private var readerPatchesItem: NSToolbarItem?
+    private var readerRulesItem: NSToolbarItem?
+    private var readerVersionsItem: NSToolbarItem?
+    private var readerChatItem: NSToolbarItem?
+    private var readerCommandsItem: NSToolbarItem?
+
+    // Native Liquid Glass popovers (no custom NSVisualEffectView backgrounds).
+    private let indexModel = IndexPopoverModel()
+    private let appearanceModel = AppearancePopoverModel()
+    private lazy var indexPopover: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(rootView: IndexPopoverView(model: indexModel))
+        return popover
+    }()
+    private lazy var appearancePopover: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(rootView: AppearancePopoverView(model: appearanceModel))
+        return popover
+    }()
 
     /// Creates a window. The first window of a launch restores the saved frame; a later one is
     /// placed below and to the right of `cascadingFrom`.
     init(cascadingFrom previous: NSWindow?) {
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         super.init()
         window.title = "Interleaf"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unified
+        window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 640, height: 480)
         window.contentView = webCore.webView
         window.delegate = self
+
+        let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        self.toolbar = toolbar
+        window.toolbar = toolbar
+
+        applyTheme(.current)
+
         if let previous {
             window.setFrame(previous.frame, display: false)
             let topLeft = NSPoint(x: previous.frame.minX, y: previous.frame.maxY)
@@ -42,12 +107,535 @@ final class ReaderWindow: NSObject, NSWindowDelegate {
                 window.center()
             }
         }
+
+        indexModel.onSelect = { [weak self] chapterId, blockId in
+            guard let self else { return }
+            self.indexPopover.performClose(nil)
+            var payload: [String: Any] = ["type": "openChapter", "chapterId": chapterId]
+            if let blockId {
+                payload["blockId"] = blockId
+            }
+            self.dispatch(payload)
+        }
+
+        appearanceModel.onApply = { [weak self] changes in
+            guard let self else { return }
+            let diff = DevicePreferences.update(changes)
+            if diff.theme {
+                self.applyTheme(.current)
+            }
+            self.onLocalPreferencesChange?(diff)
+        }
+
         webCore.onTitleChange = { [weak self] title in
             self?.window.title = title.isEmpty ? "Interleaf" : title
         }
+        webCore.onChromeStateChange = { [weak self] state in
+            self?.applyChromeState(state)
+        }
     }
 
-    // MARK: - Edit menu
+    /// Syncs window appearance, paper backing color, web view under-page color, and prominent
+    /// toolbar tint to the active theme.
+    func applyTheme(_ theme: PaperTheme) {
+        window.appearance = NSAppearance(named: theme.appearanceName)
+        window.backgroundColor = theme.paperNSColor
+        webCore.applyTheme(theme)
+        appearanceModel.syncFromPreferences()
+        if #available(macOS 26.0, *) {
+            libraryImportItem?.backgroundTintColor = theme.accentNSColor
+        }
+    }
+
+    /// Refreshes native toolbar and popover copy after an interface language switch.
+    func refreshLocalization() {
+        indexModel.languageRevision += 1
+        appearanceModel.languageRevision += 1
+        rebuildToolbar(for: toolbarMode)
+        syncChromeControls(for: chromeState)
+    }
+
+    /// Refreshes popover controls after device preferences changed elsewhere.
+    func syncAppearanceControls() {
+        appearanceModel.syncFromPreferences()
+    }
+
+    // MARK: - Chrome State Sync
+
+    private func applyChromeState(_ state: ChromeState) {
+        chromeState = state
+        let targetMode: ToolbarMode = switch state {
+        case .library: .library
+        case .reader: .reader
+        }
+        if targetMode != toolbarMode {
+            indexPopover.performClose(nil)
+            appearancePopover.performClose(nil)
+            toolbarMode = targetMode
+            rebuildToolbar(for: targetMode)
+        }
+        syncChromeControls(for: state)
+    }
+
+    private func syncChromeControls(for state: ChromeState) {
+        switch state {
+        case .library(let lib):
+            if let index = LibraryFilter.allCases.firstIndex(of: lib.filter) {
+                libraryFilterGroup?.selectedIndex = index
+            }
+            if let field = librarySearchItem?.searchField,
+               field.stringValue != lib.search,
+               window.firstResponder !== field.currentEditor()
+            {
+                isSyncingSearch = true
+                field.stringValue = lib.search
+                isSyncingSearch = false
+            }
+
+        case .reader(let reader):
+            indexModel.chapters = reader.chapters
+            indexModel.currentChapterId = reader.chapterId
+
+            readerGoBackItem?.isHidden = !reader.canGoBack
+
+            readerDetachedItem?.isHidden = reader.detachedCount == 0
+            readerDetachedItem?.toolTip = Localized.string("toolbar.detached.tooltip", reader.detachedCount)
+            if #available(macOS 26.0, *) {
+                readerDetachedItem?.badge = reader.detachedCount > 0 ? .count(reader.detachedCount) : nil
+                readerPatchesItem?.badge = reader.patchCount > 0 ? .count(reader.patchCount) : nil
+                readerRulesItem?.badge = reader.ruleCount > 0 ? .count(reader.ruleCount) : nil
+            }
+
+            readerRulesItem?.isHidden = reader.readOnly
+            readerChatItem?.isHidden = reader.readOnly
+            let chatSymbol = reader.chatOpen ? "bubble.left.fill" : "bubble.left"
+            readerChatItem?.image = NSImage(
+                systemSymbolName: chatSymbol,
+                accessibilityDescription: Localized.string("toolbar.chat")
+            )
+        }
+    }
+
+    private func rebuildToolbar(for mode: ToolbarMode) {
+        while !toolbar.items.isEmpty {
+            toolbar.removeItem(at: 0)
+        }
+        for (index, identifier) in itemIdentifiers(for: mode).enumerated() {
+            toolbar.insertItem(withItemIdentifier: identifier, at: index)
+        }
+    }
+
+    private func itemIdentifiers(for mode: ToolbarMode) -> [NSToolbarItem.Identifier] {
+        switch mode {
+        case .library:
+            [
+                .libraryFilter,
+                .flexibleSpace,
+                .librarySearch,
+                .libraryImport,
+                .librarySettings,
+            ]
+        case .reader:
+            [
+                .readerBack,
+                .readerGoBack,
+                .readerContents,
+                .readerAppearance,
+                .flexibleSpace,
+                .readerDetached,
+                .readerPatches,
+                .readerRules,
+                .readerVersions,
+                .readerChat,
+                .readerCommands,
+            ]
+        }
+    }
+
+    // MARK: - NSToolbarDelegate
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        itemIdentifiers(for: toolbarMode)
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            .libraryFilter,
+            .librarySearch,
+            .libraryImport,
+            .librarySettings,
+            .readerBack,
+            .readerGoBack,
+            .readerContents,
+            .readerAppearance,
+            .readerDetached,
+            .readerPatches,
+            .readerRules,
+            .readerVersions,
+            .readerChat,
+            .readerCommands,
+            .flexibleSpace,
+            .space,
+        ]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        switch itemIdentifier {
+        case .libraryFilter:
+            let titles = LibraryFilter.allCases.map(\.localizedTitle)
+            let group = NSToolbarItemGroup(
+                itemIdentifier: itemIdentifier,
+                titles: titles,
+                selectionMode: .selectOne,
+                labels: titles,
+                target: self,
+                action: #selector(libraryFilterChanged(_:))
+            )
+            group.label = Localized.string("toolbar.filter")
+            group.paletteLabel = Localized.string("toolbar.filter")
+            group.selectedIndex = 0
+            libraryFilterGroup = group
+            return group
+
+        case .librarySearch:
+            let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = Localized.string("toolbar.search")
+            item.paletteLabel = Localized.string("toolbar.search")
+            item.resignsFirstResponderWithCancel = true
+            item.preferredWidthForSearchField = 220
+            item.searchField.placeholderString = Localized.string("toolbar.search.placeholder")
+            item.searchField.delegate = self
+            librarySearchItem = item
+            return item
+
+        case .libraryImport:
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = Localized.string("toolbar.import")
+            item.paletteLabel = Localized.string("toolbar.import")
+            item.toolTip = Localized.string("toolbar.import")
+            item.title = Localized.string("toolbar.import")
+            item.image = NSImage(
+                systemSymbolName: "plus",
+                accessibilityDescription: Localized.string("toolbar.import")
+            )
+            item.showsIndicator = true
+            item.isBordered = true
+            item.menu = makeImportMenu()
+            if #available(macOS 26.0, *) {
+                item.style = .prominent
+                item.backgroundTintColor = PaperTheme.current.accentNSColor
+            }
+            libraryImportItem = item
+            return item
+
+        case .librarySettings:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "gearshape",
+                title: Localized.string("toolbar.settings"),
+                action: #selector(openGeneralSettings(_:))
+            )
+            librarySettingsItem = item
+            return item
+
+        case .readerBack:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "chevron.left",
+                title: Localized.string("toolbar.backToLibrary"),
+                action: #selector(backToLibrary(_:))
+            )
+            item.isNavigational = true
+            readerBackItem = item
+            return item
+
+        case .readerGoBack:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "arrow.uturn.backward",
+                title: Localized.string("toolbar.goBack"),
+                action: #selector(goBackHistory(_:))
+            )
+            item.isHidden = true
+            readerGoBackItem = item
+            return item
+
+        case .readerContents:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "list.bullet",
+                title: Localized.string("toolbar.contents"),
+                action: #selector(toggleContents(_:))
+            )
+            readerContentsItem = item
+            return item
+
+        case .readerAppearance:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "textformat.size",
+                title: Localized.string("toolbar.appearance"),
+                action: #selector(showAppearance(_:))
+            )
+            readerAppearanceItem = item
+            return item
+
+        case .readerDetached:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "exclamationmark.triangle",
+                title: Localized.string("toolbar.detached"),
+                action: #selector(openDetachedFolio(_:))
+            )
+            item.isHidden = true
+            readerDetachedItem = item
+            return item
+
+        case .readerPatches:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "square.3.layers.3d",
+                title: Localized.string("toolbar.patches"),
+                action: #selector(openFolio(_:))
+            )
+            readerPatchesItem = item
+            return item
+
+        case .readerRules:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "slider.horizontal.3",
+                title: Localized.string("toolbar.rules"),
+                action: #selector(openRulesFolio(_:))
+            )
+            readerRulesItem = item
+            return item
+
+        case .readerVersions:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "clock.arrow.circlepath",
+                title: Localized.string("toolbar.versions"),
+                action: #selector(openVersionsFolio(_:))
+            )
+            readerVersionsItem = item
+            return item
+
+        case .readerChat:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "bubble.left",
+                title: Localized.string("toolbar.chat"),
+                action: #selector(toggleChat(_:))
+            )
+            readerChatItem = item
+            return item
+
+        case .readerCommands:
+            let item = makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "command",
+                title: Localized.string("toolbar.commands"),
+                action: #selector(openCommandPalette(_:))
+            )
+            readerCommandsItem = item
+            return item
+
+        default:
+            return nil
+        }
+    }
+
+    private func makeIconItem(
+        identifier: NSToolbarItem.Identifier,
+        symbol: String,
+        title: String,
+        action: Selector
+    ) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = title
+        item.paletteLabel = title
+        item.toolTip = title
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        item.isBordered = true
+        item.target = self
+        item.action = action
+        return item
+    }
+
+    private func makeImportMenu() -> NSMenu {
+        let menu = NSMenu()
+        let entries: [(String, String, Selector)] = [
+            ("toolbar.import.file", "doc", #selector(importFile(_:))),
+            ("toolbar.import.folder", "folder", #selector(importFolder(_:))),
+            ("toolbar.import.address", "globe", #selector(importAddress(_:))),
+        ]
+        for (key, symbol, selector) in entries {
+            let item = NSMenuItem(title: Localized.string(key), action: selector, keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    // MARK: - NSSearchFieldDelegate
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard !isSyncingSearch, let field = notification.object as? NSSearchField else { return }
+        dispatch(["type": "setLibrarySearch", "query": field.stringValue])
+    }
+
+    func searchFieldDidEndSearching(_ sender: NSSearchField) {
+        guard !isSyncingSearch else { return }
+        dispatch(["type": "setLibrarySearch", "query": ""])
+    }
+
+    // MARK: - Toolbar & Menu Actions
+
+    @objc private func libraryFilterChanged(_ sender: NSToolbarItemGroup) {
+        let index = sender.selectedIndex
+        guard LibraryFilter.allCases.indices.contains(index) else { return }
+        dispatch(["type": "setLibraryFilter", "filter": LibraryFilter.allCases[index].rawValue])
+    }
+
+    @objc private func openGeneralSettings(_ sender: Any?) {
+        onOpenSettings?(.general)
+    }
+
+    @objc func importFile(_ sender: Any?) {
+        dispatch(["type": "import", "kind": "file"])
+    }
+
+    @objc func importFolder(_ sender: Any?) {
+        dispatch(["type": "import", "kind": "folder"])
+    }
+
+    @objc func importAddress(_ sender: Any?) {
+        dispatch(["type": "import", "kind": "address"])
+    }
+
+    @objc func backToLibrary(_ sender: Any?) {
+        indexPopover.performClose(nil)
+        appearancePopover.performClose(nil)
+        dispatch(["type": "navigateLibrary"])
+    }
+
+    @objc private func goBackHistory(_ sender: Any?) {
+        dispatch(["type": "goBack"])
+    }
+
+    @objc func toggleContents(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        if indexPopover.isShown {
+            indexPopover.performClose(nil)
+            return
+        }
+        appearancePopover.performClose(nil)
+        indexModel.query = ""
+        if let item = readerContentsItem {
+            indexPopover.show(relativeTo: item)
+        } else if let view = window.contentView {
+            indexPopover.show(
+                relativeTo: NSRect(x: 24, y: view.bounds.height - 60, width: 1, height: 1),
+                of: view,
+                preferredEdge: .minY
+            )
+        }
+    }
+
+    @objc func showAppearance(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        if appearancePopover.isShown {
+            appearancePopover.performClose(nil)
+            return
+        }
+        indexPopover.performClose(nil)
+        appearanceModel.syncFromPreferences()
+        if let item = readerAppearanceItem {
+            appearancePopover.show(relativeTo: item)
+        } else if let view = window.contentView {
+            appearancePopover.show(
+                relativeTo: NSRect(x: 72, y: view.bounds.height - 60, width: 1, height: 1),
+                of: view,
+                preferredEdge: .minY
+            )
+        }
+    }
+
+    @objc func openFolio(_ sender: Any?) {
+        dispatch(["type": "openFolio", "tab": FolioTab.patches.rawValue])
+    }
+
+    @objc private func openDetachedFolio(_ sender: Any?) {
+        dispatch(["type": "openFolio", "tab": FolioTab.detached.rawValue])
+    }
+
+    @objc private func openRulesFolio(_ sender: Any?) {
+        dispatch(["type": "openFolio", "tab": FolioTab.rules.rawValue])
+    }
+
+    @objc private func openVersionsFolio(_ sender: Any?) {
+        dispatch(["type": "openFolio", "tab": FolioTab.versions.rawValue])
+    }
+
+    @objc func toggleChat(_ sender: Any?) {
+        guard case .reader(let reader) = chromeState, !reader.readOnly else { return }
+        dispatch(["type": "toggleChat"])
+    }
+
+    @objc func openCommandPalette(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        indexPopover.performClose(nil)
+        appearancePopover.performClose(nil)
+        dispatch(["type": "openCommandPalette"])
+    }
+
+    @objc func largerText(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        stepTextSize(direction: 1)
+    }
+
+    @objc func smallerText(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        stepTextSize(direction: -1)
+    }
+
+    @objc func useScrollingView(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        let change = DevicePreferences.update(["view": "scroll"])
+        appearanceModel.syncFromPreferences()
+        onLocalPreferencesChange?(change)
+    }
+
+    @objc func usePagesView(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        let change = DevicePreferences.update(["view": "pages"])
+        appearanceModel.syncFromPreferences()
+        onLocalPreferencesChange?(change)
+    }
+
+    @objc func checkDocumentUpdates(_ sender: Any?) {
+        guard toolbarMode == .reader else { return }
+        dispatch(["type": "checkForUpdates"])
+    }
+
+    private func stepTextSize(direction: Int) {
+        let next = DevicePreferences.steppedTextSize(direction: direction)
+        let change = DevicePreferences.update(["textSize": next])
+        appearanceModel.syncFromPreferences()
+        onLocalPreferencesChange?(change)
+    }
+
+    private func dispatch(_ action: [String: Any]) {
+        Task { await webCore.dispatchAction(action) }
+    }
+
+    // MARK: - Edit Menu
 
     @objc func undoInReader(_ sender: Any?) {
         Task { await performHistory(undo: true) }
@@ -67,6 +655,44 @@ final class ReaderWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    // MARK: - NSMenuItemValidation
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(importFile(_:)),
+             #selector(importFolder(_:)),
+             #selector(importAddress(_:)):
+            return toolbarMode == .library
+
+        case #selector(toggleContents(_:)),
+             #selector(showAppearance(_:)),
+             #selector(openFolio(_:)),
+             #selector(openCommandPalette(_:)),
+             #selector(largerText(_:)),
+             #selector(smallerText(_:)),
+             #selector(backToLibrary(_:)),
+             #selector(checkDocumentUpdates(_:)):
+            return toolbarMode == .reader
+
+        case #selector(toggleChat(_:)):
+            if case .reader(let reader) = chromeState {
+                return !reader.readOnly
+            }
+            return false
+
+        case #selector(useScrollingView(_:)):
+            menuItem.state = DevicePreferences.view == "scroll" ? .on : .off
+            return toolbarMode == .reader
+
+        case #selector(usePagesView(_:)):
+            menuItem.state = DevicePreferences.view == "pages" ? .on : .off
+            return toolbarMode == .reader
+
+        default:
+            return true
+        }
+    }
+
     // MARK: - NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -82,8 +708,32 @@ final class ReaderWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        indexPopover.performClose(nil)
+        appearancePopover.performClose(nil)
+        indexModel.onSelect = nil
+        appearanceModel.onApply = nil
+        onOpenSettings = nil
+        onLocalPreferencesChange = nil
         webCore.tearDown()
         window.contentView = nil
         onClose?(self)
     }
+}
+
+private extension NSToolbarItem.Identifier {
+    static let libraryFilter = NSToolbarItem.Identifier("interleaf.library.filter")
+    static let librarySearch = NSToolbarItem.Identifier("interleaf.library.search")
+    static let libraryImport = NSToolbarItem.Identifier("interleaf.library.import")
+    static let librarySettings = NSToolbarItem.Identifier("interleaf.library.settings")
+
+    static let readerBack = NSToolbarItem.Identifier("interleaf.reader.back")
+    static let readerGoBack = NSToolbarItem.Identifier("interleaf.reader.goBack")
+    static let readerContents = NSToolbarItem.Identifier("interleaf.reader.contents")
+    static let readerAppearance = NSToolbarItem.Identifier("interleaf.reader.appearance")
+    static let readerDetached = NSToolbarItem.Identifier("interleaf.reader.detached")
+    static let readerPatches = NSToolbarItem.Identifier("interleaf.reader.patches")
+    static let readerRules = NSToolbarItem.Identifier("interleaf.reader.rules")
+    static let readerVersions = NSToolbarItem.Identifier("interleaf.reader.versions")
+    static let readerChat = NSToolbarItem.Identifier("interleaf.reader.chat")
+    static let readerCommands = NSToolbarItem.Identifier("interleaf.reader.commands")
 }

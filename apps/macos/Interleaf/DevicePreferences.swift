@@ -8,6 +8,8 @@ nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
     static let themes: Set<String> = ["light", "sepia", "dark"]
     static let textSizes: ClosedRange<Int> = 10...48
+    static let textSizeSteps: [Int] = [14, 16, 18, 20, 22, 24, 28, 32]
+    static let defaultTextSize = 18
     static let insertedBlockStyles: Set<String> = ["rule", "sheet", "indented"]
     static let marginNoteStyles: Set<String> = ["rule", "card", "plain"]
     static let views: Set<String> = ["scroll", "pages"]
@@ -28,6 +30,48 @@ nonisolated enum DevicePreferences {
 
     static var language: String? {
         UserDefaults.standard.string(forKey: languageKey).flatMap { languages.contains($0) ? $0 : nil }
+    }
+
+    static var theme: String {
+        guard let stored = UserDefaults.standard.string(forKey: themeKey), themes.contains(stored) else {
+            return "light"
+        }
+        return stored
+    }
+
+    static var textSize: Int {
+        let stored = UserDefaults.standard.integer(forKey: textSizeKey)
+        return textSizes.contains(stored) ? stored : defaultTextSize
+    }
+
+    static var insertedBlockStyle: String {
+        guard let stored = UserDefaults.standard.string(forKey: insertedBlockStyleKey),
+              insertedBlockStyles.contains(stored)
+        else { return "rule" }
+        return stored
+    }
+
+    static var marginNoteStyle: String {
+        guard let stored = UserDefaults.standard.string(forKey: marginNoteStyleKey),
+              marginNoteStyles.contains(stored)
+        else { return "rule" }
+        return stored
+    }
+
+    static var view: String {
+        guard let stored = UserDefaults.standard.string(forKey: viewKey), views.contains(stored) else {
+            return "scroll"
+        }
+        return stored
+    }
+
+    /// Steps `textSize` to the next larger or smaller value in `textSizeSteps` and returns the new size.
+    static func steppedTextSize(direction: Int) -> Int {
+        let current = textSize
+        if direction > 0 {
+            return textSizeSteps.first(where: { $0 > current }) ?? textSizeSteps.last ?? defaultTextSize
+        }
+        return textSizeSteps.last(where: { $0 < current }) ?? textSizeSteps.first ?? defaultTextSize
     }
 
     /// The preferences as the web core receives them; absent values are left out.
@@ -61,15 +105,17 @@ nonisolated enum DevicePreferences {
     /// What a change of the preferences changed beyond what the web core shows.
     struct Change {
         let language: Bool
+        let theme: Bool
         let updateCheck: Bool
     }
 
     /// Stores the valid values among `changes` and ignores the rest. Returns whether the
-    /// interface language and the update check changed.
+    /// interface language, the theme, and the update check changed.
     @discardableResult
     static func update(_ changes: [String: Any]) -> Change {
         let defaults = UserDefaults.standard
         let previousLanguage = language
+        let previousTheme = theme
         let previousUpdateCheck = updateCheck
         if let language = changes[languageKey] as? String, languages.contains(language) {
             defaults.set(language, forKey: languageKey)
@@ -96,6 +142,10 @@ nonisolated enum DevicePreferences {
         if let value = changes[welcomeClosedKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
             defaults.set(value.boolValue, forKey: welcomeClosedKey)
         }
-        return Change(language: language != previousLanguage, updateCheck: updateCheck != previousUpdateCheck)
+        return Change(
+            language: language != previousLanguage,
+            theme: theme != previousTheme,
+            updateCheck: updateCheck != previousUpdateCheck
+        )
     }
 }

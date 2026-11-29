@@ -6,7 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ReaderWindow] = []
     /// The service run the windows show, once the service is ready.
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
-    private let credentialsWindow = CredentialsWindow()
+    private let settingsWindow = SettingsWindow()
     private let updateCheck = UpdateCheck()
     private lazy var supervisor = ServiceSupervisor { [weak self] event in
         self?.handle(event)
@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
+        settingsWindow.onPreferencesChange = { [weak self] change in
+            self?.applyPreferencesChange(change, except: nil)
+        }
         updateCheck.onChange = { [weak self] update in
             for window in self?.windows ?? [] {
                 Task { await window.webCore.updateChanged(update) }
@@ -41,9 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    /// Interleaf > Model Providers: the window in which the reader adds and removes credentials.
+    /// Interleaf > Settings… (Cmd+,): the native unified Settings window.
+    @objc func showSettings(_ sender: Any?) {
+        settingsWindow.show(tab: .general)
+    }
+
+    /// Interleaf > Model Providers…: opens Settings directly to Models & Credentials.
     @objc func showModelProviders(_ sender: Any?) {
-        credentialsWindow.show()
+        settingsWindow.show(tab: .models)
     }
 
     /// File > New Window: another window of the web core on the running service.
@@ -55,20 +63,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = NSApp.keyWindow ?? windows.last?.window
         let window = ReaderWindow(cascadingFrom: windows.isEmpty ? nil : previous)
         window.webCore.onPreferencesChange = { [weak self, weak window] change in
-            if change.language {
-                NSApp.mainMenu = MainMenu.make()
-            }
-            if change.updateCheck {
-                self?.updateCheck.apply()
-            }
-            self?.preferencesChanged(except: window)
+            self?.applyPreferencesChange(change, except: window)
+        }
+        window.onLocalPreferencesChange = { [weak self] change in
+            // Push native popover preference edits to all windows (including the originating one).
+            self?.applyPreferencesChange(change, except: nil)
+        }
+        window.onOpenSettings = { [weak self] tab in
+            self?.settingsWindow.show(tab: tab)
         }
         window.webCore.update = { [weak self] in self?.updateCheck.visible }
         window.webCore.onDismissUpdate = { [weak self] version in
             self?.updateCheck.dismiss(version)
         }
         window.webCore.onOpenCredentials = { [weak self] provider in
-            self?.credentialsWindow.show(adding: provider)
+            self?.settingsWindow.show(tab: .models, addingProvider: provider)
+        }
+        window.webCore.onOpenSettings = { [weak self] tab in
+            self?.settingsWindow.show(tab: tab ?? .general)
         }
         window.onClose = { [weak self] closed in
             self?.windows.removeAll { $0 === closed }
@@ -80,7 +92,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func preferencesChanged(except origin: ReaderWindow?) {
+    private func applyPreferencesChange(_ change: DevicePreferences.Change, except origin: ReaderWindow?) {
+        if change.language {
+            NSApp.mainMenu = MainMenu.make()
+            settingsWindow.refreshLocalization()
+            for window in windows {
+                window.refreshLocalization()
+            }
+        }
+        if change.theme {
+            let theme = PaperTheme.current
+            settingsWindow.applyTheme(theme)
+            for window in windows {
+                window.applyTheme(theme)
+            }
+        } else {
+            settingsWindow.store.syncDevicePreferences()
+            for window in windows {
+                window.syncAppearanceControls()
+            }
+        }
+        if change.updateCheck {
+            updateCheck.apply()
+        }
         for window in windows where window !== origin {
             Task { await window.webCore.preferencesChanged() }
         }
@@ -90,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch event {
         case .ready(let endpoint, let secret):
             service = (endpoint, secret)
-            credentialsWindow.setProviders(endpoint.providers)
+            settingsWindow.setService(endpoint: endpoint, secret: secret)
             for window in windows {
                 load(window, from: endpoint, secret: secret)
             }

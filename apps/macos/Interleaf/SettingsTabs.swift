@@ -1,0 +1,798 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 1. General Tab
+
+struct GeneralSettingsTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section(Localized.string("settings.general.interface")) {
+                Picker(Localized.string("settings.general.language"), selection: Binding(
+                    get: { store.language },
+                    set: { value in
+                        store.updateDevicePreferences(["language": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("settings.general.language.system")).tag("system")
+                    Text(verbatim: "English").tag("en")
+                    Text(verbatim: "简体中文").tag("zh-Hans")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: Localized.string("appearance.paper"))
+                        .font(.body)
+                    HStack(spacing: 12) {
+                        ForEach(PaperTheme.allCases) { option in
+                            let selected = store.theme == option
+                            Button {
+                                store.updateDevicePreferences(["theme": option.rawValue])
+                            } label: {
+                                VStack(spacing: 5) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(option.paperColor)
+                                            .frame(width: 92, height: 48)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .strokeBorder(
+                                                        selected ? Color.accentColor : Color.primary.opacity(0.18),
+                                                        lineWidth: selected ? 2 : 1
+                                                    )
+                                            )
+                                        Text(verbatim: "Aa")
+                                            .font(.system(size: 16, weight: .semibold, design: .serif))
+                                            .foregroundStyle(option.inkColor)
+                                    }
+                                    Text(verbatim: option.localizedTitle)
+                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? .primary : .secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            Section(Localized.string("settings.general.updates")) {
+                Toggle(Localized.string("settings.general.updateCheck"), isOn: Binding(
+                    get: { store.updateCheck },
+                    set: { value in
+                        store.updateDevicePreferences(["updateCheck": value])
+                    }
+                ))
+            }
+
+            Section(Localized.string("settings.general.library")) {
+                if let libraryPath = store.settings?.library {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(verbatim: libraryPath)
+                            .font(.system(.callout, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                        Spacer()
+                        Button(Localized.string("settings.general.revealInFinder")) {
+                            guard libraryPath.hasPrefix("/") else { return }
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: libraryPath)])
+                        }
+                    }
+                } else {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - 2. Models & Credentials Tab
+
+struct ModelsSettingsTab: View {
+    @Bindable var store: SettingsStore
+
+    private static let defaultModelTag = "__default__"
+
+    private var selectedModelTag: String {
+        guard let chosen = store.agent?.chosen else { return Self.defaultModelTag }
+        return "\(chosen.provider)/\(chosen.id)"
+    }
+
+    var body: some View {
+        let credentials = store.credentials
+        Form {
+            Section(Localized.string("settings.models.activeModel")) {
+                if let agent = store.agent {
+                    if agent.models.isEmpty {
+                        Text(verbatim: Localized.string("settings.models.noActiveModel"))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker(Localized.string("settings.models.model"), selection: Binding(
+                            get: { selectedModelTag },
+                            set: { tag in
+                                if tag == Self.defaultModelTag {
+                                    Task { await store.setModel(nil) }
+                                } else if let match = agent.models.first(where: { "\($0.provider)/\($0.id)" == tag }) {
+                                    Task { await store.setModel(match.choice) }
+                                }
+                            }
+                        )) {
+                            Text(verbatim: Localized.string("settings.models.defaultOption"))
+                                .tag(Self.defaultModelTag)
+                            ForEach(agent.models, id: \.uniqueID) { model in
+                                let providerName = agent.providers.first(where: { $0.id == model.provider })?.name
+                                    ?? model.provider
+                                Text(verbatim: "\(providerName) — \(model.name)")
+                                    .tag(model.uniqueID)
+                            }
+                        }
+
+                        if let chosen = agent.chosen,
+                           !agent.models.contains(where: { $0.provider == chosen.provider && $0.id == chosen.id })
+                        {
+                            Label(
+                                Localized.string("settings.models.chosenUnavailable", chosen.id),
+                                systemImage: "exclamationmark.triangle"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        }
+                    }
+
+                    if !agent.refusedEndpoints.isEmpty {
+                        Label(
+                            Localized.string("settings.models.refusedEndpoints", agent.refusedEndpoints.count),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    }
+                } else {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section {
+                Text(verbatim: Localized.string("credentials.intro"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if credentials.providers.isEmpty {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(credentials.providers) { provider in
+                        let hasKey = credentials.withCredential.contains(provider.id)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: provider.name)
+                                    .font(.body.weight(.medium))
+                                Text(verbatim: Localized.string(hasKey ? "credentials.stored" : "credentials.none"))
+                                    .font(.caption)
+                                    .foregroundStyle(hasKey ? Color.accentColor : Color.secondary)
+                            }
+                            Spacer()
+                            if hasKey {
+                                Button(Localized.string("credentials.remove")) {
+                                    credentials.remove(provider)
+                                }
+                            }
+                            Button(Localized.string(hasKey ? "credentials.replace" : "credentials.add")) {
+                                credentials.adding = provider
+                            }
+                        }
+                    }
+                }
+
+                if let credError = credentials.error {
+                    Text(verbatim: credError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text(verbatim: Localized.string("credentials.title"))
+            }
+
+            Section {
+                Text(verbatim: Localized.string("credentials.endpoints.intro"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if credentials.endpoints.isEmpty {
+                    Text(verbatim: Localized.string("credentials.endpoints.none"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(credentials.endpoints) { endpoint in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: endpoint.name)
+                                    .font(.body.weight(.medium))
+                                Text(verbatim: endpointStatus(endpoint, credentials: credentials))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(Localized.string("credentials.remove")) {
+                                credentials.remove(endpoint)
+                            }
+                            Button(Localized.string("credentials.endpoint.edit")) {
+                                credentials.editing = EndpointDraft(endpoint: endpoint)
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button(Localized.string("credentials.endpoint.add")) {
+                        credentials.editing = EndpointDraft(endpoint: nil)
+                    }
+                    .disabled(credentials.endpoints.count >= ModelEndpoints.limit)
+                }
+            } header: {
+                Text(verbatim: Localized.string("credentials.endpoints"))
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func endpointStatus(_ endpoint: ModelEndpoint, credentials: CredentialsModel) -> String {
+        let stateKey = !credentials.withCredential.contains(ModelEndpoints.keyAccount(for: endpoint.id))
+            ? "credentials.none"
+            : credentials.agreedEndpoints.contains(endpoint.id)
+                ? "credentials.stored"
+                : "credentials.endpoint.unagreed"
+        return "\(endpoint.baseUrl) · \(Localized.string(stateKey))"
+    }
+}
+
+// MARK: - 3. Memory Tab
+
+struct MemorySettingsTab: View {
+    @Bindable var store: SettingsStore
+    @State private var newCategory = "knowledge"
+    @State private var newText = ""
+
+    private static let categories = ["knowledge", "style", "environment"]
+
+    var body: some View {
+        Form {
+            Section {
+                Text(verbatim: Localized.string("settings.memory.profileIntro"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Picker("", selection: $newCategory) {
+                        ForEach(Self.categories, id: \.self) { category in
+                            Text(verbatim: Self.categoryTitle(category)).tag(category)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 120)
+
+                    TextField(Localized.string("settings.memory.addPlaceholder"), text: $newText)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button(Localized.string("settings.memory.add")) {
+                        let text = newText
+                        let category = newCategory
+                        Task {
+                            if await store.addProfileEntry(category: category, text: text) {
+                                newText = ""
+                            }
+                        }
+                    }
+                    .disabled(
+                        newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || newText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 500
+                            || store.profile.count >= 200
+                    )
+                }
+
+                if store.profile.isEmpty {
+                    Text(verbatim: Localized.string("settings.memory.profileEmpty"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.profile) { entry in
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: entry.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(spacing: 6) {
+                                    Text(verbatim: Self.categoryTitle(entry.category))
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(.quaternary, in: Capsule())
+                                    Text(verbatim: Localized.string(
+                                        entry.origin == "inferred"
+                                            ? "settings.memory.origin.inferred"
+                                            : "settings.memory.origin.stated"
+                                    ))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    if entry.untrustedContext == true {
+                                        Text(verbatim: Localized.string("settings.memory.untrusted"))
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                            }
+                            Spacer()
+                            Button(Localized.string("credentials.endpoint.edit")) {
+                                store.editingProfileEntry = entry
+                            }
+                            Button(Localized.string("credentials.remove")) {
+                                Task { await store.deleteProfileEntry(id: entry.id) }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text(verbatim: Localized.string("settings.memory.profile"))
+                    Spacer()
+                    Text(verbatim: "\(store.profile.count) / 200")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section(Localized.string("settings.memory.history")) {
+                if let history = store.history {
+                    HStack {
+                        Text(verbatim: Localized.string(
+                            "settings.memory.historySummary",
+                            history.explained.count,
+                            history.passages
+                        ))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(Localized.string("settings.memory.clearHistory"), role: .destructive) {
+                            Task { await store.confirmAndClearHistory() }
+                        }
+                        .disabled(history.explained.isEmpty && history.passages == 0)
+                    }
+
+                    if history.explained.isEmpty {
+                        Text(verbatim: Localized.string("settings.memory.historyEmpty"))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(history.explained) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: item.term)
+                                        .font(.body.weight(.medium))
+                                    Text(verbatim: item.sourceTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(Localized.string("credentials.remove")) {
+                                    Task { await store.deleteHistoryRecord(id: item.id) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    static func categoryTitle(_ category: String) -> String {
+        switch category {
+        case "knowledge": Localized.string("settings.memory.category.knowledge")
+        case "style": Localized.string("settings.memory.category.style")
+        case "environment": Localized.string("settings.memory.category.environment")
+        default: category
+        }
+    }
+}
+
+struct EditProfileEntrySheet: View {
+    let entry: ProfileEntryDTO
+    let onSave: (String, String) -> Void
+    let onCancel: () -> Void
+
+    @State private var category: String
+    @State private var text: String
+
+    init(entry: ProfileEntryDTO, onSave: @escaping (String, String) -> Void, onCancel: @escaping () -> Void) {
+        self.entry = entry
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _category = State(initialValue: entry.category)
+        _text = State(initialValue: entry.text)
+    }
+
+    var body: some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(verbatim: Localized.string("settings.memory.editTitle"))
+                .font(.headline)
+            Picker(Localized.string("settings.memory.category"), selection: $category) {
+                Text(verbatim: MemorySettingsTab.categoryTitle("knowledge")).tag("knowledge")
+                Text(verbatim: MemorySettingsTab.categoryTitle("style")).tag("style")
+                Text(verbatim: MemorySettingsTab.categoryTitle("environment")).tag("environment")
+            }
+            TextEditor(text: $text)
+                .font(.body)
+                .frame(height: 96)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
+                )
+            HStack {
+                Spacer()
+                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(Localized.string("endpoint.save")) {
+                    onSave(category, trimmed)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmed.isEmpty || trimmed.utf16.count > 500)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+}
+
+// MARK: - 4. Budget & Safety Tab
+
+struct SafetySettingsTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            if let settings = store.settings {
+                Section(Localized.string("settings.safety.budget")) {
+                    Picker(Localized.string("settings.safety.budget.mode"), selection: Binding(
+                        get: { settings.budget.mode },
+                        set: { mode in
+                            var updated = settings.budget
+                            updated.mode = mode
+                            Task { await store.saveBudget(updated) }
+                        }
+                    )) {
+                        Text(verbatim: Localized.string("settings.safety.budget.high")).tag("high")
+                        Text(verbatim: Localized.string("settings.safety.budget.low")).tag("low")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(verbatim: Localized.string(
+                        settings.budget.mode == "low"
+                            ? "settings.safety.budget.lowHelp"
+                            : "settings.safety.budget.highHelp"
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    if settings.budget.mode == "low" {
+                        Toggle(Localized.string("settings.safety.budget.importScan"), isOn: Binding(
+                            get: { settings.budget.lowBudget.importScan },
+                            set: { value in
+                                var updated = settings.budget
+                                updated.lowBudget.importScan = value
+                                Task { await store.saveBudget(updated) }
+                            }
+                        ))
+                        Toggle(Localized.string("settings.safety.budget.rulesAhead"), isOn: Binding(
+                            get: { settings.budget.lowBudget.rulesAhead },
+                            set: { value in
+                                var updated = settings.budget
+                                updated.lowBudget.rulesAhead = value
+                                Task { await store.saveBudget(updated) }
+                            }
+                        ))
+                    }
+                }
+
+                Section(Localized.string("settings.safety.gate")) {
+                    Toggle(Localized.string("settings.safety.gate.link"), isOn: Binding(
+                        get: { settings.gate.link },
+                        set: { value in
+                            var updated = settings.gate
+                            updated.link = value
+                            Task { await store.saveGate(updated) }
+                        }
+                    ))
+                    Toggle(Localized.string("settings.safety.gate.image"), isOn: Binding(
+                        get: { settings.gate.image },
+                        set: { value in
+                            var updated = settings.gate
+                            updated.image = value
+                            Task { await store.saveGate(updated) }
+                        }
+                    ))
+                }
+
+                Section(Localized.string("settings.safety.ownWriting")) {
+                    Text(verbatim: Localized.string("settings.safety.ownWriting.help"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if settings.ownWriting.isEmpty {
+                        Text(verbatim: Localized.string("settings.safety.ownWriting.empty"))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(settings.ownWriting, id: \.self) { path in
+                            HStack {
+                                Text(verbatim: path)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button(Localized.string("credentials.remove")) {
+                                    let next = settings.ownWriting.filter { $0 != path }
+                                    Task { await store.saveOwnWriting(next) }
+                                }
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Spacer()
+                        Button(Localized.string("settings.safety.ownWriting.addFile")) {
+                            Task { await store.addOwnWriting(directories: false) }
+                        }
+                        Button(Localized.string("settings.safety.ownWriting.addFolder")) {
+                            Task { await store.addOwnWriting(directories: true) }
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - 5. Insights & Usage Tab
+
+struct InsightsSettingsTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 10) {
+                    Picker("", selection: $store.period) {
+                        ForEach(InsightsPeriod.allCases) { option in
+                            Text(verbatim: option.localizedTitle).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .onChange(of: store.period) { _, _ in
+                        Task { await store.loadInsights() }
+                    }
+
+                    Spacer()
+
+                    Button(Localized.string("settings.insights.refresh")) {
+                        Task { await store.loadInsights() }
+                    }
+                    Button(Localized.string("settings.insights.export")) {
+                        Task { await store.exportMeasurements() }
+                    }
+                    .disabled(!store.serviceReady)
+                }
+            }
+
+            if let report = store.report {
+                Section(Localized.string("settings.insights.sessions")) {
+                    HStack(spacing: 16) {
+                        MetricTile(
+                            title: Localized.string("settings.insights.sessions.count"),
+                            value: "\(report.sessions.count)"
+                        )
+                        MetricTile(
+                            title: Localized.string("settings.insights.sessions.long"),
+                            value: "\(report.sessions.long)"
+                        )
+                        MetricTile(
+                            title: Localized.string("settings.insights.sessions.median"),
+                            value: Self.formatDuration(report.sessions.medianLength)
+                        )
+                        MetricTile(
+                            title: Localized.string("settings.insights.started"),
+                            value: "\(report.started.operations + report.started.conversations + report.started.rules)"
+                        )
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section(Localized.string("settings.insights.assumptions")) {
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.sessionsWithStart"),
+                        share: report.willingness.sessionsWithStart
+                    )
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.patchesKept"),
+                        share: report.willingness.patchesKept
+                    )
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.displayedAgain"),
+                        share: report.reuse.displayedAgain
+                    )
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.opened"),
+                        share: report.reuse.opened
+                    )
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.inspected"),
+                        share: report.accuracy.inspected
+                    )
+                    ThresholdMeterRow(
+                        label: Localized.string("settings.insights.share.ready"),
+                        share: report.pace.ready
+                    )
+
+                    let listings = report.accuracy.listings
+                    HStack {
+                        Text(verbatim: Localized.string("settings.insights.listings"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(verbatim: Localized.string(
+                            "settings.insights.listingsSummary",
+                            listings.verified,
+                            listings.failed,
+                            listings.pending,
+                            listings.unverified
+                        ))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let usage = store.usage {
+                Section(Localized.string("settings.insights.usage")) {
+                    HStack {
+                        Text(verbatim: Localized.string("settings.insights.usage.total"))
+                            .font(.body.weight(.medium))
+                        Spacer()
+                        Text(verbatim: Self.formatUsage(calls: usage.total.calls, input: usage.total.input, output: usage.total.output, cost: usage.total.cost))
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !usage.byOperation.isEmpty {
+                        ForEach(usage.byOperation) { row in
+                            HStack {
+                                Text(verbatim: row.operation)
+                                    .font(.callout)
+                                Spacer()
+                                Text(verbatim: Self.formatUsage(calls: row.calls, input: row.input, output: row.output, cost: row.cost))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    if !usage.bySource.isEmpty {
+                        ForEach(usage.bySource) { row in
+                            HStack {
+                                Text(verbatim: row.title ?? Localized.string("settings.insights.removedSource"))
+                                    .font(.callout)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(verbatim: Self.formatUsage(calls: row.calls, input: row.input, output: row.output, cost: row.cost))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } else if store.report == nil {
+                Section {
+                    Text(verbatim: Localized.string("credentials.serviceStarting"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private static func formatDuration(_ milliseconds: Double?) -> String {
+        guard let milliseconds else { return "—" }
+        let minutes = Int((milliseconds / 60_000).rounded())
+        return "\(minutes)m"
+    }
+
+    private static func formatUsage(calls: Int, input: Int, output: Int, cost: Double) -> String {
+        let formattedCost = String(format: "$%.4f", cost)
+        return "\(calls) · \(input) in / \(output) out · \(formattedCost)"
+    }
+}
+
+private struct MetricTile: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: value)
+                .font(.title3.weight(.semibold).monospacedDigit())
+            Text(verbatim: title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ThresholdMeterRow: View {
+    let label: String
+    let share: ShareDTO
+
+    var body: some View {
+        let percent = share.ratio.map { Int(($0 * 100).rounded()) }
+        let targetPercent = Int((share.threshold * 100).rounded())
+        let boundPrefix = share.bound == "atMost" ? "≤" : "≥"
+        let tint: Color = switch share.isConfirmed {
+        case .some(true): Color.accentColor
+        case .some(false): Color.orange
+        case .none: Color.secondary.opacity(0.4)
+        }
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: label)
+                    .font(.callout)
+                Spacer()
+                Text(verbatim: percent.map { "\($0)%" } ?? "—")
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(share.isConfirmed == false ? Color.orange : Color.primary)
+                Text(verbatim: "(\(share.count)/\(share.of) · \(boundPrefix)\(targetPercent)%)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let fillWidth = width * CGFloat(min(1, max(0, share.ratio ?? 0)))
+                let tickX = width * CGFloat(min(1, max(0, share.threshold)))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.1))
+                        .frame(height: 6)
+                    if share.ratio != nil {
+                        Capsule()
+                            .fill(tint)
+                            .frame(width: max(4, fillWidth), height: 6)
+                    }
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.65))
+                        .frame(width: 1.5, height: 10)
+                        .offset(x: tickX - 0.75)
+                }
+            }
+            .frame(height: 10)
+        }
+        .padding(.vertical, 2)
+    }
+}

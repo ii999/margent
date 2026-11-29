@@ -8,6 +8,8 @@ enum MainMenu {
         menu.addItem(submenuItem(applicationMenu()))
         menu.addItem(submenuItem(fileMenu()))
         menu.addItem(submenuItem(editMenu()))
+        menu.addItem(submenuItem(viewMenu()))
+        menu.addItem(submenuItem(documentMenu()))
         let window = windowMenu()
         menu.addItem(submenuItem(window))
         NSApp.windowsMenu = window
@@ -22,6 +24,11 @@ enum MainMenu {
             keyEquivalent: ""
         )
         menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.settings"),
+            action: #selector(AppDelegate.showSettings(_:)),
+            keyEquivalent: ","
+        )
         menu.addItem(
             withTitle: Localized.string("menu.modelProviders"),
             action: #selector(AppDelegate.showModelProviders(_:)),
@@ -56,6 +63,22 @@ enum MainMenu {
             action: #selector(AppDelegate.newWindow(_:)),
             keyEquivalent: "n"
         )
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.importFile"),
+            action: #selector(ReaderWindow.importFile(_:)),
+            keyEquivalent: "i"
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.importFolder"),
+            action: #selector(ReaderWindow.importFolder(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.importAddress"),
+            action: #selector(ReaderWindow.importAddress(_:)),
+            keyEquivalent: ""
+        )
         return menu
     }
 
@@ -82,6 +105,75 @@ enum MainMenu {
             withTitle: Localized.string("menu.selectAll"),
             action: #selector(NSText.selectAll(_:)),
             keyEquivalent: "a"
+        )
+        return menu
+    }
+
+    private static func viewMenu() -> NSMenu {
+        let menu = NSMenu(title: Localized.string("menu.view"))
+        let contents = menu.addItem(
+            withTitle: Localized.string("menu.contents"),
+            action: #selector(ReaderWindow.toggleContents(_:)),
+            keyEquivalent: "o"
+        )
+        contents.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(
+            withTitle: Localized.string("menu.appearance"),
+            action: #selector(ReaderWindow.showAppearance(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.folio"),
+            action: #selector(ReaderWindow.openFolio(_:)),
+            keyEquivalent: "/"
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.chat"),
+            action: #selector(ReaderWindow.toggleChat(_:)),
+            keyEquivalent: "j"
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.commandPalette"),
+            action: #selector(ReaderWindow.openCommandPalette(_:)),
+            keyEquivalent: "k"
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.largerText"),
+            action: #selector(ReaderWindow.largerText(_:)),
+            keyEquivalent: "+"
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.smallerText"),
+            action: #selector(ReaderWindow.smallerText(_:)),
+            keyEquivalent: "-"
+        )
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.view.scroll"),
+            action: #selector(ReaderWindow.useScrollingView(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.view.pages"),
+            action: #selector(ReaderWindow.usePagesView(_:)),
+            keyEquivalent: ""
+        )
+        return menu
+    }
+
+    private static func documentMenu() -> NSMenu {
+        let menu = NSMenu(title: Localized.string("menu.document"))
+        menu.addItem(
+            withTitle: Localized.string("menu.backToLibrary"),
+            action: #selector(ReaderWindow.backToLibrary(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: Localized.string("menu.checkUpdates"),
+            action: #selector(ReaderWindow.checkDocumentUpdates(_:)),
+            keyEquivalent: ""
         )
         return menu
     }

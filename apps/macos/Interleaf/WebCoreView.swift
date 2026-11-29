@@ -11,11 +11,12 @@ import os
 /// to an outside address opens in the reader's browser instead.
 ///
 /// The web core asks the shell for file and folder selection, for the device's preferences, for
-/// the newer release the update check found, to save an exported file, and to open outside
-/// addresses, through the `interleaf` script message handler.
+/// native chrome state sync, native Settings/credentials, native context menus and destructive
+/// confirmations, for the newer release the update check found, to save an exported file, and to
+/// open outside addresses, through the `interleaf` script message handler.
 final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     /// The name of the cookie that carries the launch secret; the service reads the same name.
-    static let secretCookieName = "interleaf_secret"
+    nonisolated static let secretCookieName = "interleaf_secret"
     private static let handlerName = "interleaf"
     private static let importExtensions = ["epub", "md", "markdown", "mdown", "mkd", "txt", "text"]
     private static let closeTimeout: Duration = .milliseconds(1500)
@@ -29,9 +30,13 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     var update: (() -> AvailableUpdate?)?
     /// Called when the reader dismisses the notice of a release, with its version.
     var onDismissUpdate: ((String) -> Void)?
-    /// Called when the web core asks for the credentials window, with the provider whose
-    /// credential the reader wants to add, if it names one.
+    /// Called when the web core asks for the credentials section of Settings, with the provider
+    /// whose credential the reader wants to add, if it names one.
     var onOpenCredentials: ((_ provider: String?) -> Void)?
+    /// Called when the web core asks for the native Settings window, optionally naming a tab.
+    var onOpenSettings: ((SettingsTab?) -> Void)?
+    /// Called whenever the web core pushes updated toolbar and outline state.
+    var onChromeStateChange: ((ChromeState) -> Void)?
 
     private var endpoint: ServiceEndpoint?
     /// The measurement events that the page of an earlier run of the service left unsent, as
@@ -45,8 +50,18 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         // A non-persistent store keeps the launch secret, and anything else the page
         // stores, in memory only.
         configuration.websiteDataStore = .nonPersistent()
+        // Signal native macOS chrome synchronously before first paint so web fallback chrome
+        // never flashes.
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: "window.__interleafNativeChrome = true;",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        applyTheme(.current)
         configuration.userContentController.addScriptMessageHandler(
             self,
             contentWorld: .page,
@@ -63,6 +78,12 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
                 self.onTitleChange?(self.webView.title ?? "")
             }
         }
+    }
+
+    /// Keeps the web view's under-page background matched to the active paper theme so overscroll
+    /// and launch frames never flash white.
+    func applyTheme(_ theme: PaperTheme) {
+        webView.underPageBackgroundColor = theme.paperNSColor
     }
 
     /// Restricts the web view to `endpoint`, replaces the secret cookie with the one for
@@ -140,6 +161,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         update = nil
         onDismissUpdate = nil
         onOpenCredentials = nil
+        onOpenSettings = nil
+        onChromeStateChange = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Self.handlerName,
             contentWorld: .page
@@ -158,11 +181,21 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         )
     }
 
-    /// Tells the web core that the device's preferences changed, for example in another window.
+    /// Tells the web core that the device's preferences changed, for example in another window
+    /// or from the native Appearance popover / Settings window.
     func preferencesChanged() async {
         _ = try? await webView.callAsyncJavaScript(
             "window.interleaf?.preferencesChanged?.(preferences);",
             arguments: ["preferences": DevicePreferences.current()],
+            contentWorld: .page
+        )
+    }
+
+    /// Dispatches a native toolbar, popover, or menu command to the web core.
+    func dispatchAction(_ action: [String: Any]) async {
+        _ = try? await webView.callAsyncJavaScript(
+            "window.interleaf?.dispatchAction?.(action);",
+            arguments: ["action": action],
             contentWorld: .page
         )
     }
@@ -311,6 +344,29 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         case "openCredentials":
             onOpenCredentials?(body["provider"] as? String)
             return (nil, nil)
+        case "openSettings":
+            let tab = (body["tab"] as? String).flatMap(SettingsTab.init(rawValue:))
+            onOpenSettings?(tab)
+            return (nil, nil)
+        case "updateChromeState":
+            guard let raw = body["state"] as? [String: Any], let state = ChromeState(message: raw) else {
+                return (nil, "Invalid chrome state.")
+            }
+            onChromeStateChange?(state)
+            return (nil, nil)
+        case "showContextMenu":
+            guard let items = NativeMenuItem.parseList(from: body["items"]),
+                  let x = Self.finiteCoordinate(body["x"]),
+                  let y = Self.finiteCoordinate(body["y"])
+            else {
+                return (nil, "Invalid context menu request.")
+            }
+            return (showNativeContextMenu(items: items, x: x, y: y) ?? NSNull(), nil)
+        case "confirmDestructive":
+            guard let request = ConfirmDestructiveRequest(message: body) else {
+                return (nil, "Invalid confirmation request.")
+            }
+            return (await confirmDestructive(request), nil)
         case "openExternal":
             if let address = body["url"] as? String, let url = URL(string: address) {
                 openExternally(url)
@@ -319,6 +375,78 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         default:
             return (nil, "Unknown command.")
         }
+    }
+
+    private func showNativeContextMenu(items: [NativeMenuItem], x: CGFloat, y: CGFloat) -> String? {
+        guard webView.window != nil else { return nil }
+        let menu = NSMenu()
+        let receiver = MenuChoiceReceiver()
+        for (index, item) in items.enumerated() {
+            if item.separatorBefore && index > 0 {
+                menu.addItem(.separator())
+            }
+            let menuItem = NSMenuItem(
+                title: item.title,
+                action: #selector(MenuChoiceReceiver.choose(_:)),
+                keyEquivalent: ""
+            )
+            menuItem.target = receiver
+            menuItem.representedObject = item.id
+            if let symbol = item.symbol,
+               let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            {
+                if item.destructive {
+                    menuItem.image = image.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? image
+                } else {
+                    menuItem.image = image
+                }
+            }
+            if item.destructive {
+                menuItem.attributedTitle = NSAttributedString(
+                    string: item.title,
+                    attributes: [
+                        .foregroundColor: NSColor.systemRed,
+                        .font: NSFont.menuFont(ofSize: 0),
+                    ]
+                )
+            }
+            menu.addItem(menuItem)
+        }
+        let bounds = webView.bounds
+        let clampedX = min(max(0, x), bounds.width)
+        let clampedY = min(max(0, y), bounds.height)
+        let point = NSPoint(
+            x: clampedX,
+            y: webView.isFlipped ? clampedY : bounds.height - clampedY
+        )
+        _ = menu.popUp(positioning: nil, at: point, in: webView)
+        return receiver.chosenID
+    }
+
+    private func confirmDestructive(_ request: ConfirmDestructiveRequest) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = request.title
+        alert.informativeText = request.message
+        let confirm = alert.addButton(withTitle: request.confirmLabel)
+        confirm.hasDestructiveAction = true
+        let cancel = alert.addButton(withTitle: request.cancelLabel)
+        cancel.keyEquivalent = "\u{1b}"
+        let response: NSApplication.ModalResponse
+        if let window = webView.window {
+            response = await alert.beginSheetModal(for: window)
+        } else {
+            response = alert.runModal()
+        }
+        return response == .alertFirstButtonReturn
+    }
+
+    private static func finiteCoordinate(_ value: Any?) -> CGFloat? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            return nil
+        }
+        let coordinate = CGFloat(number.doubleValue)
+        return coordinate.isFinite ? coordinate : nil
     }
 
     private func choosePaths(directories: Bool) async -> [String] {
@@ -383,6 +511,15 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     private static func url(_ url: URL, isServedBy endpoint: ServiceEndpoint) -> Bool {
         url.scheme == "http" && url.host() == "127.0.0.1" && url.port == endpoint.port
+    }
+}
+
+/// Captures the chosen `NSMenuItem` during a synchronous `NSMenu.popUp` tracking loop.
+private final class MenuChoiceReceiver: NSObject {
+    var chosenID: String?
+
+    @objc func choose(_ sender: NSMenuItem) {
+        chosenID = sender.representedObject as? String
     }
 }
 

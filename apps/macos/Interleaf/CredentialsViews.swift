@@ -1,0 +1,302 @@
+import SwiftUI
+
+/// Observable Keychain & endpoint state owned by `SettingsWindow` on the Models & Credentials tab.
+///
+/// Keychain secrets never leave `ModelCredentials` except over `ServiceProcess`'s standard input
+/// pipe; neither `WKWebView` nor `ServiceClient` HTTP requests ever receive an API key.
+@Observable
+final class CredentialsModel {
+    /// Special provider value that opens the form for a new OpenAI-compatible endpoint.
+    static let newEndpoint = "endpoint"
+
+    var providers: [ModelProvider] = []
+    var withCredential: Set<String> = ModelCredentials.providersWithCredential()
+    var agreed: Set<String> = ModelCredentials.agreed
+    var endpoints: [ModelEndpoint] = ModelEndpoints.all()
+    var agreedEndpoints: Set<String> = ModelEndpoints.agreed()
+    var adding: ModelProvider?
+    var editing: EndpointDraft?
+    var error: String?
+
+    func refresh() {
+        withCredential = ModelCredentials.providersWithCredential()
+        agreed = ModelCredentials.agreed
+        endpoints = ModelEndpoints.all()
+        agreedEndpoints = ModelEndpoints.agreed()
+    }
+
+    func openForm(for provider: String) {
+        refresh()
+        if provider == Self.newEndpoint {
+            editing = EndpointDraft(endpoint: nil)
+        } else if let endpoint = endpoints.first(where: { $0.id == provider }) {
+            editing = EndpointDraft(endpoint: endpoint)
+        } else if let match = providers.first(where: { $0.id == provider }) {
+            adding = match
+        }
+    }
+
+    func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) {
+        do {
+            try ModelEndpoints.save(endpoint, key: key, agreeing: agreeing)
+            editing = nil
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        refresh()
+    }
+
+    func remove(_ endpoint: ModelEndpoint) {
+        do {
+            try ModelEndpoints.remove(endpoint)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        refresh()
+    }
+
+    func add(_ key: String, for provider: ModelProvider) {
+        do {
+            try ModelCredentials.add(key, for: provider.id)
+            adding = nil
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        refresh()
+    }
+
+    func remove(_ provider: ModelProvider) {
+        do {
+            try ModelCredentials.remove(for: provider.id)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        refresh()
+    }
+}
+
+/// The endpoint the form edits: an existing one, or a new one when `endpoint` is nil.
+struct EndpointDraft: Identifiable {
+    let id = UUID()
+    let endpoint: ModelEndpoint?
+}
+
+/// The form to add a credential. For a provider the reader has not agreed to, it holds the
+/// notice, and its button is the agreement.
+struct AddCredentialView: View {
+    let provider: ModelProvider
+    let needsAgreement: Bool
+    let onAdd: (String) -> Void
+    let onCancel: () -> Void
+    @State private var key = ""
+
+    private var trimmedKey: String {
+        key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if needsAgreement {
+                Text(verbatim: Localized.string("notice.title", provider.name))
+                    .font(.headline)
+                ScrollView {
+                    Text(verbatim: Localized.string("notice.body", provider.name, provider.name))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(minHeight: 220)
+            } else {
+                Text(verbatim: Localized.string("credentials.addFor", provider.name))
+                    .font(.headline)
+            }
+            SecureField(Localized.string("credentials.keyField"), text: $key)
+                .textFieldStyle(.roundedBorder)
+            if trimmedKey.utf16.count > ModelCredentials.maximumKeyLength {
+                Text(verbatim: Localized.string("credentials.invalid.keyLength"))
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(Localized.string(needsAgreement ? "notice.agree" : "credentials.add")) {
+                    onAdd(trimmedKey)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmedKey.isEmpty || trimmedKey.utf16.count > ModelCredentials.maximumKeyLength)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+}
+
+/// The form to add or edit an OpenAI-compatible endpoint. When the endpoint is new or its address
+/// has a new origin, it holds the notice naming the endpoint and its host, and its button is the
+/// agreement.
+struct EndpointForm: View {
+    let draft: EndpointDraft
+    let hasStoredKey: Bool
+    let onSave: (ModelEndpoint, String?, Bool) -> Void
+    let onCancel: () -> Void
+
+    @State private var name = ""
+    @State private var baseUrl = ""
+    @State private var key = ""
+    @State private var models: [ModelRow] = [ModelRow()]
+
+    private struct ModelRow: Identifiable {
+        let id = UUID()
+        var modelID = ""
+        var contextWindow = String(ModelEndpoint.defaultContextWindow)
+        var maxTokens = String(ModelEndpoint.defaultMaxTokens)
+    }
+
+    private var endpoint: ModelEndpoint {
+        ModelEndpoint(
+            id: draft.endpoint?.id ?? ModelEndpoint.newID(),
+            name: name,
+            baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            models: models.map { row in
+                ModelEndpoint.Model(
+                    id: row.modelID.trimmingCharacters(in: .whitespacesAndNewlines),
+                    contextWindow: Self.integer(row.contextWindow),
+                    maxTokens: Self.integer(row.maxTokens)
+                )
+            }
+        )
+    }
+
+    private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var keyMissing: Bool { trimmedKey.isEmpty && !hasStoredKey }
+    private var keyTooLong: Bool { trimmedKey.utf16.count > ModelCredentials.maximumKeyLength }
+
+    var body: some View {
+        let endpoint = endpoint
+        let problems = endpoint.problems()
+        let needsAgreement = problems.isEmpty && ModelEndpoints.needsAgreement(endpoint)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: draft.endpoint.map { Localized.string("endpoint.title.edit", $0.name) }
+                ?? Localized.string("endpoint.title.add"))
+                .font(.headline)
+            Form {
+                TextField(Localized.string("endpoint.name"), text: $name)
+                TextField(
+                    Localized.string("endpoint.baseUrl"),
+                    text: $baseUrl,
+                    prompt: Text(verbatim: "https://api.example.com/v1")
+                )
+                Text(verbatim: Localized.string("endpoint.baseUrl.help"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                SecureField(
+                    Localized.string("credentials.keyField"),
+                    text: $key,
+                    prompt: Text(verbatim: Localized.string(hasStoredKey ? "endpoint.key.keep" : "endpoint.key.help"))
+                )
+            }
+            if endpoint.isUnencryptedRemote {
+                Text(verbatim: Localized.string("endpoint.unencrypted"))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: Localized.string("endpoint.models"))
+                .font(.subheadline.weight(.semibold))
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text(verbatim: Localized.string("endpoint.model.id"))
+                    Text(verbatim: Localized.string("endpoint.model.contextWindow"))
+                    Text(verbatim: Localized.string("endpoint.model.maxTokens"))
+                    Color.clear.frame(width: 1, height: 1)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                ForEach($models) { $row in
+                    GridRow {
+                        TextField("", text: $row.modelID).frame(minWidth: 200)
+                        TextField("", text: $row.contextWindow).frame(width: 100)
+                        TextField("", text: $row.maxTokens).frame(width: 90)
+                        Button {
+                            models.removeAll { $0.id == row.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(Localized.string("endpoint.model.remove"))
+                        .disabled(models.count == 1)
+                    }
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            Button(Localized.string("endpoint.model.add")) { models.append(ModelRow()) }
+                .disabled(models.count >= 50)
+            ForEach(messages(for: problems), id: \.self) { message in
+                Text(verbatim: message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if needsAgreement {
+                let named = Localized.string("endpoint.noticeName", endpoint.name, endpoint.host)
+                Divider()
+                Text(verbatim: Localized.string("notice.title", named)).font(.headline)
+                ScrollView {
+                    Text(verbatim: Localized.string("notice.body", named, named))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(minHeight: 160)
+            }
+            HStack {
+                Spacer()
+                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(Localized.string(needsAgreement ? "endpoint.agreeAndSave" : "endpoint.save")) {
+                    onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!problems.isEmpty || keyMissing || keyTooLong)
+            }
+        }
+        .padding(20)
+        .frame(width: 600)
+        .onAppear {
+            guard let existing = draft.endpoint else { return }
+            name = existing.name
+            baseUrl = existing.baseUrl
+            models = existing.models.map { model in
+                ModelRow(
+                    modelID: model.id,
+                    contextWindow: String(model.contextWindow),
+                    maxTokens: String(model.maxTokens)
+                )
+            }
+        }
+    }
+
+    private func messages(for problems: Set<ModelEndpoint.Problem>) -> [String] {
+        var messages: [String] = []
+        if problems.contains(.name) && !name.isEmpty { messages.append(Localized.string("endpoint.invalid.name")) }
+        if problems.contains(.baseUrl) && !baseUrl.isEmpty {
+            messages.append(Localized.string("endpoint.invalid.baseUrl"))
+        }
+        if problems.contains(.models) && models.contains(where: { !$0.modelID.isEmpty }) {
+            messages.append(Localized.string("endpoint.invalid.models"))
+        }
+        if keyMissing && !name.isEmpty && !baseUrl.isEmpty {
+            messages.append(Localized.string("endpoint.invalid.key"))
+        }
+        if keyTooLong { messages.append(Localized.string("credentials.invalid.keyLength")) }
+        return messages
+    }
+
+    private static func integer(_ text: String) -> Int {
+        Int(text.filter { !",_ ' \u{00A0}\u{202F}".contains($0) }) ?? 0
+    }
+}
