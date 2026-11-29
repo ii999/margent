@@ -2007,6 +2007,23 @@
         }
       }
     },
+    "settings.error.unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A settings change could not be confirmed because the local service became unavailable. Confirmed settings will appear once the service reconnects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于本地服务暂时不可用，部分设置更改未能确认保存。服务恢复连接后将显示已确认的设置。"
+          }
+        }
+      }
+    },
     "settings.general.interface": {
       "extractionState": "manual",
       "localizations": {

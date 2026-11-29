@@ -166,6 +166,15 @@ enum SettingsMutation: Sendable {
     }
 }
 
+enum SettingsSyncWarning: Equatable, Sendable {
+    /// An edit could not be confirmed (listener unavailable or service restarting); optimistic
+    /// settings have been cleared until confirmed settings load from the service.
+    case pendingVerification
+    /// Fresh server-confirmed settings have loaded after an interrupted edit; prompt the reader
+    /// to review the confirmed controls shown below.
+    case reviewConfirmed
+}
+
 @Observable
 final class SettingsStore {
     var selectedTab: SettingsTab = .general
@@ -191,7 +200,7 @@ final class SettingsStore {
 
     var isLoading = false
     var error: String?
-    var hasInterruptedSettingsEdits = false
+    var settingsWarning: SettingsSyncWarning?
     var statusNotice: String?
     var editingProfileEntry: ProfileEntryDTO?
 
@@ -206,7 +215,6 @@ final class SettingsStore {
     private var settingsMutationQueue: [SettingsMutation] = []
     private var settingsMutationTask: Task<Void, Never>?
     private var acknowledgedSettings: ServiceSettings?
-    private var hasUndismissedSettingsFailure = false
 
     // Monotonic response guards so an older fetch cannot clobber a newer response.
     private var settingsSequence: UInt64 = 0
@@ -244,13 +252,11 @@ final class SettingsStore {
 
     /// Invalidates the current loopback client, cancels in-flight requests and queued mutations,
     /// and clears stale service state so nothing can reach a freed port during service restart.
-    /// When unacknowledged Safety/Settings edits were interrupted, records a persistent notice
-    /// that survives the reconnect reload until the reader dismisses it.
+    /// When active or queued Safety/Settings edits are interrupted, records a pending-verification
+    /// warning that transitions to review-confirmed once the replacement service supplies fresh
+    /// settings.
     func clearService() {
-        let hadUnacknowledgedEdits =
-            settingsMutationTask != nil
-            || !settingsMutationQueue.isEmpty
-            || hasUndismissedSettingsFailure
+        let hadActiveEdits = settingsMutationTask != nil || !settingsMutationQueue.isEmpty
         serviceGeneration &+= 1
         eventTask?.cancel()
         eventTask = nil
@@ -258,7 +264,6 @@ final class SettingsStore {
         settingsMutationTask = nil
         settingsMutationQueue.removeAll()
         acknowledgedSettings = nil
-        hasUndismissedSettingsFailure = false
         client?.invalidate()
         client = nil
         serviceReady = false
@@ -270,8 +275,8 @@ final class SettingsStore {
         report = nil
         usage = nil
         editingProfileEntry = nil
-        if hadUnacknowledgedEdits {
-            hasInterruptedSettingsEdits = true
+        if hadActiveEdits {
+            settingsWarning = .pendingVerification
         }
     }
 
@@ -283,6 +288,9 @@ final class SettingsStore {
                     switch event {
                     case .connected:
                         await self.loadAgent()
+                        if self.settingsWarning == .pendingVerification {
+                            await self.loadSettings()
+                        }
                     case .agentChanged:
                         self.credentials.refresh()
                         await self.loadAgent()
@@ -337,10 +345,6 @@ final class SettingsStore {
 
     // MARK: - Service Loading & Serialized Mutations
 
-    func clearUndismissedSettingsFailure() {
-        hasUndismissedSettingsFailure = false
-    }
-
     func loadSettings() async {
         guard let client else { return }
         let generation = serviceGeneration
@@ -355,10 +359,11 @@ final class SettingsStore {
             if settingsMutationTask == nil && settingsMutationQueue.isEmpty {
                 acknowledgedSettings = loaded
                 settings = loaded
+                if settingsWarning == .pendingVerification {
+                    settingsWarning = .reviewConfirmed
+                }
             }
-            if !hasUndismissedSettingsFailure {
-                error = nil
-            }
+            error = nil
         } catch {
             guard serviceGeneration == generation, settingsSequence == sequence else { return }
             self.error = error.localizedDescription
@@ -422,12 +427,9 @@ final class SettingsStore {
                 }
                 settings = projected
                 settingsSequence &+= 1
-                hasUndismissedSettingsFailure = false
                 error = nil
             } catch {
                 guard serviceGeneration == generation else { return }
-                hasUndismissedSettingsFailure = true
-                self.error = error.localizedDescription
                 // Re-sync visible state with the authoritative server snapshot after a failure.
                 if let refreshed = try? await client.getSettings(), serviceGeneration == generation {
                     acknowledgedSettings = refreshed
@@ -437,10 +439,19 @@ final class SettingsStore {
                     }
                     settings = projected
                     settingsSequence &+= 1
+                    self.error = error.localizedDescription
                 } else if serviceGeneration == generation {
-                    // Both the mutation and recovery read failed (for example, the listener
-                    // closed while exiting before the supervisor observed process termination).
-                    hasInterruptedSettingsEdits = true
+                    // Both the write and recovery read failed (for example, the listener closed
+                    // while exiting). Clear optimistic controls immediately so no unconfirmed
+                    // switch stays visible, drop remaining queued edits, and wait for confirmed
+                    // settings on reconnect.
+                    settingsMutationQueue.removeAll()
+                    acknowledgedSettings = nil
+                    settings = nil
+                    settingsSequence &+= 1
+                    self.error = nil
+                    settingsWarning = .pendingVerification
+                    return
                 }
             }
         }
@@ -683,16 +694,20 @@ private struct SettingsRootView: View {
 
             Divider()
 
-            if store.hasInterruptedSettingsEdits {
+            if let warning = store.settingsWarning {
+                let messageKey = switch warning {
+                case .pendingVerification: "settings.error.unconfirmed"
+                case .reviewConfirmed: "settings.error.interrupted"
+                }
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                    Text(verbatim: Localized.string("settings.error.interrupted"))
+                    Text(verbatim: Localized.string(messageKey))
                         .font(.callout)
                         .foregroundStyle(.primary)
                     Spacer()
                     Button(Localized.string("action.dismiss")) {
-                        store.hasInterruptedSettingsEdits = false
+                        store.settingsWarning = nil
                     }
                     .buttonStyle(.borderless)
                 }
@@ -711,7 +726,6 @@ private struct SettingsRootView: View {
                     Spacer()
                     Button(Localized.string("action.dismiss")) {
                         store.error = nil
-                        store.clearUndismissedSettingsFailure()
                     }
                     .buttonStyle(.borderless)
                 }
