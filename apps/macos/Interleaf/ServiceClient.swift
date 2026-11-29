@@ -1,14 +1,23 @@
 import Foundation
 import os
 
-/// Loopback-only HTTP client for native macOS Settings views to read and update local service
-/// settings, active model selection, reader memory, and reading measurements.
+nonisolated enum ServiceStreamEvent: Sendable {
+    case connected
+    case agentChanged
+    case settingsChanged
+    case readerMemoryChanged
+}
+
+/// Loopback-only HTTP and WebSocket client for native macOS Settings views to read, update, and
+/// observe local service settings, active model selection, reader memory, and measurements.
 ///
 /// Security invariants:
-/// - Requests target only `http://127.0.0.1:<endpoint.port>` on an ephemeral URLSession with no
-///   persistent cookies or cache.
-/// - Every HTTP redirect is refused (`LoopbackNoRedirects`), ensuring `LaunchSecret` can never be
-///   forwarded to another host or port.
+/// - Requests and WebSocket upgrades target only `127.0.0.1:<endpoint.port>` on an ephemeral
+///   URLSession with no persistent cookies or cache.
+/// - Every HTTP redirect is refused (`LoopbackNoRedirects`) at the session delegate level,
+///   ensuring `LaunchSecret` can never be forwarded to another host or port.
+/// - `invalidate()` cancels every in-flight HTTP request and WebSocket immediately when the child
+///   service exits, preventing any request from hitting a freed port during restart.
 /// - Neither `LaunchSecret` nor any API key is ever logged, and Keychain credentials are never
 ///   transmitted over HTTP (they travel solely over `ServiceProcess` stdin).
 nonisolated final class ServiceClient: Sendable {
@@ -27,11 +36,68 @@ nonisolated final class ServiceClient: Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: configuration, delegate: redirectBlocker, delegateQueue: nil)
     }
 
     deinit {
         session.invalidateAndCancel()
+    }
+
+    /// Cancels every in-flight HTTP request and WebSocket task immediately.
+    func invalidate() {
+        session.invalidateAndCancel()
+    }
+
+    /// Subscribes to the local service's `/events` WebSocket stream for real-time updates such as
+    /// `agentChanged` (after async Keychain handover), `settingsChanged`, and `readerMemoryChanged`.
+    func eventStream() -> AsyncStream<ServiceStreamEvent> {
+        AsyncStream { continuation in
+            guard let url = try? loopbackEventsURL() else {
+                continuation.finish()
+                return
+            }
+            var request = URLRequest(url: url)
+            request.setValue("http://127.0.0.1:\(endpoint.port)", forHTTPHeaderField: "Origin")
+            request.setValue("\(WebCoreView.secretCookieName)=\(secret.value)", forHTTPHeaderField: "Cookie")
+
+            let socket = session.webSocketTask(with: request)
+            let receiveTask = Task {
+                socket.resume()
+                while !Task.isCancelled {
+                    do {
+                        let message = try await socket.receive()
+                        let data: Data? = switch message {
+                        case .string(let text): Data(text.utf8)
+                        case .data(let raw): raw
+                        @unknown default: nil
+                        }
+                        guard let data,
+                              let header = try? JSONDecoder().decode(ServiceEventHeader.self, from: data)
+                        else { continue }
+                        switch header.type {
+                        case "hello":
+                            continuation.yield(.connected)
+                        case "agentChanged":
+                            continuation.yield(.agentChanged)
+                        case "settingsChanged":
+                            continuation.yield(.settingsChanged)
+                        case "readerMemoryChanged":
+                            continuation.yield(.readerMemoryChanged)
+                        default:
+                            break
+                        }
+                    } catch {
+                        break
+                    }
+                }
+                socket.cancel(with: .normalClosure, reason: nil)
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                receiveTask.cancel()
+                socket.cancel(with: .goingAway, reason: nil)
+            }
+        }
     }
 
     // MARK: - Settings
@@ -192,10 +258,34 @@ nonisolated final class ServiceClient: Sendable {
         return url
     }
 
+    /// Constructs the WebSocket URL strictly pinned to `ws://127.0.0.1:<endpoint.port>/events`.
+    private func loopbackEventsURL() throws -> URL {
+        guard (1...65535).contains(endpoint.port) else {
+            throw ServiceClientError.invalidPath
+        }
+        var components = URLComponents()
+        components.scheme = "ws"
+        components.host = "127.0.0.1"
+        components.port = endpoint.port
+        components.path = "/events"
+        guard let url = components.url,
+              url.scheme == "ws",
+              url.host() == "127.0.0.1",
+              url.port == endpoint.port
+        else {
+            throw ServiceClientError.invalidPath
+        }
+        return url
+    }
+
     /// Validates a lowercase UUID v4 matching `MemoryId` in `packages/protocol/src/memory.ts`.
     private static func isValidMemoryID(_ id: String) -> Bool {
         id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/) != nil
     }
+}
+
+private nonisolated struct ServiceEventHeader: Decodable {
+    let type: String
 }
 
 private final class LoopbackNoRedirects: NSObject, URLSessionTaskDelegate, Sendable {

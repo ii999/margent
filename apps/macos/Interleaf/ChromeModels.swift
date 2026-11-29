@@ -270,15 +270,22 @@ nonisolated struct ConfirmDestructiveRequest: Sendable {
     let confirmLabel: String
     let cancelLabel: String
 
+    private static let maxRawLength = 50_000
+
     init?(message body: [String: Any]) {
-        guard let title = body["title"] as? String, !title.isEmpty, title.count <= 300,
-              let message = body["message"] as? String, !message.isEmpty, message.count <= 2000,
-              let confirmLabel = body["confirmLabel"] as? String, !confirmLabel.isEmpty, confirmLabel.count <= 100,
-              let cancelLabel = body["cancelLabel"] as? String, !cancelLabel.isEmpty, cancelLabel.count <= 100
+        guard let rawTitle = body["title"] as? String, !rawTitle.isEmpty, rawTitle.count <= Self.maxRawLength,
+              let rawMessage = body["message"] as? String, !rawMessage.isEmpty, rawMessage.count <= Self.maxRawLength,
+              let rawConfirm = body["confirmLabel"] as? String, !rawConfirm.isEmpty, rawConfirm.count <= Self.maxRawLength,
+              let rawCancel = body["cancelLabel"] as? String, !rawCancel.isEmpty, rawCancel.count <= Self.maxRawLength
         else { return nil }
-        self.title = title
-        self.message = message
-        self.confirmLabel = confirmLabel
-        self.cancelLabel = cancelLabel
+        self.title = Self.truncate(rawTitle, limit: 240)
+        self.message = Self.truncate(rawMessage, limit: 2000)
+        self.confirmLabel = Self.truncate(rawConfirm, limit: 100)
+        self.cancelLabel = Self.truncate(rawCancel, limit: 100)
+    }
+
+    private static func truncate(_ value: String, limit: Int) -> String {
+        guard value.count > limit else { return value }
+        return String(value.prefix(max(1, limit - 1))) + "…"
     }
 }

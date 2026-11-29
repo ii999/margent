@@ -8,6 +8,7 @@ import os
 final class ServiceSupervisor {
     enum Event {
         case ready(ServiceEndpoint, LaunchSecret)
+        case unavailable
         case failed(any Error)
     }
 
@@ -54,6 +55,7 @@ final class ServiceSupervisor {
 
     func stop() async {
         isStopping = true
+        onEvent(.unavailable)
         await current?.stop()
         current = nil
     }
@@ -101,6 +103,7 @@ final class ServiceSupervisor {
 
     private func serviceExited(status: Int32) {
         current = nil
+        onEvent(.unavailable)
         guard !isStopping else { return }
         forgetStarts(before: .now)
         if recentStarts.count >= Self.maximumRecentStarts {

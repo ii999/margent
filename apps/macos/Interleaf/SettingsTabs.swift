@@ -465,9 +465,7 @@ struct SafetySettingsTab: View {
                     Picker(Localized.string("settings.safety.budget.mode"), selection: Binding(
                         get: { settings.budget.mode },
                         set: { mode in
-                            var updated = settings.budget
-                            updated.mode = mode
-                            Task { await store.saveBudget(updated) }
+                            store.enqueueSettingsMutation(.setBudgetMode(mode))
                         }
                     )) {
                         Text(verbatim: Localized.string("settings.safety.budget.high")).tag("high")
@@ -488,17 +486,13 @@ struct SafetySettingsTab: View {
                         Toggle(Localized.string("settings.safety.budget.importScan"), isOn: Binding(
                             get: { settings.budget.lowBudget.importScan },
                             set: { value in
-                                var updated = settings.budget
-                                updated.lowBudget.importScan = value
-                                Task { await store.saveBudget(updated) }
+                                store.enqueueSettingsMutation(.setLowBudgetImportScan(value))
                             }
                         ))
                         Toggle(Localized.string("settings.safety.budget.rulesAhead"), isOn: Binding(
                             get: { settings.budget.lowBudget.rulesAhead },
                             set: { value in
-                                var updated = settings.budget
-                                updated.lowBudget.rulesAhead = value
-                                Task { await store.saveBudget(updated) }
+                                store.enqueueSettingsMutation(.setLowBudgetRulesAhead(value))
                             }
                         ))
                     }
@@ -508,17 +502,13 @@ struct SafetySettingsTab: View {
                     Toggle(Localized.string("settings.safety.gate.link"), isOn: Binding(
                         get: { settings.gate.link },
                         set: { value in
-                            var updated = settings.gate
-                            updated.link = value
-                            Task { await store.saveGate(updated) }
+                            store.enqueueSettingsMutation(.setGateLink(value))
                         }
                     ))
                     Toggle(Localized.string("settings.safety.gate.image"), isOn: Binding(
                         get: { settings.gate.image },
                         set: { value in
-                            var updated = settings.gate
-                            updated.image = value
-                            Task { await store.saveGate(updated) }
+                            store.enqueueSettingsMutation(.setGateImage(value))
                         }
                     ))
                 }
@@ -541,8 +531,7 @@ struct SafetySettingsTab: View {
                                     .truncationMode(.middle)
                                 Spacer()
                                 Button(Localized.string("credentials.remove")) {
-                                    let next = settings.ownWriting.filter { $0 != path }
-                                    Task { await store.saveOwnWriting(next) }
+                                    store.enqueueSettingsMutation(.removeOwnWriting(path))
                                 }
                             }
                         }

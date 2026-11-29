@@ -288,11 +288,15 @@ export const shell = {
     readonly cancelLabel: string;
   }): Promise<boolean | null> {
     if (!this.usesNativeChrome) return null;
-    const confirmed = await handler()?.postMessage({
-      command: "confirmDestructive",
-      ...options,
-    });
-    return confirmed === true;
+    try {
+      const confirmed = await handler()?.postMessage({
+        command: "confirmDestructive",
+        ...options,
+      });
+      return confirmed === true;
+    } catch {
+      return null;
+    }
   },
 
   /** The newer release that the shell's update check found and the reader has not dismissed. */

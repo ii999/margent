@@ -30,6 +30,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Clears the active service client and cancels all outstanding requests immediately when the
+    /// service child exits or shuts down.
+    func clearService() {
+        store.clearService()
+    }
+
     /// Syncs the Settings window appearance to the active paper theme.
     func applyTheme(_ theme: PaperTheme) {
         store.syncDevicePreferences()
@@ -113,6 +119,53 @@ enum InsightsPeriod: String, CaseIterable, Identifiable {
     }
 }
 
+/// Field-level mutations applied serially against the latest server-acknowledged `ServiceSettings`
+/// so rapid overlapping edits never overwrite each other with stale form snapshots.
+enum SettingsMutation: Sendable {
+    case setBudgetMode(String)
+    case setLowBudgetImportScan(Bool)
+    case setLowBudgetRulesAhead(Bool)
+    case setGateLink(Bool)
+    case setGateImage(Bool)
+    case addOwnWriting([String])
+    case removeOwnWriting(String)
+
+    enum Section {
+        case budget
+        case gate
+        case ownWriting
+    }
+
+    var section: Section {
+        switch self {
+        case .setBudgetMode, .setLowBudgetImportScan, .setLowBudgetRulesAhead: .budget
+        case .setGateLink, .setGateImage: .gate
+        case .addOwnWriting, .removeOwnWriting: .ownWriting
+        }
+    }
+
+    func apply(to settings: inout ServiceSettings) {
+        switch self {
+        case .setBudgetMode(let mode):
+            settings.budget.mode = mode
+        case .setLowBudgetImportScan(let enabled):
+            settings.budget.lowBudget.importScan = enabled
+        case .setLowBudgetRulesAhead(let enabled):
+            settings.budget.lowBudget.rulesAhead = enabled
+        case .setGateLink(let enabled):
+            settings.gate.link = enabled
+        case .setGateImage(let enabled):
+            settings.gate.image = enabled
+        case .addOwnWriting(let additions):
+            for path in additions where !settings.ownWriting.contains(path) {
+                settings.ownWriting.append(path)
+            }
+        case .removeOwnWriting(let target):
+            settings.ownWriting.removeAll { $0 == target }
+        }
+    }
+}
+
 @Observable
 final class SettingsStore {
     var selectedTab: SettingsTab = .general
@@ -145,6 +198,20 @@ final class SettingsStore {
     var hostWindow: (() -> NSWindow?)?
 
     private var client: ServiceClient?
+    private var serviceGeneration: UInt64 = 0
+    private var eventTask: Task<Void, Never>?
+
+    // Serial FIFO settings mutation state.
+    private var settingsMutationQueue: [SettingsMutation] = []
+    private var settingsMutationTask: Task<Void, Never>?
+    private var acknowledgedSettings: ServiceSettings?
+
+    // Monotonic response guards so an older fetch cannot clobber a newer response.
+    private var settingsSequence: UInt64 = 0
+    private var agentSequence: UInt64 = 0
+    private var memorySequence: UInt64 = 0
+    private var insightsSequence: UInt64 = 0
+
     private var credentialObserver: NotificationObserverToken?
 
     init() {
@@ -154,22 +221,74 @@ final class SettingsStore {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.credentials.refresh()
-                Task {
-                    // Allow the service supervisor a moment to hand over updated keys over stdin.
-                    try? await Task.sleep(for: .milliseconds(350))
-                    await self.loadAgent()
-                }
+                // Immediately update local Keychain badges; the active model picker refreshes when
+                // the service broadcasts `agentChanged` over `/events` after accepting the stdin handover.
+                self?.credentials.refresh()
             }
         }
         credentialObserver = NotificationObserverToken(token)
     }
 
     func setService(endpoint: ServiceEndpoint, secret: LaunchSecret) {
-        client = ServiceClient(endpoint: endpoint, secret: secret)
+        clearService()
+        serviceGeneration &+= 1
+        let generation = serviceGeneration
+        let nextClient = ServiceClient(endpoint: endpoint, secret: secret)
+        client = nextClient
         credentials.providers = endpoint.providers
         serviceReady = true
+        startEventStream(client: nextClient, generation: generation)
+    }
+
+    /// Invalidates the current loopback client, cancels in-flight requests and queued mutations,
+    /// and clears stale service state so nothing can reach a freed port during service restart.
+    func clearService() {
+        serviceGeneration &+= 1
+        eventTask?.cancel()
+        eventTask = nil
+        settingsMutationTask?.cancel()
+        settingsMutationTask = nil
+        settingsMutationQueue.removeAll()
+        acknowledgedSettings = nil
+        client?.invalidate()
+        client = nil
+        serviceReady = false
+        isLoading = false
+        settings = nil
+        agent = nil
+        profile = []
+        history = nil
+        report = nil
+        usage = nil
+        editingProfileEntry = nil
+    }
+
+    private func startEventStream(client: ServiceClient, generation: UInt64) {
+        eventTask = Task { [weak self] in
+            while !Task.isCancelled {
+                for await event in client.eventStream() {
+                    guard let self, self.serviceGeneration == generation, !Task.isCancelled else { return }
+                    switch event {
+                    case .connected:
+                        await self.loadAgent()
+                    case .agentChanged:
+                        self.credentials.refresh()
+                        await self.loadAgent()
+                    case .settingsChanged:
+                        if self.settingsMutationTask == nil && self.settingsMutationQueue.isEmpty {
+                            await self.loadSettings()
+                        }
+                    case .readerMemoryChanged:
+                        if self.selectedTab == .memory {
+                            await self.loadMemory()
+                        }
+                    }
+                }
+                guard let self, self.serviceGeneration == generation, !Task.isCancelled else { return }
+                // Reconnect briefly if the same live service instance dropped the socket.
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     func syncDevicePreferences() {
@@ -202,74 +321,108 @@ final class SettingsStore {
         }
     }
 
-    // MARK: - Service Loading & Mutations
+    // MARK: - Service Loading & Serialized Mutations
 
     func loadSettings() async {
         guard let client else { return }
+        let generation = serviceGeneration
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         isLoading = true
-        defer { isLoading = false }
+        defer { if serviceGeneration == generation { isLoading = false } }
         do {
-            settings = try await client.getSettings()
+            let loaded = try await client.getSettings()
+            guard serviceGeneration == generation, settingsSequence == sequence else { return }
+            // Do not clobber optimistic or acknowledged state while local edits are queued or in flight.
+            if settingsMutationTask == nil && settingsMutationQueue.isEmpty {
+                acknowledgedSettings = loaded
+                settings = loaded
+            }
             error = nil
         } catch {
+            guard serviceGeneration == generation, settingsSequence == sequence else { return }
             self.error = error.localizedDescription
         }
     }
 
-    func loadAgent() async {
-        guard let client else { return }
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            agent = try await client.getAgent()
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+    func enqueueSettingsMutation(_ mutation: SettingsMutation) {
+        guard client != nil else { return }
+        // Optimistically apply to visible state so rapid clicks reflect immediately.
+        if var optimistic = settings {
+            mutation.apply(to: &optimistic)
+            settings = optimistic
+        }
+        settingsMutationQueue.append(mutation)
+        if settingsMutationTask == nil {
+            let generation = serviceGeneration
+            settingsMutationTask = Task { [weak self] in
+                await self?.drainSettingsMutations(generation: generation)
+            }
         }
     }
 
-    func setModel(_ choice: ModelChoiceDTO?) async {
-        guard let client else { return }
-        do {
-            agent = try await client.setModel(choice)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+    private func drainSettingsMutations(generation: UInt64) async {
+        defer {
+            if serviceGeneration == generation {
+                settingsMutationTask = nil
+            }
         }
-    }
+        while !settingsMutationQueue.isEmpty {
+            guard serviceGeneration == generation, let client else {
+                settingsMutationQueue.removeAll()
+                return
+            }
+            let next = settingsMutationQueue.removeFirst()
+            do {
+                var base: ServiceSettings
+                if let acknowledged = acknowledgedSettings {
+                    base = acknowledged
+                } else {
+                    let fetched = try await client.getSettings()
+                    guard serviceGeneration == generation else { return }
+                    acknowledgedSettings = fetched
+                    base = fetched
+                }
 
-    func saveBudget(_ budget: BudgetSettingsDTO) async {
-        guard let client else { return }
-        do {
-            settings = try await client.setBudget(budget)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    func saveGate(_ gate: GateSettingsDTO) async {
-        guard let client else { return }
-        do {
-            settings = try await client.setGate(gate)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    func saveOwnWriting(_ paths: [String]) async {
-        guard let client else { return }
-        do {
-            settings = try await client.setOwnWriting(paths)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+                next.apply(to: &base)
+                let confirmed: ServiceSettings = switch next.section {
+                case .budget:
+                    try await client.setBudget(base.budget)
+                case .gate:
+                    try await client.setGate(base.gate)
+                case .ownWriting:
+                    try await client.setOwnWriting(base.ownWriting)
+                }
+                guard serviceGeneration == generation else { return }
+                acknowledgedSettings = confirmed
+                // Rebuild visible state from the confirmed server snapshot plus any still-queued edits.
+                var projected = confirmed
+                for pending in settingsMutationQueue {
+                    pending.apply(to: &projected)
+                }
+                settings = projected
+                settingsSequence &+= 1
+                error = nil
+            } catch {
+                guard serviceGeneration == generation else { return }
+                self.error = error.localizedDescription
+                // Re-sync visible state with the authoritative server snapshot after a failure.
+                if let refreshed = try? await client.getSettings(), serviceGeneration == generation {
+                    acknowledgedSettings = refreshed
+                    var projected = refreshed
+                    for pending in settingsMutationQueue {
+                        pending.apply(to: &projected)
+                    }
+                    settings = projected
+                    settingsSequence &+= 1
+                }
+            }
         }
     }
 
     func addOwnWriting(directories: Bool) async {
-        guard let current = settings else { return }
+        guard serviceReady else { return }
+        let generation = serviceGeneration
         let panel = NSOpenPanel()
         panel.canChooseFiles = !directories
         panel.canChooseDirectories = directories
@@ -281,42 +434,77 @@ final class SettingsStore {
         } else {
             response = panel.runModal()
         }
-        guard response == .OK else { return }
-        var paths = current.ownWriting
-        for url in panel.urls {
-            let path = url.path(percentEncoded: false)
-            if !paths.contains(path) {
-                paths.append(path)
-            }
+        guard response == .OK, serviceGeneration == generation else { return }
+        let pickedPaths = panel.urls.map { $0.path(percentEncoded: false) }
+        guard !pickedPaths.isEmpty else { return }
+        enqueueSettingsMutation(.addOwnWriting(pickedPaths))
+    }
+
+    func loadAgent() async {
+        guard let client else { return }
+        let generation = serviceGeneration
+        agentSequence &+= 1
+        let sequence = agentSequence
+        do {
+            let loaded = try await client.getAgent()
+            guard serviceGeneration == generation, agentSequence == sequence else { return }
+            agent = loaded
+            error = nil
+        } catch {
+            guard serviceGeneration == generation, agentSequence == sequence else { return }
+            self.error = error.localizedDescription
         }
-        await saveOwnWriting(paths)
+    }
+
+    func setModel(_ choice: ModelChoiceDTO?) async {
+        guard let client else { return }
+        let generation = serviceGeneration
+        agentSequence &+= 1
+        let sequence = agentSequence
+        do {
+            let updated = try await client.setModel(choice)
+            guard serviceGeneration == generation, agentSequence == sequence else { return }
+            agent = updated
+            error = nil
+        } catch {
+            guard serviceGeneration == generation, agentSequence == sequence else { return }
+            self.error = error.localizedDescription
+        }
     }
 
     func loadMemory() async {
         guard let client else { return }
+        let generation = serviceGeneration
+        memorySequence &+= 1
+        let sequence = memorySequence
         isLoading = true
-        defer { isLoading = false }
+        defer { if serviceGeneration == generation { isLoading = false } }
         do {
             async let profileResp = client.getProfile()
             async let historyResp = client.getHistory()
             let (p, h) = try await (profileResp, historyResp)
+            guard serviceGeneration == generation, memorySequence == sequence else { return }
             profile = p.entries
             history = h
             error = nil
         } catch {
+            guard serviceGeneration == generation, memorySequence == sequence else { return }
             self.error = error.localizedDescription
         }
     }
 
     func addProfileEntry(category: String, text: String) async -> Bool {
         guard let client else { return false }
+        let generation = serviceGeneration
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         do {
             _ = try await client.addProfileEntry(category: category, text: trimmed)
+            guard serviceGeneration == generation else { return false }
             await loadMemory()
             return true
         } catch {
+            guard serviceGeneration == generation else { return false }
             self.error = error.localizedDescription
             return false
         }
@@ -324,14 +512,17 @@ final class SettingsStore {
 
     func updateProfileEntry(id: String, category: String, text: String) async -> Bool {
         guard let client else { return false }
+        let generation = serviceGeneration
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         do {
             _ = try await client.updateProfileEntry(id: id, category: category, text: trimmed)
+            guard serviceGeneration == generation else { return false }
             editingProfileEntry = nil
             await loadMemory()
             return true
         } catch {
+            guard serviceGeneration == generation else { return false }
             self.error = error.localizedDescription
             return false
         }
@@ -339,26 +530,34 @@ final class SettingsStore {
 
     func deleteProfileEntry(id: String) async {
         guard let client else { return }
+        let generation = serviceGeneration
         do {
             try await client.deleteProfileEntry(id: id)
+            guard serviceGeneration == generation else { return }
             profile.removeAll { $0.id == id }
             error = nil
         } catch {
+            guard serviceGeneration == generation else { return }
             self.error = error.localizedDescription
         }
     }
 
     func deleteHistoryRecord(id: String) async {
         guard let client else { return }
+        let generation = serviceGeneration
         do {
             try await client.deleteHistoryRecord(id: id)
+            guard serviceGeneration == generation else { return }
             await loadMemory()
         } catch {
+            guard serviceGeneration == generation else { return }
             self.error = error.localizedDescription
         }
     }
 
     func confirmAndClearHistory() async {
+        guard serviceReady else { return }
+        let generation = serviceGeneration
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = Localized.string("settings.memory.clearHistory.title")
@@ -373,36 +572,45 @@ final class SettingsStore {
         } else {
             response = alert.runModal()
         }
-        guard response == .alertFirstButtonReturn, let client else { return }
+        guard response == .alertFirstButtonReturn, serviceGeneration == generation, let client else { return }
         do {
             try await client.clearHistory()
+            guard serviceGeneration == generation else { return }
             await loadMemory()
         } catch {
+            guard serviceGeneration == generation else { return }
             self.error = error.localizedDescription
         }
     }
 
     func loadInsights() async {
         guard let client else { return }
+        let generation = serviceGeneration
+        insightsSequence &+= 1
+        let sequence = insightsSequence
         isLoading = true
-        defer { isLoading = false }
+        defer { if serviceGeneration == generation { isLoading = false } }
         let periodDTO = period.toDTO()
         do {
             async let reportResp = client.measurementReport(period: periodDTO)
             async let usageResp = client.usageSummary(period: periodDTO)
             let (r, u) = try await (reportResp, usageResp)
+            guard serviceGeneration == generation, insightsSequence == sequence else { return }
             report = r
             usage = u
             error = nil
         } catch {
+            guard serviceGeneration == generation, insightsSequence == sequence else { return }
             self.error = error.localizedDescription
         }
     }
 
     func exportMeasurements() async {
         guard let client else { return }
+        let generation = serviceGeneration
         do {
             let data = try await client.measurementExportData(period: period.toDTO())
+            guard serviceGeneration == generation else { return }
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "interleaf-measurements.json"
             panel.allowedContentTypes = [.json]
@@ -415,9 +623,12 @@ final class SettingsStore {
             }
             guard response == .OK, let url = panel.url else { return }
             try data.write(to: url, options: .atomic)
-            statusNotice = Localized.string("settings.insights.exported")
-            error = nil
+            if serviceGeneration == generation {
+                statusNotice = Localized.string("settings.insights.exported")
+                error = nil
+            }
         } catch {
+            guard serviceGeneration == generation else { return }
             self.error = error.localizedDescription
         }
     }

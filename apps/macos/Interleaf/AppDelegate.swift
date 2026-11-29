@@ -130,7 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // The first check runs once the service, and with it the web core, is ready.
             updateCheck.apply()
+        case .unavailable:
+            service = nil
+            settingsWindow.clearService()
         case .failed(let error):
+            service = nil
+            settingsWindow.clearService()
             showStartFailure(error)
         }
     }
