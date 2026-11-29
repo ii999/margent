@@ -89,7 +89,7 @@ final class ServiceProcess {
     private var readinessTimer: Task<Void, Never>?
     private var isReady = false
     private var isStopping = false
-    private var hasExited = false
+    private(set) var hasExited = false
 
     init(bundle: ServiceBundle) {
         self.bundle = bundle

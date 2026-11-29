@@ -66,22 +66,30 @@ final class ServiceSupervisor {
         forgetStarts(before: now)
         recentStarts.append(now)
 
+        var startedProcess: ServiceProcess?
         do {
             let bundle = try ServiceBundle.locate()
             let secret = try LaunchSecret.generate()
             let dataFolder = try Self.dataFolder()
             let process = ServiceProcess(bundle: bundle)
-            process.onUnexpectedExit = { [weak self] status in
-                self?.serviceExited(status: status)
+            startedProcess = process
+            process.onUnexpectedExit = { [weak self, weak process] status in
+                guard let self, let process else { return }
+                self.serviceExited(process: process, status: status)
             }
             current = process
             let endpoint = try await process.start(secret: secret, dataFolder: dataFolder)
+            // Do not announce readiness if shutdown began or this child already exited while
+            // the startup continuation was resuming.
+            guard !isStopping, current === process, !process.hasExited else { return }
             // The web view opens without waiting for the keys; the service tells it when they
             // arrive.
             onEvent(.ready(endpoint, secret))
             await sendCredentials()
         } catch {
-            current = nil
+            if let startedProcess, current === startedProcess {
+                current = nil
+            }
             guard !isStopping else { return }
             logger.error("The service could not be started: \(error.localizedDescription, privacy: .public)")
             onEvent(.failed(error))
@@ -101,7 +109,8 @@ final class ServiceSupervisor {
         return folder
     }
 
-    private func serviceExited(status: Int32) {
+    private func serviceExited(process: ServiceProcess, status: Int32) {
+        guard current === process else { return }
         current = nil
         onEvent(.unavailable)
         guard !isStopping else { return }

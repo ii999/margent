@@ -1973,6 +1973,23 @@
         }
       }
     },
+    "settings.error.interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some settings changes were interrupted while the service restarted. Review the settings shown below."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务重启期间部分设置更改被中断，未能确认保存。请检查下方当前设置。"
+          }
+        }
+      }
+    },
     "settings.error.request": {
       "extractionState": "manual",
       "localizations": {

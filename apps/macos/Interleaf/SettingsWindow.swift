@@ -191,6 +191,7 @@ final class SettingsStore {
 
     var isLoading = false
     var error: String?
+    var hasInterruptedSettingsEdits = false
     var statusNotice: String?
     var editingProfileEntry: ProfileEntryDTO?
 
@@ -242,7 +243,10 @@ final class SettingsStore {
 
     /// Invalidates the current loopback client, cancels in-flight requests and queued mutations,
     /// and clears stale service state so nothing can reach a freed port during service restart.
+    /// When unacknowledged Safety/Settings edits were interrupted, records a persistent notice
+    /// that survives the reconnect reload until the reader dismisses it.
     func clearService() {
+        let hadUnacknowledgedEdits = settingsMutationTask != nil || !settingsMutationQueue.isEmpty
         serviceGeneration &+= 1
         eventTask?.cancel()
         eventTask = nil
@@ -261,6 +265,9 @@ final class SettingsStore {
         report = nil
         usage = nil
         editingProfileEntry = nil
+        if hadUnacknowledgedEdits {
+            hasInterruptedSettingsEdits = true
+        }
     }
 
     private func startEventStream(client: ServiceClient, generation: UInt64) {
@@ -656,6 +663,24 @@ private struct SettingsRootView: View {
             .padding(.bottom, 10)
 
             Divider()
+
+            if store.hasInterruptedSettingsEdits {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(verbatim: Localized.string("settings.error.interrupted"))
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Button(Localized.string("action.dismiss")) {
+                        store.hasInterruptedSettingsEdits = false
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.10))
+            }
 
             if let error = store.error {
                 HStack(spacing: 8) {

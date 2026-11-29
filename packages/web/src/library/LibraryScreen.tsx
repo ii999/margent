@@ -174,8 +174,9 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
   const requestRemove = useCallback(
     async (source: SourceSummary) => {
+      const titleChars = Array.from(source.title);
       const displayTitle =
-        source.title.length > 120 ? `${source.title.slice(0, 119)}…` : source.title;
+        titleChars.length > 120 ? `${titleChars.slice(0, 119).join("")}…` : source.title;
       const nativeChoice = await shell.confirmDestructive({
         title: t("library.removeTitle", { title: displayTitle }),
         message: t("library.removeBody"),
