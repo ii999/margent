@@ -85,7 +85,20 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
-        window.contentView = webCore.webView
+        let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        container.autoresizingMask = [.width, .height]
+
+        let webView = webCore.webView
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+
+        let dragStrip = TitlebarDragView()
+        dragStrip.translatesAutoresizingMaskIntoConstraints = false
+        dragStrip.scrollTarget = webView
+        container.addSubview(dragStrip)
+
+        window.contentView = container
+        window.initialFirstResponder = webView
         window.delegate = self
 
         let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
@@ -94,6 +107,22 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         toolbar.allowsUserCustomization = false
         self.toolbar = toolbar
         window.toolbar = toolbar
+
+        var constraints: [NSLayoutConstraint] = [
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            dragStrip.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            dragStrip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            dragStrip.topAnchor.constraint(equalTo: container.topAnchor),
+        ]
+        if let contentLayoutGuide = window.contentLayoutGuide as? NSLayoutGuide {
+            constraints.append(dragStrip.bottomAnchor.constraint(equalTo: contentLayoutGuide.topAnchor))
+        } else {
+            constraints.append(dragStrip.heightAnchor.constraint(equalToConstant: 52))
+        }
+        NSLayoutConstraint.activate(constraints)
 
         applyTheme(.current)
 
@@ -717,6 +746,51 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         webCore.tearDown()
         window.contentView = nil
         onClose?(self)
+    }
+}
+
+/// Transparent drag strip pinned to the window's titlebar/toolbar band (above
+/// `contentLayoutGuide.topAnchor`). Because `titlebarAppearsTransparent` allows clicks in empty
+/// toolbar space to fall through to `contentView`—where `WKWebView` would otherwise swallow them—
+/// this view initiates native window drags and titlebar double-clicks while letting AppKit's
+/// higher-z `NSTitlebarContainerView` handle traffic lights and toolbar controls first.
+private final class TitlebarDragView: NSView {
+    weak var scrollTarget: NSView?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        if event.clickCount == 2 {
+            performTitlebarDoubleClick(on: window)
+            return
+        }
+        window.performDrag(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if let scrollTarget {
+            scrollTarget.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    private func performTitlebarDoubleClick(on window: NSWindow) {
+        let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+        switch action {
+        case "Minimize":
+            window.miniaturize(nil)
+        case "None":
+            break
+        default:
+            window.performZoom(nil)
+        }
     }
 }
 
