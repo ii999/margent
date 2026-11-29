@@ -26,7 +26,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func setService(endpoint: ServiceEndpoint, secret: LaunchSecret) {
         store.setService(endpoint: endpoint, secret: secret)
         if window?.isVisible == true {
-            Task { await store.reloadCurrentTab() }
+            Task { await store.reloadCurrentTab(clearBanner: false) }
         }
     }
 
@@ -206,6 +206,7 @@ final class SettingsStore {
     private var settingsMutationQueue: [SettingsMutation] = []
     private var settingsMutationTask: Task<Void, Never>?
     private var acknowledgedSettings: ServiceSettings?
+    private var hasUndismissedSettingsFailure = false
 
     // Monotonic response guards so an older fetch cannot clobber a newer response.
     private var settingsSequence: UInt64 = 0
@@ -246,7 +247,10 @@ final class SettingsStore {
     /// When unacknowledged Safety/Settings edits were interrupted, records a persistent notice
     /// that survives the reconnect reload until the reader dismisses it.
     func clearService() {
-        let hadUnacknowledgedEdits = settingsMutationTask != nil || !settingsMutationQueue.isEmpty
+        let hadUnacknowledgedEdits =
+            settingsMutationTask != nil
+            || !settingsMutationQueue.isEmpty
+            || hasUndismissedSettingsFailure
         serviceGeneration &+= 1
         eventTask?.cancel()
         eventTask = nil
@@ -254,6 +258,7 @@ final class SettingsStore {
         settingsMutationTask = nil
         settingsMutationQueue.removeAll()
         acknowledgedSettings = nil
+        hasUndismissedSettingsFailure = false
         client?.invalidate()
         client = nil
         serviceReady = false
@@ -310,9 +315,11 @@ final class SettingsStore {
         onPreferencesChange?(diff)
     }
 
-    func reloadCurrentTab() async {
-        error = nil
-        statusNotice = nil
+    func reloadCurrentTab(clearBanner: Bool = true) async {
+        if clearBanner {
+            error = nil
+            statusNotice = nil
+        }
         switch selectedTab {
         case .general:
             await loadSettings()
@@ -330,6 +337,10 @@ final class SettingsStore {
 
     // MARK: - Service Loading & Serialized Mutations
 
+    func clearUndismissedSettingsFailure() {
+        hasUndismissedSettingsFailure = false
+    }
+
     func loadSettings() async {
         guard let client else { return }
         let generation = serviceGeneration
@@ -345,7 +356,9 @@ final class SettingsStore {
                 acknowledgedSettings = loaded
                 settings = loaded
             }
-            error = nil
+            if !hasUndismissedSettingsFailure {
+                error = nil
+            }
         } catch {
             guard serviceGeneration == generation, settingsSequence == sequence else { return }
             self.error = error.localizedDescription
@@ -409,9 +422,11 @@ final class SettingsStore {
                 }
                 settings = projected
                 settingsSequence &+= 1
+                hasUndismissedSettingsFailure = false
                 error = nil
             } catch {
                 guard serviceGeneration == generation else { return }
+                hasUndismissedSettingsFailure = true
                 self.error = error.localizedDescription
                 // Re-sync visible state with the authoritative server snapshot after a failure.
                 if let refreshed = try? await client.getSettings(), serviceGeneration == generation {
@@ -422,6 +437,10 @@ final class SettingsStore {
                     }
                     settings = projected
                     settingsSequence &+= 1
+                } else if serviceGeneration == generation {
+                    // Both the mutation and recovery read failed (for example, the listener
+                    // closed while exiting before the supervisor observed process termination).
+                    hasInterruptedSettingsEdits = true
                 }
             }
         }
@@ -692,6 +711,7 @@ private struct SettingsRootView: View {
                     Spacer()
                     Button(Localized.string("action.dismiss")) {
                         store.error = nil
+                        store.clearUndismissedSettingsFailure()
                     }
                     .buttonStyle(.borderless)
                 }
