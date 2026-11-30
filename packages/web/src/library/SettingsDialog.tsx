@@ -1,5 +1,11 @@
-import type { BudgetSettings, GateSettings, Settings } from "@interleaf/protocol";
-import { CheckIcon, FolderPlusIcon, XIcon } from "lucide-react";
+import {
+  DEFAULT_TOKEN_BUDGET_TIER,
+  type BudgetSettings,
+  type GateSettings,
+  type Settings,
+  type TokenBudgetTier,
+} from "@interleaf/protocol";
+import { CheckIcon, ChevronRightIcon, FolderPlusIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
@@ -147,6 +153,7 @@ export function SettingsDialog({
 
   const language = app.preferences.language ?? "system";
   const theme = app.preferences.theme ?? "light";
+  const tokenBudget: TokenBudgetTier = settings?.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -326,6 +333,48 @@ export function SettingsDialog({
                       </div>
                     </>
                   )}
+                  <details className="settings-disclosure group">
+                    <summary className="settings-disclosure-summary">
+                      <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                        <ChevronRightIcon
+                          className="size-3.5 shrink-0 text-ink3 group-open:rotate-90 motion-safe:transition-transform"
+                          aria-hidden="true"
+                        />
+                        <span>{t("settings.budget.advanced")}</span>
+                      </span>
+                      <span className="text-xs text-ink2">
+                        {t(`settings.budget.tokenTier.${tokenBudget}`)}
+                      </span>
+                    </summary>
+                    <div className="settings-disclosure-body">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[13px] font-medium text-ink">
+                          {t("settings.budget.tokenTier")}
+                        </span>
+                        <SegmentedControl
+                          ariaLabel={t("settings.budget.tokenTier")}
+                          ariaDescribedBy="settings-token-budget-description"
+                          value={tokenBudget}
+                          disabled={settings === undefined}
+                          onValueChange={(tier) => {
+                            changeBudget((current) => ({ ...current, tokenBudget: tier }));
+                          }}
+                          options={[
+                            { value: "low", label: t("settings.budget.tokenTier.low") },
+                            { value: "medium", label: t("settings.budget.tokenTier.medium") },
+                            { value: "high", label: t("settings.budget.tokenTier.high") },
+                            { value: "max", label: t("settings.budget.tokenTier.max") },
+                          ]}
+                        />
+                      </div>
+                      <p
+                        id="settings-token-budget-description"
+                        className="m-0 text-xs leading-relaxed text-ink2"
+                      >
+                        {t(`settings.budget.tokenTier.${tokenBudget}.description`)}
+                      </p>
+                    </div>
+                  </details>
                 </div>
               </section>
 

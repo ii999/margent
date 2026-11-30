@@ -244,6 +244,37 @@ describe("the measurement report", () => {
       ["Kept", 2],
     ]);
   });
+
+  it("totals optional reasoning tokens and omits reasoning when none were reported", () => {
+    const base = {
+      counter: 0,
+      writer: WRITER,
+      kind: "usage" as const,
+      provider: "p",
+      model: "m",
+      sourceId: SOURCE,
+      input: 100,
+      output: 200,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.1,
+    };
+    const summary = usageSummary(
+      [
+        { ...base, time: 10, operation: "meaning", reasoning: 150 },
+        { ...base, time: 20, operation: "meaning" },
+        { ...base, time: 30, operation: "paraphrase" },
+      ],
+      { from: null, to: null },
+      () => "Book",
+    );
+    expect(summary.total.reasoning).toBe(150);
+    expect(summary.byOperation.find((row) => row.operation === "meaning")?.reasoning).toBe(150);
+    expect(
+      summary.byOperation.find((row) => row.operation === "paraphrase")?.reasoning,
+    ).toBeUndefined();
+    expect(summary.bySource[0]?.reasoning).toBe(150);
+  });
 });
 
 describe("recording measurements", () => {

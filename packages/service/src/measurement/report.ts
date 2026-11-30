@@ -258,7 +258,15 @@ export function usageSummary(
   period: Period,
   title: (sourceId: string) => string | null,
 ): UsageSummary {
-  const zero = () => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
+  const zero = () => ({
+    calls: 0,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    cost: 0,
+  });
   const total = zero();
   const byOperation = new Map<string, ReturnType<typeof zero>>();
   const bySource = new Map<string, ReturnType<typeof zero>>();
@@ -275,19 +283,24 @@ export function usageSummary(
       totals.output += record.output;
       totals.cacheRead += record.cacheRead;
       totals.cacheWrite += record.cacheWrite;
+      totals.reasoning += record.reasoning ?? 0;
       totals.cost += record.cost;
     }
   }
+  const formatTotals = ({ reasoning, ...rest }: ReturnType<typeof zero>) => ({
+    ...rest,
+    ...(reasoning > 0 ? { reasoning } : {}),
+  });
   const order = (a: { cost: number; calls: number }, b: { cost: number; calls: number }) =>
     b.cost - a.cost || b.calls - a.calls;
   return {
     period,
-    total,
+    total: formatTotals(total),
     byOperation: [...byOperation]
-      .map(([operation, totals]) => ({ operation, ...totals }))
+      .map(([operation, totals]) => ({ operation, ...formatTotals(totals) }))
       .sort((a, b) => order(a, b) || a.operation.localeCompare(b.operation)),
     bySource: [...bySource]
-      .map(([sourceId, totals]) => ({ sourceId, title: title(sourceId), ...totals }))
+      .map(([sourceId, totals]) => ({ sourceId, title: title(sourceId), ...formatTotals(totals) }))
       .sort((a, b) => order(a, b) || a.sourceId.localeCompare(b.sourceId)),
   };
 }

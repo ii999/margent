@@ -1477,6 +1477,7 @@ export function ReaderScreen({
         versionId: source.id,
         scope: passage ? { kind: "passage", anchor: passage.anchor } : { kind: "global" },
         message,
+        readerLanguage: t.language,
         ...(passage?.seed && { seed: passage.seed }),
         ...(top && { position: top }),
         ...(measurement && { readingSession: measurement.id }),

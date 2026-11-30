@@ -17,6 +17,7 @@ export function SegmentedControl<T extends string>({
   onValueChange,
   options,
   ariaLabel,
+  ariaDescribedBy,
   mode = "radio",
   disabled = false,
   fullWidth = false,
@@ -26,6 +27,7 @@ export function SegmentedControl<T extends string>({
   readonly onValueChange: (value: T) => void;
   readonly options: readonly SegmentedOption<T>[];
   readonly ariaLabel: string;
+  readonly ariaDescribedBy?: string;
   readonly mode?: "radio" | "tabs";
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
@@ -36,6 +38,7 @@ export function SegmentedControl<T extends string>({
     <div
       role={isTabs ? "tablist" : "radiogroup"}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       className={cn("segmented", fullWidth && "segmented-full", className)}
     >
       {options.map((option) => {

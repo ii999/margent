@@ -419,7 +419,11 @@ export async function library(
   let settings: Settings = {
     library: "/library",
     ownWriting: [],
-    budget: { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+    budget: {
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "medium",
+    },
     gate: { link: true, image: true },
   };
   let allowRejection: AllowRejection | undefined;

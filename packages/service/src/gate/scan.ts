@@ -9,6 +9,7 @@ import { blockText, indexLeafBlocks, type SourceVersion } from "@interleaf/docum
 import type { ServerMessage } from "@interleaf/protocol";
 import type { AgentSettings } from "../agent/agent.js";
 import { renderLeaf } from "../agent/context.js";
+import { scannerMaxAnswerTokens, scannerReasoning } from "../agent/policy.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
@@ -185,7 +186,8 @@ export class Scanner {
         model,
         systemPrompt: SCAN_SYSTEM_PROMPT,
         prompt: part.text,
-        maxTokens: 2000,
+        maxAnswerTokens: scannerMaxAnswerTokens(),
+        reasoning: scannerReasoning(),
         cacheKey: "import-scan",
         signal,
         onText: () => undefined,

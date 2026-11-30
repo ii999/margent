@@ -48,7 +48,17 @@ import type { Credentials } from "../agent/credentials.js";
 import { listingCode, type Listings } from "../agent/listings.js";
 import type { Operations } from "../agent/operations.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "../agent/output.js";
-import { memoryBudget, readerMemoryPrompt, systemPrompt } from "../agent/prompts.js";
+import {
+  contextBudget,
+  ruleBatchTokens,
+  ruleContextProfile,
+  ruleMaxAnswerTokens,
+  ruleMemoryPolicy,
+  ruleReasoning,
+  ruleRepairBudget,
+  ruleSingleItemCap,
+} from "../agent/policy.js";
+import { readerMemoryPrompt, ruleSystemPrompt } from "../agent/prompts.js";
 import type { AgentRuntime, CallUsage, ModelInfo } from "../agent/runtime.js";
 import type { EventsConnection, HandlerResult } from "../api.js";
 import { describeError } from "../diagnostics.js";
@@ -67,11 +77,15 @@ import {
 } from "../library/rule-records.js";
 import type { Installation } from "../library/installation.js";
 import {
+  estimateBatchTokens,
+  estimateRepairTokens,
+  estimateRuleBlockTokens,
   glossaryPurpose,
   kindInstruction,
   parseAnswer,
   PROMPT_DECISIONS,
   rulePrompt,
+  usesDecisions,
   type BlockResult,
   type ResultFailure,
   type PromptBlock,
@@ -91,8 +105,10 @@ export const CONCURRENT_CALLS = 6;
 export const CALLS_PER_RULE = 2;
 /** At most this many blocks go into one call. */
 export const BATCH_BLOCKS = 6;
-/** The estimated tokens of block text that one call holds at most. */
-export const BATCH_TOKENS = 2_500;
+/** Soft target of estimated block tokens packed into one multi-block rule call. */
+export const BATCH_TOKENS = 4_000;
+/** Maximum non-candidate block gap inside one sparse rule batch (`codeTranslation` / `substitution`). */
+const SPARSE_BATCH_GAP = 12;
 /** The delays after which an item whose call failed at the provider is tried again. */
 export const RETRY_DELAYS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
 /** The number of times a result is committed again after another change rejected it. */
@@ -678,23 +694,46 @@ export class Rules {
     return undefined;
   }
 
-  /** Consecutive ready items of a rule along `indexes`, within the batch limits. */
+  /** Consecutive ready items of a rule along `indexes`, staying within chapter and token limits. */
   #batch(snapshot: Snapshot, rule: Rule, indexes: readonly number[]): BatchItem[] {
     const items: BatchItem[] = [];
-    let tokens = 0;
+    let tokens = estimateTokens("<batch>\n</batch>");
+    let chapterId: string | undefined;
+    let lastIndex: number | undefined;
+    const sparse =
+      rule.parameters.kind === "codeTranslation" || rule.parameters.kind === "substitution";
+    const tokenBudget = this.#options.settings.tokenBudget();
+    const batchLimit =
+      snapshot.model === undefined
+        ? BATCH_TOKENS
+        : ruleBatchTokens(snapshot.model.contextWindow, tokenBudget, snapshot.model.maxTokens);
     for (const index of indexes) {
       const blockId = snapshot.order[index];
       if (blockId === undefined || !this.#isItem(snapshot, rule, blockId)) continue;
+      const leafChapter = snapshot.leaves.get(blockId)?.chapterId;
+      if (chapterId !== undefined && leafChapter !== chapterId) break;
+      if (sparse && lastIndex !== undefined && Math.abs(index - lastIndex) > SPARSE_BATCH_GAP)
+        break;
       if (!this.#ready(snapshot, rule, blockId)) break;
       const state = this.#state(snapshot, rule, blockId);
       const input = state.input;
       const key = state.key;
       if (input === undefined || key === undefined) break;
-      const cost = estimateTokens(input.text);
-      if (items.length > 0 && tokens + cost > BATCH_TOKENS) break;
+      const cost =
+        estimateRuleBlockTokens({
+          id: blockId,
+          type: input.block.type,
+          language: input.block.type === "codeListing" ? input.block.language : undefined,
+          text: input.text,
+          flagged: true,
+        }) + 1;
+      if (items.length > 0 && tokens + cost > batchLimit) break;
       items.push({ blockId, input, key });
       tokens += cost;
-      if (items.length >= BATCH_BLOCKS) break;
+      chapterId = leafChapter;
+      lastIndex = index;
+      // Isolate any single oversized block into its own batch so `#apply` fails it explicitly.
+      if (tokens > batchLimit || items.length >= BATCH_BLOCKS) break;
     }
     return items;
   }
@@ -894,15 +933,58 @@ export class Rules {
   // The model call.
 
   async #apply(call: Call, snapshot: Snapshot): Promise<void> {
-    const { runtime, credentials } = this.#options;
-    const { rule, items, sourceId } = call;
-    const prepared = await this.#prepare(snapshot, rule, items);
-    const limit = outputLimit(call.model, items);
+    const { runtime, credentials, library } = this.#options;
+    const { rule, items, sourceId, versionId } = call;
+    const singleItemCap = ruleSingleItemCap(
+      call.model.contextWindow,
+      this.#options.settings.tokenBudget(),
+      call.model.maxTokens,
+    );
+    const flagged = new Set(
+      (await library.flagged(sourceId, versionId)).map((passage) => passage.blockId),
+    );
+    const renderedBlocks: PromptBlock[] = items.map(({ blockId, input }) => ({
+      id: blockId,
+      type: input.block.type,
+      language: input.block.type === "codeListing" ? input.block.language : undefined,
+      text: input.text,
+      flagged: flagged.has(blockId),
+    }));
+    const renderedCost = estimateBatchTokens(renderedBlocks);
+    if (renderedCost > singleItemCap) {
+      const blockLabel = items[0]?.blockId ?? "batch";
+      const message = `This block (${String(renderedCost)} estimated tokens) exceeds the rule batch budget (${String(singleItemCap)} tokens) for ${call.model.id}.`;
+      this.#options.log(
+        `a rule call for block ${blockLabel} with ${call.model.id} was skipped: ${message}`,
+      );
+      const landed = await this.#recordFailed(
+        call,
+        items.map(({ blockId }) => ({ blockId, outcome: "failed" as const, message })),
+      );
+      this.#options.broadcast({
+        type: "ruleApplied",
+        sourceId,
+        ruleId: rule.id,
+        blockIds: items.map(({ blockId }) => blockId),
+        results: landed.map(({ blockId, outcome, message }) => ({
+          blockId,
+          outcome,
+          ...(message === undefined ? {} : { message }),
+        })),
+      });
+      return;
+    }
+    const prepared = await this.#prepare(snapshot, rule, items, undefined, flagged);
+    const batchTokens = items.reduce((sum, { input: { text } }) => sum + estimateTokens(text), 0);
     const completion = await runtime.complete({
       model: call.model,
       systemPrompt: prepared.systemPrompt,
       prompt: prepared.prompt(),
-      maxTokens: limit,
+      maxAnswerTokens: ruleMaxAnswerTokens(rule.parameters, batchTokens),
+      reasoning: ruleReasoning(
+        rule.parameters,
+        items.map(({ input }) => ({ text: input.text })),
+      ),
       cacheKey: prepared.cacheKey,
       signal: call.controller.signal,
       onText: () => undefined,
@@ -939,7 +1021,7 @@ export class Rules {
       return;
     }
     const parsed = completion.cutOff
-      ? cutOffAnswer(limit)
+      ? cutOffAnswer(completion.maxTokens)
       : parseAnswer(
           completion.text,
           rule.parameters,
@@ -957,7 +1039,7 @@ export class Rules {
           );
     for (const { blockId } of items) this.#backoff.delete(runningKey(sourceId, rule.id, blockId));
     const landed = await this.#options.operations.holdingFetched(sourceId, () =>
-      this.#land(call, snapshot, prepared.gate, parsed),
+      this.#land(call, snapshot, prepared.gate, prepared.profileOriginSourceIds, parsed),
     );
     this.#options.broadcast({
       type: "ruleApplied",
@@ -978,32 +1060,59 @@ export class Rules {
     rule: Rule,
     items: readonly BatchItem[],
     repair?: { readonly code: string; readonly diagnostic: string },
+    preloadedFlagged?: ReadonlySet<string>,
   ): Promise<{
     systemPrompt: string;
     prompt: () => string;
     cacheKey: string;
+    profileOriginSourceIds: ReadonlySet<string>;
     gate: Omit<GateRun, "signal">;
   }> {
     const { library } = this.#options;
     const { sourceId, versionId, source, summary, ruleSet } = snapshot;
     const model = snapshot.model;
     if (model === undefined) throw new Error("No model is available.");
-    const firstId = items[0]?.blockId ?? "";
-    const lastId = items.at(-1)?.blockId ?? firstId;
-    const flagged = new Set(
-      (await library.flagged(sourceId, versionId)).map((passage) => passage.blockId),
+    // Normalize batch bounds by document order (zone 3 iterates backward from the reading window).
+    const sortedByOrder = [...items].sort(
+      (a, b) => (snapshot.index.get(a.blockId) ?? 0) - (snapshot.index.get(b.blockId) ?? 0),
     );
-    // For fiction the context ends at the batch's last block.
+    const firstId = sortedByOrder[0]?.blockId ?? "";
+    const lastId = sortedByOrder.at(-1)?.blockId ?? firstId;
+    const flagged =
+      preloadedFlagged ??
+      new Set((await library.flagged(sourceId, versionId)).map((passage) => passage.blockId));
+    const blocks: PromptBlock[] = items.map(({ blockId, input }) => ({
+      id: blockId,
+      type: input.block.type,
+      language: input.block.type === "codeListing" ? input.block.language : undefined,
+      text: input.text,
+      flagged: flagged.has(blockId),
+    }));
+    const batchIds = new Set(items.map(({ blockId }) => blockId));
+    const renderedBatchTokens = estimateBatchTokens(blocks);
+    const repairTokens = repair === undefined ? 0 : estimateRepairTokens(repair) + 2;
+    const tokenBudget = this.#options.settings.tokenBudget();
+    const fallbackBudget = contextBudget(model.contextWindow, {
+      tier: tokenBudget,
+      maxOutputTokens: model.maxTokens,
+    });
+    const maxContextTokens = Math.max(0, fallbackBudget - renderedBatchTokens - repairTokens);
+    // Lean context around the batch (excluding batch blocks themselves, which appear in `<batch>`).
     const context = assembleContext({
       sourceId,
       source,
       title: summary.title,
       fiction: summary.fiction,
       selectionBlockId: firstId,
+      batchEndBlockId: lastId,
       ...(summary.fiction ? { positionBlockId: lastId } : {}),
-      scope: "document",
+      profile: ruleContextProfile(rule.parameters),
       contextWindow: model.contextWindow,
+      maxOutputTokens: model.maxTokens,
+      tokenBudget,
       flagged,
+      maxContextTokens,
+      excludeBlockIds: batchIds,
     });
     const visible = readableBlocks(source, summary.fiction, firstId, lastId);
     const memory = await library.readerMemory.snapshot();
@@ -1017,7 +1126,9 @@ export class Rules {
         leaves: snapshot.leaves,
         ...(summary.fiction ? { visible } : {}),
       },
-      memoryBudget(model.contextWindow),
+      ruleMemoryPolicy(rule.parameters),
+      model.contextWindow,
+      { tier: tokenBudget, maxOutputTokens: model.maxTokens },
     );
     const texts = items.map(({ input }) => termText(input.text));
     const occurs = (term: string) => texts.some((text) => termOccurrences(text, term).length > 0);
@@ -1027,16 +1138,17 @@ export class Rules {
         ? []
         : ruleSet.glossary(versionId, purpose).filter((entry) => occurs(entry.term));
     const glossary = glossaryEntries.map(({ term, rendering }) => ({ term, rendering }));
-    const decisions = ruleSet.decisions(versionId, rule.id).slice(0, PROMPT_DECISIONS);
+    const decisions = usesDecisions(rule.parameters)
+      ? ruleSet.decisions(versionId, rule.id).slice(0, PROMPT_DECISIONS)
+      : [];
     // Entries and decisions that an untrusted call produced carry its untrusted material on.
     const untrustedRecords = [...glossaryEntries, ...decisions].some(
       (record) => record.untrustedContext === true,
     );
-    const batchIds = new Set(items.map(({ blockId }) => blockId));
     let glossed: string[] | undefined;
     let glossHistory: Parameters<typeof rulePrompt>[0]["glossHistory"];
     if (rule.parameters.kind === "gloss") {
-      glossed = [...glossedTerms(snapshot.layer, rule.id, batchIds)];
+      glossed = [...glossedTerms(snapshot.layer, rule.id, batchIds)].filter((term) => occurs(term));
       const meetings = glossMeetings(await library.readerMemory.history());
       const opened: string[] = [];
       const passed: { term: string; times: number }[] = [];
@@ -1049,17 +1161,9 @@ export class Rules {
       }
       glossHistory = { opened, passed, stopped };
     }
-    const blocks: PromptBlock[] = items.map(({ blockId, input }) => ({
-      id: blockId,
-      type: input.block.type,
-      language: input.block.type === "codeListing" ? input.block.language : undefined,
-      text: input.text,
-      flagged: flagged.has(blockId),
-    }));
     const prompt = () =>
       rulePrompt({
         rule,
-        readSoFar: context.readSoFar,
         profile: memoryPrompt.profile,
         glossary,
         decisions: decisions.map(({ text }) => text),
@@ -1069,14 +1173,19 @@ export class Rules {
         ...(repair === undefined ? {} : { repair }),
       });
     return {
-      systemPrompt: systemPrompt(summary.title, context),
+      systemPrompt: ruleSystemPrompt(summary.title, context, summary.fiction),
       prompt,
       cacheKey: context.cacheKey,
+      profileOriginSourceIds: memoryPrompt.profileOriginSourceIds,
       gate: {
         sourceId,
         inContext: new Set([sourceId]),
         memory,
-        untrusted: summary.trust === "untrusted" || memoryPrompt.untrusted || untrustedRecords,
+        untrusted:
+          summary.trust === "untrusted" ||
+          memoryPrompt.untrusted ||
+          untrustedRecords ||
+          [...memoryPrompt.profileOriginSourceIds].some((dep) => library.isSourceRemoved(dep)),
         request: {
           request: [kindInstruction(rule.parameters), rule.wording].filter(Boolean).join("\n"),
         },
@@ -1088,12 +1197,27 @@ export class Rules {
     };
   }
 
+  async #hasUntrustedOrigin(origins: ReadonlySet<string>): Promise<boolean> {
+    if (origins.size === 0) return false;
+    const { library } = this.#options;
+    const trusts = await Promise.all(
+      [...origins].map(async (dep) =>
+        library.isSourceRemoved(dep) ? undefined : (await library.summary(dep))?.trust,
+      ),
+    );
+    return (
+      trusts.some((trust) => trust !== "ownWriting") ||
+      [...origins].some((dep) => library.isSourceRemoved(dep))
+    );
+  }
+
   // Landing.
 
   async #land(
     call: Call,
     snapshot: Snapshot,
     gate: Omit<GateRun, "signal">,
+    profileOriginSourceIds: ReadonlySet<string>,
     parsed: ReturnType<typeof parseAnswer>,
   ): Promise<Landed[]> {
     const { rule, items, sourceId } = call;
@@ -1105,20 +1229,37 @@ export class Rules {
       }));
       return this.#recordFailed(call, landed);
     }
+    let untrusted = gate.untrusted || (await this.#hasUntrustedOrigin(profileOriginSourceIds));
     // The gate reads plain values, so the drafts pass it as a list of entries.
-    const drafts: Drafts = new Map(
-      await this.#options.gate.apply([...draftsOf(parsed.blocks, items)], {
+    // For gloss explanations, enforce per-block readability so a fiction batch never links forward.
+    const hasLocationFor = (blockId: string): ((id: string) => boolean) => {
+      const allowed = readableBlocks(snapshot.source, snapshot.summary.fiction, blockId, blockId);
+      return (id) => allowed.has(id);
+    };
+    let drafts: Drafts = new Map(
+      await this.#options.gate.apply([...draftsOf(parsed.blocks, items, hasLocationFor)], {
         ...gate,
+        untrusted,
         signal: call.controller.signal,
       }),
     );
+    if (!untrusted && (await this.#hasUntrustedOrigin(profileOriginSourceIds))) {
+      untrusted = true;
+      drafts = new Map(
+        await this.#options.gate.apply([...draftsOf(parsed.blocks, items, hasLocationFor)], {
+          ...gate,
+          untrusted,
+          signal: call.controller.signal,
+        }),
+      );
+    }
     for (let attempt = 1; ; attempt += 1) {
       call.controller.signal.throwIfAborted();
       // The patches and the records of a result land together, before or after a new version
       // copies the rules, never between. The lock is taken before the document queue, as a new
       // version takes it, and the verification of rewritten listings starts after it is released.
       const outcome = await this.exclusive(sourceId, () =>
-        this.#commitResults(call, drafts, parsed, gate.untrusted),
+        this.#commitResults(call, drafts, parsed, untrusted),
       );
       if (outcome !== "rejected") {
         for (const verify of outcome.verifications) this.#track(verify());
@@ -1501,7 +1642,7 @@ export class Rules {
       const verification = await listings.check({ ...request, code, signal }, call.sourceId);
       if (verification.state === "failed") {
         const repaired = await this.#repair(call, patch, verification.diagnostic, signal);
-        if (repaired !== undefined) {
+        if (repaired.kind === "repaired") {
           const again = await listings.check(
             {
               language: request.language,
@@ -1514,6 +1655,19 @@ export class Rules {
           await listings.record(call.sourceId, call.versionId, patch.id, repaired.code, again);
           return;
         }
+        if (repaired.kind === "skippedBudget") {
+          const suffix = `\n\n${repaired.reason}`;
+          const maxBase = Math.max(0, 4000 - suffix.length);
+          const diagnostic =
+            verification.diagnostic.length > maxBase
+              ? `${verification.diagnostic.slice(0, Math.max(0, maxBase - 1))}…${suffix}`
+              : `${verification.diagnostic}${suffix}`;
+          await listings.record(call.sourceId, call.versionId, patch.id, code, {
+            ...verification,
+            diagnostic,
+          });
+          return;
+        }
       }
       await listings.record(call.sourceId, call.versionId, patch.id, code, verification);
     } catch (error) {
@@ -1523,16 +1677,21 @@ export class Rules {
   }
 
   /**
-   * Asks the model to repair a listing; answers the committed repair, if one landed. `signal`
-   * aborts when the source is removed, which stops the repair before the model call.
+   * Asks the model to repair a listing; answers the committed repair, a budget-skip reason, or
+   * `none` if no repair landed. `signal` aborts when the source is removed, which stops the repair
+   * before the model call.
    */
   async #repair(
     call: Call,
     patch: RewritePatch,
     diagnostic: string,
     signal: AbortSignal,
-  ): Promise<{ code: string; runnable: boolean } | undefined> {
-    const { runtime, documents } = this.#options;
+  ): Promise<
+    | { readonly kind: "repaired"; readonly code: string; readonly runnable: boolean }
+    | { readonly kind: "skippedBudget"; readonly reason: string }
+    | { readonly kind: "none" }
+  > {
+    const { runtime, documents, library } = this.#options;
     const blockId = patch.anchor.blockId;
     signal.throwIfAborted();
     const snapshot = await this.#snapshot(call.sourceId);
@@ -1544,31 +1703,53 @@ export class Rules {
       current?.operation !== "rewrite" ||
       listingCode(current) !== listingCode(patch)
     )
-      return undefined;
+      return { kind: "none" };
     const state = this.#state(snapshot, rule, blockId);
-    if (state.input === undefined || state.key === undefined) return undefined;
+    if (state.input === undefined || state.key === undefined) return { kind: "none" };
+    const flagged = new Set(
+      (await library.flagged(call.sourceId, snapshot.versionId)).map((passage) => passage.blockId),
+    );
+    const block: PromptBlock = {
+      id: blockId,
+      type: state.input.block.type,
+      language: state.input.block.type === "codeListing" ? state.input.block.language : undefined,
+      text: state.input.text,
+      flagged: flagged.has(blockId),
+    };
+    const repairPayload = { code: listingCode(patch), diagnostic };
+    const combinedRepairTokens =
+      estimateBatchTokens([block]) + estimateRepairTokens(repairPayload) + 2;
+    const combinedBudget = ruleRepairBudget(
+      snapshot.model.contextWindow,
+      this.#options.settings.tokenBudget(),
+      snapshot.model.maxTokens,
+    );
+    if (combinedRepairTokens > combinedBudget) {
+      const reason = `Automatic repair was skipped: combined repair input (${String(combinedRepairTokens)} estimated tokens) exceeds the rule context budget (${String(combinedBudget)} tokens) for ${snapshot.model.id}.`;
+      this.#options.log(
+        `a repair call for block ${blockId} with ${snapshot.model.id} was skipped: ${reason}`,
+      );
+      return { kind: "skippedBudget", reason };
+    }
     const item = { blockId, input: state.input, key: state.key };
-    const prepared = await this.#prepare(snapshot, rule, [item], {
-      code: listingCode(patch),
-      diagnostic,
-    });
+    const prepared = await this.#prepare(snapshot, rule, [item], repairPayload, flagged);
     signal.throwIfAborted();
-    const limit = outputLimit(snapshot.model, [item]);
     const prompt = prepared.prompt();
     signal.throwIfAborted();
     const completion = await runtime.complete({
       model: snapshot.model,
       systemPrompt: prepared.systemPrompt,
       prompt,
-      maxTokens: limit,
+      maxAnswerTokens: ruleMaxAnswerTokens(rule.parameters, estimateTokens(state.input.text)),
+      reasoning: ruleReasoning(rule.parameters, [{ text: state.input.text }], diagnostic),
       cacheKey: prepared.cacheKey,
       signal,
       onText: () => undefined,
     });
     if (completion.usage !== undefined) await this.#recordUsage(completion.usage, call.sourceId);
-    if (completion.kind !== "completed") return undefined;
+    if (completion.kind !== "completed") return { kind: "none" };
     const parsed = completion.cutOff
-      ? cutOffAnswer(limit)
+      ? cutOffAnswer(completion.maxTokens)
       : parseAnswer(completion.text, rule.parameters, [
           { id: blockId, type: state.input.block.type },
         ]);
@@ -1577,9 +1758,9 @@ export class Rules {
         `a repair call for a listing with ${snapshot.model.id} gave no usable answer: ${parsed.message}`,
       );
     const result = parsed.ok ? parsed.blocks.get(blockId) : undefined;
-    if (result == null || !("form" in result) || result.form !== "code") return undefined;
+    if (result == null || !("form" in result) || result.form !== "code") return { kind: "none" };
     const code = result.result.code;
-    if (code.trim() === "" || code === listingCode(patch)) return undefined;
+    if (code.trim() === "" || code === listingCode(patch)) return { kind: "none" };
     const repaired: RewritePatch = {
       ...current,
       replacement: [{ type: "text", text: code }],
@@ -1593,7 +1774,9 @@ export class Rules {
         remove: [],
       }),
     });
-    return committed.status === 200 ? { code, runnable: result.result.runnable } : undefined;
+    return committed.status === 200
+      ? { kind: "repaired", code, runnable: result.result.runnable }
+      : { kind: "none" };
   }
 
   // Changes of the layer that rules make outside a call.
@@ -1835,24 +2018,6 @@ function applyingMessage(call: Call): ServerMessage {
   };
 }
 
-/**
- * The tokens a reasoning model may spend on its reasoning in one rule call, besides its answer. A
- * call that glosses three paragraphs with deepseek-flash reasoned for 8,000 to 10,500 tokens.
- */
-const REASONING_ALLOWANCE = 16_000;
-
-/**
- * The output limit of a rule call: the reasoning allowance and three times the batch's input, so
- * that a rewritten block fits, within the model's own limit. A cut-off answer has no usable
- * result; the bound keeps a document that pushes the model to answer at length, or a model that
- * repeats itself, from making every automatic call run to a limit of hundreds of thousands of
- * tokens.
- */
-function outputLimit(model: ModelInfo, items: readonly BatchItem[]): number {
-  const input = items.reduce((sum, { input: { text } }) => sum + estimateTokens(text), 0);
-  return Math.min(model.maxTokens, REASONING_ALLOWANCE + 3 * input);
-}
-
 /** The answer of a call that stopped at its output limit. */
 function cutOffAnswer(limit: number): { readonly ok: false; readonly message: string } {
   return {
@@ -1879,6 +2044,7 @@ function glossedTerms(layer: PatchLayer, ruleId: string, except: ReadonlySet<str
 function draftsOf(
   results: ReadonlyMap<string, BlockResult | null | ResultFailure>,
   items: readonly BatchItem[],
+  hasLocationFor: (blockId: string) => (id: string) => boolean,
 ): Map<string, DraftResult> {
   const drafts = new Map<string, DraftResult>();
   for (const { blockId, input } of items) {
@@ -1912,18 +2078,20 @@ function draftsOf(
             })),
         });
         break;
-      case "glosses":
+      case "glosses": {
+        const hasLocation = hasLocationFor(blockId);
         drafts.set(blockId, {
           form: "glosses",
           glosses: result.result.glosses.map((gloss, index) => ({
             term: gloss.term,
             subject: gloss.subject,
             short: gloss.short,
-            body: answerBlocks(gloss.explanation, `${prefix}.gloss${String(index)}`),
+            body: answerBlocks(gloss.explanation, `${prefix}.gloss${String(index)}`, hasLocation),
             outside: gloss.outside,
           })),
         });
         break;
+      }
       case "alongside":
         drafts.set(blockId, {
           form: "alongside",

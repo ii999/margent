@@ -80,7 +80,7 @@ export const GlossSubject = Type.Union([
 export type GlossSubject = Static<typeof GlossSubject>;
 
 /** A BCP 47 language tag, such as `zh-Hans`. */
-const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-z0-9-]+$" });
+export const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-z0-9-]+$" });
 
 /**
  * The kind of a rule and its parameters.
@@ -89,7 +89,7 @@ const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-
  *   in examples with the reader's, taken from the environment entries of the reader profile.
  * - `codeTranslation` rewrites a code listing in the programming language `language`.
  * - `gloss` adds a short gloss to the first occurrence of each term, person, work, or event of the
- *   chosen `subjects`.
+ *   chosen `subjects`, optionally written in `language`.
  * - `alongside` shows a paraphrase of a paragraph, or its translation into `language`, after it.
  */
 export const RuleParameters = Type.Union([
@@ -98,6 +98,7 @@ export const RuleParameters = Type.Union([
   object({
     kind: Type.Literal("gloss"),
     subjects: Type.Array(GlossSubject, { minItems: 1, maxItems: 4, uniqueItems: true }),
+    language: Type.Optional(LanguageTag),
   }),
   object({ kind: Type.Literal("alongside"), mode: Type.Literal("paraphrase") }),
   object({

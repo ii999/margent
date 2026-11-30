@@ -192,6 +192,8 @@ export type UsageRecord = Stamped & {
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
+  /** Reasoning tokens included in `output`, when the provider reported a non-zero count. */
+  readonly reasoning?: number;
   /** The cost in US dollars, from the model catalog's prices. */
   readonly cost: number;
 };

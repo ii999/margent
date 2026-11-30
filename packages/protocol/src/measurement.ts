@@ -207,6 +207,8 @@ const UsageTotals = {
   output: Type.Integer({ minimum: 0 }),
   cacheRead: Type.Integer({ minimum: 0 }),
   cacheWrite: Type.Integer({ minimum: 0 }),
+  /** Reasoning tokens included in `output`, present when providers reported a non-zero count. */
+  reasoning: Type.Optional(Type.Integer({ minimum: 0 })),
   /** In US dollars, from the model catalog's prices. */
   cost: Type.Number({ minimum: 0 }),
 };

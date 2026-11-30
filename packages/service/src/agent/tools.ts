@@ -20,18 +20,23 @@ import {
 } from "@interleaf/document";
 import { ProfileEntryRequest } from "@interleaf/protocol";
 import { Type, type Static, type TSchema } from "typebox";
-import { renderLeaf } from "./context.js";
+import { estimateTokens, renderLeaf, truncateToTokens } from "./context.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
+import { readToolLimits, searchToolLimits, type TokenBudgetTier } from "./policy.js";
 import type { ReadingTool, ToolResult } from "./runtime.js";
 import type { VerifyRequest, VerifyResult } from "../verify/index.js";
 
-const MAX_READ_BLOCKS = 50;
-const MAX_SEARCH_RESULTS = 20;
 export const REMEMBER_ABOUT_READER = "remember_about_reader";
 
 /** What the tools of one session work on. */
 export interface ToolContext {
   readonly source: SourceVersion;
+  /** Optional model context window used to size `read_blocks` and `search` fallback ceilings. */
+  readonly contextWindow?: number;
+  /** Optional model output limit used when reserving output space under `"max"` and tight windows. */
+  readonly maxOutputTokens?: number;
+  /** Active fallback token budget tier (`"medium"` by default). */
+  readonly tokenBudget?: TokenBudgetTier;
   /** The current layer of the source's version. */
   readonly layer: () => Promise<PatchLayer>;
   /**
@@ -83,7 +88,7 @@ const LocationParameters = {
 const Location = Type.Object(LocationParameters);
 const WithMarkdown = Type.Object({
   ...LocationParameters,
-  markdown: Type.String({ description: "The content, as Markdown without headings." }),
+  markdown: Type.String({ description: "The content, as concise Markdown without headings." }),
 });
 
 function tool<Schema extends TSchema>(
@@ -213,14 +218,22 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       : { isError: true, text: `The change was not applied: ${committed.reason}` };
   };
 
+  const limitOptions = {
+    ...(context.contextWindow === undefined ? {} : { contextWindow: context.contextWindow }),
+    ...(context.maxOutputTokens === undefined ? {} : { maxOutputTokens: context.maxOutputTokens }),
+    ...(context.tokenBudget === undefined ? {} : { tier: context.tokenBudget }),
+  };
+  const readLimits = readToolLimits(limitOptions);
+  const searchLimits = searchToolLimits(limitOptions);
+
   return [
     tool(
       "read_blocks",
       "Read blocks",
-      `Read up to ${String(MAX_READ_BLOCKS)} blocks in document order, starting at a block.`,
+      `Read up to ${String(readLimits.maxBlocks)} blocks in document order, starting at a block (capped at ~${String(readLimits.maxTokens)} tokens per call).`,
       Type.Object({
         fromBlockId: Type.String(),
-        count: Type.Integer({ minimum: 1, maximum: MAX_READ_BLOCKS }),
+        count: Type.Integer({ minimum: 1, maximum: readLimits.maxBlocks }),
       }),
       ({ fromBlockId, count }) => {
         const orderForTurn = order();
@@ -231,21 +244,30 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             text: `There is no block with the ID ${fromBlockId}.`,
           });
         }
-        return Promise.resolve({ text: render(orderForTurn.slice(start, start + count), leaves) });
+        return Promise.resolve({
+          text: renderBoundedRead(
+            orderForTurn.slice(start, start + Math.min(count, readLimits.maxBlocks)),
+            leaves,
+            readLimits.maxTokens,
+          ),
+        });
       },
     ),
     tool(
       "search",
       "Search",
-      "Find the blocks whose text contains a phrase, ignoring case.",
+      "Find blocks whose text contains a phrase, ignoring case. Long blocks are shown as focused excerpts around the match; call read_blocks for full text.",
       Type.Object({ phrase: Type.String({ minLength: 1 }) }),
       ({ phrase }) => {
         const needle = phrase.toLocaleLowerCase();
         const found = order()
           .filter((id) => leaves.get(id)?.text.toLocaleLowerCase().includes(needle) === true)
-          .slice(0, MAX_SEARCH_RESULTS);
+          .slice(0, searchLimits.maxResults);
         return Promise.resolve({
-          text: found.length === 0 ? `No block contains "${phrase}".` : render(found, leaves),
+          text:
+            found.length === 0
+              ? `No block contains "${truncateToTokens(phrase, 80)}".`
+              : renderBoundedSearch(found, leaves, needle, searchLimits),
         });
       },
     ),
@@ -298,7 +320,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "insert_after_block",
       "Insert after a block",
-      "Insert an explanation after the block that holds the quoted passage.",
+      "Insert a concise editorial annotation after the block that holds the quoted passage. No headings, no chat filler, and no generic summary ending.",
       WithMarkdown,
       async (parameters) => {
         const located = await locate(parameters);
@@ -318,10 +340,13 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "rewrite_passage",
       "Rewrite a passage",
-      "Replace the quoted passage in place with a rewritten version.",
+      "Replace the quoted passage in place with a drop-in rewrite matching the surrounding grammar and length. Output only the replacement text, with no extra commentary or wrappers.",
       Type.Object({
         ...LocationParameters,
-        replacement: Type.String({ description: "The rewritten passage." }),
+        replacement: Type.String({
+          description:
+            "The drop-in replacement text or code alone, with no commentary or wrappers.",
+        }),
       }),
       async (parameters) => {
         const located = await locate(parameters);
@@ -342,7 +367,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "add_margin_note",
       "Add a margin note",
-      "Add a note in the margin beside the quoted passage.",
+      "Add a compact note in the narrow (220px) margin beside the quoted passage: 1–3 concise sentences (up to ~70 words or ~100 CJK characters), no headings.",
       WithMarkdown,
       async (parameters) => {
         const located = await locate(parameters);
@@ -376,7 +401,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "show_popover",
       "Show a popover",
-      "Show a short temporary note on the quoted passage, which disappears unless the reader keeps it.",
+      "Show a brief temporary note on the quoted passage (disappears unless kept): 1–2 concise sentences (up to ~60 words or ~90 CJK characters), no headings.",
       WithMarkdown,
       async (parameters) => {
         const located = await locate(parameters);
@@ -472,6 +497,110 @@ function render(ids: readonly string[], leaves: ReadonlyMap<string, IndexedBlock
     .filter((leaf) => leaf !== undefined)
     .map((leaf) => renderLeaf(leaf.block))
     .join("\n");
+}
+
+function continuationFooter(nextBlockId: string): string {
+  return `\n\n[Truncated at token budget. Call read_blocks with fromBlockId="${nextBlockId}" to continue.]`;
+}
+
+function renderBoundedRead(
+  ids: readonly string[],
+  leaves: ReadonlyMap<string, IndexedBlock>,
+  maxReadTokens: number,
+): string {
+  const fullAll = render(ids, leaves);
+  if (estimateTokens(fullAll) <= maxReadTokens) return fullAll;
+
+  const parts: string[] = [];
+  for (let index = 0; index < ids.length; index += 1) {
+    const id = ids[index];
+    if (id === undefined) continue;
+    const leaf = leaves.get(id);
+    if (leaf === undefined) continue;
+    const rendered = renderLeaf(leaf.block);
+    const nextId = ids[index + 1];
+    const futureFooter = nextId === undefined ? "" : continuationFooter(nextId);
+    if (parts.length === 0) {
+      if (estimateTokens(`${rendered}${futureFooter}`) > maxReadTokens) {
+        const notice =
+          nextId === undefined
+            ? `\n\n[Block ${id} truncated at token budget; call search for specific phrases inside it.]`
+            : `\n\n[Block ${id} truncated at token budget; call search for specific phrases inside it or call read_blocks with fromBlockId="${nextId}" to continue.]`;
+        const avail = Math.max(1, maxReadTokens - estimateTokens(notice));
+        return `${truncateToTokens(rendered, avail)}${notice}`;
+      }
+      parts.push(rendered);
+      continue;
+    }
+    const candidate = `${parts.join("\n")}\n${rendered}`;
+    if (estimateTokens(`${candidate}${futureFooter}`) > maxReadTokens) {
+      return `${parts.join("\n")}${continuationFooter(id)}`;
+    }
+    parts.push(rendered);
+  }
+  return parts.join("\n");
+}
+
+function searchOmittedFooter(omitted: number): string {
+  return `\n\n[${String(omitted)} more matching blocks omitted at token budget; narrow the search phrase or call read_blocks.]`;
+}
+
+function renderBoundedSearch(
+  ids: readonly string[],
+  leaves: ReadonlyMap<string, IndexedBlock>,
+  needle: string,
+  limits: {
+    readonly maxTokens: number;
+    readonly excerptBlockTokens: number;
+    readonly snippetRadius: number;
+  },
+): string {
+  const { maxTokens: maxSearchTokens, excerptBlockTokens, snippetRadius } = limits;
+  const parts: string[] = [];
+  let omitted = 0;
+  for (let index = 0; index < ids.length; index += 1) {
+    const id = ids[index];
+    if (id === undefined) continue;
+    const leaf = leaves.get(id);
+    if (leaf === undefined) continue;
+    const full = renderLeaf(leaf.block);
+    let entry = full;
+    if (estimateTokens(full) > excerptBlockTokens) {
+      const prefixTag = `[${leaf.block.id}] `;
+      const suffixTag = ` (excerpt; call read_blocks with fromBlockId="${leaf.block.id}" for full block)`;
+      const innerCap = Math.max(
+        1,
+        excerptBlockTokens - estimateTokens(`${prefixTag}${suffixTag}`) - 2,
+      );
+      const matchAt = leaf.text.toLocaleLowerCase().indexOf(needle);
+      const pos = matchAt === -1 ? 0 : matchAt;
+      const start = Math.max(0, pos - snippetRadius);
+      const end = Math.min(leaf.text.length, pos + Math.min(needle.length, 200) + snippetRadius);
+      const rawExcerpt = `${start > 0 ? "…" : ""}${leaf.text.slice(start, end)}${end < leaf.text.length ? "…" : ""}`;
+      const boundedExcerpt = truncateToTokens(rawExcerpt, innerCap);
+      entry = `${prefixTag}${boundedExcerpt}${suffixTag}`;
+    }
+    const remainingAfter = ids.length - index - 1;
+    const futureFooter = remainingAfter > 0 ? searchOmittedFooter(remainingAfter) : "";
+    if (parts.length === 0) {
+      if (estimateTokens(`${entry}${futureFooter}`) > maxSearchTokens) {
+        const avail = Math.max(1, maxSearchTokens - estimateTokens(futureFooter));
+        parts.push(truncateToTokens(entry, avail));
+        omitted = remainingAfter;
+        break;
+      }
+      parts.push(entry);
+      continue;
+    }
+    const candidate = `${parts.join("\n")}\n${entry}`;
+    if (estimateTokens(`${candidate}${futureFooter}`) > maxSearchTokens) {
+      omitted = ids.length - index;
+      break;
+    }
+    parts.push(entry);
+  }
+  const body = parts.join("\n");
+  return omitted === 0 ? body : `${body}${searchOmittedFooter(omitted)}`;
 }
 
 /** The reason a quotation did not resolve, in terms that let the model correct it. */

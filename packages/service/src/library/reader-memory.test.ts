@@ -163,7 +163,10 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-async function addProfile(text: string, category: "environment" | "style" = "environment") {
+async function addProfile(
+  text: string,
+  category: "environment" | "style" | "knowledge" = "environment",
+) {
   const response = await handlers.addProfileEntry({}, { text, category });
   if (response.status !== 200 || response.body === null) throw new Error("Profile add failed.");
   return response.body.entry;
@@ -448,7 +451,7 @@ it("stores delivered explanation text and supplies it to the next meaning operat
 });
 
 it("protects profile text erased while the model call that received it is in flight", async () => {
-  const entry = await addProfile(environment);
+  const entry = await addProfile(environment, "knowledge");
   await library.setTrust(sourceId, "untrusted");
   const entered = hold();
   const proceed = hold();
@@ -1152,11 +1155,11 @@ async function revisionOf(id: string) {
 it.each(["edit", "delete"] as const)(
   "erases the explanations made with an entry's earlier text when the reader chooses to %s it",
   async (change) => {
-    const entry = await addProfile(environment);
+    const entry = await addProfile(environment, "knowledge");
     const earlier = "An explanation made with the earlier entry.";
     agent.script([fauxAssistantMessage(earlier)]);
     await operate();
-    await addProfile(remembered);
+    await addProfile(remembered, "knowledge");
     expect(await historyLog()).toContain(earlier);
     expect(await explainedTexts()).toEqual([earlier]);
 
@@ -1164,7 +1167,7 @@ it.each(["edit", "delete"] as const)(
       expect(
         await handlers.updateProfileEntry(
           { entryId: entry.id },
-          { category: "environment", text: "Package manager npm on this workstation" },
+          { category: "knowledge", text: "Package manager npm on this workstation" },
         ),
       ).toMatchObject({ status: 200 });
     } else {
@@ -1185,7 +1188,7 @@ it.each(["edit", "delete"] as const)(
 
 it("keeps the explanations of an entry that the reader saves unchanged", async () => {
   const inferred = await library.readerMemory.addEntry(
-    { category: "environment", text: environment },
+    { category: "knowledge", text: environment },
     { sourceId, conversationId: randomUUID() },
   );
   if (inferred.kind !== "added") throw new Error("The inferred entry was not added.");
@@ -1209,7 +1212,7 @@ it("keeps the explanations of an entry that the reader saves unchanged", async (
   expect(
     await handlers.updateProfileEntry(
       { entryId: entry.id },
-      { category: "environment", text: "Package manager npm on this workstation" },
+      { category: "knowledge", text: "Package manager npm on this workstation" },
     ),
   ).toMatchObject({ status: 200 });
   expect(await historyLog()).not.toContain(earlier);
@@ -1217,7 +1220,7 @@ it("keeps the explanations of an entry that the reader saves unchanged", async (
 });
 
 it("finishes a deletion's history rewrite that failed when the profile is read again", async () => {
-  const entry = await addProfile(environment);
+  const entry = await addProfile(environment, "knowledge");
   const earlier = "An explanation made with the deleted entry.";
   agent.script([fauxAssistantMessage(earlier)]);
   await operate();
@@ -1379,7 +1382,7 @@ it("records the revisions of the profile in the prompt when a peer publishes dur
 
 it("keeps an entry removed and erases its explanation although another writer confirmed it later", async () => {
   const added = await library.readerMemory.addEntry(
-    { category: "environment", text: environment },
+    { category: "knowledge", text: environment },
     { sourceId, conversationId: randomUUID() },
   );
   if (added.kind !== "added") throw new Error("The inferred entry was not added.");
@@ -1414,7 +1417,7 @@ it("keeps an entry removed and erases its explanation although another writer co
 
 it("keeps an edit in force and on disk when another writer later confirms the earlier text", async () => {
   const added = await library.readerMemory.addEntry(
-    { category: "environment", text: environment },
+    { category: "knowledge", text: environment },
     { sourceId, conversationId: randomUUID() },
   );
   if (added.kind !== "added") throw new Error("The inferred entry was not added.");
@@ -2000,4 +2003,29 @@ it("keeps reader memory within its share of a small model's context window", asy
   expect(kept.length).toBeGreaterThan(0);
   expect(kept.length).toBeLessThan(100);
   expect(estimateTokens(prompt)).toBeLessThan(8192 * 0.75);
+});
+
+it("filters reader profile categories by task policy (excluding environment from meaning)", async () => {
+  await addProfile(environment, "environment");
+  await addProfile("Graduate student in inorganic chemistry.", "knowledge");
+
+  const prompts: string[] = [];
+  agent.script([
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("A concise definition.");
+    },
+    (context) => {
+      prompts.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("A concrete workstation example.");
+    },
+  ]);
+
+  await operate("meaning");
+  await operate("example");
+
+  expect(prompts[0]).toContain("Graduate student in inorganic chemistry.");
+  expect(prompts[0]).not.toContain(environment);
+  expect(prompts[1]).toContain(environment);
+  expect(prompts[1]).toContain("Graduate student in inorganic chemistry.");
 });

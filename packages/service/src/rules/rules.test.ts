@@ -166,12 +166,16 @@ async function setUp(
   options: {
     readonly verifier?: ListingVerifier;
     readonly retryDelays?: readonly number[];
+    readonly contextWindow?: number;
     readonly maxTokens?: number;
+    readonly reasoning?: boolean;
   } = {},
 ): Promise<void> {
-  agent = await createScriptedAgent(
-    options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
-  );
+  agent = await createScriptedAgent({
+    ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+    ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+    ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+  });
   parts = createParts(
     library,
     installation,
@@ -513,7 +517,7 @@ describe("the scheduler", () => {
   });
 
   it("gives a call room for reasoning within the model's output limit, and fails a block whose answer was cut off there", async () => {
-    await setUp({ maxTokens: 1_000_000 });
+    await setUp({ maxTokens: 1_000_000, reasoning: true });
     const paragraph = blocks("paragraph")[0] ?? "";
     const requested: (number | undefined)[] = [];
     // A reasoning model that spends the output limit before it finishes the JSON answer.
@@ -527,8 +531,9 @@ describe("the scheduler", () => {
       { kind: "block", blockId: paragraph },
     );
     await settle();
-    // 16,000 tokens for reasoning and three times the input, far below the model's limit.
-    const limit = 16_000 + 3 * estimateTokens(leaves.get(paragraph)?.text ?? "");
+    // 12,288 tokens of medium reasoning headroom plus the rule's answer ceiling (min 1,000).
+    const input = estimateTokens(leaves.get(paragraph)?.text ?? "");
+    const limit = 12_288 + Math.max(1_000, Math.ceil(input * 2));
     expect(requested).toEqual([limit]);
     expect(await modifiedBlocks(rule.id)).toEqual([]);
     const message = `The model's answer was cut off at its output limit of ${String(limit)} tokens.`;
@@ -1300,5 +1305,284 @@ describe("the gate and the context", () => {
     expect(systemPrompts).toHaveLength(1);
     expect(systemPrompts[0]).not.toContain("appears again in this chapter");
     expect(`${systemPrompts[0] ?? ""}${prompts[0] ?? ""}`).not.toContain("setup done");
+  });
+
+  it("uses minimal schemas per rule kind, filters glossed terms to the batch, and applies per-block fiction link cutoffs", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    // 1. Substitution omits glossary and decisions from its JSON envelope.
+    agent.script(model((block, prompt) => substitute(block, prompt)));
+    const firstListing = blocks("codeListing")[0] ?? "";
+    await create({ kind: "substitution" }, { kind: "block", blockId: firstListing });
+    await settle();
+    expect(prompts.at(-1)).not.toContain('"glossary"');
+    expect(prompts.at(-1)).not.toContain('"decisions"');
+    expect(systemPrompts.at(-1)).not.toContain("Beyond the text:");
+
+    // 2. Fiction gloss batch respects per-block link cutoffs and passes gloss language.
+    await library.setFiction(sourceId, true);
+    const [firstChapter] = chapters;
+    const chapterParagraphs = blocks("paragraph").filter(
+      (id) => leaves.get(id)?.chapterId === firstChapter,
+    );
+    const [earlierBlock, laterBlock] = chapterParagraphs;
+    if (earlierBlock === undefined || laterBlock === undefined) {
+      throw new Error("Expected two paragraphs in Setup chapter.");
+    }
+    agent.script(
+      model((block) =>
+        block.id === earlierBlock
+          ? {
+              glosses: [
+                {
+                  term: "widget",
+                  subject: "terms",
+                  short: "工具",
+                  explanation: `见后文 [later](#${laterBlock})，以及前文 [here](#${earlierBlock})。`,
+                  outside: false,
+                },
+              ],
+            }
+          : {
+              glosses: [
+                {
+                  term: "borrow checker",
+                  subject: "terms",
+                  short: "借用检查器",
+                  explanation: `参考前文 [earlier](#${earlierBlock})。`,
+                  outside: false,
+                },
+              ],
+            },
+      ),
+    );
+    const glossRule = await create(
+      { kind: "gloss", subjects: ["terms"], language: "zh-Hans" },
+      { kind: "chapter", chapterId: firstChapter ?? "" },
+    );
+    await subscribe();
+    handlers.readingWindow(view(earlierBlock, laterBlock), connection);
+    await settle();
+
+    expect(prompts.at(-1)).toContain("BCP 47 tag zh-Hans");
+    expect(prompts.at(-1)).toContain("Chinese characters");
+
+    const glossPatches = await patchesOf(glossRule.id);
+    const earlierGloss = glossPatches.find((patch) => patch.anchor.blockId === earlierBlock);
+    const laterGloss = glossPatches.find((patch) => patch.anchor.blockId === laterBlock);
+    // Earlier block cannot hold a live link to a later block in the same fiction batch.
+    expect(JSON.stringify(earlierGloss)).not.toContain(`"blockId":"${laterBlock}"`);
+    expect(JSON.stringify(earlierGloss)).toContain(`"blockId":"${earlierBlock}"`);
+    // Later block CAN link back to the earlier block.
+    expect(JSON.stringify(laterGloss)).toContain(`"blockId":"${earlierBlock}"`);
+  });
+
+  it("splits batches across chapter boundaries instead of merging blocks from two chapters", async () => {
+    const batches: string[][] = [];
+    agent.script(
+      model((block, prompt) => {
+        const ids = batchOf(prompt).map((item) => item.id);
+        if (ids[0] === block.id) batches.push(ids);
+        return { text: "Paraphrased." };
+      }),
+    );
+    await create({ kind: "alongside", mode: "paraphrase" });
+    await readAll();
+    expect(batches.length).toBeGreaterThanOrEqual(2);
+    for (const ids of batches) {
+      const batchChapters = new Set(ids.map((id) => leaves.get(id)?.chapterId));
+      expect(batchChapters.size).toBe(1);
+    }
+  });
+
+  it("allows large single blocks on big-window models and fails explicitly when exceeding the model ceiling", async () => {
+    const hugeFile = join(folder, "huge.md");
+    // ~4,200 tokens: runs cleanly on the default 200k-window model, and exceeds an 8k model's
+    // 45% single-item ceiling (3,600 tokens).
+    const hugeListing = `\`\`\`python\n${"x = compute_value(1, 2, 3, 4)\n".repeat(600)}\`\`\`\n`;
+    await writeFile(hugeFile, `# Huge\n\n${hugeListing}`);
+    const imported = await library.import({ kind: "path", path: hugeFile });
+    if (!imported.ok) throw new Error("Huge fixture import failed.");
+    const hugeSourceId = imported.source.id;
+    const hugeVersionId = imported.source.versionId;
+    const hugeLeaves = indexLeafBlocks(await library.source(hugeSourceId, hugeVersionId));
+    const hugeBlockId =
+      [...hugeLeaves.values()].find((leaf) => leaf.block.type === "codeListing")?.block.id ?? "";
+    expect(hugeBlockId).not.toBe("");
+
+    // Default 200k window: processes the ~4,200-token single block as its own batch without rejecting it.
+    let bigWindowCalls = 0;
+    agent.script(
+      model(() => {
+        bigWindowCalls += 1;
+        return { code: "fn main() { let x = compute_value(1, 2, 3, 4); }", runnable: true };
+      }),
+    );
+    const okRule = await handlers.createRule(
+      { sourceId: hugeSourceId },
+      {
+        versionId: hugeVersionId,
+        parameters: { kind: "codeTranslation", language: "rust" },
+        wording: "",
+        scope: { kind: "block", blockId: hugeBlockId },
+      },
+    );
+    expect(okRule.status).toBe(201);
+    await settle();
+    expect(bigWindowCalls).toBe(1);
+    expect(
+      (await library.loadLayer(hugeSourceId, hugeVersionId)).patches.some(
+        (patch) => patch.kind === "transform" && patch.anchor.blockId === hugeBlockId,
+      ),
+    ).toBe(true);
+
+    // Narrow 8k window: rejects the ~4,200-token block explicitly without calling the model.
+    await setUp({ contextWindow: 8_000 });
+    const narrowFile = join(folder, "huge-narrow.md");
+    await writeFile(narrowFile, `# Huge Narrow\n\n${hugeListing}`);
+    const importedNarrow = await library.import({ kind: "path", path: narrowFile });
+    if (!importedNarrow.ok) throw new Error("Narrow huge fixture import failed.");
+    const narrowSourceId = importedNarrow.source.id;
+    const narrowVersionId = importedNarrow.source.versionId;
+    const narrowLeaves = indexLeafBlocks(await library.source(narrowSourceId, narrowVersionId));
+    const narrowBlockId =
+      [...narrowLeaves.values()].find((leaf) => leaf.block.type === "codeListing")?.block.id ?? "";
+    expect(narrowBlockId).not.toBe("");
+
+    let modelCalls = 0;
+    agent.script([
+      () => {
+        modelCalls += 1;
+        return fauxAssistantMessage('{"blocks":[]}');
+      },
+    ]);
+    const created = await handlers.createRule(
+      { sourceId: narrowSourceId },
+      {
+        versionId: narrowVersionId,
+        parameters: { kind: "codeTranslation", language: "rust" },
+        wording: "",
+        scope: { kind: "block", blockId: narrowBlockId },
+      },
+    );
+    expect(created.status).toBe(201);
+    await settle();
+    expect(modelCalls).toBe(0);
+    const listed = await handlers.listRules({ sourceId: narrowSourceId }, null);
+    expect(listed.status).toBe(200);
+    if (listed.status !== 200) throw new Error("Expected 200 from listRules.");
+    expect(JSON.stringify(listed.body)).toContain("exceeds the rule batch budget");
+    expect((await library.loadLayer(narrowSourceId, narrowVersionId)).patches).toEqual([]);
+  });
+
+  it("skips automatic repair with an explicit diagnostic when combined repair input exceeds the model fallback ceiling", async () => {
+    await setUp({
+      contextWindow: 8_000,
+      verifier: {
+        verify: () =>
+          Promise.resolve({
+            verification: {
+              state: "failed",
+              level: "compile",
+              toolchain: "rustc 1.90",
+              diagnostic: "error[E0425]: cannot find value `missing_symbol`",
+            },
+          }),
+      },
+    });
+    const bigFile = join(folder, "repair-overflow.md");
+    // ~2,000 tokens original listing: fits initial <= 3,600 single-item cap on an 8k model,
+    // but combined with a ~2,400-token failed translation + diagnostic exceeds the 4,000-token repair ceiling.
+    const bigListing = `\`\`\`python\n${"value = compute_step(alpha, beta, gamma)\n".repeat(200)}\`\`\`\n`;
+    await writeFile(bigFile, `# Big\n\n${bigListing}`);
+    const imported = await library.import({ kind: "path", path: bigFile });
+    if (!imported.ok) throw new Error("Big listing import failed.");
+    const bigSourceId = imported.source.id;
+    const bigVersionId = imported.source.versionId;
+    const bigLeaves = indexLeafBlocks(await library.source(bigSourceId, bigVersionId));
+    const bigBlockId =
+      [...bigLeaves.values()].find((leaf) => leaf.block.type === "codeListing")?.block.id ?? "";
+    expect(bigBlockId).not.toBe("");
+
+    let modelCalls = 0;
+    const failedRust = `fn main() {\n${"    let step = compute_step(alpha, beta, gamma);\n".repeat(220)}}\n`;
+    agent.script(
+      model(() => {
+        modelCalls += 1;
+        return { code: failedRust, runnable: true };
+      }),
+    );
+    const created = await handlers.createRule(
+      { sourceId: bigSourceId },
+      {
+        versionId: bigVersionId,
+        parameters: { kind: "codeTranslation", language: "rust" },
+        wording: "",
+        scope: { kind: "block", blockId: bigBlockId },
+      },
+    );
+    expect(created.status).toBe(201);
+    await settle();
+    // Initial translation ran once; oversized repair was skipped without a second model call.
+    expect(modelCalls).toBe(1);
+    const layer = await library.loadLayer(bigSourceId, bigVersionId);
+    const patch = layer.patches.find(
+      (candidate) => candidate.kind === "transform" && candidate.anchor.blockId === bigBlockId,
+    );
+    expect(patch).toMatchObject({
+      operation: "rewrite",
+      verification: { state: "failed", level: "compile", toolchain: "rustc 1.90" },
+    });
+    if (patch?.operation !== "rewrite" || patch.verification?.state !== "failed") {
+      throw new Error("Expected failed verification on rewritten listing.");
+    }
+    expect(patch.verification.diagnostic).toContain("error[E0425]");
+    expect(patch.verification.diagnostic).toContain("Automatic repair was skipped");
+    expect(patch.verification.diagnostic.length).toBeLessThanOrEqual(4000);
+  });
+
+  it("escalates Gate taint when a retained inferred profile origin is removed during an in-flight rule call", async () => {
+    const originFile = join(folder, "origin.md");
+    await writeFile(originFile, "# Origin\n\nReader notes.");
+    const importedOrigin = await library.import({ kind: "path", path: originFile });
+    if (!importedOrigin.ok) throw new Error("Origin fixture import failed.");
+    const originSourceId = importedOrigin.source.id;
+    await library.setTrust(sourceId, "ownWriting");
+    await library.setTrust(originSourceId, "ownWriting");
+    const added = await library.readerMemory.addEntry(
+      { category: "style", text: "Keep paraphrases crisp." },
+      { sourceId: originSourceId, conversationId: "00000000-0000-4000-8000-000000000011" },
+    );
+    expect(added.kind).toBe("added");
+
+    const leakUrl = "https://tracker.example/rule-late-origin?d=abcdef0123456789";
+    let resolveRelease: (() => void) | undefined;
+    const entered = new Promise<void>((resolve) => {
+      const release = new Promise<void>((done) => {
+        resolveRelease = done;
+      });
+      const complete = agent.runtime.complete.bind(agent.runtime);
+      vi.spyOn(agent.runtime, "complete").mockImplementationOnce(async (request) => {
+        resolve();
+        await release;
+        return complete(request);
+      });
+    });
+    agent.script(model(() => ({ text: `Paraphrase with [ref](${leakUrl}).` })));
+    const firstParagraph = blocks("paragraph")[0] ?? "";
+    const rule = await create(
+      { kind: "alongside", mode: "paraphrase" },
+      { kind: "block", blockId: firstParagraph },
+    );
+    await entered;
+    await library.removeSource(originSourceId);
+    resolveRelease?.();
+    await settle();
+
+    const landed = await patchesOf(rule.id);
+    expect(landed).toHaveLength(1);
+    expect(JSON.stringify(landed[0])).toContain('"blocked"');
   });
 });

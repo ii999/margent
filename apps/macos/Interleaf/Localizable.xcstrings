@@ -3129,6 +3129,176 @@
         }
       }
     },
+    "settings.safety.budget.advanced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级设置"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token Limits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token 上限"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.low": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "低档"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.lowHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact fallback limits (up to 32k context, 8k full-document threshold, 3k memory, 8k read / 6k search tools). Trims by priority when exceeded."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "精简兜底上限（上下文最高 32k、全文直传阈值 8k、记忆 3k、读取工具 8k / 搜索工具 6k）。超限时按重要程度精简。"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.medium": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medium"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中档"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.mediumHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default. Balanced fallback limits (up to 120k context, 24k full-document threshold, 12k memory, 32k read / 24k search tools). Assembles needed structure first and trims by priority only on overflow."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认档位。均衡兜底上限（上下文最高 120k、全文直传阈值 24k、记忆 12k、读取工具 32k / 搜索工具 24k）。在上限内按真实需要组装，超限时按重要程度精简。"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.high": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高档"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.highHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generous fallback limits (up to 256k context, 64k full-document threshold, 24k memory, 64k read / 48k search tools) for long sections and books."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宽松兜底上限（上下文最高 256k、全文直传阈值 64k、记忆 24k、读取工具 64k / 搜索工具 48k），适合长小节与长篇文档。"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.max": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高档"
+          }
+        }
+      }
+    },
+    "settings.safety.budget.tokenTier.maxHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No fixed token cap. Scales limits to the active model’s maximum context window after reserving its output budget and a safety margin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不设固定 token 上限。按当前模型的最大上下文窗口扣除输出预算与安全余量作为兜底，仅在接近模型硬窗口时精简。"
+          }
+        }
+      }
+    },
     "settings.safety.gate": {
       "extractionState": "manual",
       "localizations": {

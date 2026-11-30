@@ -331,6 +331,7 @@ nonisolated struct BudgetSettingsDTO: Codable, Equatable, Sendable {
     }
     var mode: String
     var lowBudget: LowBudget
+    var tokenBudget: String?
 }
 
 nonisolated struct GateSettingsDTO: Codable, Equatable, Sendable {
@@ -518,6 +519,7 @@ nonisolated struct UsageTotalsDTO: Codable, Equatable, Sendable {
     let output: Int
     let cacheRead: Int
     let cacheWrite: Int
+    let reasoning: Int?
     let cost: Double
 }
 
@@ -528,6 +530,7 @@ nonisolated struct UsageByOperationDTO: Codable, Equatable, Identifiable, Sendab
     let output: Int
     let cacheRead: Int
     let cacheWrite: Int
+    let reasoning: Int?
     let cost: Double
 
     var id: String { operation }
@@ -541,6 +544,7 @@ nonisolated struct UsageBySourceDTO: Codable, Equatable, Identifiable, Sendable 
     let output: Int
     let cacheRead: Int
     let cacheWrite: Int
+    let reasoning: Int?
     let cost: Double
 
     var id: String { sourceId }

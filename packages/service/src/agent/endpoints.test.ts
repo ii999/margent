@@ -117,7 +117,8 @@ async function call(runtime: PiRuntime, model = "qwen-reader") {
     model: { provider: ID, id: model },
     systemPrompt: "Explain passages.",
     prompt: "What does this mean?",
-    maxTokens: 500,
+    maxAnswerTokens: 500,
+    reasoning: "medium",
     cacheKey: "source:version",
     signal: new AbortController().signal,
     onText: (text) => (streamed += text),
@@ -207,6 +208,7 @@ describe("OpenAI-compatible endpoints", () => {
       systemPrompt: "You help the reader.",
       tools: [],
       history: [],
+      thinkingLevel: "medium",
       onUsage: () => undefined,
     });
     await session.prompt("First question.");
@@ -262,6 +264,7 @@ describe("OpenAI-compatible endpoints", () => {
         },
       ],
       history: [],
+      thinkingLevel: "medium",
       onUsage: () => undefined,
     });
     try {

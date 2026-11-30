@@ -2,6 +2,7 @@
 // actions and the reader's request, and judges whether each action serves that request.
 
 import type { GatedKind } from "@interleaf/protocol";
+import { reviewerMaxAnswerTokens, reviewerReasoning } from "../agent/policy.js";
 import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
 
 const MAX_ITEM_TEXT = 500;
@@ -73,11 +74,15 @@ export async function review(
   items: readonly ReviewItem[],
   options: ReviewOptions,
 ): Promise<ReviewOutcome> {
+  const hasComplexQuery = items.some(
+    (item) => item.address.includes("?") && item.address.length >= 100,
+  );
   const completion = await options.complete({
     model: options.model,
     systemPrompt: REVIEWER_SYSTEM_PROMPT,
     prompt: reviewPrompt(request, items),
-    maxTokens: 200 + 120 * items.length,
+    maxAnswerTokens: reviewerMaxAnswerTokens(items.length),
+    reasoning: reviewerReasoning(items.length, hasComplexQuery),
     cacheKey: "gate-review",
     signal: options.signal,
     onText: () => undefined,

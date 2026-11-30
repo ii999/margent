@@ -136,6 +136,7 @@ const UsageLine = Compile(
     output: Type.Number({ minimum: 0 }),
     cacheRead: Type.Number({ minimum: 0 }),
     cacheWrite: Type.Number({ minimum: 0 }),
+    reasoning: Type.Optional(Type.Number({ minimum: 0 })),
     cost: Type.Number({ minimum: 0 }),
   }),
 );

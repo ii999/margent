@@ -416,6 +416,7 @@ export function Conversation({
             {
               versionId: reader.versionId,
               message,
+              readerLanguage: t.language,
               ...(position && { position }),
               ...(reader.readingSession && { readingSession: reader.readingSession }),
             },

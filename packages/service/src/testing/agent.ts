@@ -44,6 +44,8 @@ export async function createScriptedAgent(options: {
   readonly contextWindow?: number;
   /** The model's output limit; 8192 by default. */
   readonly maxTokens?: number;
+  /** Whether the scripted model supports reasoning (`false` by default). */
+  readonly reasoning?: boolean;
   readonly withCredential?: boolean;
 }): Promise<ScriptedAgent> {
   const faux = fauxProvider({
@@ -53,6 +55,7 @@ export async function createScriptedAgent(options: {
         id: SCRIPTED_MODEL,
         contextWindow: options.contextWindow ?? 200_000,
         maxTokens: options.maxTokens ?? 8192,
+        ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
       },
     ],
     ...(options.tokensPerSecond === undefined ? {} : { tokensPerSecond: options.tokensPerSecond }),

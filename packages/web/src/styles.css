@@ -1527,8 +1527,35 @@ body {
   padding: 12px 14px;
 }
 
-.settings-row + .settings-row {
+.settings-row + .settings-row,
+.settings-row + .settings-disclosure {
   border-top: 1px solid var(--line);
+}
+
+.settings-disclosure-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-disclosure-summary:focus-visible {
+  outline: 2px solid var(--agent);
+  outline-offset: -2px;
+}
+
+.settings-disclosure-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 12px;
 }
 
 /* Accessibility: reduced transparency, increased contrast, forced colors. */

@@ -2,7 +2,12 @@
 // operations use. The offered providers are the built-in ones and the endpoints the reader added
 // in the shell, which `Credentials` holds.
 
-import type { AgentStatus, ModelChoice } from "@interleaf/protocol";
+import {
+  DEFAULT_TOKEN_BUDGET_TIER,
+  type AgentStatus,
+  type ModelChoice,
+  type TokenBudgetTier,
+} from "@interleaf/protocol";
 import type { Installation } from "../library/installation.js";
 import type { Credentials } from "./credentials.js";
 import type { AgentRuntime, ModelInfo } from "./runtime.js";
@@ -39,6 +44,11 @@ export class AgentSettings {
       if (model !== undefined) return model;
     }
     return undefined;
+  }
+
+  /** Current fallback token budget tier (`"medium"` by default). */
+  tokenBudget(): TokenBudgetTier {
+    return this.#installation.settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
   }
 
   status(): AgentStatus {

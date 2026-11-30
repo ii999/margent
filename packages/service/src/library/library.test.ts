@@ -97,6 +97,34 @@ describe("library", () => {
     }
   });
 
+  it("defaults tokenBudget to medium, persists changes, preserves omitted tier, and rejects invalid values", async () => {
+    const installation = await Installation.open(data);
+    expect(installation.settings.budget.tokenBudget).toBe("medium");
+
+    await installation.setBudget({
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "max",
+    });
+    expect(installation.settings.budget.tokenBudget).toBe("max");
+    expect((await Installation.open(data)).settings.budget.tokenBudget).toBe("max");
+
+    // Older clients omitting `tokenBudget` preserve the stored tier instead of resetting it.
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: true, rulesAhead: false },
+    });
+    expect(installation.settings.budget.tokenBudget).toBe("max");
+    expect((await Installation.open(data)).settings.budget).toEqual({
+      mode: "low",
+      lowBudget: { importScan: true, rulesAhead: false },
+      tokenBudget: "max",
+    });
+
+    await writeFile(join(data, "settings.toml"), 'budget = "high"\ntokenBudget = "extreme"\n');
+    await expect(Installation.open(data)).rejects.toThrow("tokenBudget");
+  });
+
   it("keeps a mark made after an interrupted append of this writer", async () => {
     const { library, root } = await openLibrary();
     const installation = await Installation.open(data);

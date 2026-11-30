@@ -211,6 +211,7 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
   expect(peer.budgetRequests[0]).toEqual({
     mode: "low",
     lowBudget: { importScan: false, rulesAhead: false },
+    tokenBudget: "medium",
   });
   await expect(settings).toContainText(
     "A source imported while this is off is not checked for instructions aimed at the agent.",
@@ -222,5 +223,21 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
   expect(peer.budgetRequests[1]).toEqual({
     mode: "low",
     lowBudget: { importScan: true, rulesAhead: false },
+    tokenBudget: "medium",
   });
+
+  // Expand Advanced settings and switch the token budget tier.
+  await settings.getByText("Advanced", { exact: true }).click();
+  await expect(settings.getByRole("radio", { name: "Medium", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await settings.getByRole("radio", { name: "Max", exact: true }).click();
+  await expect.poll(() => peer.budgetRequests.length).toBe(3);
+  expect(peer.budgetRequests[2]).toEqual({
+    mode: "low",
+    lowBudget: { importScan: true, rulesAhead: false },
+    tokenBudget: "max",
+  });
+  await expect(settings).toContainText("No fixed token cap.");
 });

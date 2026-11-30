@@ -125,6 +125,7 @@ enum SettingsMutation: Sendable {
     case setBudgetMode(String)
     case setLowBudgetImportScan(Bool)
     case setLowBudgetRulesAhead(Bool)
+    case setTokenBudget(String)
     case setGateLink(Bool)
     case setGateImage(Bool)
     case addOwnWriting([String])
@@ -138,7 +139,7 @@ enum SettingsMutation: Sendable {
 
     var section: Section {
         switch self {
-        case .setBudgetMode, .setLowBudgetImportScan, .setLowBudgetRulesAhead: .budget
+        case .setBudgetMode, .setLowBudgetImportScan, .setLowBudgetRulesAhead, .setTokenBudget: .budget
         case .setGateLink, .setGateImage: .gate
         case .addOwnWriting, .removeOwnWriting: .ownWriting
         }
@@ -152,6 +153,8 @@ enum SettingsMutation: Sendable {
             settings.budget.lowBudget.importScan = enabled
         case .setLowBudgetRulesAhead(let enabled):
             settings.budget.lowBudget.rulesAhead = enabled
+        case .setTokenBudget(let tier):
+            settings.budget.tokenBudget = tier
         case .setGateLink(let enabled):
             settings.gate.link = enabled
         case .setGateImage(let enabled):

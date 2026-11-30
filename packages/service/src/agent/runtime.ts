@@ -5,6 +5,9 @@
 // the model loop can be replaced. `PiRuntime` in pi.ts is its adapter.
 
 import type { TSchema } from "typebox";
+import type { ReasoningLevel } from "./policy.js";
+
+export type { ReasoningLevel } from "./policy.js";
 
 export interface ModelInfo {
   readonly provider: string;
@@ -24,6 +27,8 @@ export interface CallUsage {
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
+  /** Reasoning tokens included in `output`, when the provider reported a non-zero count. */
+  readonly reasoning?: number;
   /** In US dollars. */
   readonly cost: number;
 }
@@ -33,7 +38,13 @@ export interface CompletionRequest {
   /** The stable part of the context, which providers cache between calls with the same key. */
   readonly systemPrompt: string;
   readonly prompt: string;
-  readonly maxTokens: number;
+  /**
+   * Ceiling for the visible answer in tokens. The runtime adds provider-appropriate headroom when
+   * the model spends reasoning tokens inside the same output limit.
+   */
+  readonly maxAnswerTokens: number;
+  /** Requested reasoning depth (`medium` by default; `high`/`xhigh` for complex tasks). */
+  readonly reasoning: ReasoningLevel;
   /** Identifies calls that share `systemPrompt`, for providers that cache by session. */
   readonly cacheKey: string;
   readonly signal: AbortSignal;
@@ -52,6 +63,8 @@ export type CompletionOutcome =
       readonly usage: CallUsage;
       /** Whether the answer stopped at the output limit, so that its text may be incomplete. */
       readonly cutOff: boolean;
+      /** The effective `maxTokens` limit sent to the model for this call. */
+      readonly maxTokens: number;
     }
   | { readonly kind: "failed"; readonly message: string; readonly usage?: CallUsage }
   | { readonly kind: "cancelled"; readonly usage?: CallUsage };
@@ -85,6 +98,8 @@ export interface SessionOptions {
   readonly systemPrompt: string;
   readonly tools: readonly ReadingTool[];
   readonly history: readonly HistoryEntry[];
+  /** Baseline reasoning level for turns that do not specify one. */
+  readonly thinkingLevel: ReasoningLevel;
   /** Called after every model call of the session. */
   readonly onUsage: (usage: CallUsage, operation: "conversation" | "compaction") => void;
 }
@@ -101,7 +116,13 @@ export interface ReadingSession {
   /** Sends the reader's message and resolves when the agent has finished its turn. */
   prompt(
     text: string,
-    turn?: { readonly readerId: string; readonly agentId: string; readonly signal: AbortSignal },
+    turn?: {
+      readonly readerId: string;
+      readonly agentId: string;
+      readonly signal: AbortSignal;
+      /** Per-turn reasoning override; omitted turns restore the session baseline. */
+      readonly thinkingLevel?: ReasoningLevel;
+    },
   ): Promise<void>;
   subscribe(listener: (event: SessionEvent) => void): () => void;
   /** The text of the agent's last answer. */

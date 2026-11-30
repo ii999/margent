@@ -496,6 +496,34 @@ struct SafetySettingsTab: View {
                             }
                         ))
                     }
+
+                    let tokenBudget = settings.budget.tokenBudget ?? "medium"
+                    DisclosureGroup {
+                        Picker(Localized.string("settings.safety.budget.tokenTier"), selection: Binding(
+                            get: { tokenBudget },
+                            set: { tier in
+                                store.enqueueSettingsMutation(.setTokenBudget(tier))
+                            }
+                        )) {
+                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.low")).tag("low")
+                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.medium")).tag("medium")
+                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.high")).tag("high")
+                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.max")).tag("max")
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(verbatim: Self.tokenTierHelp(tokenBudget))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        HStack {
+                            Text(verbatim: Localized.string("settings.safety.budget.advanced"))
+                            Spacer()
+                            Text(verbatim: Self.tokenTierTitle(tokenBudget))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 Section(Localized.string("settings.safety.gate")) {
@@ -572,6 +600,24 @@ struct SafetySettingsTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private static func tokenTierTitle(_ tier: String) -> String {
+        switch tier {
+        case "low": Localized.string("settings.safety.budget.tokenTier.low")
+        case "high": Localized.string("settings.safety.budget.tokenTier.high")
+        case "max": Localized.string("settings.safety.budget.tokenTier.max")
+        default: Localized.string("settings.safety.budget.tokenTier.medium")
+        }
+    }
+
+    private static func tokenTierHelp(_ tier: String) -> String {
+        switch tier {
+        case "low": Localized.string("settings.safety.budget.tokenTier.lowHelp")
+        case "high": Localized.string("settings.safety.budget.tokenTier.highHelp")
+        case "max": Localized.string("settings.safety.budget.tokenTier.maxHelp")
+        default: Localized.string("settings.safety.budget.tokenTier.mediumHelp")
+        }
     }
 }
 

@@ -120,7 +120,9 @@ function RuleForm({
       case "substitution":
         return { kind };
       case "gloss":
-        return subjects.length === 0 ? undefined : { kind, subjects: [...subjects] };
+        return subjects.length === 0
+          ? undefined
+          : { kind, subjects: [...subjects], language: t.language };
       case "alongside":
         return mode === "paraphrase" ? { kind, mode } : { kind, mode, language: target };
       case undefined:
