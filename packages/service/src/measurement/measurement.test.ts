@@ -2,8 +2,8 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Patch } from "@interleaf/document";
-import { LONG_SESSION_MS, type MeasurementEvent } from "@interleaf/protocol";
+import type { Patch } from "@margent/document";
+import { LONG_SESSION_MS, type MeasurementEvent } from "@margent/protocol";
 import { Documents } from "../documents.js";
 import { HybridClock } from "../library/clock.js";
 import { FileStorage } from "../library/file-storage.js";
@@ -298,7 +298,7 @@ describe("recording measurements", () => {
   };
 
   beforeEach(async () => {
-    folder = await mkdtemp(join(tmpdir(), "interleaf-measurement-"));
+    folder = await mkdtemp(join(tmpdir(), "margent-measurement-"));
     installation = await Installation.open(folder);
     const storage = new FileStorage(installation.settings.library, installation.writerId);
     await storage.initialize();
@@ -423,7 +423,7 @@ describe("recording measurements", () => {
 
     const exported = await measurement.export({ from: null, to: null });
     expect(exported).toMatchObject({
-      format: "interleaf-measurements/1",
+      format: "margent-measurements/1",
       application: "1.2.3",
       sessions: [{ operations: 0, conversations: 0, rules: 1 }],
     });

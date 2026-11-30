@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds, signs, notarizes, and archives a release of Interleaf for macOS.
+# Builds, signs, notarizes, and archives a release of Margent for macOS.
 #
 #   apps/macos/BuildSupport/release.sh v1.2.3
 #
@@ -9,7 +9,7 @@
 # and, like the build, node and pnpm on PATH or NODE_BINARY and PNPM_BINARY. The bundled Node.js
 # binary has to be an official build of nodejs.org for arm64, which links only to system libraries.
 #
-# It writes Interleaf-<version>.zip, its SHA-256 sum, and the release notes from the changelog to
+# It writes Margent-<version>.zip, its SHA-256 sum, and the release notes from the changelog to
 # apps/macos/build/release/. Publishing the release on GitHub is a separate step.
 
 set -eu
@@ -26,7 +26,7 @@ repo_root=$(cd "${script_dir}/../../.." && pwd -P)
 version=${tag#v}
 out="${repo_root}/apps/macos/build/release"
 derived="${repo_root}/apps/macos/build/ReleaseDerivedData"
-app="${derived}/Build/Products/Release/Interleaf.app"
+app="${derived}/Build/Products/Release/Margent.app"
 
 [ -n "${DEVELOPER_ID_TEAM:-}" ] || fail "Set DEVELOPER_ID_TEAM to the team ID of the Developer ID Application certificate."
 [ -n "${NOTARY_PROFILE:-}" ] || fail "Set NOTARY_PROFILE to a keychain profile made with xcrun notarytool store-credentials."
@@ -90,7 +90,7 @@ check_application() {
 	done <"${work}/mach-o"
 	check_runtime "${checked}/Contents/Helpers/node"
 	codesign --verify --deep --strict --verbose=2 "${checked}"
-	for code in "${checked}" "${checked}/Contents/Helpers/node" "${checked}/Contents/Helpers/interleaf-sandbox-sweep"; do
+	for code in "${checked}" "${checked}/Contents/Helpers/node" "${checked}/Contents/Helpers/margent-sandbox-sweep"; do
 		signature=$(codesign -dv "${code}" 2>&1) || fail "codesign could not read the signature of ${code}."
 		printf '%s\n' "${signature}" | grep -q "^TeamIdentifier=${DEVELOPER_ID_TEAM}$" || fail "${code} is not signed by team ${DEVELOPER_ID_TEAM}."
 		printf '%s\n' "${signature}" | grep -q "flags=.*runtime" || fail "${code} is not signed with the hardened runtime."
@@ -107,7 +107,7 @@ check_runtime "$("${node_binary}" -p 'process.execPath')"
 
 rm -rf "${derived}" "${out}"
 mkdir -p "${out}"
-xcodebuild -project apps/macos/Interleaf.xcodeproj -scheme Interleaf -configuration Release \
+xcodebuild -project apps/macos/Margent.xcodeproj -scheme Margent -configuration Release \
 	-derivedDataPath "${derived}" \
 	CODE_SIGN_IDENTITY="Developer ID Application" \
 	DEVELOPMENT_TEAM="${DEVELOPER_ID_TEAM}" \
@@ -117,7 +117,7 @@ xcodebuild -project apps/macos/Interleaf.xcodeproj -scheme Interleaf -configurat
 
 check_application "${app}"
 
-submission="${out}/Interleaf-${version}-notarization.zip"
+submission="${out}/Margent-${version}-notarization.zip"
 ditto -c -k --keepParent "${app}" "${submission}"
 xcrun notarytool submit "${submission}" --keychain-profile "${NOTARY_PROFILE}" --wait ||
 	fail "Notarization did not accept the application; xcrun notarytool log <submission ID> --keychain-profile ${NOTARY_PROFILE} shows why."
@@ -126,14 +126,14 @@ xcrun stapler staple "${app}"
 xcrun stapler validate "${app}"
 spctl --assess --type execute --verbose=2 "${app}"
 
-archive="Interleaf-${version}.zip"
+archive="Margent-${version}.zip"
 ditto -c -k --keepParent "${app}" "${out}/${archive}"
 (cd "${out}" && shasum -a 256 "${archive}" >"${archive}.sha256")
 
 # The archive is what readers download, so it is checked as they will receive it.
 mkdir "${work}/extracted"
 ditto -x -k "${out}/${archive}" "${work}/extracted"
-extracted="${work}/extracted/Interleaf.app"
+extracted="${work}/extracted/Margent.app"
 check_application "${extracted}"
 xcrun stapler validate "${extracted}"
 spctl --assess --type execute --verbose=2 "${extracted}"

@@ -1,6 +1,6 @@
 # Web layout prototypes
 
-This package holds two prototypes that run in a WKWebView on macOS, the engine the Interleaf web core uses there. They answer two questions from milestone M0 of the [implementation plan](../../docs/implementation-plan.md#m0-workspace-and-verification):
+This package holds two prototypes that run in a WKWebView on macOS, the engine the Margent web core uses there. They answer two questions from milestone M0 of the [implementation plan](../../docs/implementation-plan.md#m0-workspace-and-verification):
 
 1. **Paginator on WebKit.** Can the [paginator](../../docs/architecture.md#pagination) divide a text block at a line boundary by rendering it on both pages and clipping each copy to its own lines, with the line boundaries read from WebKit's layout? Does a selection across a page boundary resolve to one range, and does this hold at large text sizes and on narrow pages? If it does not, the paginated view falls back to CSS multi-column layout.
 2. **Pretext measurement error.** How far do [Pretext](https://github.com/chenglou/pretext)'s predicted paragraph heights differ from WebKit's layout for the candidate font families, including Chinese text, when the text is painted with the CSS Pretext assumes?
@@ -12,9 +12,9 @@ Both prototypes are a Vite page (`index.html`, `src/`) driven by a Swift harness
 The commands need macOS with Xcode (Swift 6.2 or later) and the workspace dependencies installed. Run them from the repository root.
 
 ```sh
-pnpm --filter @interleaf/prototype-web-layout build              # Vite build into prototypes/web-layout/dist
-pnpm --filter @interleaf/prototype-web-layout harness            # all scenarios
-pnpm --filter @interleaf/prototype-web-layout harness paginator  # one group: paginator, selection or measure
+pnpm --filter @margent/prototype-web-layout build              # Vite build into prototypes/web-layout/dist
+pnpm --filter @margent/prototype-web-layout harness            # all scenarios
+pnpm --filter @margent/prototype-web-layout harness paginator  # one group: paginator, selection or measure
 ```
 
 The `harness` script runs `swift run --package-path harness -c release layout-harness` in `prototypes/web-layout`, so the Swift package builds on first use. The harness accepts `--build DIR` (the Vite output, default `dist`) and `--out DIR` (results, default `out`), both relative to `prototypes/web-layout`. It opens a borderless window on screen for about 15 seconds, prints a summary to standard output, and writes these files to `out/`, which is git-ignored:
@@ -26,7 +26,7 @@ The `harness` script runs `swift run --package-path harness -c release layout-ha
 | `measurement.json` | Every Pretext comparison, statistics by family, size and control, and a line-by-line diagnosis of each mismatch. |
 | `report.json` | The summary the harness prints, when its output is redirected there. |
 
-`pnpm --filter @interleaf/prototype-web-layout dev` serves the page for inspection in a browser, where it shows the sample chapter paginated at 18 px. Results from other engines say nothing about WebKit; the harness is the reference.
+`pnpm --filter @margent/prototype-web-layout dev` serves the page for inspection in a browser, where it shows the sample chapter paginated at 18 px. Results from other engines say nothing about WebKit; the harness is the reference.
 
 The page exposes one entry point, `window.layoutPrototype.call(name, argsJson)`, which runs a named scenario from `src/index.ts` and returns its result as JSON.
 

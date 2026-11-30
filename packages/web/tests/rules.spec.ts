@@ -6,14 +6,8 @@ import type {
   Patch,
   RewritePatch,
   Verification,
-} from "@interleaf/document";
-import type {
-  AgentStatus,
-  GlossReport,
-  Rule,
-  RuleParameters,
-  RuleScope,
-} from "@interleaf/protocol";
+} from "@margent/document";
+import type { AgentStatus, GlossReport, Rule, RuleParameters, RuleScope } from "@margent/protocol";
 import { library, passage, sourceId, versionId } from "./library.js";
 
 /** The ID of a window's reading session, which rule requests name. */

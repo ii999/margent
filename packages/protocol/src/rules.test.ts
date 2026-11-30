@@ -1,4 +1,4 @@
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import {

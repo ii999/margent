@@ -1,4 +1,4 @@
-import { termKey, termOccurrences, termText, type ExplainedTerm } from "@interleaf/protocol";
+import { termKey, termOccurrences, termText, type ExplainedTerm } from "@margent/protocol";
 import { rangeAt } from "./position.js";
 
 export interface TermMarker {

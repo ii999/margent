@@ -13,7 +13,7 @@ import {
   type PatchLayer,
   type SourceVersion,
   type TextRange,
-} from "@interleaf/document";
+} from "@margent/document";
 import type { SelectionKind } from "./agent.js";
 
 /** The longest selection, in characters, that counts as a word or a term. */

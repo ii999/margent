@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyTransaction, type Patch, type Transaction } from "@interleaf/document";
-import type { ClientMessage, LayerSnapshot, SubmitTransactionRequest } from "@interleaf/protocol";
+import { applyTransaction, type Patch, type Transaction } from "@margent/document";
+import type { ClientMessage, LayerSnapshot, SubmitTransactionRequest } from "@margent/protocol";
 import { LayerSession } from "./layer-session.js";
 
 const patch: Patch = {

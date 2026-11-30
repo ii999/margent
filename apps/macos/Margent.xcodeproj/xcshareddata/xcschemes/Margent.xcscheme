@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1F0A00000000000000000040"
-               BuildableName = "Interleaf.app"
-               BlueprintName = "Interleaf"
-               ReferencedContainer = "container:Interleaf.xcodeproj">
+               BuildableName = "Margent.app"
+               BlueprintName = "Margent"
+               ReferencedContainer = "container:Margent.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -43,9 +43,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1F0A00000000000000000040"
-            BuildableName = "Interleaf.app"
-            BlueprintName = "Interleaf"
-            ReferencedContainer = "container:Interleaf.xcodeproj">
+            BuildableName = "Margent.app"
+            BlueprintName = "Margent"
+            ReferencedContainer = "container:Margent.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -60,9 +60,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1F0A00000000000000000040"
-            BuildableName = "Interleaf.app"
-            BlueprintName = "Interleaf"
-            ReferencedContainer = "container:Interleaf.xcodeproj">
+            BuildableName = "Margent.app"
+            BlueprintName = "Margent"
+            ReferencedContainer = "container:Margent.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

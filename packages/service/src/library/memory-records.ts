@@ -1,4 +1,4 @@
-import { termKey } from "@interleaf/protocol";
+import { termKey } from "@margent/protocol";
 import { compareStamped, type Stamped } from "./clock.js";
 import type { StampedHistoryRecord, StampedProfileRecord } from "./storage.js";
 

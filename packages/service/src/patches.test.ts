@@ -2,8 +2,8 @@ import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Patch, Transaction } from "@interleaf/document";
-import type { ServerMessage } from "@interleaf/protocol";
+import type { Patch, Transaction } from "@margent/document";
+import type { ServerMessage } from "@margent/protocol";
 import { Documents } from "./documents.js";
 import { HybridClock } from "./library/clock.js";
 import { FileStorage } from "./library/file-storage.js";
@@ -42,7 +42,7 @@ const patch: Patch = {
 };
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-patches-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-patches-"));
   installation = await Installation.open(folder);
   root = installation.settings.library;
   storage = new FileStorage(root, installation.writerId);
@@ -262,7 +262,7 @@ it("runs the prepared-layer command and refuses the installation's active lock",
   }
   const { stdout } = await promisify(execFile)("pnpm", [
     "--filter",
-    "@interleaf/service",
+    "@margent/service",
     "prepare-layer",
     "--library",
     root,
@@ -287,7 +287,7 @@ it("delivers committed HTTP transactions only to subscribers and stops after uns
     fetched: () => Promise.resolve(undefined),
   });
   const address = `127.0.0.1:${String(transport.port)}`;
-  const cookie = `interleaf_secret=${secret}`;
+  const cookie = `margent_secret=${secret}`;
   const clients: WebSocket[] = [];
   function connect() {
     const socket = new WebSocket(`ws://${address}/events`, { headers: { Cookie: cookie } });

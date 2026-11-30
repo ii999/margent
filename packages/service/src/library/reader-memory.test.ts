@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import { EVENTS_PATH, PROFILE_LIMIT, type Action, type ServerMessage } from "@interleaf/protocol";
+import { EVENTS_PATH, PROFILE_LIMIT, type Action, type ServerMessage } from "@margent/protocol";
 import { parse, stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -148,7 +148,7 @@ async function startService(
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-memory-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-memory-"));
   installation = await Installation.open(folder);
   events = [];
   await startService();
@@ -1732,7 +1732,7 @@ it("broadcasts a peer history clear and external profile changes to two connecte
     fetched: () => Promise.resolve(undefined),
   });
   const host = `127.0.0.1:${String(transport.port)}`;
-  const headers = { Cookie: `interleaf_secret=${secret}`, Origin: `http://${host}` };
+  const headers = { Cookie: `margent_secret=${secret}`, Origin: `http://${host}` };
   const sockets = [0, 1].map(() => new WebSocket(`ws://${host}${EVENTS_PATH}`, { headers }));
   const received = sockets.map((socket) => {
     const changes: unknown[] = [];

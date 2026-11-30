@@ -4,8 +4,8 @@
  * complete.
  */
 
-import type { Anchor, BlockedReason } from "@interleaf/document";
-import { SELECTION_ACTIONS, type Action, type SelectionKind } from "@interleaf/protocol";
+import type { Anchor, BlockedReason } from "@margent/document";
+import { SELECTION_ACTIONS, type Action, type SelectionKind } from "@margent/protocol";
 import { ChevronDownIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ServiceError } from "../api.js";

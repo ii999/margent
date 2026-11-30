@@ -1,4 +1,4 @@
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import type {
   ImportError,
   ImportInput,
@@ -6,7 +6,7 @@ import type {
   InputKind,
   SourceOrigin,
   TrustLevel,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 
 export type { ImportError, ImportInput, ImportWarning, InputKind, SourceOrigin, TrustLevel };
 

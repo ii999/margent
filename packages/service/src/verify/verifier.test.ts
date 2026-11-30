@@ -78,7 +78,7 @@ function diagnosticOf(verification: SettledVerification): string {
 function expectScrubbed(verification: SettledVerification): void {
   const diagnostic = diagnosticOf(verification);
   expect(diagnostic.length).toBeLessThanOrEqual(4_000);
-  expect(diagnostic).not.toContain("interleaf-verify");
+  expect(diagnostic).not.toContain("margent-verify");
   expect(diagnostic).not.toContain(realpathSync(tmpdir()));
   expect(diagnostic).not.toContain(home);
 }
@@ -157,11 +157,11 @@ describe("an unavailable sandbox", () => {
   let dir: string;
 
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "interleaf-verify-test-sandbox-"));
+    dir = await mkdtemp(join(tmpdir(), "margent-verify-test-sandbox-"));
   });
 
   afterAll(async () => {
-    if (basename(dir).startsWith("interleaf-verify-test-sandbox-")) {
+    if (basename(dir).startsWith("margent-verify-test-sandbox-")) {
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -349,7 +349,7 @@ describeLanguage("javascript", "JavaScript", () => {
     async () => {
       const { verification } = await verify(
         "js",
-        'import pad from "interleaf-missing-package";\nconsole.log(pad);\n',
+        'import pad from "margent-missing-package";\nconsole.log(pad);\n',
       );
       // The run reported the missing package; what it printed stays in the verifier.
       expect(verification).toEqual({ state: "unverified", reason: "packages" });
@@ -410,7 +410,7 @@ describeLanguage("typescript", "TypeScript", () => {
     async () => {
       const { verification } = await verify(
         "ts",
-        'import pad from "interleaf-missing-package";\nconsole.log(pad);\n',
+        'import pad from "margent-missing-package";\nconsole.log(pad);\n',
       );
       expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
       expect(diagnosticOf(verification)).toContain("TS2307");
@@ -453,7 +453,7 @@ describeLanguage("python", "Python", () => {
   it(
     "answers packages for a missing module",
     async () => {
-      const { verification } = await verify("py", "import interleaf_missing_module\n");
+      const { verification } = await verify("py", "import margent_missing_module\n");
       expect(verification).toEqual({ state: "unverified", reason: "packages" });
     },
     TIMEOUT,
@@ -558,7 +558,7 @@ describeLanguage("go", "Go", () => {
     async () => {
       const { verification } = await verify(
         "go",
-        'package main\n\nimport "github.com/interleaf/missing"\n\nfunc main() { missing.Run() }\n',
+        'package main\n\nimport "github.com/margent/missing"\n\nfunc main() { missing.Run() }\n',
       );
       expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
     },
@@ -605,7 +605,7 @@ describeLanguage("c", "C", () => {
     async () => {
       const { verification } = await verify(
         "c",
-        "#include <interleaf_missing/library.h>\n\nint main(void) { return 0; }\n",
+        "#include <margent_missing/library.h>\n\nint main(void) { return 0; }\n",
       );
       expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
     },
@@ -673,7 +673,7 @@ describeLanguage("swift", "Swift", () => {
   it(
     "answers packages for a missing module",
     async () => {
-      const { verification } = await verify("swift", "import InterleafMissingModule\n\nprint(1)\n");
+      const { verification } = await verify("swift", "import MargentMissingModule\n\nprint(1)\n");
       expect(verification).toMatchObject({ state: "unverified", reason: "packages" });
     },
     TIMEOUT,

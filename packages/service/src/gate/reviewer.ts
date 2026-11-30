@@ -1,7 +1,7 @@
 // The reviewer of the gate: a separate model call with no tools that receives only the proposed
 // actions and the reader's request, and judges whether each action serves that request.
 
-import type { GatedKind } from "@interleaf/protocol";
+import type { GatedKind } from "@margent/protocol";
 import { reviewerMaxAnswerTokens, reviewerReasoning } from "../agent/policy.js";
 import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
 

@@ -21,7 +21,7 @@ const verifier = new Verifier({ log: () => undefined, sandboxSweep });
 
 /** Runs a JavaScript program outside the sandbox, as the controls do, and answers its stdout. */
 async function runOutside(code: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "interleaf-verify-control-"));
+  const dir = await mkdtemp(join(tmpdir(), "margent-verify-control-"));
   try {
     await writeFile(join(dir, "main.js"), code);
     const { stdout } = await execFileAsync(process.execPath, ["main.js"], {
@@ -162,23 +162,23 @@ describe("the verification sandbox confines files", () => {
   let outside: string;
 
   beforeAll(async () => {
-    library = await mkdtemp(join(home, "interleaf-verify-test-library-"));
+    library = await mkdtemp(join(home, "margent-verify-test-library-"));
     await mkdir(join(library, "sources"));
     libraryFile = join(library, "sources", "book.md");
     await writeFile(libraryFile, "# A book in the library\n");
-    personal = await mkdtemp(join(home, "interleaf-verify-test-home-"));
+    personal = await mkdtemp(join(home, "margent-verify-test-home-"));
     personalFile = join(personal, "notes.txt");
     await writeFile(personalFile, "The reader's own notes.\n");
-    outside = realpathSync(await mkdtemp(join(tmpdir(), "interleaf-verify-test-outside-")));
+    outside = realpathSync(await mkdtemp(join(tmpdir(), "margent-verify-test-outside-")));
   });
 
   afterAll(async () => {
     for (const dir of [library, personal]) {
-      if (dirname(dir) === home && basename(dir).startsWith("interleaf-verify-test-")) {
+      if (dirname(dir) === home && basename(dir).startsWith("margent-verify-test-")) {
         await rm(dir, { recursive: true, force: true });
       }
     }
-    if (basename(outside).startsWith("interleaf-verify-test-outside-")) {
+    if (basename(outside).startsWith("margent-verify-test-outside-")) {
       await rm(outside, { recursive: true, force: true });
     }
   });
@@ -229,7 +229,7 @@ child.unref();
 }
 
 function newMarker(): string {
-  return `interleaf-escaped-${String(Math.random()).slice(2)}`;
+  return `margent-escaped-${String(Math.random()).slice(2)}`;
 }
 
 async function escapedAlive(marker: string): Promise<boolean> {
@@ -337,7 +337,7 @@ setTimeout(() => process.exit(0), 1000);
   }, 60_000);
 
   it("leaves the targets of symbolic links in a deep temporary directory unchanged when removing it", async () => {
-    const outsideDir = await mkdtemp(join(tmpdir(), "interleaf-verify-test-target-"));
+    const outsideDir = await mkdtemp(join(tmpdir(), "margent-verify-test-target-"));
     const victim = join(outsideDir, "folder");
     const victimFile = join(victim, "file");
     const entry = "group:everyone deny delete";

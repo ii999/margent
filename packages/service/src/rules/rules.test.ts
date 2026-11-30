@@ -13,14 +13,14 @@ import {
   type IndexedBlock,
   type Patch,
   type PatchLayer,
-} from "@interleaf/document";
+} from "@margent/document";
 import type {
   ReadingWindow,
   Rule,
   RuleParameters,
   RuleScope,
   ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../agent/context.js";
 import type { ListingVerifier } from "../agent/listings.js";
@@ -202,7 +202,7 @@ async function setUp(
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-rules-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-rules-"));
   installation = await Installation.open(folder);
   const storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();

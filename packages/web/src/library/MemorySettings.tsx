@@ -1,4 +1,4 @@
-import type { ProfileEntry, ProfileEntryRequest } from "@interleaf/protocol";
+import type { ProfileEntry, ProfileEntryRequest } from "@margent/protocol";
 import { useState } from "react";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";

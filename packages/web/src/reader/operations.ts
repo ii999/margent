@@ -27,7 +27,7 @@ import {
   type Block,
   type Patch,
   type PatchLayer,
-} from "@interleaf/document";
+} from "@margent/document";
 import type {
   Action,
   LandingForm,
@@ -35,7 +35,7 @@ import type {
   OperationOutcome,
   OperationRequest,
   ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 
 /** The prefix of the IDs of provisional patches and their blocks. */

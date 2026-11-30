@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Chapter, Result } from "@interleaf/document";
+import type { Chapter, Result } from "@margent/document";
 import { decodeDataUri, type ImageLocation } from "./assets.js";
 import type { LinkResolution } from "./html/convert.js";
 import { remoteImage } from "./network.js";

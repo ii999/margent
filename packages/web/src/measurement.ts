@@ -5,14 +5,14 @@
  * reader makes are counted by the service when it accepts a request that names the session.
  */
 
-import type { Patch } from "@interleaf/document";
+import type { Patch } from "@margent/document";
 import {
   MEASUREMENT_BATCH_LIMIT,
   type ListingState,
   type MeasurementEvent,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "./api.js";
-import { interleaf, shell } from "./shell.js";
+import { margent, shell } from "./shell.js";
 import type { Connection } from "./connection.js";
 
 /** How often an open session reports that it is still open. */
@@ -22,7 +22,7 @@ const SEND_DELAY_MS = 2_000;
 /** The most events kept while the service cannot be reached; older ones are dropped. */
 const KEPT_LIMIT = 10_000;
 /** Where a page keeps its unsent events while the shell reloads it. */
-const RELOAD_KEY = "interleaf.measurements";
+const RELOAD_KEY = "margent.measurements";
 
 type Deliver = (events: MeasurementEvent[]) => Promise<unknown>;
 
@@ -278,7 +278,7 @@ if (typeof window !== "undefined") {
   if (shell.carriesMeasurements) {
     // A restarted service serves the web core at another address, whose storage this page cannot
     // reach, so the shell carries the unsent events to the next page.
-    interleaf.unsentMeasurements = () => measurements.retire();
+    margent.unsentMeasurements = () => measurements.retire();
     shell.takeMeasurements().then(
       (kept) => {
         if (kept !== null) measurements.restore(kept);

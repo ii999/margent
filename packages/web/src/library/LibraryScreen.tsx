@@ -1,4 +1,4 @@
-import type { ImportInput, ImportResponse, SourceSummary } from "@interleaf/protocol";
+import type { ImportInput, ImportResponse, SourceSummary } from "@margent/protocol";
 import {
   BookOpenIcon,
   FileIcon,

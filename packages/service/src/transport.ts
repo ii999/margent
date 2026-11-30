@@ -25,7 +25,7 @@ import {
   type ConversationEvent,
   type RouteName,
   type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import type { Validator } from "typebox/compile";
@@ -36,7 +36,7 @@ import { StaticFiles } from "./static-files.js";
 import { describeError } from "./diagnostics.js";
 
 export { EVENTS_PATH };
-export const CLIENT_ID_HEADER = "X-Interleaf-Client";
+export const CLIENT_ID_HEADER = "X-Margent-Client";
 export const CLIENT_ID_QUERY = "clientId";
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 
@@ -495,7 +495,7 @@ function acceptEventsConnection(
   receive: (message: ClientMessage) => void,
 ): void {
   log("events connection opened");
-  send(connection, { type: "hello", service: "interleaf" });
+  send(connection, { type: "hello", service: "margent" });
 
   connection.on("message", (data: RawData, isBinary: boolean) => {
     const message = isBinary ? undefined : parseClientMessage(textOf(data));

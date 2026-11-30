@@ -13,7 +13,7 @@ import {
   type RouteParams,
   type RouteResponse,
   type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { AgentSettings } from "./agent/agent.js";
 import type { Conversations } from "./agent/conversations.js";
 import type { Operations } from "./agent/operations.js";

@@ -16,7 +16,7 @@ import {
   type Block,
   type LeafBlock,
   type Patch,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   LANDING_FORMS,
   TERM_LIMIT,
@@ -29,7 +29,7 @@ import {
   type OperationOutcome,
   type OperationRequest,
   type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";

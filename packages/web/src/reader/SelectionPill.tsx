@@ -1,5 +1,5 @@
-import type { Anchor } from "@interleaf/document";
-import type { Action, ConversationSeed } from "@interleaf/protocol";
+import type { Anchor } from "@margent/document";
+import type { Action, ConversationSeed } from "@margent/protocol";
 import {
   HighlighterIcon,
   MessageSquarePlusIcon,

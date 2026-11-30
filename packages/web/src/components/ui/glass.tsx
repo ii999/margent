@@ -1,5 +1,5 @@
 /**
- * Interleaf Liquid Glass primitives built on @vepando/liquid-glass-react.
+ * Margent Liquid Glass primitives built on @vepando/liquid-glass-react.
  *
  * Follows Apple's Liquid Glass rules:
  * - Reserve glass strictly for the floating control/navigation plane, never the paper content plane.
@@ -24,7 +24,7 @@ export function GlassPill({
       radius={radius}
       variant={variant}
       interactive={interactive}
-      className={cn("interleaf-glass-pill", className)}
+      className={cn("margent-glass-pill", className)}
       {...props}
     />
   );
@@ -43,7 +43,7 @@ export function GlassSurface({
       radius={radius}
       variant={variant}
       interactive={interactive}
-      className={cn("interleaf-glass-surface", className)}
+      className={cn("margent-glass-surface", className)}
       {...props}
     />
   );

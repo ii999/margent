@@ -20,7 +20,7 @@ import {
   type BudgetSettings,
   type GateSettings,
   type Settings,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import {
   createFileExclusively,
   parseFailure,

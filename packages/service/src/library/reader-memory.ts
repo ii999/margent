@@ -9,7 +9,7 @@ import {
   type ProfileEntry,
   type ProfileEntryRequest,
   type HistoryRecord,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { describeError } from "../diagnostics.js";
 import { normalize } from "../gate/material.js";
 import { latestOf, type HybridClock, type Stamped, type Timestamp } from "./clock.js";

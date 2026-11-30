@@ -3,7 +3,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { blockText, indexLeafBlocks, type SourceVersion } from "@interleaf/document";
+import { blockText, indexLeafBlocks, type SourceVersion } from "@margent/document";
 import { describe, expect, it } from "vitest";
 import { importSource } from "../import/index.js";
 import { BATCH_BLOCKS, BATCH_TOKENS } from "../rules/rules.js";

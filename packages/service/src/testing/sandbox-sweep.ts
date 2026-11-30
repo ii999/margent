@@ -17,7 +17,7 @@ const SOURCE = new URL("../../native/sandbox-sweep.c", import.meta.url);
 export async function testSandboxSweep(): Promise<string> {
   const source = await readFile(SOURCE);
   const digest = createHash("sha256").update(source).digest("hex").slice(0, 16);
-  const binary = join(tmpdir(), `interleaf-test-sandbox-sweep-${digest}`);
+  const binary = join(tmpdir(), `margent-test-sandbox-sweep-${digest}`);
   if (!existsSync(binary)) {
     // Test files compile in parallel; each writes its own file and renames it into place.
     const partial = `${binary}.${String(process.pid)}`;

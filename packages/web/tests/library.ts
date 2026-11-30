@@ -13,9 +13,9 @@ import {
   type Patch,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
-import { termKey } from "@interleaf/protocol";
+import { termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
   AgentStatus,
@@ -60,7 +60,7 @@ import type {
   SourceSummary,
   SubmitTransactionRequest,
   UsageSummary,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 
 const noShare = { count: 0, of: 0, threshold: 0.5, bound: "atLeast" } as const;
 /** A measurement report without data. */
@@ -821,7 +821,7 @@ export async function library(
         updatedAt: createdAt,
         messageCount: 1,
       });
-      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      senders.set(messageId, route.request().headers()["x-margent-client"] ?? "");
       changeChat(id);
       await route.fulfill({ json: { conversationId: id, messageId } });
     } else if (chat && method === "GET") {
@@ -829,7 +829,7 @@ export async function library(
     } else if (chat && path.endsWith("/messages") && method === "POST") {
       const body = route.request().postDataJSON() as SendConversationMessageRequest;
       const messageId = crypto.randomUUID();
-      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      senders.set(messageId, route.request().headers()["x-margent-client"] ?? "");
       if (waiting.has(chat.id)) {
         await route.fulfill({ status: 409, json: { error: "busy" } });
         return;
@@ -957,7 +957,7 @@ export async function library(
       const period = route.request().postDataJSON() as Period;
       await route.fulfill({
         json: {
-          format: "interleaf-measurements/1",
+          format: "margent-measurements/1",
           exportedAt: Date.UTC(2026, 10, 27),
           application: "1.2.3",
           installation: "installation",

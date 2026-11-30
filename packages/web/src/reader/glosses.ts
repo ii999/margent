@@ -4,7 +4,7 @@
  * gloss being opened. Each gloss is reported at most once per outcome while the document is open.
  */
 
-import type { GlossReport } from "@interleaf/protocol";
+import type { GlossReport } from "@margent/protocol";
 import { call } from "../api.js";
 import type { Connection } from "../connection.js";
 import { ReportQueue } from "./reports.js";

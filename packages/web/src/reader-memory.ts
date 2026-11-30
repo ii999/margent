@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ReaderMemoryEvent } from "@interleaf/protocol";
+import type { ReaderMemoryEvent } from "@margent/protocol";
 import type { Connection } from "./connection.js";
 
 /** Reloads an open memory view after a change or reconnect. An older read cannot replace a newer one. */

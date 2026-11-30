@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyTransaction, type Patch } from "@interleaf/document";
+import { applyTransaction, type Patch } from "@margent/document";
 import { beforeEach, describe, expect, it } from "vitest";
 import { describeError } from "../diagnostics.js";
 import { COUNTER_LIMIT, HybridClock, MAX_DRIFT } from "./clock.js";
@@ -21,8 +21,8 @@ let data: string;
 let documents: string;
 
 beforeEach(async () => {
-  data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
-  documents = await mkdtemp(join(tmpdir(), "interleaf-documents-"));
+  data = await mkdtemp(join(tmpdir(), "margent-data-"));
+  documents = await mkdtemp(join(tmpdir(), "margent-documents-"));
   await mkdir(join(documents, "mine"));
   await writeFile(join(documents, "mine", "note.md"), NOTE);
   await writeFile(join(documents, "other.md"), NOTE);

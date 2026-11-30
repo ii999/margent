@@ -44,12 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    /// Interleaf > Settings… (Cmd+,): the native unified Settings window.
+    /// Margent > Settings… (Cmd+,): the native unified Settings window.
     @objc func showSettings(_ sender: Any?) {
         settingsWindow.show(tab: .general)
     }
 
-    /// Interleaf > Model Providers…: opens Settings directly to Models & Credentials.
+    /// Margent > Model Providers…: opens Settings directly to Models & Credentials.
     @objc func showModelProviders(_ sender: Any?) {
         settingsWindow.show(tab: .models)
     }

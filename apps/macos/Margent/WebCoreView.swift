@@ -13,11 +13,11 @@ import os
 /// The web core asks the shell for file and folder selection, for the device's preferences, for
 /// native chrome state sync, native Settings/credentials, native context menus and destructive
 /// confirmations, for the newer release the update check found, to save an exported file, and to
-/// open outside addresses, through the `interleaf` script message handler.
+/// open outside addresses, through the `margent` script message handler.
 final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     /// The name of the cookie that carries the launch secret; the service reads the same name.
-    nonisolated static let secretCookieName = "interleaf_secret"
-    private static let handlerName = "interleaf"
+    nonisolated static let secretCookieName = "margent_secret"
+    private static let handlerName = "margent"
     private static let importExtensions = ["epub", "md", "markdown", "mdown", "mkd", "txt", "text"]
     private static let closeTimeout: Duration = .milliseconds(1500)
 
@@ -54,7 +54,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         // never flashes.
         configuration.userContentController.addUserScript(
             WKUserScript(
-                source: "window.__interleafNativeChrome = true;",
+                source: "window.__margentNativeChrome = true;",
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
@@ -104,7 +104,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         // is the page's last step: its queue records nothing more, and the next page loads at once.
         if let previous, let current = webView.url, Self.url(current, isServedBy: previous) {
             let unsent = try? await webView.callAsyncJavaScript(
-                "return window.interleaf?.unsentMeasurements?.() ?? null;",
+                "return window.margent?.unsentMeasurements?.() ?? null;",
                 contentWorld: .page
             )
             keptMeasurements = unsent as? String ?? keptMeasurements
@@ -137,7 +137,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             let resume = Once { continuation.resume() }
             Task {
                 _ = try? await webView.callAsyncJavaScript(
-                    "await window.interleaf?.prepareToClose?.();",
+                    "await window.margent?.prepareToClose?.();",
                     contentWorld: .page
                 )
                 resume.run()
@@ -175,7 +175,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// Tells the web core that the newer release to show changed.
     func updateChanged(_ update: AvailableUpdate?) async {
         _ = try? await webView.callAsyncJavaScript(
-            "window.interleaf?.updateChanged?.(update);",
+            "window.margent?.updateChanged?.(update);",
             arguments: ["update": update?.message ?? NSNull()],
             contentWorld: .page
         )
@@ -185,7 +185,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// or from the native Appearance popover / Settings window.
     func preferencesChanged() async {
         _ = try? await webView.callAsyncJavaScript(
-            "window.interleaf?.preferencesChanged?.(preferences);",
+            "window.margent?.preferencesChanged?.(preferences);",
             arguments: ["preferences": DevicePreferences.current()],
             contentWorld: .page
         )
@@ -194,7 +194,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// Dispatches a native toolbar, popover, or menu command to the web core.
     func dispatchAction(_ action: [String: Any]) async {
         _ = try? await webView.callAsyncJavaScript(
-            "window.interleaf?.dispatchAction?.(action);",
+            "window.margent?.dispatchAction?.(action);",
             arguments: ["action": action],
             contentWorld: .page
         )
@@ -213,7 +213,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     private func callHistory(_ name: String) async -> Bool {
         let result = try? await webView.callAsyncJavaScript(
-            "return (await window.interleaf?.\(name)?.()) === true;",
+            "return (await window.margent?.\(name)?.()) === true;",
             contentWorld: .page
         )
         return result as? Bool ?? false

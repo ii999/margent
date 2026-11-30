@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the service and the web core and copies them, together with the local
 # Node.js runtime, into the application bundle. Xcode runs this script as a build
-# phase of the Interleaf target, before it signs the application.
+# phase of the Margent target, before it signs the application.
 #
 # Tools are found on PATH unless NODE_BINARY or PNPM_BINARY name them. Both can be
 # set in the environment of xcodebuild or as build settings, for example in
@@ -29,7 +29,7 @@ fi
 PATH="$(dirname "${node_binary}"):${PATH}"
 export PATH
 
-"${pnpm_binary}" --dir "${repo_root}" --filter @interleaf/service --filter @interleaf/web build
+"${pnpm_binary}" --dir "${repo_root}" --filter @margent/service --filter @margent/web build
 
 contents="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}"
 resources="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
@@ -50,8 +50,8 @@ rm -f "${contents}/Helpers/node"
 cp -c "${node_binary}" "${contents}/Helpers/node"
 chmod 755 "${contents}/Helpers/node"
 # The verifier finds the helper that ends a verification's leftover processes beside node.
-cp "${repo_root}/packages/service/dist/interleaf-sandbox-sweep" "${contents}/Helpers/interleaf-sandbox-sweep"
-chmod 755 "${contents}/Helpers/interleaf-sandbox-sweep"
+cp "${repo_root}/packages/service/dist/margent-sandbox-sweep" "${contents}/Helpers/margent-sandbox-sweep"
+chmod 755 "${contents}/Helpers/margent-sandbox-sweep"
 
 # The nested runtime and the sweep helper are signed on their own, with the hardened
 # runtime, before Xcode signs the application around them.
@@ -66,5 +66,5 @@ if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ]; then
 		--entitlements "${SRCROOT}/BuildSupport/node.entitlements" \
 		"${contents}/Helpers/node"
 	codesign --force --sign "${identity}" --options runtime "${timestamp}" \
-		"${contents}/Helpers/interleaf-sandbox-sweep"
+		"${contents}/Helpers/margent-sandbox-sweep"
 fi

@@ -44,7 +44,7 @@ function encryption(algorithm: string, uri: string): string {
 }
 
 async function writeEpub(extra: Record<string, string>): Promise<string> {
-  const folder = await mkdtemp(path.join(tmpdir(), "interleaf-epub-"));
+  const folder = await mkdtemp(path.join(tmpdir(), "margent-epub-"));
   const file = path.join(folder, "book.epub");
   const entries: Record<string, Uint8Array> = {
     mimetype: strToU8("application/epub+zip"),
@@ -114,7 +114,7 @@ describe("EPUB protection", () => {
 
 describe("trust level", () => {
   test("a source is untrusted unless it or its folder is marked as the reader's own writing", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "interleaf-trust-"));
+    const root = await mkdtemp(path.join(tmpdir(), "margent-trust-"));
     const own = path.join(root, "notes");
     const other = path.join(root, "downloads");
     await mkdir(own);
@@ -159,7 +159,7 @@ describe("trust level", () => {
 
 describe("image assets", () => {
   test("an SVG image keeps no script, embedded HTML, or reference to another resource", async () => {
-    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-svg-"));
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-svg-"));
     const svg = [
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="track()">',
       "<style>@import url(https://example.org/a.css); rect { fill: url(https://example.org/p.svg#p) }</style>",
@@ -196,7 +196,7 @@ describe("image assets", () => {
   });
 
   test("an SVG image keeps a use element that refers to an element of the same image", async () => {
-    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-svg-"));
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-svg-"));
     const svg = [
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">',
       '<defs><circle id="dot" r="40"/></defs>',
@@ -220,7 +220,7 @@ describe("image assets", () => {
   });
 
   test("an image that cannot be loaded leaves its alternative text in the paragraph", async () => {
-    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-image-"));
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-image-"));
     const file = path.join(folder, "note.md");
     await writeFile(file, "Before ![the essential caption](not-present.png) after.\n");
     const result = await importSource({ kind: "path", path: file }, options);
@@ -243,7 +243,7 @@ describe("image assets", () => {
 
 describe("inputs that are not imported", () => {
   test("an unsupported file names the supported inputs", async () => {
-    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-input-"));
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-input-"));
     const file = path.join(folder, "report.pdf");
     await writeFile(file, "%PDF-1.7");
     const result = await importSource({ kind: "path", path: file }, options);
@@ -272,7 +272,7 @@ describe("inputs that are not imported", () => {
 
 describe("the folder of a Markdown set", () => {
   test("settings and an index that lead outside the folder are not read", async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), "interleaf-contain-"));
+    const parent = await mkdtemp(path.join(tmpdir(), "margent-contain-"));
     const set = path.join(parent, "set");
     const elsewhere = path.join(parent, "elsewhere");
     await mkdir(set);
@@ -300,7 +300,7 @@ describe("the folder of a Markdown set", () => {
 
 describe("plain text", () => {
   test("Project Gutenberg's quotation and verse markers become a block quote and kept lines", async () => {
-    const folder = await mkdtemp(path.join(tmpdir(), "interleaf-text-"));
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-text-"));
     const file = path.join(folder, "book.txt");
     await writeFile(
       file,

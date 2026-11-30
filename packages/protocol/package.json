@@ -1,5 +1,5 @@
 {
-  "name": "@interleaf/protocol",
+  "name": "@margent/protocol",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@interleaf/document": "workspace:*",
+    "@margent/document": "workspace:*",
     "typebox": "1.4.7"
   },
   "devDependencies": {

@@ -17,7 +17,7 @@ enum MainMenu {
     }
 
     private static func applicationMenu() -> NSMenu {
-        let menu = NSMenu(title: "Interleaf")
+        let menu = NSMenu(title: "Margent")
         menu.addItem(
             withTitle: Localized.string("menu.about"),
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),

@@ -1,4 +1,4 @@
-import type { ExplainedTerm } from "@interleaf/protocol";
+import type { ExplainedTerm } from "@margent/protocol";
 import { useLayoutEffect, useRef } from "react";
 import { Button } from "../components/ui/button.js";
 import { useT } from "../i18n/i18n.js";

@@ -12,7 +12,7 @@ import {
   type Period,
   type Share,
   type UsageSummary,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { MeasurementRecord, UsageRecord } from "../library/storage.js";
 
 /**

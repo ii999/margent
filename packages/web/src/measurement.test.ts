@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Patch } from "@interleaf/document";
-import type { MeasurementEvent } from "@interleaf/protocol";
+import type { Patch } from "@margent/document";
+import type { MeasurementEvent } from "@margent/protocol";
 import { ServiceError } from "./api.js";
 import { MeasurementQueue, MeasurementSession, SESSION_ACTIVE_MS } from "./measurement.js";
 

@@ -7,7 +7,7 @@ import {
   type AgentStatus,
   type ModelChoice,
   type TokenBudgetTier,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { Installation } from "../library/installation.js";
 import type { Credentials } from "./credentials.js";
 import type { AgentRuntime, ModelInfo } from "./runtime.js";

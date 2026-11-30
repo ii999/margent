@@ -1,4 +1,4 @@
-import type { OutlineChapter } from "@interleaf/protocol";
+import type { OutlineChapter } from "@margent/protocol";
 import {
   BookOpenIcon,
   ChevronLeftIcon,

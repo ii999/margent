@@ -20,7 +20,7 @@ import {
   type RewritePatch,
   type SourceVersion,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   GLOSS_PASS_LIMIT,
   RULE_LIMIT,
@@ -41,7 +41,7 @@ import {
   type ServerMessage,
   type SourceSummary,
   type UpdateRuleRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { AgentSettings } from "../agent/agent.js";
 import { assembleContext, estimateTokens, readableBlocks } from "../agent/context.js";
 import type { Credentials } from "../agent/credentials.js";

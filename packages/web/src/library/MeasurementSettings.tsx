@@ -1,4 +1,4 @@
-import type { MeasurementReport, Period, Share, UsageSummary } from "@interleaf/protocol";
+import type { MeasurementReport, Period, Share, UsageSummary } from "@margent/protocol";
 import { DownloadIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call } from "../api.js";
@@ -89,7 +89,7 @@ export function MeasurementSettings() {
       if (file === null) throw new Error("The service sent no export.");
       const day = new Date(file.exportedAt).toISOString().slice(0, 10);
       const saved = await shell.saveFile(
-        `interleaf-measurements-${day}.json`,
+        `margent-measurements-${day}.json`,
         `${JSON.stringify(file, null, 2)}\n`,
       );
       if (saved) setExported("saved");

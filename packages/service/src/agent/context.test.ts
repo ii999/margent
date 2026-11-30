@@ -1,4 +1,4 @@
-import type { Chapter, PatchLayer, SourceVersion } from "@interleaf/document";
+import type { Chapter, PatchLayer, SourceVersion } from "@margent/document";
 import { describe, expect, it } from "vitest";
 import {
   assembleContext,

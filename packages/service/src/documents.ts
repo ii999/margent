@@ -5,13 +5,13 @@ import {
   type Patch,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import type {
   NumberedTransaction,
   ServerMessage,
   SubscribeLayer,
   SubmitTransactionRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "./api.js";
 import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";

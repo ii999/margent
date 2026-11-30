@@ -69,7 +69,7 @@ final class UpdateCheck {
     private var running: Task<Void, Never>?
 
     init(bundle: Bundle = .main) {
-        let repository = bundle.object(forInfoDictionaryKey: "InterleafReleaseRepository") as? String
+        let repository = bundle.object(forInfoDictionaryKey: "MargentReleaseRepository") as? String
         self.repository = repository.flatMap { Self.isRepository($0) ? $0 : nil }
         current = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
             .flatMap { ReleaseVersion($0) }
@@ -128,7 +128,7 @@ final class UpdateCheck {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        request.setValue("Interleaf/\(current)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Margent/\(current)", forHTTPHeaderField: "User-Agent")
         // URLSession would otherwise send the reader's preferred languages.
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
         logger.info("Checking for a newer release of \(repository, privacy: .public).")
@@ -210,11 +210,11 @@ final class UpdateCheck {
             && parts.allSatisfy { $0.unicodeScalars.allSatisfy(allowed.contains) }
     }
 
-    /// GitHub's interface; a Debug build reads another base address from `INTERLEAF_RELEASES_API`
+    /// GitHub's interface; a Debug build reads another base address from `MARGENT_RELEASES_API`
     /// so that its acceptance can answer the check from a local server.
     nonisolated private static func releasesAPI() -> URL {
         #if DEBUG
-            if let address = ProcessInfo.processInfo.environment["INTERLEAF_RELEASES_API"],
+            if let address = ProcessInfo.processInfo.environment["MARGENT_RELEASES_API"],
                let url = URL(string: address), url.scheme == "http" || url.scheme == "https"
             {
                 return url

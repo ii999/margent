@@ -1,6 +1,6 @@
 // Source versions in the reader: moving to a new version, the update notice, detached patches
 // with their former passages, re-anchoring and deletion, earlier versions, and checks for updates.
-import type { Chapter, Patch } from "@interleaf/document";
+import type { Chapter, Patch } from "@margent/document";
 import { expect, test, type Page } from "@playwright/test";
 import { library, sourceId } from "./library.js";
 

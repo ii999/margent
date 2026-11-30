@@ -28,10 +28,10 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="interleaf-dialog-overlay fixed inset-0 z-50" />
+      <DialogPrimitive.Overlay className="margent-dialog-overlay fixed inset-0 z-50" />
       <DialogPrimitive.Content
         className={cn(
-          "interleaf-dialog-content fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[20px] border border-line-strong bg-surface p-5 text-ink shadow-[var(--shadow)] outline-none",
+          "margent-dialog-content fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[20px] border border-line-strong bg-surface p-5 text-ink shadow-[var(--shadow)] outline-none",
           DIALOG_WIDTHS[size],
           className,
         )}

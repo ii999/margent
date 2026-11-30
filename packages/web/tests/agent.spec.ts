@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Patch } from "@interleaf/document";
+import type { Patch } from "@margent/document";
 import { chapter, library, sourceId } from "./library.js";
 
 async function open(page: Page) {
@@ -148,9 +148,9 @@ test("a streamed insertion reserves its place, holds the focused passage, and re
   ).toBeVisible();
 
   // The result is the latest change of the window that asked for it, and undo reverts it.
-  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(true);
   await expect(other.locator('[data-block="answer.answer"]')).toHaveCount(0);
-  expect(await other.evaluate(() => window.interleaf?.undo())).toBe(false);
+  expect(await other.evaluate(() => window.margent?.undo())).toBe(false);
 });
 
 test("a short term of several words is a word, so Meaning is offered for it", async ({

@@ -1,5 +1,5 @@
-import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@interleaf/document";
-import type { Rule, SourceSummary } from "@interleaf/protocol";
+import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@margent/document";
+import type { Rule, SourceSummary } from "@margent/protocol";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/segmented.js";

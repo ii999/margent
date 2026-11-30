@@ -2,7 +2,7 @@
 // operation it accepted or a patch the agent wrote, and takes the events that only a window sees.
 // The records go to the writer's measurement log and hold IDs, kinds, times, and counts, never text.
 
-import type { Patch, PatchLayer, Transaction } from "@interleaf/document";
+import type { Patch, PatchLayer, Transaction } from "@margent/document";
 import {
   EXPORT_FORMAT,
   type Action,
@@ -12,7 +12,7 @@ import {
   type Period,
   type StartedKind,
   type UsageSummary,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { MAX_DRIFT } from "../library/clock.js";
 import { measurementKey } from "../library/ids.js";
 import type { Installation } from "../library/installation.js";

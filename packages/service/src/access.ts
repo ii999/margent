@@ -10,7 +10,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 
-export const SECRET_COOKIE_NAME = "interleaf_secret";
+export const SECRET_COOKIE_NAME = "margent_secret";
 
 export type AccessDecision =
   { readonly allowed: true } | { readonly allowed: false; readonly reason: AccessDenialReason };

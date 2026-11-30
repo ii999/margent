@@ -4,7 +4,7 @@ import {
   type GateSettings,
   type Settings,
   type TokenBudgetTier,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { CheckIcon, ChevronRightIcon, FolderPlusIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";

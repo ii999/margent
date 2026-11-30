@@ -6,7 +6,7 @@
 // conversation, or the reader's memory, in plain form, percent-encoded, in Base64, or in
 // hexadecimal. Every other address goes to the reviewer.
 
-import type { MaterialEncoding, ProtectedMaterial } from "@interleaf/document";
+import type { MaterialEncoding, ProtectedMaterial } from "@margent/document";
 import { canonicalAddress, normalize, type MaterialIndex } from "./material.js";
 
 /** The shortest run of characters that decoding considers as Base64 or hexadecimal. */

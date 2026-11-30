@@ -21,7 +21,7 @@ import {
   type RewritePatch,
   type SourceVersion,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 
 /**
  * The transforms of a block in chain order, from the source up. As in composition, the first

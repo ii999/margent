@@ -1243,9 +1243,9 @@ body {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
-/* Calibrate @vepando/liquid-glass-react to the three Interleaf paper themes. */
-.lg.interleaf-glass-pill,
-.lg.interleaf-glass-surface {
+/* Calibrate @vepando/liquid-glass-react to the three Margent paper themes. */
+.lg.margent-glass-pill,
+.lg.margent-glass-surface {
   --lg-tint: var(--glass-bg);
   --lg-shadow: var(--glass-shadow);
   --lg-inner-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -0.5px 0 var(--glass-rim-bottom);
@@ -1259,15 +1259,15 @@ body {
   border: 1px solid var(--glass-border);
 }
 
-.lg.interleaf-glass-pill {
+.lg.margent-glass-pill {
   border-radius: 999px;
 }
 
-.lg.interleaf-glass-surface {
+.lg.margent-glass-surface {
   border-radius: 20px;
 }
 
-.lg.interleaf-glass-pill > .lg__content {
+.lg.margent-glass-pill > .lg__content {
   display: inline-flex;
   align-items: center;
   flex-wrap: inherit;
@@ -1276,19 +1276,19 @@ body {
   width: 100%;
 }
 
-.lg.interleaf-glass-surface > .lg__content {
+.lg.margent-glass-surface > .lg__content {
   height: auto;
   width: 100%;
 }
 
-:root[data-theme="sepia"] .lg.interleaf-glass-pill,
-:root[data-theme="sepia"] .lg.interleaf-glass-surface {
+:root[data-theme="sepia"] .lg.margent-glass-pill,
+:root[data-theme="sepia"] .lg.margent-glass-surface {
   --lg-preset-saturation: 1.65;
   --lg-preset-brightness: 1.01;
 }
 
-:root[data-theme="dark"] .lg.interleaf-glass-pill,
-:root[data-theme="dark"] .lg.interleaf-glass-surface {
+:root[data-theme="dark"] .lg.margent-glass-pill,
+:root[data-theme="dark"] .lg.margent-glass-surface {
   --lg-preset-blur: 20px;
   --lg-preset-saturation: 1.55;
   --lg-preset-brightness: 0.88;
@@ -1307,7 +1307,7 @@ body {
 }
 
 .glass-surface,
-.interleaf-menu-content {
+.margent-menu-content {
   background: var(--glass-inner-glow), var(--glass-bg);
   backdrop-filter: blur(24px) saturate(185%) brightness(1.03);
   -webkit-backdrop-filter: blur(24px) saturate(185%) brightness(1.03);
@@ -1333,50 +1333,50 @@ body {
 }
 
 /* Origin-aware Radix dropdown menu animation. */
-.interleaf-menu-content {
+.margent-menu-content {
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .interleaf-menu-content[data-state="open"] {
-    animation: interleaf-pop-in 155ms var(--ease-out) both;
+  .margent-menu-content[data-state="open"] {
+    animation: margent-pop-in 155ms var(--ease-out) both;
   }
 
-  .interleaf-dialog-content[data-state="open"] {
-    animation: interleaf-dialog-in 190ms var(--ease-out) both;
+  .margent-dialog-content[data-state="open"] {
+    animation: margent-dialog-in 190ms var(--ease-out) both;
   }
 
-  .interleaf-dialog-overlay[data-state="open"] {
-    animation: interleaf-fade-in 170ms ease-out both;
+  .margent-dialog-overlay[data-state="open"] {
+    animation: margent-fade-in 170ms ease-out both;
   }
 }
 
-.interleaf-dialog-overlay {
+.margent-dialog-overlay {
   background: var(--scrim);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   overscroll-behavior: contain;
 }
 
-.interleaf-dialog-content {
+.margent-dialog-content {
   overscroll-behavior: contain;
 }
 
-@keyframes interleaf-pop-in {
+@keyframes margent-pop-in {
   from {
     opacity: 0;
     transform: scale(0.95);
   }
 }
 
-@keyframes interleaf-dialog-in {
+@keyframes margent-dialog-in {
   from {
     opacity: 0;
     transform: translate(-50%, -48.5%) scale(0.97);
   }
 }
 
-@keyframes interleaf-fade-in {
+@keyframes margent-fade-in {
   from {
     opacity: 0;
   }
@@ -1562,14 +1562,14 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .glass-pill,
   .glass-surface,
-  .interleaf-menu-content {
+  .margent-menu-content {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: var(--surface);
     border-color: var(--line-strong);
   }
 
-  .interleaf-dialog-overlay {
+  .margent-dialog-overlay {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -1591,7 +1591,7 @@ body {
 @media (forced-colors: active) {
   .glass-pill,
   .glass-surface,
-  .interleaf-menu-content,
+  .margent-menu-content,
   .settings-group {
     border: 1px solid CanvasText;
     background: Canvas;

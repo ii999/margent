@@ -17,8 +17,8 @@ import {
   type Patch,
   type PatchLayer,
   type SourceVersion,
-} from "@interleaf/document";
-import { ProfileEntryRequest } from "@interleaf/protocol";
+} from "@margent/document";
+import { ProfileEntryRequest } from "@margent/protocol";
 import { Type, type Static, type TSchema } from "typebox";
 import { estimateTokens, renderLeaf, truncateToTokens } from "./context.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";

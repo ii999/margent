@@ -8,7 +8,7 @@ import {
   type LeafBlock,
   type Patch,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   PROFILE_LIMIT,
   type ConversationEvent,
@@ -19,7 +19,7 @@ import {
   type SendConversationMessageRequest,
   type SourceSummary,
   type StartConversationRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { DESKTOP_DEVICE } from "../api.js";
 import { describeError } from "../diagnostics.js";

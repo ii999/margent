@@ -8,13 +8,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Block } from "@interleaf/document";
+import type { Block } from "@margent/document";
 import type {
   ConversationOutcome,
   ConversationResponse,
   ConversationSummary,
   SourcePosition,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
 import { renderMath } from "../surface/surface.js";

@@ -3,7 +3,7 @@
  * and tells listeners about the connection state and every message.
  */
 
-import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@interleaf/protocol";
+import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@margent/protocol";
 import { call, clientId } from "./api.js";
 import { LayerSession } from "./layer-session.js";
 

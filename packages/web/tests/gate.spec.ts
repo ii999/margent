@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fetchedPath } from "@interleaf/protocol";
+import { fetchedPath } from "@margent/protocol";
 import {
   blockedPatch,
   fetchedAsset,
@@ -55,10 +55,10 @@ test("a blocked link and image show their reason and address, appear after allow
   await expect(allowedLink).toHaveAttribute("href", "https://evil.example/collect?note=secret");
 
   // Undo restores the blocked state; redo allows it again.
-  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(true);
   await expect(callout.getByRole("link", { name: "Leaked note link" })).toHaveCount(0);
   await expect(linkChip).toBeVisible();
-  expect(await page.evaluate(() => window.interleaf?.redo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.redo())).toBe(true);
   await expect(allowedLink).toBeVisible();
 
   // Blocked image: reports fetch failure in the card, then loads from fetchedPath on retry.

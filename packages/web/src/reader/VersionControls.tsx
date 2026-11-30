@@ -3,7 +3,7 @@
  * one, the bar above an earlier version, and the notice after the window moved to a new version.
  */
 
-import type { SourceSummary, VersionSummary } from "@interleaf/protocol";
+import type { SourceSummary, VersionSummary } from "@margent/protocol";
 import { CheckCircle2Icon, HistoryIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call } from "../api.js";

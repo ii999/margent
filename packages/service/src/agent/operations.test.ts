@@ -2,8 +2,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { indexLeafBlocks, type Patch } from "@interleaf/document";
-import type { OperationRequest, ServerMessage } from "@interleaf/protocol";
+import { indexLeafBlocks, type Patch } from "@margent/document";
+import type { OperationRequest, ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Parts } from "../api.js";
 import { Documents } from "../documents.js";
@@ -34,7 +34,7 @@ async function setUp(options: Parameters<typeof createScriptedAgent>[0] = {}): P
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-operations-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-operations-"));
   installation = await Installation.open(folder);
   const storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();

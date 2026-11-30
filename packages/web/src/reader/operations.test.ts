@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Block } from "@interleaf/document";
-import type { ServerMessage } from "@interleaf/protocol";
+import type { Block } from "@margent/document";
+import type { ServerMessage } from "@margent/protocol";
 import { OperationTracker, PROVISIONAL_PREFIX } from "./operations.js";
 
 vi.mock("../api.js", () => ({

@@ -12,7 +12,7 @@ import { LibraryScreen } from "./library/LibraryScreen.js";
 import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
-import { shell, interleaf, type Preferences } from "./shell.js";
+import { shell, margent, type Preferences } from "./shell.js";
 
 export const DEFAULT_TEXT_SIZE = 18;
 export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
@@ -107,8 +107,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    window.interleaf = interleaf;
-    interleaf.preferencesChanged = (changed) => {
+    window.margent = margent;
+    margent.preferencesChanged = (changed) => {
       setPreferenceState((current) => ({ ...current, ...changed }));
     };
     shell.preferences().then(setPreferenceState, () => {

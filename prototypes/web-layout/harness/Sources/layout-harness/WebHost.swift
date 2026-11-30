@@ -15,7 +15,7 @@ enum HarnessError: Error, CustomStringConvertible {
         case .usage(let message):
             message
         case .missingBuild(let url):
-            "No built page at \(url.path). Run `pnpm --filter @interleaf/prototype-web-layout build` first."
+            "No built page at \(url.path). Run `pnpm --filter @margent/prototype-web-layout build` first."
         case .navigationFailed(let error):
             "The page failed to load: \(error)"
         case .nonStringResult(let scenario):
@@ -33,7 +33,7 @@ enum HarnessError: Error, CustomStringConvertible {
 /// Serves the files of the built page under a custom scheme, so that module
 /// scripts load from one origin without a local server.
 final class BuildSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "interleaf-proto"
+    static let scheme = "margent-proto"
     private let root: URL
 
     init(root: URL) {

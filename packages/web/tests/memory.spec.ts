@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@interleaf/protocol";
+import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@margent/protocol";
 import { chapter, library, rewritten, sourceId, versionId } from "./library.js";
 
 const deletionTiming =
-  "Interleaf removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Interleaf reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
+  "Margent removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Margent reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
 
 const pauseAtStart = {
   id: expect.stringMatching(

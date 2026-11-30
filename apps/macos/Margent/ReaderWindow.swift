@@ -11,7 +11,7 @@ import SwiftUI
 final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSMenuItemValidation {
     /// The frame name under which the first window keeps its size and position.
     private static let frameName = "Main"
-    private static let toolbarIdentifier = NSToolbar.Identifier("InterleafMainToolbar")
+    private static let toolbarIdentifier = NSToolbar.Identifier("MargentMainToolbar")
 
     private enum ToolbarMode {
         case library
@@ -78,7 +78,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             defer: false
         )
         super.init()
-        window.title = "Interleaf"
+        window.title = "Margent"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
@@ -157,7 +157,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         }
 
         webCore.onTitleChange = { [weak self] title in
-            self?.window.title = title.isEmpty ? "Interleaf" : title
+            self?.window.title = title.isEmpty ? "Margent" : title
         }
         webCore.onChromeStateChange = { [weak self] state in
             self?.applyChromeState(state)
@@ -795,19 +795,19 @@ private final class TitlebarDragView: NSView {
 }
 
 private extension NSToolbarItem.Identifier {
-    static let libraryFilter = NSToolbarItem.Identifier("interleaf.library.filter")
-    static let librarySearch = NSToolbarItem.Identifier("interleaf.library.search")
-    static let libraryImport = NSToolbarItem.Identifier("interleaf.library.import")
-    static let librarySettings = NSToolbarItem.Identifier("interleaf.library.settings")
+    static let libraryFilter = NSToolbarItem.Identifier("margent.library.filter")
+    static let librarySearch = NSToolbarItem.Identifier("margent.library.search")
+    static let libraryImport = NSToolbarItem.Identifier("margent.library.import")
+    static let librarySettings = NSToolbarItem.Identifier("margent.library.settings")
 
-    static let readerBack = NSToolbarItem.Identifier("interleaf.reader.back")
-    static let readerGoBack = NSToolbarItem.Identifier("interleaf.reader.goBack")
-    static let readerContents = NSToolbarItem.Identifier("interleaf.reader.contents")
-    static let readerAppearance = NSToolbarItem.Identifier("interleaf.reader.appearance")
-    static let readerDetached = NSToolbarItem.Identifier("interleaf.reader.detached")
-    static let readerPatches = NSToolbarItem.Identifier("interleaf.reader.patches")
-    static let readerRules = NSToolbarItem.Identifier("interleaf.reader.rules")
-    static let readerVersions = NSToolbarItem.Identifier("interleaf.reader.versions")
-    static let readerChat = NSToolbarItem.Identifier("interleaf.reader.chat")
-    static let readerCommands = NSToolbarItem.Identifier("interleaf.reader.commands")
+    static let readerBack = NSToolbarItem.Identifier("margent.reader.back")
+    static let readerGoBack = NSToolbarItem.Identifier("margent.reader.goBack")
+    static let readerContents = NSToolbarItem.Identifier("margent.reader.contents")
+    static let readerAppearance = NSToolbarItem.Identifier("margent.reader.appearance")
+    static let readerDetached = NSToolbarItem.Identifier("margent.reader.detached")
+    static let readerPatches = NSToolbarItem.Identifier("margent.reader.patches")
+    static let readerRules = NSToolbarItem.Identifier("margent.reader.rules")
+    static let readerVersions = NSToolbarItem.Identifier("margent.reader.versions")
+    static let readerChat = NSToolbarItem.Identifier("margent.reader.chat")
+    static let readerCommands = NSToolbarItem.Identifier("margent.reader.commands")
 }

@@ -7,7 +7,7 @@
  * awaited from its creation until the service reports its outcome for the block.
  */
 
-import type { ComposedDocument, LeafBlock, Patch, PatchLayer } from "@interleaf/document";
+import type { ComposedDocument, LeafBlock, Patch, PatchLayer } from "@margent/document";
 import {
   CODE_LANGUAGES,
   isRuleCandidate,
@@ -19,7 +19,7 @@ import {
   type RuleParameters,
   type ServerMessage,
   type UpdateRuleRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 import type { Translator } from "../i18n/i18n.js";
 

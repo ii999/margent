@@ -1,4 +1,4 @@
-// Centralized task policy for Interleaf's agent calls: context profile selection, reader memory
+// Centralized task policy for Margent's agent calls: context profile selection, reader memory
 // relevance filtering, reasoning effort escalation, and answer-token sizing.
 //
 // Keeping these choices in one pure module prevents drift across operations, standing rewrite
@@ -12,7 +12,7 @@ import {
   type Inline,
   type LeafBlock,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   DEFAULT_TOKEN_BUDGET_TIER,
   type Action,
@@ -20,12 +20,12 @@ import {
   type RuleParameters,
   type SelectionKind,
   type TokenBudgetTier,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 
 export { DEFAULT_TOKEN_BUDGET_TIER, type TokenBudgetTier };
 
 /**
- * Reasoning depth requested for a model call. Interleaf keeps reasoning enabled across tasks
+ * Reasoning depth requested for a model call. Margent keeps reasoning enabled across tasks
  * (`medium` by default) and escalates complex analytical or repair tasks to `high` or `xhigh`.
  */
 export type ReasoningLevel = "medium" | "high" | "xhigh";

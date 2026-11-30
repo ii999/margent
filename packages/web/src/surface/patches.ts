@@ -5,8 +5,8 @@ import {
   type SourceVersion,
   type Patch,
   type Verification,
-} from "@interleaf/document";
-import type { FlaggedPassage } from "@interleaf/protocol";
+} from "@margent/document";
+import type { FlaggedPassage } from "@margent/protocol";
 import type { Translator } from "../i18n/i18n.js";
 import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";

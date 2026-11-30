@@ -17,7 +17,7 @@ import {
   type Inline,
   type LeafBlock,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import { Type, type Static, type TSchema } from "typebox";
 import { Id, SessionId } from "./library.js";
 

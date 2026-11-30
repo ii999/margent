@@ -10,7 +10,7 @@ import {
   type Block,
   type Patch,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import { HybridClock, latestOf } from "./library/clock.js";
 import { FileStorage } from "./library/file-storage.js";
 import { Installation } from "./library/installation.js";

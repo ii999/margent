@@ -1,5 +1,5 @@
 {
-  "name": "@interleaf/prototype-pi-runtime",
+  "name": "@margent/prototype-pi-runtime",
   "version": "0.1.0",
   "private": true,
   "type": "module",

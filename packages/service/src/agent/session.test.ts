@@ -18,7 +18,7 @@ import {
   type Patch,
   type PatchLayer,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import { afterEach, describe, expect, it } from "vitest";
 import { createScriptedAgent, SCRIPTED_MODEL, SCRIPTED_PROVIDER } from "../testing/agent.js";
 import { estimateTokens } from "./context.js";
@@ -118,7 +118,7 @@ describe("agent sessions", () => {
   });
 
   it("take up nothing from a pi configuration in the home directory", async () => {
-    home = await mkdtemp(join(tmpdir(), "interleaf-pi-home-"));
+    home = await mkdtemp(join(tmpdir(), "margent-pi-home-"));
     const agentDir = join(home, ".pi", "agent");
     const markers = join(home, "markers");
     await mkdir(join(agentDir, "extensions"), { recursive: true });

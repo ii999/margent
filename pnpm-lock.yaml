@@ -199,7 +199,7 @@ importers:
 
   packages/protocol:
     dependencies:
-      '@interleaf/document':
+      '@margent/document':
         specifier: workspace:*
         version: link:../document
       typebox:
@@ -218,10 +218,10 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 1.5.2
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.96)(@smithy/signature-v4@5.7.5)(supports-color@7.2.0)(ws@8.22.2)(zod@4.6.7)
-      '@interleaf/document':
+      '@margent/document':
         specifier: workspace:*
         version: link:../document
-      '@interleaf/protocol':
+      '@margent/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@mozilla/readability':
@@ -327,10 +327,10 @@ importers:
       '@chenglou/pretext':
         specifier: 1.0.0
         version: 1.0.0
-      '@interleaf/document':
+      '@margent/document':
         specifier: workspace:*
         version: link:../document
-      '@interleaf/protocol':
+      '@margent/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@vepando/liquid-glass-react':

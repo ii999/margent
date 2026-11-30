@@ -1,4 +1,4 @@
-# @interleaf/document
+# @margent/document
 
 The document package holds the block model of a source, the anchors that locate passages in it, the patch layer with its transactions, the composition of the displayed document, the mapping of positions between the displayed document and the source, and the re-anchoring of patches. It performs no I/O and uses no DOM or Node.js API, and no function reads a clock or a random source: callers supply every ID and timestamp. The service and every client therefore run the same code on the same inputs and obtain the same results.
 

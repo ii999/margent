@@ -8,7 +8,7 @@ const WRITER = "abcdefghij";
 let library: string;
 
 beforeEach(async () => {
-  library = await mkdtemp(join(tmpdir(), "interleaf-lock-"));
+  library = await mkdtemp(join(tmpdir(), "margent-lock-"));
 });
 
 const running = (pids: number[]) => (pid: number) => pids.includes(pid);
@@ -61,7 +61,7 @@ describe("library lock", () => {
   it("lets exactly one of several services replace a stale lock together", async () => {
     const pids = [11, 12, 13, 14, 15, 16, 17, 18];
     for (let round = 0; round < 20; round += 1) {
-      const folder = await mkdtemp(join(tmpdir(), "interleaf-lock-"));
+      const folder = await mkdtemp(join(tmpdir(), "margent-lock-"));
       // The service that left this lock has ended.
       await acquireLibraryLock(folder, WRITER, 99, running([99]));
       const results = await Promise.all(

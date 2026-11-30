@@ -6,7 +6,7 @@
 // (for gloss rules), the kind's instruction, and the batch blocks. The answer is one minimal JSON
 // object tailored to the rule kind.
 
-import { CODE_LANGUAGES, GlossSubject, type Rule, type RuleParameters } from "@interleaf/protocol";
+import { CODE_LANGUAGES, GlossSubject, type Rule, type RuleParameters } from "@margent/protocol";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import { estimateTokens, FLAGGED_MARK } from "../agent/context.js";

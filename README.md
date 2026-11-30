@@ -1,6 +1,6 @@
-# Interleaf
+# Margent
 
-Interleaf is a reading application in which an AI agent talks with a reader about the e-book, web page, or document they are reading, and changes the displayed content directly. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, and applies reader-specified rules across the whole text. The source text is never modified: every change is a reversible patch on top of it, and the reader can always see who wrote each statement.
+Margent is a reading application in which an AI agent talks with a reader about the e-book, web page, or document they are reading, and changes the displayed content directly. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, and applies reader-specified rules across the whole text. The source text is never modified: every change is a reversible patch on top of it, and the reader can always see who wrote each statement.
 
 The product consists of a desktop application, which holds the library and runs the agent, and mobile applications that connect to it. macOS and iOS are the first platforms.
 
@@ -37,7 +37,7 @@ Run every command from the repository root.
 
 Prettier formats code and configuration. Markdown files are written by hand and are not formatted by it.
 
-To open the web core in a browser without the macOS application, build with `pnpm build` and run `node scripts/dev-service.mjs`. It starts the service at `http://127.0.0.1:4317` with a library under `.dev/dev-data`, or under the folder that `INTERLEAF_DEV_DATA` names. The service admits only requests that carry the launch secret in the cookie `interleaf_secret`; the script uses 64 zeros as the secret, so open the address, set that cookie for it in the browser, and reload. In a browser the web core cannot open the system's file panel, so it asks for the path of a file or folder to import instead.
+To open the web core in a browser without the macOS application, build with `pnpm build` and run `node scripts/dev-service.mjs`. It starts the service at `http://127.0.0.1:4317` with a library under `.dev/dev-data`, or under the folder that `MARGENT_DEV_DATA` names. The service admits only requests that carry the launch secret in the cookie `margent_secret`; the script uses 64 zeros as the secret, so open the address, set that cookie for it in the browser, and reload. In a browser the web core cannot open the system's file panel, so it asks for the path of a file or folder to import instead.
 
 ## Versioning
 
@@ -45,4 +45,4 @@ The project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.h
 
 ## License
 
-Interleaf is licensed under the [Apache License 2.0](LICENSE).
+Margent is licensed under the [Apache License 2.0](LICENSE).

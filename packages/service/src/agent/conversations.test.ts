@@ -18,8 +18,8 @@ import {
   getCurrentTools,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { Block, Chapter } from "@interleaf/document";
-import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@interleaf/protocol";
+import type { Block, Chapter } from "@margent/document";
+import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
@@ -101,7 +101,7 @@ async function createService(
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-conversation-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-conversation-"));
   installation = await Installation.open(folder);
   storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
@@ -1376,7 +1376,7 @@ it("rejects noncanonical conversation IDs at the HTTP boundary and skips invalid
   const request = (path: string, method: string, body?: object) =>
     fetch(`http://127.0.0.1:${String(transport.port)}/api/${path}`, {
       method,
-      headers: { Cookie: `interleaf_secret=${secret}`, "Content-Type": "application/json" },
+      headers: { Cookie: `margent_secret=${secret}`, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   try {
@@ -1613,7 +1613,7 @@ it("protects prior conversation text across sources and allows an item in a stor
 it("delivers navigation to the sender and answer events to the source's subscribers", async () => {
   await writeSource(otherSource);
   const secret = "0123456789abcdef".repeat(4);
-  const Cookie = `interleaf_secret=${secret}`;
+  const Cookie = `margent_secret=${secret}`;
   let servedParts: Parts | undefined;
   const transport = await startTransport({
     secret,

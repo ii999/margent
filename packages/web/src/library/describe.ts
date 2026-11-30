@@ -9,7 +9,7 @@ import type {
   ScanStatus,
   SourceSummary,
   UpdateSourceResponse,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 import type { Translator } from "../i18n/i18n.js";
 

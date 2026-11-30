@@ -1,4 +1,4 @@
-import type { SourceSummary } from "@interleaf/protocol";
+import type { SourceSummary } from "@margent/protocol";
 import {
   CheckIcon,
   DownloadIcon,
@@ -95,7 +95,7 @@ export function WelcomePanel({
   const model = useModelAvailable(app.connection);
   const closed = app.preferences.welcomeClosed === true;
   const needed = sources !== undefined && model !== undefined && (sources.length === 0 || !model);
-  // Once shown, the panel stays while the library is open, so that it can say Interleaf is ready.
+  // Once shown, the panel stays while the library is open, so that it can say Margent is ready.
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (needed && !closed) setShown(true);

@@ -1,7 +1,7 @@
-// Build settings of the Interleaf application target.
+// Build settings of the Margent application target.
 
-PRODUCT_NAME = Interleaf
-PRODUCT_BUNDLE_IDENTIFIER = app.interleaf.Interleaf
+PRODUCT_NAME = Margent
+PRODUCT_BUNDLE_IDENTIFIER = app.margent.Margent
 MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1
 
@@ -12,7 +12,7 @@ INFOPLIST_KEY_NSPrincipalClass = NSApplication
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
 
 // The GitHub repository whose latest release the update check compares with this version.
-INTERLEAF_RELEASE_REPOSITORY = ii999/interleaf
+MARGENT_RELEASE_REPOSITORY = ii999/margent
 
 MACOSX_DEPLOYMENT_TARGET = 15.0
 SWIFT_VERSION = 6.0

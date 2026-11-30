@@ -20,7 +20,7 @@ import {
   type LeafBlock,
   type MaterialEncoding,
   type ProtectedMaterial,
-} from "@interleaf/document";
+} from "@margent/document";
 
 export interface RenderContext {
   /** The address of an asset of the source version. */

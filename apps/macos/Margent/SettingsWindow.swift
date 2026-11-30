@@ -78,7 +78,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 840, height: 500)
         window.contentViewController = NSHostingController(rootView: SettingsRootView(store: store))
-        window.setFrameAutosaveName("InterleafSettings")
+        window.setFrameAutosaveName("MargentSettings")
         window.center()
         window.delegate = self
         return window
@@ -683,7 +683,7 @@ final class SettingsStore {
             let data = try await client.measurementExportData(period: period.toDTO())
             guard serviceGeneration == generation else { return }
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = "interleaf-measurements.json"
+            panel.nameFieldStringValue = "margent-measurements.json"
             panel.allowedContentTypes = [.json]
             panel.canCreateDirectories = true
             let response: NSApplication.ModalResponse

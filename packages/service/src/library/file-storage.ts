@@ -32,7 +32,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import {
   ConversationId,
   ConversationRecord,
@@ -46,7 +46,7 @@ import {
   ProfileRecord,
   SourceOrigin,
   PatchSchema,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
@@ -417,7 +417,7 @@ export class FileStorage implements LibraryStorage {
       }
       if (value.format > LIBRARY_FORMAT) {
         throw new LibraryFormatError(
-          `The library at ${this.#root} has format ${String(value.format)}, which needs a newer version of Interleaf.`,
+          `The library at ${this.#root} has format ${String(value.format)}, which needs a newer version of Margent.`,
         );
       }
     }

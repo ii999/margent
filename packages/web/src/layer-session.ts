@@ -4,13 +4,13 @@ import {
   type Chapter,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import type {
   ClientMessage,
   LayerMessage,
   LayerSnapshot,
   SubmitTransactionRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 
 type Intent = "change" | "undo" | "redo";
 interface PendingSubmission {

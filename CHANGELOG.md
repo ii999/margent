@@ -13,12 +13,12 @@ All notable changes to this project are documented in this file. The format foll
 - The reader can mark a source, or a folder in the settings, as their own writing.
 - The interface is available in English and Simplified Chinese.
 - The view loads nothing from outside the application, and links to outside addresses open in the browser.
-- A second Interleaf on the same library refuses to start and says which process holds it.
+- A second Margent on the same library refuses to start and says which process holds it.
 - The reader can highlight passages and add margin notes. Every change to a document is kept in a patch layer beside the source and can be undone, switched off, or deleted.
 - The agent explains, paraphrases, translates, or gives background, examples, derivations, or walkthroughs for a selection, in a popover or in blocks inserted below it, streaming its answer. A popover can be kept.
 - Rewritten blocks carry an origin badge; holding it or the Option key shows the original, and clicking it compares the two.
-- Model providers and OpenAI-compatible endpoints are added in the Model Providers window, which shows what Interleaf sends to a provider before its key is stored in the Keychain.
-- The budget mode decides which model calls Interleaf makes on its own initiative.
+- Model providers and OpenAI-compatible endpoints are added in the Model Providers window, which shows what Margent sends to a provider before its key is stored in the Keychain.
+- The budget mode decides which model calls Margent makes on its own initiative.
 - Imported web pages and other untrusted sources are scanned for instructions aimed at the agent, and links and images in agent output about untrusted content pass a gate.
 - Conversations about a passage or a document, with links to locations in the library and a return path.
 - Reader memory: a profile of what the reader knows and prefers, the reading history, glosses on terms the reader met before, and markers on terms explained earlier.

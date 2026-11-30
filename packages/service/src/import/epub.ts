@@ -10,7 +10,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 import { characterEntities } from "character-entities";
 import { unzipSync } from "fflate";
 import { fromHtml } from "hast-util-from-html";

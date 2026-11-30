@@ -19,7 +19,7 @@ import {
   type Block,
   type Chapter,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   FetchedName,
   type ChapterResponse,
@@ -38,7 +38,7 @@ import {
   type ImportError,
   type MeasurementEvent,
   type VersionSummary,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";

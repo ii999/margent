@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>InterleafReleaseRepository</key>
-	<string>$(INTERLEAF_RELEASE_REPOSITORY)</string>
+	<key>MargentReleaseRepository</key>
+	<string>$(MARGENT_RELEASE_REPOSITORY)</string>
 </dict>
 </plist>

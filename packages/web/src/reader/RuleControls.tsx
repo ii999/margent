@@ -3,7 +3,7 @@
  * block or for a chapter or the document, the rule list, and the editor of a rule's wording.
  */
 
-import type { ComposedDocument, PatchLayer } from "@interleaf/document";
+import type { ComposedDocument, PatchLayer } from "@margent/document";
 import {
   CODE_LANGUAGES,
   RULE_WORDING_LIMIT,
@@ -12,7 +12,7 @@ import {
   type Rule,
   type RuleParameters,
   type RuleScope,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { call } from "../api.js";
 import type { Connection } from "../connection.js";

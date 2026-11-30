@@ -101,7 +101,7 @@ final class ServiceSupervisor {
         recentStarts.removeAll { now - $0 >= Self.restartWindow }
     }
 
-    /// The installation's data folder, `~/Library/Application Support/Interleaf`, created if
+    /// The installation's data folder, `~/Library/Application Support/Margent`, created if
     /// it is missing.
     private static func dataFolder() throws -> URL {
         let folder = DataFolder.url
@@ -137,5 +137,5 @@ enum ServiceSupervisorError: Error, LocalizedError {
 }
 
 enum Logging {
-    nonisolated static let subsystem = Bundle.main.bundleIdentifier ?? "app.interleaf.Interleaf"
+    nonisolated static let subsystem = Bundle.main.bundleIdentifier ?? "app.margent.Margent"
 }

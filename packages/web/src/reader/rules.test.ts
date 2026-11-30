@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Rule, RulesResponse } from "@interleaf/protocol";
+import type { Rule, RulesResponse } from "@margent/protocol";
 import { RuleSession } from "./rules.js";
 
 const listed = vi.hoisted(() => ({ response: undefined as RulesResponse | undefined }));

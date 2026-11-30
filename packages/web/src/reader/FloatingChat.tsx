@@ -1,5 +1,5 @@
-import type { ComposedDocument, PatchLayer } from "@interleaf/document";
-import type { ConversationSummary } from "@interleaf/protocol";
+import type { ComposedDocument, PatchLayer } from "@margent/document";
+import type { ConversationSummary } from "@margent/protocol";
 import { ArrowLeftIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../components/ui/button.js";

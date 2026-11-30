@@ -85,7 +85,7 @@ const versionId = "version001";
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "interleaf-publication-"));
+  root = await mkdtemp(join(tmpdir(), "margent-publication-"));
   interleaved.missingLookup = undefined;
   interleaved.beforePublishing = [];
   interleaved.beforeReadingHold = undefined;

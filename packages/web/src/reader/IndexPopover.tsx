@@ -1,4 +1,4 @@
-import type { OutlineChapter } from "@interleaf/protocol";
+import type { OutlineChapter } from "@margent/protocol";
 import { SearchIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";

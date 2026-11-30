@@ -282,7 +282,7 @@ describe("OpenAI-compatible endpoints", () => {
   });
 
   it("runs the conversation reviewer on the endpoint revision and key of the reading turn", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "interleaf-endpoint-review-"));
+    const folder = await mkdtemp(join(tmpdir(), "margent-endpoint-review-"));
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
     const configure = (key: string, baseUrl: string) => {

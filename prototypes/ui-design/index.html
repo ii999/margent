@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Interleaf UI prototype</title>
+    <title>Margent UI prototype</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -68,7 +68,7 @@
 
     <!-- Prototype controls. Everything inside .device is the product interface. -->
     <header class="proto">
-      <strong>Interleaf</strong>
+      <strong>Margent</strong>
       <span class="proto-tag" data-i18n="proto.tag"></span>
       <div class="proto-walk">
         <button id="walkBtn" data-i18n="proto.walk"></button>
@@ -406,7 +406,7 @@
                       </div>
                       <div class="ver" data-v="env">
                         <div class="code-head"><span class="lang">Shell</span></div>
-                        <pre><code>psql <span class="s">"postgres://<span class="sub">app@localhost:5433/interleaf_dev</span>"</span> -c <span class="s">"select 1"</span></code></pre>
+                        <pre><code>psql <span class="s">"postgres://<span class="sub">app@localhost:5433/margent_dev</span>"</span> -c <span class="s">"select 1"</span></code></pre>
                       </div>
                     </div>
                     <h2 class="block">Create a pool</h2>
@@ -432,7 +432,7 @@
                         <pre><code><span class="k">import</span> pg <span class="k">from</span> <span class="s">"pg"</span>;
 
 <span class="k">const</span> pool = <span class="k">new</span> pg.Pool({
-  connectionString: <span class="s">"postgres://<span class="sub">app@localhost:5433/interleaf_dev</span>"</span>,
+  connectionString: <span class="s">"postgres://<span class="sub">app@localhost:5433/margent_dev</span>"</span>,
   max: 10,
 });</code></pre>
                       </div>
@@ -448,7 +448,7 @@
 
 <span class="k">let</span> pool = PgPoolOptions::new()
     .max_connections(10)
-    .connect(<span class="s">"postgres://<span class="sub">app@localhost:5433/interleaf_dev</span>"</span>)
+    .connect(<span class="s">"postgres://<span class="sub">app@localhost:5433/margent_dev</span>"</span>)
     .<span class="k">await</span>?;</code></pre>
                       </div>
                     </div>
@@ -649,7 +649,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "det.here": "锚定到这里",
           "toast.detdel": "已删除一条脱锚的笔记",
           "toast.reattached": "笔记已经锚定到新的位置",
-          "rel.text": "Interleaf 0.2.0 已经发布，你正在使用 0.1.0。",
+          "rel.text": "Margent 0.2.0 已经发布，你正在使用 0.1.0。",
           "rel.get": "前往下载",
           "toast.nodl": "原型不下载文件",
           "set.updates": "更新",
@@ -659,9 +659,9 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
             "启动时查询 GitHub 上的最新发布版本，有新版本时在书库里提醒。关闭后不再查询。",
           "set.mobile": "手机访问",
           "set.mobile.d":
-            "手机上的 Interleaf 通过网络读取这台电脑上的书库，手机上不保存书库。在手机上阅读时，这台电脑要开着并且能连上。",
+            "手机上的 Margent 通过网络读取这台电脑上的书库，手机上不保存书库。在手机上阅读时，这台电脑要开着并且能连上。",
           "set.mobileOn": "允许手机连接",
-          "set.mobileOn.d": "打开后，关闭窗口时 Interleaf 留在菜单栏里继续运行。",
+          "set.mobileOn.d": "打开后，关闭窗口时 Margent 留在菜单栏里继续运行。",
           "set.lastSeen": "上次连接：{when}",
           "set.revoke": "撤销",
           "set.pair": "配对新设备…",
@@ -669,7 +669,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "when.now": "刚刚",
           "when.today": "今天 09:12",
           "pair.title": "配对新设备",
-          "pair.scan": "用手机上的 Interleaf 扫描这个二维码。",
+          "pair.scan": "用手机上的 Margent 扫描这个二维码。",
           "pair.qr": "示意图，不是可以扫描的二维码。",
           "pair.manual": "扫不了的话，在手机上输入：",
           "pair.addr": "地址",
@@ -680,14 +680,14 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "toast.revoked": "已撤销 {name}，它不能再连接",
           "con.h": "连接你的电脑",
           "con.p":
-            "Interleaf 的书库在你的电脑上。在电脑上打开“设置 → 手机访问 → 配对新设备”，然后扫描它显示的二维码。",
+            "Margent 的书库在你的电脑上。在电脑上打开“设置 → 手机访问 → 配对新设备”，然后扫描它显示的二维码。",
           "con.scan": "扫描二维码",
           "con.manual": "手动输入地址和配对码",
           "con.go": "连接",
           "toast.conn": "原型不建立连接，这里模拟配对成功，进入 {host} 上的书库",
           "lost.h": "连接不到你的电脑",
           "lost.p":
-            "书库在 {host} 上。请确认那台电脑开着、Interleaf 正在运行，并且手机和它在同一个网络里。",
+            "书库在 {host} 上。请确认那台电脑开着、Margent 正在运行，并且手机和它在同一个网络里。",
           "lost.last": "上次连接：今天 09:12",
           "lost.retry": "重试",
           "lost.trying": "正在连接…",
@@ -705,14 +705,14 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.back": "返回",
           "set.models": "模型与凭据",
           "set.models.d":
-            "Interleaf 使用你自己的模型凭据。凭据保存在这台电脑的钥匙串里，不会显示在这里。",
+            "Margent 使用你自己的模型凭据。凭据保存在这台电脑的钥匙串里，不会显示在这里。",
           "set.added": "已添加凭据",
           "set.none": "未添加凭据",
           "set.add": "添加凭据…",
           "set.remove": "移除",
           "set.budget": "预算模式",
           "set.budget.d":
-            "预算模式只限制 Interleaf 自己主动发起的模型调用。你发起的操作不受限制，包括提问、对选区的操作，以及对正在读的内容应用规则。",
+            "预算模式只限制 Margent 自己主动发起的模型调用。你发起的操作不受限制，包括提问、对选区的操作，以及对正在读的内容应用规则。",
           "set.high": "高",
           "set.low": "低",
           "set.high.d": "高预算模式下，下面两项都会进行。",
@@ -731,7 +731,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.image.d": "关闭后，外部图片不经检查直接获取并显示。",
           "set.profile": "读者档案",
           "set.profile.d":
-            "Interleaf 对你的了解，用来调整讲解的深度和示例里的值。删除的条目会立刻从磁盘上清除。",
+            "Margent 对你的了解，用来调整讲解的深度和示例里的值。删除的条目会立刻从磁盘上清除。",
           "set.stated": "你填写的",
           "set.inferred": "Agent 推断的",
           "set.profile.add": "添加一条，例如“我用 pnpm”",
@@ -740,22 +740,22 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.privacy": "隐私",
           "set.privacy.d": "你已经同意向下面的提供商发送内容：",
           "set.privacy.none":
-            "你还没有同意向任何提供商发送内容。没有凭据时，Interleaf 不会调用模型。",
+            "你还没有同意向任何提供商发送内容。没有凭据时，Margent 不会调用模型。",
           "set.cred.title": "添加凭据 · {provider}",
           "set.cred.key": "API 密钥",
           "set.cred.proto": "原型不接收凭据，这个输入框不能填写。",
           "set.cred.cancel": "取消",
           "set.cred.agree": "同意并添加凭据",
           "toast.cred": "已添加 {provider} 的凭据",
-          "notice.h": "Interleaf 会向 {provider} 发送哪些内容",
+          "notice.h": "Margent 会向 {provider} 发送哪些内容",
           "notice.p1":
-            "Interleaf 把你的书库保存在这台电脑上。为了回答你的问题并修改你正在阅读的文本，它会使用你在这里填写的凭据，把内容发送给 {provider}。",
+            "Margent 把你的书库保存在这台电脑上。为了回答你的问题并修改你正在阅读的文本，它会使用你在这里填写的凭据，把内容发送给 {provider}。",
           "notice.sent": "发送的内容包括：",
           "notice.li1": "你正在阅读的文档的文本，可能是整本书",
           "notice.li2": "你选中的段落，以及你输入的问题和指令",
           "notice.li3": "你的笔记、读者档案和阅读历史中与回答有关的部分",
           "notice.p2":
-            "{provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Interleaf 没有自己的服务器，不会收到这些内容。",
+            "{provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Margent 没有自己的服务器，不会收到这些内容。",
           "notice.p3": "你需要自行确保有权以这种方式使用所导入的文档。",
           "opt.ins.b": "细线",
           "opt.ins.c": "夹页",
@@ -884,7 +884,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "det.here": "Anchor here",
           "toast.detdel": "Deleted a detached note",
           "toast.reattached": "The note is anchored to its new place",
-          "rel.text": "Interleaf 0.2.0 has been released. You are using 0.1.0.",
+          "rel.text": "Margent 0.2.0 has been released. You are using 0.1.0.",
           "rel.get": "Go to the download",
           "toast.nodl": "The prototype downloads no files",
           "set.updates": "Updates",
@@ -894,10 +894,10 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
             "Asks GitHub for the latest release at startup and tells you in the library when one exists. While this is off, nothing is asked.",
           "set.mobile": "Access from a phone",
           "set.mobile.d":
-            "Interleaf on a phone reads the library on this computer over the network and keeps no library of its own. Reading on the phone needs this computer to be on and reachable.",
+            "Margent on a phone reads the library on this computer over the network and keeps no library of its own. Reading on the phone needs this computer to be on and reachable.",
           "set.mobileOn": "Allow phones to connect",
           "set.mobileOn.d":
-            "While this is on, Interleaf stays in the menu bar and keeps running after its window is closed.",
+            "While this is on, Margent stays in the menu bar and keeps running after its window is closed.",
           "set.lastSeen": "Last connected: {when}",
           "set.revoke": "Revoke",
           "set.pair": "Pair a new device…",
@@ -905,7 +905,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "when.now": "just now",
           "when.today": "today 09:12",
           "pair.title": "Pair a new device",
-          "pair.scan": "Scan this code with Interleaf on the phone.",
+          "pair.scan": "Scan this code with Margent on the phone.",
           "pair.qr": "An illustration, not a code that can be scanned.",
           "pair.manual": "If scanning is not possible, enter on the phone:",
           "pair.addr": "Address",
@@ -916,7 +916,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "toast.revoked": "Revoked {name}; it can no longer connect",
           "con.h": "Connect to your computer",
           "con.p":
-            "Your Interleaf library is on your computer. There, open Settings → Access from a phone → Pair a new device, then scan the code it displays.",
+            "Your Margent library is on your computer. There, open Settings → Access from a phone → Pair a new device, then scan the code it displays.",
           "con.scan": "Scan the code",
           "con.manual": "Enter the address and pairing code",
           "con.go": "Connect",
@@ -924,7 +924,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
             "The prototype makes no connection; pairing is simulated, and this is the library on {host}",
           "lost.h": "Your computer cannot be reached",
           "lost.p":
-            "The library is on {host}. Check that the computer is on, that Interleaf is running, and that the phone is on the same network.",
+            "The library is on {host}. Check that the computer is on, that Margent is running, and that the phone is on the same network.",
           "lost.last": "Last connected: today 09:12",
           "lost.retry": "Try again",
           "lost.trying": "Connecting…",
@@ -942,14 +942,14 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.back": "Back",
           "set.models": "Models and credentials",
           "set.models.d":
-            "Interleaf uses your own model credentials. They are kept in the keychain of this computer and are never shown here.",
+            "Margent uses your own model credentials. They are kept in the keychain of this computer and are never shown here.",
           "set.added": "Credential added",
           "set.none": "No credential",
           "set.add": "Add credential…",
           "set.remove": "Remove",
           "set.budget": "Budget mode",
           "set.budget.d":
-            "The budget mode limits only the model calls that Interleaf makes on its own initiative. What you start is never limited: questions, actions on a selection, and rules applied to the content you are reading.",
+            "The budget mode limits only the model calls that Margent makes on its own initiative. What you start is never limited: questions, actions on a selection, and rules applied to the content you are reading.",
           "set.high": "High",
           "set.low": "Low",
           "set.high.d": "In the high budget mode, both of the following run.",
@@ -969,7 +969,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.image.d": "While this is off, outside images are fetched and displayed unchecked.",
           "set.profile": "Reader profile",
           "set.profile.d":
-            "What Interleaf knows about you, used to set the depth of explanations and the values in examples. A deleted entry leaves the disk at once.",
+            "What Margent knows about you, used to set the depth of explanations and the values in examples. A deleted entry leaves the disk at once.",
           "set.stated": "Stated by you",
           "set.inferred": "Inferred by the agent",
           "set.profile.add": "Add an entry, such as “I use pnpm”",
@@ -978,7 +978,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.privacy": "Privacy",
           "set.privacy.d": "You have agreed to send content to these providers:",
           "set.privacy.none":
-            "You have not agreed to send content to any provider. Without a credential, Interleaf makes no model call.",
+            "You have not agreed to send content to any provider. Without a credential, Margent makes no model call.",
           "set.cred.title": "Add credential · {provider}",
           "set.cred.key": "API key",
           "set.cred.proto":
@@ -986,16 +986,16 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
           "set.cred.cancel": "Cancel",
           "set.cred.agree": "Agree and add credential",
           "toast.cred": "Added the credential for {provider}",
-          "notice.h": "What Interleaf sends to {provider}",
+          "notice.h": "What Margent sends to {provider}",
           "notice.p1":
-            "Interleaf keeps your library on this computer. To answer your questions and to change the text you are reading, it sends content to {provider}, using the credential you enter here.",
+            "Margent keeps your library on this computer. To answer your questions and to change the text you are reading, it sends content to {provider}, using the credential you enter here.",
           "notice.sent": "What is sent:",
           "notice.li1": "The text of the document you are reading, which can be the whole book",
           "notice.li2": "The passages you select, and the questions and instructions you type",
           "notice.li3":
             "The parts of your notes, your reader profile, and your reading history that bear on the answer",
           "notice.p2":
-            "{provider} handles this content under its own terms and privacy policy, which apply to your account with it. Interleaf has no server of its own and receives none of this content.",
+            "{provider} handles this content under its own terms and privacy policy, which apply to your account with it. Margent has no server of its own and receives none of this content.",
           "notice.p3":
             "You are responsible for having the right to use the documents you import in this way.",
           "opt.ins.b": "Hairline",
@@ -1495,7 +1495,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
         agreed: new Set(["Anthropic"]),
         profile: [
           { text: "macOS，pnpm，PostgreSQL 17", by: "stated" },
-          { text: "本地数据库 interleaf_dev，端口 5433，用户 app", by: "stated" },
+          { text: "本地数据库 margent_dev，端口 5433，用户 app", by: "stated" },
           { text: "母语是中文，能读英文原著", by: "inferred" },
           { text: "讲解时先给结论，再举例子", by: "inferred" },
         ],
@@ -1518,7 +1518,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
       const STYLE_OPTS = { ins: ["b", "c", "d"], note: ["b", "c", "d"] };
       const style = { ins: "b", note: "b" };
       try {
-        const stored = JSON.parse(localStorage.getItem("interleaf-ui-style") ?? "{}");
+        const stored = JSON.parse(localStorage.getItem("margent-ui-style") ?? "{}");
         for (const [k, opts] of Object.entries(STYLE_OPTS)) {
           if (opts.includes(stored[k])) style[k] = stored[k];
         }
@@ -2973,7 +2973,7 @@ error[E0433]: failed to resolve: use of undeclared type `SignalKind`
       function applyStyle() {
         for (const k of Object.keys(STYLE_OPTS)) $("#reader").dataset[k] = style[k];
         try {
-          localStorage.setItem("interleaf-ui-style", JSON.stringify(style));
+          localStorage.setItem("margent-ui-style", JSON.stringify(style));
         } catch {
           // The choice then lasts until the page is reloaded.
         }

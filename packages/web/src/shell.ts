@@ -4,7 +4,7 @@
  * window, native window chrome synchronization, the newer release that the shell's update check
  * found, and saving an exported file where the reader chooses.
  *
- * The shell answers messages on the `interleaf` script message handler. Outside the shell, as when
+ * The shell answers messages on the `margent` script message handler. Outside the shell, as when
  * the web core is opened in a browser during development or in Playwright tests, file selection is
  * unavailable, preferences last until the page is reloaded, outside addresses open in a new tab,
  * no update is found, native chrome is off so the web core renders its own Liquid Glass chrome,
@@ -132,17 +132,17 @@ interface MessageHandler {
 
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { interleaf?: MessageHandler } };
+    webkit?: { messageHandlers?: { margent?: MessageHandler } };
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
-    __interleafNativeChrome?: boolean;
+    __margentNativeChrome?: boolean;
     /** Called by the shell before the application quits or the service stops. */
-    interleaf?: typeof interleaf;
+    margent?: typeof margent;
   }
 }
 
 const actionListeners = new Set<(action: ShellAction) => void>();
 
-export const interleaf = {
+export const margent = {
   prepareToClose: (): Promise<void> => Promise.resolve(),
   preferencesChanged: (preferences: Preferences): void => {
     memoryPreferences = { ...memoryPreferences, ...preferences };
@@ -180,7 +180,7 @@ export function isEditing(): boolean {
 }
 
 function handler(): MessageHandler | undefined {
-  return window.webkit?.messageHandlers?.interleaf;
+  return window.webkit?.messageHandlers?.margent;
 }
 
 let memoryPreferences: Preferences = {};
@@ -188,7 +188,7 @@ let memoryPreferences: Preferences = {};
 export const shell = {
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
-    return handler() !== undefined && window.__interleafNativeChrome === true;
+    return handler() !== undefined && window.__margentNativeChrome === true;
   },
 
   /** Whether the shell can select files and folders for import. */

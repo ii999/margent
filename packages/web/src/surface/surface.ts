@@ -17,9 +17,9 @@ import {
   toDisplayPosition,
   type Chapter,
   type Selection,
-} from "@interleaf/document";
+} from "@margent/document";
 import katex from "katex";
-import type { ExplainedTerm } from "@interleaf/protocol";
+import type { ExplainedTerm } from "@margent/protocol";
 import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { HeightEstimator } from "./estimate.js";
 import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";

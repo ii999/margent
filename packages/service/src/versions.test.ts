@@ -3,8 +3,8 @@
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compose, type Patch } from "@interleaf/document";
-import type { RouteName, RouteResponse, ServerMessage } from "@interleaf/protocol";
+import { compose, type Patch } from "@margent/document";
+import type { RouteName, RouteResponse, ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type HandlerResult, type Handlers, type Parts } from "./api.js";
 import { HybridClock } from "./library/clock.js";
@@ -66,7 +66,7 @@ async function open(): Promise<void> {
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-versions-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-versions-"));
   file = join(folder, "guide.md");
   await writeFile(file, GUIDE);
   page = "";

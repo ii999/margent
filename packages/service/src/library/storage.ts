@@ -4,7 +4,7 @@
 // be replaced without touching the rest of the service. `FileStorage` is its one adapter, which
 // writes the on-disk format described in docs/architecture.md.
 
-import type { Patch, SourceVersion } from "@interleaf/document";
+import type { Patch, SourceVersion } from "@margent/document";
 import type {
   Action,
   ConversationRecord,
@@ -16,7 +16,7 @@ import type {
   SourceOrigin,
   StartedKind,
   TrustLevel,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { DiagnosticError } from "../diagnostics.js";
 import type { Stamped } from "./clock.js";
 import type { HistoryErasure } from "./memory-records.js";

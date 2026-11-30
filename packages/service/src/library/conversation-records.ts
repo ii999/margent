@@ -1,4 +1,4 @@
-import type { ConversationMessage, ConversationSummary } from "@interleaf/protocol";
+import type { ConversationMessage, ConversationSummary } from "@margent/protocol";
 import type { HistoryEntry } from "../agent/runtime.js";
 import type { Stamped } from "./clock.js";
 import type { StampedConversationRecord } from "./storage.js";

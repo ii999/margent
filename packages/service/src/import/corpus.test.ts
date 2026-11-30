@@ -3,8 +3,8 @@
  * beside it in `<kind folder>/<name>.expected.jsonl`, which was reviewed when it was added.
  *
  * Network access is replayed from `<kind folder>/<name>.responses/`. Set
- * `INTERLEAF_RECORD_CORPUS=1` to fetch from the real sites and record the responses, and
- * `INTERLEAF_UPDATE_CORPUS=1` to rewrite the expected trees; both are reviewed before commit.
+ * `MARGENT_RECORD_CORPUS=1` to fetch from the real sites and record the responses, and
+ * `MARGENT_UPDATE_CORPUS=1` to rewrite the expected trees; both are reviewed before commit.
  */
 
 import { createHash } from "node:crypto";
@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Block, Inline } from "@interleaf/document";
+import type { Block, Inline } from "@margent/document";
 import { describe, expect, test } from "vitest";
 import { importSource, type ImportedSource, type InputKind } from "./index.js";
 import { recordingFetch, replayFetch, type Recorder } from "./testing/recorded-fetch.js";
@@ -28,8 +28,8 @@ const corpus = fileURLToPath(new URL("../../corpus/", import.meta.url));
 const { entries } = JSON.parse(readFileSync(path.join(corpus, "corpus.json"), "utf8")) as {
   entries: Entry[];
 };
-const record = process.env["INTERLEAF_RECORD_CORPUS"] === "1";
-const update = record || process.env["INTERLEAF_UPDATE_CORPUS"] === "1";
+const record = process.env["MARGENT_RECORD_CORPUS"] === "1";
+const update = record || process.env["MARGENT_UPDATE_CORPUS"] === "1";
 
 function kindFolder(entry: Entry): string {
   if (entry.path !== undefined) {

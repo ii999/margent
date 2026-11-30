@@ -15,7 +15,7 @@ export function DropdownMenuContent({
       <MenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "interleaf-menu-content z-50 min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
+          "margent-menu-content z-50 min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
           className,
         )}
         {...props}

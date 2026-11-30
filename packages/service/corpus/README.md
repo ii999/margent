@@ -24,8 +24,8 @@ Each document remains under its own license, which `corpus.json` names. The Wiki
 
 The expected trees were reviewed when they were added, and every change to one is reviewed as a change to the importer's behavior.
 
-- `pnpm exec vitest run --project @interleaf/service src/import/corpus.test.ts` checks the corpus.
-- `INTERLEAF_UPDATE_CORPUS=1` with the same command rewrites the expected trees from the current importer. Review the diff before committing it.
-- `INTERLEAF_RECORD_CORPUS=1` also fetches from the real sites and records their responses, which replaces the recordings and is needed when a document is added that imports anything from the network. Without it, a request for an address that is not recorded fails the test.
+- `pnpm exec vitest run --project @margent/service src/import/corpus.test.ts` checks the corpus.
+- `MARGENT_UPDATE_CORPUS=1` with the same command rewrites the expected trees from the current importer. Review the diff before committing it.
+- `MARGENT_RECORD_CORPUS=1` also fetches from the real sites and records their responses, which replaces the recordings and is needed when a document is added that imports anything from the network. Without it, a request for an address that is not recorded fails the test.
 
 A defect found in a real document adds that document, or a reduced form of it, to the corpus, as [Verification](../../../docs/implementation-plan.md#verification) describes.

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { MarginNotePatch } from "@interleaf/document";
-import type { MeasurementReport } from "@interleaf/protocol";
+import type { MarginNotePatch } from "@margent/document";
+import type { MeasurementReport } from "@margent/protocol";
 import { emptyReport, header, library, rewritten, sourceId } from "./library.js";
 
 /** Messages the page sent to a stand-in for the shell's message handler, by command. */
@@ -16,7 +16,7 @@ async function stubShell(page: Page, update: unknown = null): Promise<void> {
     Object.defineProperty(window, "webkit", {
       value: {
         messageHandlers: {
-          interleaf: {
+          margent: {
             postMessage(message: { command: string; preferences?: Record<string, unknown> }) {
               sent.push(message);
               if (message.command === "getPreferences") return Promise.resolve(preferences);
@@ -162,9 +162,9 @@ test("the settings show the measurement report and usage over a period and expor
   await dialog.getByRole("button", { name: "Export…" }).click();
   await expect(dialog.getByText("The report was saved.")).toBeVisible();
   const saved = (await shellMessages(page)).find((message) => message.command === "saveFile");
-  expect(saved?.["name"]).toBe("interleaf-measurements-2026-11-27.json");
+  expect(saved?.["name"]).toBe("margent-measurements-2026-11-27.json");
   expect(JSON.parse(String(saved?.["contents"]))).toMatchObject({
-    format: "interleaf-measurements/1",
+    format: "margent-measurements/1",
     report: { sessions: { count: 4 } },
   });
 });
@@ -177,10 +177,10 @@ test("the library shows a newer release with its link until it is dismissed, and
   await stubShell(page, {
     version: "0.2.0",
     current: "0.1.0",
-    url: "https://github.com/ii999/interleaf/releases/tag/v0.2.0",
+    url: "https://github.com/ii999/margent/releases/tag/v0.2.0",
   });
   await page.goto("/");
-  const notice = page.getByRole("status").filter({ hasText: "Interleaf 0.2.0 is available" });
+  const notice = page.getByRole("status").filter({ hasText: "Margent 0.2.0 is available" });
   await expect(notice).toContainText("You are using 0.1.0.");
   await notice.getByRole("button", { name: "Download" }).click();
   await notice.getByRole("button", { name: "Dismiss" }).click();
@@ -188,15 +188,15 @@ test("the library shows a newer release with its link until it is dismissed, and
   const messages = await shellMessages(page);
   expect(messages).toContainEqual({
     command: "openExternal",
-    url: "https://github.com/ii999/interleaf/releases/tag/v0.2.0",
+    url: "https://github.com/ii999/margent/releases/tag/v0.2.0",
   });
   expect(messages).toContainEqual({ command: "dismissUpdate", version: "0.2.0" });
 
   // The shell reports a release it found later.
   await page.evaluate(() => {
-    window.interleaf?.updateChanged({ version: "0.3.0", current: "0.1.0", url: "https://x" });
+    window.margent?.updateChanged({ version: "0.3.0", current: "0.1.0", url: "https://x" });
   });
-  await expect(page.getByText("Interleaf 0.3.0 is available")).toBeVisible();
+  await expect(page.getByText("Margent 0.3.0 is available")).toBeVisible();
 
   await page.getByRole("button", { name: "Settings" }).click();
   const check = page.getByRole("switch", { name: "Check for new releases" });
@@ -216,7 +216,7 @@ test("the welcome panel leads to a provider and a first document until the reade
   await library(context, [], { emptyLibrary: true });
   await stubShell(page);
   await page.goto("/");
-  const welcome = page.getByRole("region", { name: "Welcome to Interleaf" });
+  const welcome = page.getByRole("region", { name: "Welcome to Margent" });
   await expect(welcome).toContainText("Your library stays on this computer.");
   await welcome.getByRole("button", { name: "Add provider" }).click();
   expect(await shellMessages(page)).toContainEqual({ command: "openCredentials" });
@@ -247,5 +247,5 @@ test("a library with a document and a model shows no welcome panel", async ({ pa
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Welcome to Interleaf" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Welcome to Margent" })).toHaveCount(0);
 });

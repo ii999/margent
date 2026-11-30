@@ -21,8 +21,8 @@ import {
   type PatchLayer,
   type RewritePatch,
   type SourceVersion,
-} from "@interleaf/document";
-import { termOccurrences, termText } from "@interleaf/protocol";
+} from "@margent/document";
+import { termOccurrences, termText } from "@margent/protocol";
 import {
   CONTEXT_FALLBACK_CEILING,
   DEFAULT_TOKEN_BUDGET_TIER,

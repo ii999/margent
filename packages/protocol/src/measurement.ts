@@ -175,7 +175,7 @@ export const MeasurementReport = object({
 export type MeasurementReport = Static<typeof MeasurementReport>;
 
 /** The version of the export format, which is read outside the application. */
-export const EXPORT_FORMAT = "interleaf-measurements/1";
+export const EXPORT_FORMAT = "margent-measurements/1";
 
 /**
  * The report as a file that can be combined with the files of other readers. It holds no ID of a

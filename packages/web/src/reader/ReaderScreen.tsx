@@ -21,7 +21,7 @@ import {
   type Rule,
   type RuleParameters,
   type SourcePosition,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import {
   compose,
   createAnchor,
@@ -29,7 +29,7 @@ import {
   type Anchor,
   type Patch,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   useCallback,
@@ -56,7 +56,7 @@ import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
 import { useReaderMemory } from "../reader-memory.js";
-import { interleaf, isEditing, shell, type FolioTab } from "../shell.js";
+import { margent, isEditing, shell, type FolioTab } from "../shell.js";
 import type { TermMarker } from "../surface/explained-terms.js";
 import type { PreviewState, RulePreviews } from "../surface/patches.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
@@ -1219,18 +1219,18 @@ export function ReaderScreen({
       }
     };
     window.document.addEventListener("visibilitychange", onHidden);
-    interleaf.prepareToClose = async () => {
+    margent.prepareToClose = async () => {
       await Promise.all([flushPosition(), measurement?.close()]);
     };
-    interleaf.undo = async () => (isEditing() || readOnly ? false : session.undo());
-    interleaf.redo = async () => (isEditing() || readOnly ? false : session.redo());
+    margent.undo = async () => (isEditing() || readOnly ? false : session.undo());
+    margent.redo = async () => (isEditing() || readOnly ? false : session.redo());
     const onKey = (event: KeyboardEvent): void => {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !isEditing()) {
         event.preventDefault();
-        void (event.shiftKey ? interleaf.redo() : interleaf.undo());
+        void (event.shiftKey ? margent.redo() : margent.undo());
       } else if (key === "k" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         setTocOpen(false);
@@ -1249,9 +1249,9 @@ export function ReaderScreen({
     return () => {
       window.document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("keydown", onKey);
-      interleaf.prepareToClose = () => measurements.flush();
-      interleaf.undo = () => Promise.resolve(false);
-      interleaf.redo = () => Promise.resolve(false);
+      margent.prepareToClose = () => measurements.flush();
+      margent.undo = () => Promise.resolve(false);
+      margent.redo = () => Promise.resolve(false);
       void flushPosition();
     };
   }, [flushPosition, session, readOnly, measurement]);

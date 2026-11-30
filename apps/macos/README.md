@@ -1,6 +1,6 @@
-# Interleaf for macOS
+# Margent for macOS
 
-The macOS application is a native shell written in Swift. It starts the Interleaf service as a child process, using a Node.js runtime that the application bundle carries, and shows the web core, which the service serves, in a `WKWebView`. [Running the service](../../docs/architecture.md#running-the-service) in the architecture describes the role of each part.
+The macOS application is a native shell written in Swift. It starts the Margent service as a child process, using a Node.js runtime that the application bundle carries, and shows the web core, which the service serves, in a `WKWebView`. [Running the service](../../docs/architecture.md#running-the-service) in the architecture describes the role of each part.
 
 ## Requirements
 
@@ -14,14 +14,14 @@ The build copies the Node.js binary that it finds into the application, so the a
 Build from the repository root:
 
 ```sh
-xcodebuild -project apps/macos/Interleaf.xcodeproj -scheme Interleaf -configuration Debug \
+xcodebuild -project apps/macos/Margent.xcodeproj -scheme Margent -configuration Debug \
   -derivedDataPath apps/macos/build/DerivedData build
 ```
 
 and start the application:
 
 ```sh
-open apps/macos/build/DerivedData/Build/Products/Debug/Interleaf.app
+open apps/macos/build/DerivedData/Build/Products/Debug/Margent.app
 ```
 
 The build finds `node` and `pnpm` on `PATH`. A build started from Xcode does not see the `PATH` of a terminal, so for Xcode, create `apps/macos/BuildSupport/Local.xcconfig`, which Git ignores, with the absolute paths of both tools:
@@ -33,27 +33,27 @@ PNPM_BINARY = /absolute/path/to/pnpm
 
 The same two settings can also be passed to `xcodebuild` as arguments or set in its environment.
 
-The application writes its log, including the lines the service logs, to the unified log under the subsystem `app.interleaf.Interleaf`:
+The application writes its log, including the lines the service logs, to the unified log under the subsystem `app.margent.Margent`:
 
 ```sh
-log stream --style compact --predicate 'subsystem == "app.interleaf.Interleaf"'
+log stream --style compact --predicate 'subsystem == "app.margent.Margent"'
 ```
 
 ## What the shell does
 
-- **One copy.** One copy of the application runs per user. It takes a lock on `~/Library/Application Support/Interleaf/app.lock` before it reads any setting and holds it while it runs; a copy started while another holds the lock brings that one to the front and quits, because both would write the same model endpoints and keys and only one service can hold the library. When the lock file cannot be created or opened, the application says so in the system's language, since it may not read its settings without the lock, and quits without starting.
-- **Service.** The shell starts the service with a new launch secret, passes the secret, the location of the web core, the data folder `~/Library/Application Support/Interleaf`, and the application's version over standard input, and restarts the service when it exits unexpectedly. When the service refuses to run because another service of this installation holds the library, the shell shows the reason.
-- **Model credentials.** The window Model Providers…, in the application menu and opened by the web core's settings, lists the providers the service offers. Adding a key for a provider the reader has not yet agreed to shows the notice about the content sent to that provider, and the key is stored only after the reader agrees. Keys are generic passwords in the Keychain under the service name `Interleaf model credential`, one per provider; the agreed providers are in the user defaults under `agreedModelProviders`. The same window adds, edits, and removes OpenAI-compatible endpoints: a name, a base URL, a key, and models with their context windows and output limits. The shell owns endpoint definitions, because the base URL decides where the key and the reader's text go; they are in the user defaults under `modelEndpointSettings`, one value with each endpoint's agreed origin and the Keychain account of its key, which is the endpoint's ID unless the key was replaced together with the origin; a stored account that does not belong to its endpoint is not used, and a stored endpoint whose ID is not one the shell makes is ignored and dropped with the next save, without touching any key. The notice names the endpoint and its host, and the agreement applies to the origin of the base URL, so a changed origin asks again before the key is used. A key replaced together with the origin is stored in a new Keychain item before the endpoint's revision is saved, and the revision lists the earlier item as replaced; a launch or the removal of an endpoint removes listed items once ten minutes have passed, and no other key is removed unless its endpoint is. The form says when an `http` address leads to another computer, and accepts only endpoints the service's rules accept. The shell hands the complete set of keys and endpoints to the service over standard input after each start and whenever it changes. The web core never receives a key and cannot change an endpoint.
+- **One copy.** One copy of the application runs per user. It takes a lock on `~/Library/Application Support/Margent/app.lock` before it reads any setting and holds it while it runs; a copy started while another holds the lock brings that one to the front and quits, because both would write the same model endpoints and keys and only one service can hold the library. When the lock file cannot be created or opened, the application says so in the system's language, since it may not read its settings without the lock, and quits without starting.
+- **Service.** The shell starts the service with a new launch secret, passes the secret, the location of the web core, the data folder `~/Library/Application Support/Margent`, and the application's version over standard input, and restarts the service when it exits unexpectedly. When the service refuses to run because another service of this installation holds the library, the shell shows the reason.
+- **Model credentials.** The window Model Providers…, in the application menu and opened by the web core's settings, lists the providers the service offers. Adding a key for a provider the reader has not yet agreed to shows the notice about the content sent to that provider, and the key is stored only after the reader agrees. Keys are generic passwords in the Keychain under the service name `Margent model credential`, one per provider; the agreed providers are in the user defaults under `agreedModelProviders`. The same window adds, edits, and removes OpenAI-compatible endpoints: a name, a base URL, a key, and models with their context windows and output limits. The shell owns endpoint definitions, because the base URL decides where the key and the reader's text go; they are in the user defaults under `modelEndpointSettings`, one value with each endpoint's agreed origin and the Keychain account of its key, which is the endpoint's ID unless the key was replaced together with the origin; a stored account that does not belong to its endpoint is not used, and a stored endpoint whose ID is not one the shell makes is ignored and dropped with the next save, without touching any key. The notice names the endpoint and its host, and the agreement applies to the origin of the base URL, so a changed origin asks again before the key is used. A key replaced together with the origin is stored in a new Keychain item before the endpoint's revision is saved, and the revision lists the earlier item as replaced; a launch or the removal of an endpoint removes listed items once ten minutes have passed, and no other key is removed unless its endpoint is. The form says when an `http` address leads to another computer, and accepts only endpoints the service's rules accept. The shell hands the complete set of keys and endpoints to the service over standard input after each start and whenever it changes. The web core never receives a key and cannot change an endpoint.
 - **Web view.** The web view loads the web core from the service. A content rule list blocks every request whose address is not the service's own origin, over HTTP and WebSocket, and a link to an outside address opens in the reader's browser. After a restart of the service, the web view loads the web core at the new address with the same fragment, so the same document opens. Before the application quits, the shell asks the web core to store its reading position.
-- **Services to the web core.** The web core sends messages to the script message handler `interleaf`: `chooseFiles` and `chooseFolder` open the system's file panel, `getPreferences` and `setPreferences` read and store the device's preferences in the shell's user defaults (the interface language, theme, text size, styles, and view, `updateCheck`, and `welcomeClosed`, which records that the reader closed the library's welcome panel), `openCredentials` opens the Model Providers window, optionally at the form for adding one provider's key, `openExternal` opens an http, https, or mailto address, `getUpdate` answers the newer release the update check found, `dismissUpdate` hides the notice of a version, `saveFile` writes a file that the web core exports, such as the measurement report, where the reader chooses in a save panel, and `takeMeasurements` answers, once, the measurement events that the page of the previous run of the service left unsent. Before the shell loads the web core of a restarted service, which serves it at another port and so another origin, it asks the page for those events with `window.interleaf.unsentMeasurements()`, as the last step before the navigation; the page records no measurement after it. The shell answers only messages from the main frame of the service's origin.
-- **Update check.** At launch, once the service is ready, and every 24 hours while the preference `updateCheck` is on, the shell asks `https://api.github.com/repos/<repository>/releases/latest` through an ephemeral session without cookies or cache, with only `Interleaf/<version>` as its user agent and `en` as its accepted language, and follows no redirect. The repository is the build setting `INTERLEAF_RELEASE_REPOSITORY`, which `BuildSupport/Info.plist` puts into the Info.plist key `InterleafReleaseRepository`. A tag `v<major>.<minor>.<patch>`, of numbers with up to five digits and no leading zeros, greater than the application's version is a newer release, whose page `https://github.com/<repository>/releases/tag/<tag>` the notice links to. An answer that names no newer release withdraws the notice, as does status 404, which GitHub answers when the repository has no published release; any other failure keeps the release found before. The shell tells the web core of a change with `window.interleaf.updateChanged`, and keeps the dismissed version in the user defaults under `dismissedUpdate`. While `updateCheck` is off, the shell sends no request; it reads the preference again just before it connects. A Debug build takes another base address from the environment variable `INTERLEAF_RELEASES_API`, so that a local server can answer the check, and another data folder than `~/Library/Application Support/Interleaf` from `INTERLEAF_DATA_FOLDER`, an absolute path, so that an acceptance run leaves the reader's library alone; the device preferences stay in the user defaults.
-- **Interface copy.** The menus, file panels, and alerts are in `Interleaf/Localizable.xcstrings` in English and Simplified Chinese, and follow the language the reader chose in the web core. `pnpm lint` fails when a string lacks one of the two translations.
+- **Services to the web core.** The web core sends messages to the script message handler `margent`: `chooseFiles` and `chooseFolder` open the system's file panel, `getPreferences` and `setPreferences` read and store the device's preferences in the shell's user defaults (the interface language, theme, text size, styles, and view, `updateCheck`, and `welcomeClosed`, which records that the reader closed the library's welcome panel), `openCredentials` opens the Model Providers window, optionally at the form for adding one provider's key, `openExternal` opens an http, https, or mailto address, `getUpdate` answers the newer release the update check found, `dismissUpdate` hides the notice of a version, `saveFile` writes a file that the web core exports, such as the measurement report, where the reader chooses in a save panel, and `takeMeasurements` answers, once, the measurement events that the page of the previous run of the service left unsent. Before the shell loads the web core of a restarted service, which serves it at another port and so another origin, it asks the page for those events with `window.margent.unsentMeasurements()`, as the last step before the navigation; the page records no measurement after it. The shell answers only messages from the main frame of the service's origin.
+- **Update check.** At launch, once the service is ready, and every 24 hours while the preference `updateCheck` is on, the shell asks `https://api.github.com/repos/<repository>/releases/latest` through an ephemeral session without cookies or cache, with only `Margent/<version>` as its user agent and `en` as its accepted language, and follows no redirect. The repository is the build setting `MARGENT_RELEASE_REPOSITORY`, which `BuildSupport/Info.plist` puts into the Info.plist key `MargentReleaseRepository`. A tag `v<major>.<minor>.<patch>`, of numbers with up to five digits and no leading zeros, greater than the application's version is a newer release, whose page `https://github.com/<repository>/releases/tag/<tag>` the notice links to. An answer that names no newer release withdraws the notice, as does status 404, which GitHub answers when the repository has no published release; any other failure keeps the release found before. The shell tells the web core of a change with `window.margent.updateChanged`, and keeps the dismissed version in the user defaults under `dismissedUpdate`. While `updateCheck` is off, the shell sends no request; it reads the preference again just before it connects. A Debug build takes another base address from the environment variable `MARGENT_RELEASES_API`, so that a local server can answer the check, and another data folder than `~/Library/Application Support/Margent` from `MARGENT_DATA_FOLDER`, an absolute path, so that an acceptance run leaves the reader's library alone; the device preferences stay in the user defaults.
+- **Interface copy.** The menus, file panels, and alerts are in `Margent/Localizable.xcstrings` in English and Simplified Chinese, and follow the language the reader chose in the web core. `pnpm lint` fails when a string lacks one of the two translations.
 
 ## What the build does
 
-The Xcode project has one target, `Interleaf`. Its Swift sources are the files in `Interleaf/`, which the project includes as a synchronized folder, and its build settings are in `BuildSupport/Interleaf.xcconfig`. After compiling the sources, the target runs `BuildSupport/bundle-service.sh`, which:
+The Xcode project has one target, `Margent`. Its Swift sources are the files in `Margent/`, which the project includes as a synchronized folder, and its build settings are in `BuildSupport/Margent.xcconfig`. After compiling the sources, the target runs `BuildSupport/bundle-service.sh`, which:
 
-1. Builds the service and the web core with `pnpm --filter @interleaf/service --filter @interleaf/web build`. esbuild bundles the service into `packages/service/dist/service.mjs`, and Vite builds the web core into `packages/web/dist`.
+1. Builds the service and the web core with `pnpm --filter @margent/service --filter @margent/web build`. esbuild bundles the service into `packages/service/dist/service.mjs`, and Vite builds the web core into `packages/web/dist`.
 2. Copies the service program to `Contents/Resources/service/service.mjs` and the web core to `Contents/Resources/web`.
 3. Copies the Node.js binary to `Contents/Helpers/node`.
 4. Signs `Contents/Helpers/node` with the target's signing identity, the hardened runtime, and the entitlements in `BuildSupport/node.entitlements`.
@@ -66,7 +66,7 @@ Development builds are signed to run locally (ad hoc, identity `-`), without a D
 
 | Code | Entitlements | Reason |
 | --- | --- | --- |
-| `Interleaf.app` | None. Builds made with `xcodebuild build` or Xcode's Run action also carry `com.apple.security.get-task-allow`, which Xcode adds so that a debugger can attach. | The application runs no generated code of its own. JavaScript in the web view runs in WebKit's separate web content process. |
+| `Margent.app` | None. Builds made with `xcodebuild build` or Xcode's Run action also carry `com.apple.security.get-task-allow`, which Xcode adds so that a debugger can attach. | The application runs no generated code of its own. JavaScript in the web view runs in WebKit's separate web content process. |
 | `Contents/Helpers/node` | `com.apple.security.cs.allow-jit` | V8 compiles JavaScript to machine code at run time. Under the hardened runtime without this entitlement, Node.js stops at startup with "Failed to reserve virtual memory for CodeRange". |
 
 The application does not use the App Sandbox, as [Product forms and platforms](../../docs/architecture.md#product-forms-and-platforms) explains.
@@ -74,8 +74,8 @@ The application does not use the App Sandbox, as [Product forms and platforms](.
 To inspect the signatures of a build:
 
 ```sh
-codesign -dv --entitlements - apps/macos/build/DerivedData/Build/Products/Debug/Interleaf.app
-codesign -dv --entitlements - apps/macos/build/DerivedData/Build/Products/Debug/Interleaf.app/Contents/Helpers/node
+codesign -dv --entitlements - apps/macos/build/DerivedData/Build/Products/Debug/Margent.app
+codesign -dv --entitlements - apps/macos/build/DerivedData/Build/Products/Debug/Margent.app/Contents/Helpers/node
 ```
 
 Both report `flags=0x10002(adhoc,runtime)`.
@@ -89,7 +89,7 @@ When the application launches, it:
 3. Writes one JSON line to the child's standard input and keeps the pipe open:
 
    ```json
-   {"secret":"<64 hexadecimal digits>","webRoot":"<absolute path of Contents/Resources/web>","dataFolder":"<absolute path of ~/Library/Application Support/Interleaf>"}
+   {"secret":"<64 hexadecimal digits>","webRoot":"<absolute path of Contents/Resources/web>","dataFolder":"<absolute path of ~/Library/Application Support/Margent>"}
    ```
 
    The secret therefore never appears in the child's arguments or environment, where `ps` would show it to other programs. The data folder holds the installation's settings and writer ID, and by default the library.
@@ -100,7 +100,7 @@ When the application launches, it:
    ```
 
    The service listens on `127.0.0.1` at a port the operating system assigns, and `providers` names the model providers it offers. When another service of this installation holds the library, the service writes `{"event":"refused","reason":"libraryInUse","pid":…,"library":…}` instead and exits, and the shell shows that reason. Standard output carries only these event lines; the service writes its log to standard error, and the shell forwards each line to the unified log. If no port arrives within 15 seconds, or the child exits first, the start fails.
-5. Places the secret in the web view's cookie store (`WKHTTPCookieStore`) as the cookie `interleaf_secret` for the domain `127.0.0.1`, marked `HttpOnly` and `SameSite=Strict`. The web view uses a non-persistent data store, so the cookie is never written to disk, and `HttpOnly` keeps it out of reach of scripts in the page.
+5. Places the secret in the web view's cookie store (`WKHTTPCookieStore`) as the cookie `margent_secret` for the domain `127.0.0.1`, marked `HttpOnly` and `SameSite=Strict`. The web view uses a non-persistent data store, so the cookie is never written to disk, and `HttpOnly` keeps it out of reach of scripts in the page.
 6. Writes the model credentials from the Keychain to the child's standard input as one more JSON line, and again whenever the reader adds, replaces, or removes a key:
 
    ```json
@@ -110,7 +110,7 @@ When the application launches, it:
    Like the secret, the keys never appear in the child's arguments or environment. The service holds them in memory only and ignores a key of a provider not listed in `agreed`. `endpoints` lists the definitions of the endpoints the reader added.
 7. Loads `http://127.0.0.1:<port>/` in the web view. The cookie store attaches the secret to the page request and to the WebSocket handshake alike. The web view cancels any navigation to another address.
 
-The service accepts an HTTP request or a WebSocket handshake only when the `interleaf_secret` cookie matches the secret, compared in constant time, when `Host` is exactly `127.0.0.1:<port>`, and when `Origin`, if present, is exactly `http://127.0.0.1:<port>`. It answers every other request with an empty `403 Forbidden` and records only the kind of refusal in its log. The web core opens a WebSocket connection to `/events`, over which the service announces changes to the library and the settings.
+The service accepts an HTTP request or a WebSocket handshake only when the `margent_secret` cookie matches the secret, compared in constant time, when `Host` is exactly `127.0.0.1:<port>`, and when `Origin`, if present, is exactly `http://127.0.0.1:<port>`. It answers every other request with an empty `403 Forbidden` and records only the kind of refusal in its log. The web core opens a WebSocket connection to `/events`, over which the service announces changes to the library and the settings.
 
 ### Supervision and shutdown
 
@@ -123,7 +123,7 @@ When the application quits, the shell closes the service's standard input, which
 The service can be started on its own for testing. It stops when its standard input closes, so the input must stay open; here `sleep` holds it open for ten minutes. The second line hands over an empty set of model credentials, as the shell does when the Keychain holds none; the import scan of a new source version waits for that message. The data folder `.dev/dev-data`, which Git ignores, receives the settings, the writer ID, and the library, so the test leaves the application's own library alone:
 
 ```sh
-pnpm --filter @interleaf/service --filter @interleaf/web build
+pnpm --filter @margent/service --filter @margent/web build
 secret=$(openssl rand -hex 32)
 { printf '{"secret":"%s","webRoot":"%s","dataFolder":"%s"}\n' "$secret" "$PWD/packages/web/dist" "$PWD/.dev/dev-data"
   printf '{"type":"credentials","credentials":{},"agreed":[],"endpoints":[]}\n'; sleep 600; } \
@@ -133,28 +133,28 @@ secret=$(openssl rand -hex 32)
 The first line on standard output names the port. A request then needs the cookie:
 
 ```sh
-curl -H "Cookie: interleaf_secret=$secret" http://127.0.0.1:<port>/
+curl -H "Cookie: margent_secret=$secret" http://127.0.0.1:<port>/
 ```
 
 ## Source files
 
 | File | Responsibility |
 | --- | --- |
-| `Interleaf/main.swift` | Starts the application. |
-| `Interleaf/AppDelegate.swift` | The window, the reaction to service events, and quitting. |
-| `Interleaf/MainMenu.swift` | The menu bar. |
-| `Interleaf/ServiceSupervisor.swift` | Starting, restarting, and stopping the service. |
-| `Interleaf/ServiceProcess.swift` | One run of the service as a child process: the handshake over standard input and output, the credentials sent to it, the forwarded log, and shutdown. |
-| `Interleaf/LaunchSecret.swift` | Creating the launch secret. |
-| `Interleaf/WebCoreView.swift` | The web view, the secret cookie, the content rule list, navigation and links, and the messages the web core sends to the shell. |
-| `Interleaf/ModelCredentials.swift` | The model providers' keys in the Keychain, the providers the reader agreed to, and what the service receives. |
-| `Interleaf/ModelEndpoints.swift` | The OpenAI-compatible endpoints the reader added, the service's rules for them, and the origins the reader agreed to. |
-| `Interleaf/CredentialsWindow.swift` | The Model Providers window and the notice shown before a provider's first key is stored. |
-| `Interleaf/DevicePreferences.swift` | The device's interface language, theme, and text size in the user defaults. |
-| `Interleaf/Localized.swift` | Looking up interface copy in the language the reader chose. |
-| `Interleaf/Localizable.xcstrings` | The shell's interface copy in English and Simplified Chinese. |
-| `Interleaf/PipeLines.swift` | Reading a pipe line by line as data arrives. |
-| `BuildSupport/Interleaf.xcconfig` | Build settings, including signing. |
+| `Margent/main.swift` | Starts the application. |
+| `Margent/AppDelegate.swift` | The window, the reaction to service events, and quitting. |
+| `Margent/MainMenu.swift` | The menu bar. |
+| `Margent/ServiceSupervisor.swift` | Starting, restarting, and stopping the service. |
+| `Margent/ServiceProcess.swift` | One run of the service as a child process: the handshake over standard input and output, the credentials sent to it, the forwarded log, and shutdown. |
+| `Margent/LaunchSecret.swift` | Creating the launch secret. |
+| `Margent/WebCoreView.swift` | The web view, the secret cookie, the content rule list, navigation and links, and the messages the web core sends to the shell. |
+| `Margent/ModelCredentials.swift` | The model providers' keys in the Keychain, the providers the reader agreed to, and what the service receives. |
+| `Margent/ModelEndpoints.swift` | The OpenAI-compatible endpoints the reader added, the service's rules for them, and the origins the reader agreed to. |
+| `Margent/CredentialsWindow.swift` | The Model Providers window and the notice shown before a provider's first key is stored. |
+| `Margent/DevicePreferences.swift` | The device's interface language, theme, and text size in the user defaults. |
+| `Margent/Localized.swift` | Looking up interface copy in the language the reader chose. |
+| `Margent/Localizable.xcstrings` | The shell's interface copy in English and Simplified Chinese. |
+| `Margent/PipeLines.swift` | Reading a pipe line by line as data arrives. |
+| `BuildSupport/Margent.xcconfig` | Build settings, including signing. |
 | `BuildSupport/bundle-service.sh` | The build phase that bundles the service, the web core, and Node.js. |
 | `BuildSupport/node.entitlements` | Entitlements of the bundled Node.js runtime. |
 
@@ -164,7 +164,7 @@ The service's side of the startup is in `packages/service/src`: `launch.ts` read
 
 A release is built from a tag on a Mac with Apple silicon that has the Developer ID Application certificate of the team in its keychain and a notary profile, which `xcrun notarytool store-credentials` creates. The Node.js binary on `PATH`, or in `NODE_BINARY`, has to be an official arm64 build of nodejs.org, because it is copied into the application and has to start on a Mac without developer tools.
 
-1. Choose the version, set `MARKETING_VERSION` in `BuildSupport/Interleaf.xcconfig` and `version` in the root `package.json` to it, raise `CURRENT_PROJECT_VERSION`, and move the changelog's `Unreleased` entries under a heading `## [<version>] - <date>`.
+1. Choose the version, set `MARKETING_VERSION` in `BuildSupport/Margent.xcconfig` and `version` in the root `package.json` to it, raise `CURRENT_PROJECT_VERSION`, and move the changelog's `Unreleased` entries under a heading `## [<version>] - <date>`.
 2. Commit, tag the commit `v<version>`, and check out the tag in a clean checkout. `node scripts/check-release.mjs v<version>` fails while the four places disagree, while the tag has a number with a leading zero or more than five digits, or while the changelog's section has no real date or lists no change.
 3. Run the release script:
 
@@ -172,12 +172,12 @@ A release is built from a tag on a Mac with Apple silicon that has the Developer
    DEVELOPER_ID_TEAM=<team ID> NOTARY_PROFILE=<profile> apps/macos/BuildSupport/release.sh v<version>
    ```
 
-   It builds the Release configuration signed with the Developer ID, without the debugging entitlement, refuses code without arm64 code anywhere in the bundle and a runtime that links to libraries outside the system, verifies the signatures and the entitlement values, notarizes the application, staples the ticket, checks it with `spctl`, and writes `Interleaf-<version>.zip`, its SHA-256 sum, and the release notes to `build/release/`. It then extracts the archive and repeats its checks on the copy readers download, with `stapler validate`, `spctl`, and a run of the bundled runtime.
+   It builds the Release configuration signed with the Developer ID, without the debugging entitlement, refuses code without arm64 code anywhere in the bundle and a runtime that links to libraries outside the system, verifies the signatures and the entitlement values, notarizes the application, staples the ticket, checks it with `spctl`, and writes `Margent-<version>.zip`, its SHA-256 sum, and the release notes to `build/release/`. It then extracts the archive and repeats its checks on the copy readers download, with `stapler validate`, `spctl`, and a run of the bundled runtime.
 
 4. Publish the release with the archive, its sum, and the notes:
 
    ```sh
-   gh release create v<version> apps/macos/build/release/Interleaf-<version>.zip apps/macos/build/release/Interleaf-<version>.zip.sha256 --notes-file apps/macos/build/release/notes.md
+   gh release create v<version> apps/macos/build/release/Margent-<version>.zip apps/macos/build/release/Margent-<version>.zip.sha256 --notes-file apps/macos/build/release/notes.md
    ```
 
-The update check of earlier releases reads the latest release of `INTERLEAF_RELEASE_REPOSITORY`, so the release has to be published in that repository, and GitHub answers the check only for a public repository.
+The update check of earlier releases reads the latest release of `MARGENT_RELEASE_REPOSITORY`, so the release has to be published in that repository, and GitHub answers the check only for a public repository.

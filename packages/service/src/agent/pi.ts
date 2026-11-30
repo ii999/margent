@@ -237,7 +237,7 @@ function protectMemoryInCompaction(event: unknown): Promise<void> {
   return Promise.resolve();
 }
 
-const COMPACTION_EXTENSION = "<interleaf-compaction>";
+const COMPACTION_EXTENSION = "<margent-compaction>";
 
 /** A resource loader that discovers nothing and supplies the service's system prompt. */
 class ReadingResourceLoader implements ResourceLoader {
@@ -424,7 +424,7 @@ export class PiRuntime implements AgentRuntime {
 
   /**
    * Fails unless the reader's credential for `providerId` is set on pi. Without one, pi would look
-   * for a key in the environment, which the reader never handed to Interleaf.
+   * for a key in the environment, which the reader never handed to Margent.
    */
   async #requireCredential(providerId: string): Promise<void> {
     await this.#synchronized;

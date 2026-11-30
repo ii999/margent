@@ -1,6 +1,6 @@
 # Scope and Open Decisions
 
-This document states the product and technical decisions already made for Interleaf, its target users, the priority scenarios, the order in which to build its [interaction patterns](interaction-patterns.md), the assumptions that the first stage must test, the decisions that remain open, and the topics the concept leaves undefined.
+This document states the product and technical decisions already made for Margent, its target users, the priority scenarios, the order in which to build its [interaction patterns](interaction-patterns.md), the assumptions that the first stage must test, the decisions that remain open, and the topics the concept leaves undefined.
 
 ## Product decisions
 
@@ -191,4 +191,4 @@ The three rules listed under [Service and clients](architecture.md#service-and-c
 
 A product requirements document needs to settle one topic that these documents do not address:
 
-- **Name clearance.** Interleaf was also the name of a document publishing software company, which BroadVision acquired in 2000. Whether the name can be registered as a trademark in the target markets, and whether a matching domain and App Store name are available, is undetermined.
+- **Name clearance.** Whether the name Margent can be registered as a trademark in the target markets, and whether a matching domain and App Store name are available, is undetermined.

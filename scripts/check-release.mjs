@@ -4,7 +4,7 @@
 //   node scripts/check-release.mjs --notes v1.2.3   prints the changelog section of 1.2.3
 //   node scripts/check-release.mjs --self-test      checks the checks against fixtures
 //
-// The version appears as `MARKETING_VERSION` in apps/macos/BuildSupport/Interleaf.xcconfig, as
+// The version appears as `MARKETING_VERSION` in apps/macos/BuildSupport/Margent.xcconfig, as
 // `version` in the root package.json, and as the changelog heading `## [1.2.3] - YYYY-MM-DD`,
 // whose date must be a real day and whose section must list at least one change. The tag is
 // `v1.2.3`: three numbers of up to five digits without leading zeros, the grammar the update check
@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FILES = {
-    xcconfig: "apps/macos/BuildSupport/Interleaf.xcconfig",
+    xcconfig: "apps/macos/BuildSupport/Margent.xcconfig",
     packageJson: "package.json",
     changelog: "CHANGELOG.md",
 };
@@ -97,8 +97,8 @@ async function readFiles() {
 
 function selfTest() {
     const agreeing = {
-        xcconfig: "PRODUCT_NAME = Interleaf\nMARKETING_VERSION = 1.2.3\n",
-        packageJson: JSON.stringify({ name: "interleaf", version: "1.2.3" }),
+        xcconfig: "PRODUCT_NAME = Margent\nMARKETING_VERSION = 1.2.3\n",
+        packageJson: JSON.stringify({ name: "margent", version: "1.2.3" }),
         changelog:
             "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2027-01-04\n\n### Added\n\n- A thing.\n\n## [1.2.2] - 2026-12-01\n\n- Earlier.\n",
     };

@@ -9,7 +9,7 @@ import {
   type Provider,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import { describe, expect, it } from "vitest";
 import { createScriptedAgent, SCRIPTED_MODEL, SCRIPTED_PROVIDER } from "../testing/agent.js";
 import { Credentials } from "./credentials.js";

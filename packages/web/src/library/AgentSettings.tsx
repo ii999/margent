@@ -8,7 +8,7 @@
  * the web core never receives a key and cannot change where one is sent.
  */
 
-import type { AgentStatus } from "@interleaf/protocol";
+import type { AgentStatus } from "@margent/protocol";
 import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { call } from "../api.js";

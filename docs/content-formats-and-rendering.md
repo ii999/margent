@@ -1,6 +1,6 @@
 # Content Formats and Rendering
 
-Interleaf depends on being able to change content while it is displayed. This document describes which e-book formats allow that, how those formats are rendered, the problems that render-time changes cause, and where text measurement outside the DOM can reduce their cost.
+Margent depends on being able to change content while it is displayed. This document describes which e-book formats allow that, how those formats are rendered, the problems that render-time changes cause, and where text measurement outside the DOM can reduce their cost.
 
 ## Formats built on web technology
 
@@ -47,7 +47,7 @@ A book can also change itself, because EPUB 3 permits JavaScript. This path is u
 
 ### Problems to handle
 
-- **Reading position drift.** Inserted content changes the page count and the start and end of every page. A reading position must be anchored to the content and resolved to a page again after each reflow. Existing readers use EPUB CFI or a node and character offset for this. Interleaf uses the [anchors of its document model](architecture.md#anchoring).
+- **Reading position drift.** Inserted content changes the page count and the start and end of every page. A reading position must be anchored to the content and resolved to a page again after each reflow. Existing readers use EPUB CFI or a node and character offset for this. Margent uses the [anchors of its document model](architecture.md#anchoring).
 - **Anchors broken by injected content.** CFI values and annotation positions are computed against the original DOM. Injected nodes change node indices and text offsets. Injected nodes are therefore marked and skipped during position calculation, and the original document remains the reference. Replacing source text also requires a mapping from the original text to the new text.
 - **Reflow cost.** A DOM change in a long chapter can reflow the whole chapter, which is noticeable on e-ink devices. Changes are batched and, where possible, applied before the chapter is shown.
 - **Whole-book page numbers.** Each chapter is a separate document, usually rendered in its own iframe. Dynamic content makes the total page count change at any time. The page number is either treated as an estimate or replaced by a percentage or another layout-independent unit.

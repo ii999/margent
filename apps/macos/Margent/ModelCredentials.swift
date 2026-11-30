@@ -18,7 +18,7 @@ struct ModelProvider: Decodable, Sendable, Equatable, Identifiable {
 enum ModelCredentials {
     static let didChange = Notification.Name("ModelCredentialsDidChange")
 
-    nonisolated private static let service = "Interleaf model credential"
+    nonisolated private static let service = "Margent model credential"
     private static let agreedKey = "agreedModelProviders"
     nonisolated private static let logger = Logger(subsystem: Logging.subsystem, category: "credentials")
 
@@ -121,7 +121,7 @@ enum ModelCredentials {
         ]
         let value: [String: Any] = [
             kSecValueData as String: Data(key.utf8),
-            kSecAttrLabel as String: "Interleaf: \(account)",
+            kSecAttrLabel as String: "Margent: \(account)",
         ]
         var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound {

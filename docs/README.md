@@ -1,6 +1,6 @@
-# Interleaf Design
+# Margent Design
 
-Interleaf is a product concept: a reading application in which an AI agent talks with a reader about the e-book, blog post, or document they are reading, and changes the displayed content directly. The name comes from the interleaved copy, a book bound with blank leaves between its pages so that a reader can write notes beside the printed text. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, adds figures and exercises, and applies reader-specified rules across the whole text.
+Margent is a product concept: a reading application in which an AI agent talks with a reader about the e-book, blog post, or document they are reading, and changes the displayed content directly. The name comes from *margent*, an older word for the margin of a printed page where a reader writes notes beside the text. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, adds figures and exercises, and applies reader-specified rules across the whole text.
 
 The product is built for individual readers first, on macOS and iOS before other platforms. It reads web pages, DRM-free e-books, Markdown files, and plain text, uses model credentials that the reader supplies, and keeps its data as files on the reader's desktop computer. The desktop application holds the library and runs the agent, and the mobile applications are clients that connect to it over the network. [Scope and open decisions](directions.md#product-decisions) lists the product decisions in full.
 

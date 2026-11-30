@@ -1,4 +1,4 @@
-import type { Patch } from "@interleaf/document";
+import type { Patch } from "@margent/document";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useT } from "../i18n/i18n.js";
 
