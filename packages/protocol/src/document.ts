@@ -5,7 +5,7 @@
  * it, so its schema is not checked at the transport; the TypeScript type is the contract.
  */
 
-import type { Chapter, HeadingLevel } from "@interleaf/document";
+import type { Chapter, HeadingLevel } from "@margent/document";
 import { Type, type Static } from "typebox";
 import { Id, SourceSummary } from "./library.js";
 

@@ -1,6 +1,6 @@
 # Interaction Patterns
 
-This document describes the interaction patterns for Interleaf: why each is valuable, how the reader operates it, and what can go wrong. It then describes reading lenses, which bundle patterns for reuse, and the rules that all patterns share. [Reading scenarios](scenarios.md) shows how the patterns combine for particular kinds of reading.
+This document describes the interaction patterns for Margent: why each is valuable, how the reader operates it, and what can go wrong. It then describes reading lenses, which bundle patterns for reuse, and the rules that all patterns share. [Reading scenarios](scenarios.md) shows how the patterns combine for particular kinds of reading.
 
 A pattern is worth building when modifying the document is clearly better than answering in a chat panel. The [conditions for that](README.md#core-idea) are an answer whose value depends on its position, a change that applies to many places, a result that should persist, and a document that serves as its own evidence. The three patterns that satisfy them most strongly are standing rewrite rules, reorganization around a reading goal, and in-place operations on a selection.
 
@@ -159,27 +159,27 @@ Speech that serves a request belongs to that request, so the [budget mode](#budg
 
 Before any content goes to a provider for speech, the product shows the notice below and goes ahead only when the reader agrees. For a provider that offers only speech, the notice appears in the window where the reader adds its credential, in place of the [notice for model providers](#notice-about-content-sent-to-the-model-provider), and cancelling stores nothing. For a model provider, it appears the first time the reader chooses that provider for recognition or synthesis, and cancelling leaves speech on the device. The settings show the same text under the privacy heading.
 
-> **What Interleaf sends to {provider} for speech**
+> **What Margent sends to {provider} for speech**
 >
-> With {provider} chosen for speech, Interleaf sends it:
+> With {provider} chosen for speech, Margent sends it:
 >
 > - For speech recognition, a recording of what you say while voice input is listening
 > - For spoken answers, the text of the answers it reads aloud to you, which can quote the document you are reading
 >
-> {provider} handles this content under its own terms and privacy policy. Interleaf does not store the recordings. It stores the text of your requests, as it does for requests you type.
+> {provider} handles this content under its own terms and privacy policy. Margent does not store the recordings. It stores the text of your requests, as it does for requests you type.
 >
 > With on-device speech, neither is sent to {provider}. You can switch back to it in the settings at any time.
 >
 > Buttons: **Cancel** and **Use {provider} for speech**
 
-> **Interleaf 为语音功能向 {provider} 发送哪些内容**
+> **Margent 为语音功能向 {provider} 发送哪些内容**
 >
-> 选择由 {provider} 处理语音后，Interleaf 会向它发送：
+> 选择由 {provider} 处理语音后，Margent 会向它发送：
 >
 > - 用于语音识别：你在语音输入收听期间说的话的录音
 > - 用于朗读回答：朗读给你听的回答文字，其中可能引用你正在阅读的文档
 >
-> {provider} 按照它自己的服务条款和隐私政策处理这些内容。Interleaf 不保存录音，只像保存你输入的请求一样保存请求的文字。
+> {provider} 按照它自己的服务条款和隐私政策处理这些内容。Margent 不保存录音，只像保存你输入的请求一样保存请求的文字。
 >
 > 使用设备端语音时，这两项都不会发送给 {provider}。你可以随时在设置中切换回设备端语音。
 >
@@ -243,9 +243,9 @@ The library stays on the reader's disk, but the text of a document goes to the m
 
 The notice reads as follows in the two interface languages. `{provider}` stands for the name of the provider.
 
-> **What Interleaf sends to {provider}**
+> **What Margent sends to {provider}**
 >
-> Interleaf keeps your library on this computer. To answer your questions and to change the text you are reading, it sends content to {provider}, using the credential you enter here.
+> Margent keeps your library on this computer. To answer your questions and to change the text you are reading, it sends content to {provider}, using the credential you enter here.
 >
 > What is sent:
 >
@@ -253,15 +253,15 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > - The passages you select, and the questions and instructions you type or speak
 > - The parts of your notes, your reader profile, and your reading history that bear on the answer
 >
-> {provider} handles this content under its own terms and privacy policy, which apply to your account with it. Interleaf has no server of its own and receives none of this content.
+> {provider} handles this content under its own terms and privacy policy, which apply to your account with it. Margent has no server of its own and receives none of this content.
 >
 > You are responsible for having the right to use the documents you import in this way.
 >
 > Buttons: **Cancel** and **Agree and add credential**
 
-> **Interleaf 会向 {provider} 发送哪些内容**
+> **Margent 会向 {provider} 发送哪些内容**
 >
-> Interleaf 把你的书库保存在这台电脑上。为了回答你的问题并修改你正在阅读的文本，它会使用你在这里填写的凭据，把内容发送给 {provider}。
+> Margent 把你的书库保存在这台电脑上。为了回答你的问题并修改你正在阅读的文本，它会使用你在这里填写的凭据，把内容发送给 {provider}。
 >
 > 发送的内容包括：
 >
@@ -269,7 +269,7 @@ The notice reads as follows in the two interface languages. `{provider}` stands 
 > - 你选中的段落，以及你输入或说出的问题和指令
 > - 你的笔记、读者档案和阅读历史中与回答有关的部分
 >
-> {provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Interleaf 没有自己的服务器，不会收到这些内容。
+> {provider} 按照它自己的服务条款和隐私政策处理这些内容，这些条款适用于你在该提供商的账户。Margent 没有自己的服务器，不会收到这些内容。
 >
 > 你需要自行确保有权以这种方式使用所导入的文档。
 >

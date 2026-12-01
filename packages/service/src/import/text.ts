@@ -1,6 +1,6 @@
 /** Decoding of text files and the conversion of plain text into paragraphs. */
 
-import type { Block } from "@interleaf/document";
+import type { Block } from "@margent/document";
 import type { IdAllocator } from "./ids.js";
 
 export interface DecodedText {

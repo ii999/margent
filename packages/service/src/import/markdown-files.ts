@@ -13,7 +13,7 @@
 
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 import type { Link, Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";

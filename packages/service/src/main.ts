@@ -20,6 +20,7 @@ import { Operations } from "./agent/operations.js";
 import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
 import { afterVersion, createHandlers } from "./api.js";
+import { Measurement } from "./measurement/measurement.js";
 import { Versions } from "./versions.js";
 import { Documents } from "./documents.js";
 import { Gate } from "./gate/gate.js";
@@ -179,6 +180,12 @@ async function run(): Promise<void> {
       });
       return createHandlers({
         versions,
+        measurement: new Measurement({
+          library,
+          installation,
+          log,
+          ...(config.version === undefined ? {} : { application: config.version }),
+        }),
         log,
         library,
         installation,
@@ -237,10 +244,13 @@ async function run(): Promise<void> {
     conversations?.cancelAll();
     scanner?.cancelAll();
     rules?.cancelAll();
+    // Before the windows' connections close, so that the readiness of their sessions is recorded.
+    rules?.closeAllSessions();
     versions?.stop();
     transport
       .close()
       .then(() => conversations?.settled())
+      .then(() => library.measurementsWritten())
       .then(() => lock.release())
       .then(
         () => process.exit(0),

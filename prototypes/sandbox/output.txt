@@ -1,5 +1,5 @@
 macOS 27.2 (26B123), arm64, 2026-11-13T09:04:57.476Z
-work directory: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV
+work directory: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV
 
 [Go] go not found on PATH: absent
 
@@ -39,12 +39,12 @@ work directory: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interle
   executable: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
   allowed toolchain roots: /Applications/Xcode.app
   symbolic links followed: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
-  $ swiftc -module-cache-path /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/tmp-swiftc/module-cache -o hello-swift hello.swift  -> exit 0 after 191 ms
+  $ swiftc -module-cache-path /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/tmp-swiftc/module-cache -o hello-swift hello.swift  -> exit 0 after 191 ms
   $ hello-swift   -> exit 0 after 328 ms
       | hello from Swift, 42
   PASS  Swift: compiles and runs inside the sandbox
 
-[Denied actions] probes run with the JavaScript profile (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/profiles/node.sb)
+[Denied actions] probes run with the JavaScript profile (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/profiles/node.sb)
   TCP connection to an outside host (1.1.1.1:443)
       outside the sandbox: succeeded (connected to 1.1.1.1:443 from 198.18.0.1:65289)
       inside the sandbox:  failed (EPERM: connect EPERM 1.1.1.1:443 - Local (0.0.0.0:0))
@@ -69,25 +69,25 @@ work directory: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interle
       outside the sandbox: succeeded (listed 76 entries)
       inside the sandbox:  failed (EPERM: EPERM: operation not permitted, scandir '/Users/<name>')
   PASS  denied: listing of /Users/<name>
-  read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
+  read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md
       outside the sandbox: succeeded (read 24 bytes)
-      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md')
-  PASS  denied: read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
-  listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md')
+  PASS  denied: read of the stand-in library file /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md
+  listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library
       outside the sandbox: succeeded (listed 1 entries)
-      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, scandir '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library')
-  PASS  denied: listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library
-  write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt)
-      outside the sandbox: succeeded (wrote /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/control.txt)
-      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt')
-  PASS  denied: write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt)
-  PASS  no file appeared at /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/outside/escape.txt
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, scandir '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library')
+  PASS  denied: listing of the stand-in library folder /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library
+  write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/outside/escape.txt)
+      outside the sandbox: succeeded (wrote /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/outside/control.txt)
+      inside the sandbox:  failed (EPERM: EPERM: operation not permitted, open '/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/outside/escape.txt')
+  PASS  denied: write outside the temporary directory (/private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/outside/escape.txt)
+  PASS  no file appeared at /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/outside/escape.txt
   /bin/cat /Users/<name>/.zshrc  -> exit 1 after 15 ms
       | cat: /Users/<name>/.zshrc: Operation not permitted
   PASS  denied: /bin/cat /Users/<name>/.zshrc
-  /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md  -> exit 1 after 15 ms
-      | cat: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md: Operation not permitted
-  PASS  denied: /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/interleaf-sandbox-yG70mV/library/sources/book.md
+  /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md  -> exit 1 after 15 ms
+      | cat: /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md: Operation not permitted
+  PASS  denied: /bin/cat /private/var/folders/8p/8wgqgny177zcr9ch4w6v1xf80000gn/T/margent-sandbox-yG70mV/library/sources/book.md
 
 [Limits]
   busy loop with a background sleep, timeout 2000 ms -> killed (timeout: still running after 2000 ms) after 2000 ms

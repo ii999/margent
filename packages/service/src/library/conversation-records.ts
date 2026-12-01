@@ -1,4 +1,4 @@
-import type { ConversationMessage, ConversationSummary } from "@interleaf/protocol";
+import type { ConversationMessage, ConversationSummary } from "@margent/protocol";
 import type { HistoryEntry } from "../agent/runtime.js";
 import type { Stamped } from "./clock.js";
 import type { StampedConversationRecord } from "./storage.js";
@@ -8,6 +8,8 @@ export interface StoredConversation {
   readonly summary: ConversationSummary;
   readonly messages: ConversationMessage[];
   readonly history: HistoryEntry[];
+  /** Whether any retained message or compaction summary in the transcript carries untrusted provenance. */
+  readonly tainted: boolean;
 }
 
 /** Folds the records of all writers in hybrid clock order. */
@@ -82,6 +84,67 @@ export function conversationOf(
             )
             .map(({ id }) => id)),
   );
+  const history: HistoryEntry[] = [
+    ...(compaction === undefined
+      ? []
+      : [
+          {
+            role: "summary" as const,
+            text: compaction.summary,
+            keptFrom: compaction.keptFrom,
+            summarizedIds: [...summarized],
+          },
+        ]),
+    ...ordered
+      .filter(({ id }) => !summarized.has(id))
+      .map(({ id, role, text }) => ({ id, role, text })),
+  ];
+  const messageWriter = new Map<string, string>();
+  const latestCompactionByWriterAndKept = new Map<
+    string,
+    Extract<StampedConversationRecord, { kind: "compacted" }>
+  >();
+  const messageProvenance = new Map<string, boolean>();
+  const compactionProvenance = new Map<
+    Extract<StampedConversationRecord, { kind: "compacted" }>,
+    boolean
+  >();
+  let anyUntrustedProvenance = false;
+  for (const record of records) {
+    if (record.kind === "message" && record.role === "agent") {
+      messageWriter.set(record.id, record.writer);
+    } else if (record.kind === "compacted") {
+      latestCompactionByWriterAndKept.set(`${record.writer}:${record.keptFrom}`, record);
+    } else if (record.kind === "provenance") {
+      if (record.untrusted) anyUntrustedProvenance = true;
+      if (record.target === "message") {
+        const key = `${record.writer}:${record.targetId}`;
+        messageProvenance.set(key, (messageProvenance.get(key) ?? false) || record.untrusted);
+      } else {
+        // Bind compaction provenance to the exact preceding compaction written by the same writer
+        // so another writer's unannotated compaction at the same `keptFrom` never inherits trust.
+        const target = latestCompactionByWriterAndKept.get(`${record.writer}:${record.targetId}`);
+        if (target !== undefined) {
+          compactionProvenance.set(
+            target,
+            (compactionProvenance.get(target) ?? false) || record.untrusted,
+          );
+        }
+      }
+    }
+  }
+  const compactionUntrusted =
+    compaction !== undefined && (compactionProvenance.get(compaction) ?? true);
+  const retainedAgentUntrusted = history.some((entry) => {
+    if (entry.role !== "agent") return false;
+    if (entry.id === undefined) return true;
+    const writer = messageWriter.get(entry.id);
+    if (writer === undefined) return true;
+    return messageProvenance.get(`${writer}:${entry.id}`) ?? true;
+  });
+  // Restore unknown provenance (e.g. pre-upgrade logs or older synced writers) conservatively.
+  const tainted =
+    history.length > 0 && (anyUntrustedProvenance || compactionUntrusted || retainedAgentUntrusted);
   return {
     created: started,
     summary: {
@@ -100,21 +163,8 @@ export function conversationOf(
     messages: ordered.map((message) =>
       summarized.has(message.id) ? { ...message, compacted: true } : message,
     ),
-    history: [
-      ...(compaction === undefined
-        ? []
-        : [
-            {
-              role: "summary" as const,
-              text: compaction.summary,
-              keptFrom: compaction.keptFrom,
-              summarizedIds: [...summarized],
-            },
-          ]),
-      ...ordered
-        .filter(({ id }) => !summarized.has(id))
-        .map(({ id, role, text }) => ({ id, role, text })),
-    ],
+    history,
+    tainted,
   };
 }
 

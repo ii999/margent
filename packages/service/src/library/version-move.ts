@@ -19,8 +19,8 @@ import {
   type Patch,
   type PatchLayer,
   type SourceVersion,
-} from "@interleaf/document";
-import { inRuleScope, type Rule, type RuleScope } from "@interleaf/protocol";
+} from "@margent/document";
+import { inRuleScope, type Rule, type RuleScope } from "@margent/protocol";
 import { changeTransaction, ruleInput } from "../rules/chain.js";
 import { DECISION_LIMIT, type RuleSet, type UnstampedRuleRecord } from "./rule-records.js";
 

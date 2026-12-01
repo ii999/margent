@@ -13,7 +13,7 @@ import {
   type RouteParams,
   type RouteResponse,
   type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { AgentSettings } from "./agent/agent.js";
 import type { Conversations } from "./agent/conversations.js";
 import type { Operations } from "./agent/operations.js";
@@ -21,6 +21,7 @@ import type { Documents } from "./documents.js";
 import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
+import { Measurement } from "./measurement/measurement.js";
 import { SourceRemovedError } from "./library/storage.js";
 import type { Rules } from "./rules/rules.js";
 import { Versions } from "./versions.js";
@@ -88,6 +89,8 @@ export interface Parts {
   readonly conversations: Conversations;
   readonly scanner: Scanner;
   readonly rules: Rules;
+  /** Measurement of reading; created here, without an application version, when absent. */
+  readonly measurement?: Measurement;
   readonly broadcast: (message: ServerMessage) => void;
   /** New versions of sources; created here without observation when absent. */
   readonly versions?: Versions;
@@ -106,6 +109,9 @@ export function createHandlers(parts: Parts): Handlers {
     rules,
     broadcast,
   } = parts;
+  const measurement =
+    parts.measurement ??
+    new Measurement({ library, installation, log: parts.log ?? (() => undefined) });
   const versions =
     parts.versions ??
     new Versions({
@@ -347,6 +353,23 @@ export function createHandlers(parts: Parts): Handlers {
       await memory.record({ kind: "paused", sourceId, versionId, blockId }, id);
       return { status: 204 };
     },
+
+    reportMeasurements: async (_params, { events }) => {
+      await measurement.record(events);
+      return { status: 204 };
+    },
+    measurementReport: async (_params, period) => ({
+      status: 200,
+      body: await measurement.report(period),
+    }),
+    measurementExport: async (_params, period) => ({
+      status: 200,
+      body: await measurement.export(period),
+    }),
+    usageSummary: async (_params, period) => ({
+      status: 200,
+      body: await measurement.usage(period),
+    }),
 
     settings: () => Promise.resolve({ status: 200, body: installation.settings }),
 

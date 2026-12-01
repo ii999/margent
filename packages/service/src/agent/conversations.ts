@@ -5,9 +5,10 @@ import {
   type Anchor,
   type Block,
   type ConversationPatch,
+  type LeafBlock,
   type Patch,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   PROFILE_LIMIT,
   type ConversationEvent,
@@ -18,7 +19,7 @@ import {
   type SendConversationMessageRequest,
   type SourceSummary,
   type StartConversationRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { DESKTOP_DEVICE } from "../api.js";
 import { describeError } from "../diagnostics.js";
@@ -30,16 +31,34 @@ import type { Library } from "../library/library.js";
 import type { ReaderMemorySnapshot } from "../library/reader-memory.js";
 import type { Broadcast, SendToWindow } from "../transport.js";
 import type { AgentSettings } from "./agent.js";
-import { assembleContext, readableBlocks } from "./context.js";
+import {
+  assembleContext,
+  readableBlocks,
+  renderNewlyRead,
+  renderViewSlice,
+  resolveActiveBlock,
+  resolveContextSelectionRange,
+  type ActiveBlockView,
+} from "./context.js";
 import type { Credentials } from "./credentials.js";
 import type { Listings } from "./listings.js";
 import type { Operations } from "./operations.js";
 import { answerBlocks } from "./output.js";
 import {
+  conversationBaseReasoning,
+  conversationContextProfile,
+  conversationMemoryPolicy,
+  conversationTurnReasoning,
+  hasCodeBlocks,
+  newlyReadBudget,
+  viewSliceBudget,
+  type TokenBudgetTier,
+} from "./policy.js";
+import {
   conversationPrompt,
   conversationSystemPrompt,
-  memoryBudget,
   readerMemoryPrompt,
+  type ConversationTurnContext,
   type MemoryLocation,
 } from "./prompts.js";
 import {
@@ -52,9 +71,11 @@ import {
   type ReadingSession,
 } from "./runtime.js";
 import { createReadingTools } from "./tools.js";
+import { startMeasurement } from "../measurement/measurement.js";
 
 type AgentRecord = Extract<ConversationRecord, { kind: "message"; role: "agent" }>;
 type CompactionRecord = Extract<ConversationRecord, { kind: "compacted" }>;
+type ProvenanceRecord = Extract<ConversationRecord, { kind: "provenance" }>;
 
 export interface ConversationOptions {
   readonly library: Library;
@@ -75,13 +96,23 @@ interface Prepared {
   readonly source: SourceVersion;
   readonly summary: SourceSummary;
   readonly model: ModelInfo;
+  readonly tokenBudget: TokenBudgetTier;
+  readonly scope: "passage" | "global";
   readonly anchor?: Anchor;
+  readonly anchorKey: string;
+  readonly anchoredBlockType?: LeafBlock["type"];
   readonly positionBlockId?: string;
+  readonly readerLanguage?: string;
   readonly memoryLocation: MemoryLocation;
   readonly visible: ReadonlySet<string>;
+  readonly flagged: ReadonlySet<string>;
+  readonly flaggedKey: string;
+  readonly activeBlocks?: ReadonlyMap<string, ActiveBlockView>;
   readonly systemPrompt: string;
-  readonly firstContext: string;
-  readonly readSoFar: string;
+  readonly lastReadIndex: number;
+  readonly lastReadChapterId: string;
+  readonly fullDocumentIncluded: boolean;
+  readonly includedBlockIds: ReadonlySet<string>;
 }
 
 interface Turn {
@@ -91,6 +122,7 @@ interface Turn {
   readonly clientId: string | undefined;
   readonly controller: AbortController;
   readonly remembered: ProfileEntry[];
+  memorySourceIds: ReadonlySet<string>;
   text: string;
   cancellable: boolean;
   finished: boolean;
@@ -108,9 +140,29 @@ interface LiveSession {
   readonly session: ReadingSession;
   readonly versionId: string;
   readonly model: ModelInfo;
-  readonly systemPrompt: string;
+  readonly tokenBudget: TokenBudgetTier;
+  readonly memoryPrompt: string;
+  readonly readerLanguage?: string;
+  readonly anchorKey: string;
+  readonly flaggedKey: string;
+  tainted: boolean;
+  readonly bakedSourceIds: ReadonlySet<string>;
+  readonly bakedProfileOriginSourceIds: Set<string>;
+  readonly bakedMemory: ReaderMemorySnapshot;
+  readonly bakedIncludedBlockIds: ReadonlySet<string>;
+  readonly bakedFullDocument: boolean;
   readonly state: SessionTurn;
   historyKey: string;
+  lastReadIndex: number;
+  lastReadChapterId: string;
+  lastViewBlockId?: string;
+}
+
+interface SessionPromptContext {
+  readonly systemPrompt: string;
+  readonly memoryPrompt: string;
+  readonly sourceIds: ReadonlySet<string>;
+  readonly profileOriginSourceIds: ReadonlySet<string>;
 }
 
 interface SessionTurn {
@@ -129,6 +181,7 @@ export class Conversations {
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #active = new Map<string, Active>();
   readonly #sessions = new Map<string, LiveSession>();
+  readonly #tainted = new Set<string>();
   readonly #settled = new Set<Promise<void>>();
   readonly #usage = new Set<Promise<void>>();
   #stopping = false;
@@ -151,15 +204,29 @@ export class Conversations {
    */
   #forgetSource(sourceId: string): void {
     for (const active of this.#active.values()) {
-      if (active.sourceId === sourceId) this.#forget(sourceId, active.id);
+      if (active.sourceId === sourceId) {
+        this.#forget(sourceId, active.id);
+      } else if (!active.turn.finished && active.turn.memorySourceIds.has(sourceId)) {
+        active.turn.controller.abort();
+      }
     }
     for (const [id, live] of this.#sessions) {
       const { active, memory } = live.state;
       if (active.sourceId === sourceId) {
         this.#dispose(id);
-      } else if (memory.history.some((event) => event.sourceId === sourceId)) {
+        this.#tainted.delete(id);
+      } else if (
+        live.bakedSourceIds.has(sourceId) ||
+        live.bakedMemory.history.some((event) => event.sourceId === sourceId) ||
+        memory.history.some((event) => event.sourceId === sourceId)
+      ) {
         if (!active.turn.finished) active.turn.controller.abort();
         this.#dispose(id);
+      } else if (live.bakedProfileOriginSourceIds.has(sourceId)) {
+        // Retained inferred profile entries survive source removal, but lose trusted provenance.
+        live.tainted = true;
+        live.state.untrusted = true;
+        this.#tainted.add(id);
       }
     }
   }
@@ -286,16 +353,31 @@ export class Conversations {
         scope: request.scope.kind,
         ...(patch === undefined ? {} : { patchId: patch.id, pending: true }),
       };
+      const seedTainted =
+        prepared.summary.trust === "untrusted" ||
+        (seed !== undefined && "untrusted" in seed && (seed.untrusted ?? false));
+      const seedId = randomUUID();
       const seedRecord: AgentRecord[] =
         seed === undefined
           ? []
           : [
               {
                 kind: "message",
-                id: randomUUID(),
+                id: seedId,
                 role: "agent",
                 text: seed.text,
                 body: [...seed.body],
+              },
+            ];
+      const seedProvenance: ProvenanceRecord[] =
+        seed === undefined
+          ? []
+          : [
+              {
+                kind: "provenance",
+                target: "message",
+                targetId: seedId,
+                untrusted: seedTainted,
               },
             ];
       return operations.holdingFetched(sourceId, async () => {
@@ -303,6 +385,7 @@ export class Conversations {
           const saved = await library.recordConversation(sourceId, id, [
             started,
             ...seedRecord,
+            ...seedProvenance,
             readerRecord(turn),
           ]);
           if (!saved && !library.isConversationDeleted(sourceId, id))
@@ -355,7 +438,9 @@ export class Conversations {
           turn,
           prepared,
           seedRecord.map(({ id, role, text }) => ({ id, role, text })),
+          seedRecord.length > 0 && seedTainted,
         );
+        library.measure(startMeasurement(sourceId, request.readingSession, "conversation"));
         return { status: 200, body: { conversationId: id, messageId: turn.id } };
       });
     });
@@ -395,8 +480,9 @@ export class Conversations {
       if (active !== undefined) {
         active.waiting = turn;
       } else {
-        this.#launch(sourceId, id, turn, prepared, stored.history);
+        this.#launch(sourceId, id, turn, prepared, stored.history, stored.tainted);
       }
+      library.measure(startMeasurement(sourceId, request.readingSession, "conversation"));
       return { status: 200, body: { messageId: turn.id } };
     }).catch((error: unknown) => {
       if (!library.isConversationDeleted(sourceId, id)) throw error;
@@ -496,6 +582,7 @@ export class Conversations {
       }
     }
     if (this.#sessions.get(id)?.state.active.sourceId === sourceId) this.#dispose(id);
+    this.#tainted.delete(id);
   }
 
   #changed(sourceId: string, conversationId: string): void {
@@ -540,7 +627,9 @@ export class Conversations {
     const summary = await library.summary(sourceId, current.versionId);
     if (summary === undefined) return NOT_FOUND;
     const source = await library.source(sourceId, current.versionId);
-    if (anchor !== undefined && !resolveAnchor(source, current.layer, anchor).ok) return UNRESOLVED;
+    const resolvedAnchor =
+      anchor === undefined ? undefined : resolveAnchor(source, current.layer, anchor);
+    if (resolvedAnchor !== undefined && !resolvedAnchor.ok) return UNRESOLVED;
     const leaves = indexLeafBlocks(source);
     const position =
       request.position ?? (await library.document(sourceId, DESKTOP_DEVICE))?.position;
@@ -551,10 +640,36 @@ export class Conversations {
     const selectionBlockId = anchor?.blockId ?? positionBlockId ?? leaves.keys().next().value;
     const chapterId =
       selectionBlockId === undefined ? undefined : leaves.get(selectionBlockId)?.chapterId;
+    const scope: "passage" | "global" = anchor === undefined ? "global" : "passage";
     const visible = readableBlocks(source, summary.fiction, selectionBlockId, positionBlockId);
+    const flagged = new Set(
+      (await library.flagged(sourceId, current.versionId)).map(({ blockId }) => blockId),
+    );
+    const flaggedKey = [...flagged].sort().join("\0");
+    const activeBlock =
+      anchor === undefined ? undefined : resolveActiveBlock(source, current.layer, anchor);
+    const selectionRange =
+      anchor === undefined
+        ? undefined
+        : resolveContextSelectionRange(source, current.layer, anchor, activeBlock);
+    const activeBlocks =
+      activeBlock !== undefined && anchor !== undefined
+        ? new Map([[anchor.blockId, activeBlock]])
+        : undefined;
+    const anchorKey =
+      anchor === undefined
+        ? ""
+        : `${anchor.blockId}\0${anchor.quote}\0${anchor.transformId ?? ""}\0${activeBlock?.displayedText ?? ""}\0${activeBlock?.language ?? ""}`;
+    const tokenBudget = settings.tokenBudget();
     const context =
       selectionBlockId === undefined
-        ? { prefix: "", surrounding: "", readSoFar: "" }
+        ? {
+            documentContext: "",
+            lastReadIndex: -1,
+            lastReadChapterId: "",
+            fullDocumentIncluded: true,
+            includedBlockIds: new Set<string>(),
+          }
         : assembleContext({
             sourceId,
             source,
@@ -562,19 +677,32 @@ export class Conversations {
             fiction: summary.fiction,
             selectionBlockId,
             ...(positionBlockId === undefined ? {} : { positionBlockId }),
-            scope: "document",
+            profile: conversationContextProfile(scope),
             contextWindow: model.contextWindow,
-            flagged: new Set(
-              (await library.flagged(sourceId, current.versionId)).map(({ blockId }) => blockId),
-            ),
+            maxOutputTokens: model.maxTokens,
+            tokenBudget,
+            flagged,
+            ...(activeBlocks === undefined ? {} : { activeBlocks }),
+            ...(anchor === undefined ? {} : { selectionQuote: anchor.quote }),
+            ...(selectionRange === undefined ? {} : { selectionRange }),
           });
+    const anchoredBlockType =
+      anchor === undefined ? undefined : leaves.get(anchor.blockId)?.block.type;
     return {
       source,
       summary,
       model,
+      tokenBudget,
+      scope,
+      anchorKey,
       visible,
+      flagged,
+      flaggedKey,
+      ...(activeBlocks === undefined ? {} : { activeBlocks }),
       ...(anchor === undefined ? {} : { anchor }),
+      ...(anchoredBlockType === undefined ? {} : { anchoredBlockType }),
       ...(positionBlockId === undefined ? {} : { positionBlockId }),
+      ...(request.readerLanguage === undefined ? {} : { readerLanguage: request.readerLanguage }),
       memoryLocation: {
         sourceId,
         versionId: source.id,
@@ -583,9 +711,15 @@ export class Conversations {
         ...(anchor === undefined ? {} : { term: anchor.quote }),
         ...(summary.fiction ? { visible } : {}),
       },
-      systemPrompt: conversationSystemPrompt(summary.title, context.prefix),
-      firstContext: context.surrounding,
-      readSoFar: context.readSoFar,
+      systemPrompt: conversationSystemPrompt(summary.title, context.documentContext, {
+        scope,
+        fiction: summary.fiction,
+        ...(request.readerLanguage === undefined ? {} : { readerLanguage: request.readerLanguage }),
+      }),
+      lastReadIndex: context.lastReadIndex,
+      lastReadChapterId: context.lastReadChapterId,
+      fullDocumentIncluded: context.fullDocumentIncluded,
+      includedBlockIds: context.includedBlockIds,
     };
   }
 
@@ -595,13 +729,14 @@ export class Conversations {
     turn: Turn,
     prepared: Prepared,
     history: StoredConversation["history"],
+    storedTainted: boolean,
   ): void {
     // The source may have been removed while the turn was prepared.
     const removed = this.#options.library.isSourceRemoved(sourceId);
     if (removed) turn.controller.abort();
     const active: Active = { sourceId, id, turn, deleted: removed };
     this.#active.set(id, active);
-    const work = this.#drive(active, prepared, history)
+    const work = this.#drive(active, prepared, history, storedTainted)
       .catch((error: unknown) =>
         this.#withSource(sourceId, () => {
           this.#options.log(
@@ -627,25 +762,33 @@ export class Conversations {
     active: Active,
     prepared: Prepared,
     history: StoredConversation["history"],
+    storedTainted: boolean,
   ): Promise<void> {
     const { sourceId, id } = active;
     const { library, documents, operations } = this.#options;
-    let input: { prepared: Prepared; history: StoredConversation["history"] } | undefined = {
+    let input:
+      | {
+          prepared: Prepared;
+          history: StoredConversation["history"];
+          storedTainted: boolean;
+        }
+      | undefined = {
       prepared,
       history,
+      storedTainted,
     };
     while (input !== undefined) {
-      const { prepared, history } = input;
+      const { prepared, history, storedTainted: inputTainted } = input;
       const turn = active.turn;
       await operations.holdingFetched(sourceId, async () => {
-        const result = await this.#answer(active, prepared, history);
+        const result = await this.#answer(active, prepared, history, inputTainted);
         await this.#withSource(sourceId, async () => {
           if (active.deleted || turn.controller.signal.aborted) {
             this.#ended(active, { kind: "cancelled" });
             this.#dispose(id);
           } else if ("record" in result) {
             turn.cancellable = false;
-            const records = [result.record, ...result.compactions];
+            const records = [result.record, ...result.compactions, ...result.provenance];
             if (!(await library.recordConversation(sourceId, id, records))) {
               if (!library.isConversationDeleted(sourceId, id)) {
                 await library.conversation(sourceId, id);
@@ -711,6 +854,7 @@ export class Conversations {
           history: stored.history.filter(
             (entry) => entry.role === "summary" || entry.id !== waiting.readerId,
           ),
+          storedTainted: stored.tainted,
         };
       });
     }
@@ -722,9 +866,10 @@ export class Conversations {
     active: Active,
     prepared: Prepared,
     history: StoredConversation["history"],
+    storedTainted: boolean,
   ): Promise<
     | Extract<ConversationOutcome, { kind: "failed" | "cancelled" }>
-    | { record: AgentRecord; compactions: CompactionRecord[] }
+    | { record: AgentRecord; compactions: CompactionRecord[]; provenance: ProvenanceRecord[] }
   > {
     const { sourceId, id, turn } = active;
     const signal = turn.controller.signal;
@@ -737,20 +882,51 @@ export class Conversations {
         library,
         memory,
         prepared.memoryLocation,
-        memoryBudget(prepared.model.contextWindow),
+        conversationMemoryPolicy(prepared.scope, prepared.summary.fiction),
+        prepared.model.contextWindow,
+        { tier: prepared.tokenBudget, maxOutputTokens: prepared.model.maxTokens },
       );
-      const untrusted = prepared.summary.trust === "untrusted" || memoryPrompt.untrusted;
-      // Session messages may be summarized and persisted. Memory belongs after the cached
-      // document in the system prompt, which is kept out of the conversation records.
-      const systemPrompt = [prepared.systemPrompt, memoryPrompt.profile, memoryPrompt.history]
+      const lostProfileOrigin = [...memoryPrompt.profileOriginSourceIds].some((dep) =>
+        library.isSourceRemoved(dep),
+      );
+      const untrusted =
+        prepared.summary.trust === "untrusted" || memoryPrompt.untrusted || lostProfileOrigin;
+      const memoryPart = [memoryPrompt.profile, memoryPrompt.history]
+        .filter((part) => part !== "")
+        .join("\n\n");
+      // Register cross-source memory dependencies before awaiting session startup so `#forgetSource`
+      // aborts this turn if a referenced source is removed while the session is starting.
+      turn.memorySourceIds = memoryPrompt.sourceIds;
+      if ([...memoryPrompt.sourceIds].some((dep) => library.isSourceRemoved(dep))) {
+        turn.controller.abort();
+        signal.throwIfAborted();
+      }
+      // Session messages may be summarized and persisted. Memory belongs after the document slice
+      // in the system prompt, which is kept out of the conversation records.
+      const systemPrompt = [prepared.systemPrompt, memoryPart]
         .filter((part) => part !== "")
         .join("\n\n");
       signal.throwIfAborted();
-      const { live, fresh } = await this.#session(
+      const { live, fresh, advancedFromIndex } = await this.#session(
         { active, prepared, memory, untrusted },
+        {
+          systemPrompt,
+          memoryPrompt: memoryPart,
+          sourceIds: memoryPrompt.sourceIds,
+          profileOriginSourceIds: memoryPrompt.profileOriginSourceIds,
+        },
         history,
-        systemPrompt,
+        storedTainted,
       );
+      if (
+        [...turn.memorySourceIds].some((dep) => library.isSourceRemoved(dep)) ||
+        [...live.bakedSourceIds].some((dep) => library.isSourceRemoved(dep))
+      ) {
+        turn.controller.abort();
+        this.#dispose(id);
+        signal.throwIfAborted();
+      }
+      await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
       signal.throwIfAborted();
       const unsubscribe = live.session.subscribe((event) => {
         if (signal.aborted) return;
@@ -772,36 +948,126 @@ export class Conversations {
         }
       });
       try {
-        const first = fresh ? prepared.firstContext : "";
-        await live.session.prompt(
-          conversationPrompt(turn.request.message, first, prepared.readSoFar),
-          {
-            readerId: turn.readerId,
-            agentId: turn.id,
-            signal,
-          },
-        );
+        const newlyReadFrom =
+          !fresh && prepared.summary.fiction && prepared.lastReadIndex > live.lastReadIndex
+            ? live.lastReadIndex
+            : fresh &&
+                prepared.summary.fiction &&
+                prepared.scope === "passage" &&
+                advancedFromIndex !== undefined &&
+                prepared.lastReadIndex > advancedFromIndex
+              ? advancedFromIndex
+              : undefined;
+        const turnCtx: ConversationTurnContext = {
+          ...(fresh && prepared.anchor !== undefined
+            ? {
+                anchoredSelection: {
+                  blockId: prepared.anchor.blockId,
+                  quote: prepared.anchor.quote,
+                  ...(prepared.anchor.transformId === undefined
+                    ? {}
+                    : { transformId: prepared.anchor.transformId }),
+                },
+              }
+            : {}),
+          ...(newlyReadFrom !== undefined
+            ? {
+                newlyRead: renderNewlyRead(
+                  prepared.source,
+                  newlyReadFrom,
+                  prepared.lastReadIndex,
+                  newlyReadBudget(
+                    prepared.model.contextWindow,
+                    prepared.tokenBudget,
+                    prepared.model.maxTokens,
+                  ),
+                  prepared.flagged,
+                  prepared.activeBlocks,
+                ),
+              }
+            : {}),
+          ...(!fresh &&
+          !prepared.summary.fiction &&
+          prepared.scope === "global" &&
+          !live.bakedFullDocument &&
+          prepared.positionBlockId !== undefined &&
+          prepared.positionBlockId !== live.lastViewBlockId &&
+          !live.bakedIncludedBlockIds.has(prepared.positionBlockId)
+            ? {
+                currentView: renderViewSlice(
+                  prepared.source,
+                  prepared.positionBlockId,
+                  viewSliceBudget(
+                    prepared.model.contextWindow,
+                    prepared.tokenBudget,
+                    prepared.model.maxTokens,
+                  ),
+                  prepared.flagged,
+                  prepared.activeBlocks,
+                ),
+              }
+            : {}),
+        };
+        await live.session.prompt(conversationPrompt(turn.request.message, turnCtx), {
+          readerId: turn.readerId,
+          agentId: turn.id,
+          signal,
+          thinkingLevel: conversationTurnReasoning(
+            prepared.scope,
+            turn.request.message,
+            prepared.anchoredBlockType,
+          ),
+        });
+        if (prepared.lastReadIndex > live.lastReadIndex) {
+          live.lastReadIndex = prepared.lastReadIndex;
+          live.lastReadChapterId = prepared.lastReadChapterId;
+        }
+        if (prepared.positionBlockId !== undefined) {
+          live.lastViewBlockId = prepared.positionBlockId;
+        }
       } finally {
         unsubscribe();
       }
       signal.throwIfAborted();
+      await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
       const text = live.session.lastAnswer();
       if (text.trim() === "") throw new ProviderError("The model returned no text.");
-      const body = await this.#options.gate.apply(
+      const wasTainted = live.tainted || live.state.untrusted;
+      let body = await this.#options.gate.apply(
         answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
         this.#gateRun(live.state, live.session),
       );
+      if (!wasTainted) {
+        await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
+        if (live.tainted || live.state.untrusted) {
+          body = await this.#options.gate.apply(
+            answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
+            this.#gateRun(live.state, live.session),
+          );
+        }
+      }
       signal.throwIfAborted();
       const consumed: HistoryEntry[] = [
         ...history,
         { id: turn.readerId, role: "reader", text: turn.request.message },
         { id: turn.id, role: "agent", text },
       ];
+      const turnTainted = live.tainted || live.state.untrusted;
       const storedCompactions = applyCompactions(consumed, compactions);
+      const provenance: ProvenanceRecord[] = [
+        { kind: "provenance", target: "message", targetId: turn.id, untrusted: turnTainted },
+        ...storedCompactions.map((entry) => ({
+          kind: "provenance" as const,
+          target: "compacted" as const,
+          targetId: entry.keptFrom,
+          untrusted: turnTainted,
+        })),
+      ];
       live.historyKey = historyKey(consumed);
       return {
         record: { kind: "message", id: turn.id, role: "agent", text, body },
         compactions: storedCompactions,
+        provenance,
       };
     } catch (error) {
       if (signal.aborted) return { kind: "cancelled" };
@@ -819,11 +1085,40 @@ export class Conversations {
     }
   }
 
+  /**
+   * Re-checks retained inferred profile origins before prompting or gating so a source removed or
+   * marked untrusted during session startup escalates Gate taint without aborting the turn.
+   */
+  async #recheckProfileOrigins(
+    id: string,
+    live: LiveSession,
+    turnOrigins: ReadonlySet<string>,
+  ): Promise<void> {
+    if (live.tainted) return;
+    const origins = new Set([...turnOrigins, ...live.bakedProfileOriginSourceIds]);
+    if (origins.size === 0) return;
+    const { library } = this.#options;
+    const trusts = await Promise.all(
+      [...origins].map(async (dep) =>
+        library.isSourceRemoved(dep) ? undefined : (await library.summary(dep))?.trust,
+      ),
+    );
+    if (
+      trusts.some((trust) => trust !== "ownWriting") ||
+      [...origins].some((dep) => library.isSourceRemoved(dep))
+    ) {
+      live.tainted = true;
+      live.state.untrusted = true;
+      this.#tainted.add(id);
+    }
+  }
+
   async #session(
     turnContext: SessionTurn,
+    promptContext: SessionPromptContext,
     history: StoredConversation["history"],
-    systemPrompt: string,
-  ): Promise<{ live: LiveSession; fresh: boolean }> {
+    storedTainted: boolean,
+  ): Promise<{ live: LiveSession; fresh: boolean; advancedFromIndex?: number }> {
     const { active, prepared, memory } = turnContext;
     const { id, sourceId } = active;
     const { source, model } = prepared;
@@ -831,21 +1126,56 @@ export class Conversations {
     const current = this.#sessions.get(id);
     if (
       current?.versionId === source.id &&
-      current.systemPrompt === systemPrompt &&
+      current.memoryPrompt === promptContext.memoryPrompt &&
       current.state.memory.profile === memory.profile &&
       current.historyKey === key &&
       current.model.provider === model.provider &&
       current.model.id === model.id &&
-      current.state.prepared.visible.size <= prepared.visible.size
+      current.tokenBudget === prepared.tokenBudget &&
+      current.readerLanguage === prepared.readerLanguage &&
+      current.anchorKey === prepared.anchorKey &&
+      current.flaggedKey === prepared.flaggedKey &&
+      current.state.prepared.summary.fiction === prepared.summary.fiction &&
+      current.state.prepared.summary.trust === prepared.summary.trust &&
+      current.state.prepared.summary.title === prepared.summary.title &&
+      current.state.prepared.visible.size <= prepared.visible.size &&
+      (!prepared.summary.fiction || current.lastReadChapterId === prepared.lastReadChapterId)
     ) {
-      Object.assign(current.state, turnContext);
+      current.state.prepared = prepared;
+      current.state.active = active;
+      current.state.memory = memory;
+      for (const dep of promptContext.profileOriginSourceIds) {
+        current.bakedProfileOriginSourceIds.add(dep);
+      }
+      // Latch untrusted taint across every turn of a reused session so it can never downgrade.
+      current.tainted =
+        current.tainted || turnContext.untrusted || (storedTainted && history.length > 0);
+      if (current.tainted) this.#tainted.add(id);
+      current.state.untrusted = current.tainted;
       return { live: current, fresh: false };
     }
+    const inheritedTaint =
+      (current?.tainted === true || this.#tainted.has(id) || storedTainted) && history.length > 0;
+    const advancedFromIndex =
+      current?.versionId === source.id &&
+      current.historyKey === key &&
+      current.state.prepared.summary.fiction &&
+      prepared.summary.fiction &&
+      prepared.lastReadIndex > current.lastReadIndex
+        ? current.lastReadIndex
+        : undefined;
     this.#dispose(id);
     const { operations, documents, runtime, gate, library } = this.#options;
-    const state = turnContext;
+    const state: SessionTurn = {
+      ...turnContext,
+      untrusted: turnContext.untrusted || inheritedTaint,
+    };
+    if (state.untrusted) this.#tainted.add(id);
     const tools = createReadingTools({
       source,
+      contextWindow: model.contextWindow,
+      maxOutputTokens: model.maxTokens,
+      tokenBudget: prepared.tokenBudget,
       visible: (blockId) => state.prepared.visible.has(blockId),
       view: () => {
         const { anchor, positionBlockId } = state.prepared;
@@ -923,25 +1253,32 @@ export class Conversations {
         turn.remembered.push(result.entry);
         return { text: result.entry.id };
       },
-      // The output of code the agent checks or runs is content of the conversation's source for
-      // the gate, so a conversation about an untrusted source keeps the gate's untrusted handling.
-      verify: (request) =>
-        this.#options.listings.verify(sourceId, {
-          ...request,
-          signal: state.active.turn.controller.signal,
-        }),
+      ...(hasCodeBlocks(source)
+        ? {
+            // The output of code the agent checks or runs is content of the conversation's source
+            // for the gate, so a conversation about an untrusted source keeps untrusted handling.
+            verify: (request) =>
+              this.#options.listings.verify(sourceId, {
+                ...request,
+                signal: state.active.turn.controller.signal,
+              }),
+          }
+        : {}),
       now: Date.now,
     });
     const session = await runtime.startSession({
       model,
-      systemPrompt,
+      systemPrompt: promptContext.systemPrompt,
       history,
       tools,
+      thinkingLevel: conversationBaseReasoning(prepared.scope, prepared.anchoredBlockType),
       onUsage: (usage, operation) => {
         this.#recordUsage(sourceId, operation, usage);
       },
     });
-    if (active.turn.controller.signal.aborted) {
+    const staleSource = [...promptContext.sourceIds].some((dep) => library.isSourceRemoved(dep));
+    if (active.turn.controller.signal.aborted || staleSource) {
+      if (!active.turn.controller.signal.aborted) active.turn.controller.abort();
       session.dispose();
       active.turn.controller.signal.throwIfAborted();
     }
@@ -949,12 +1286,31 @@ export class Conversations {
       session,
       versionId: source.id,
       model,
-      systemPrompt,
+      tokenBudget: prepared.tokenBudget,
+      memoryPrompt: promptContext.memoryPrompt,
+      ...(prepared.readerLanguage === undefined ? {} : { readerLanguage: prepared.readerLanguage }),
+      anchorKey: prepared.anchorKey,
+      flaggedKey: prepared.flaggedKey,
+      tainted: state.untrusted,
+      bakedSourceIds: promptContext.sourceIds,
+      bakedProfileOriginSourceIds: new Set(promptContext.profileOriginSourceIds),
+      bakedMemory: memory,
+      bakedIncludedBlockIds: prepared.includedBlockIds,
+      bakedFullDocument: prepared.fullDocumentIncluded,
       state,
       historyKey: key,
+      lastReadIndex: prepared.lastReadIndex,
+      lastReadChapterId: prepared.lastReadChapterId,
+      ...(prepared.positionBlockId === undefined
+        ? {}
+        : { lastViewBlockId: prepared.positionBlockId }),
     };
     this.#sessions.set(id, live);
-    return { live, fresh: true };
+    return {
+      live,
+      fresh: true,
+      ...(advancedFromIndex === undefined ? {} : { advancedFromIndex }),
+    };
   }
 
   #dispose(id: string): void {
@@ -967,6 +1323,7 @@ export class Conversations {
     turn.finished = true;
     turn.cancellable = false;
     turn.remembered.length = 0;
+    turn.memorySourceIds = new Set();
     this.#options.broadcast(
       {
         type: "conversationEnded",
@@ -1028,6 +1385,7 @@ function newTurn(request: SendConversationMessageRequest, clientId: string | und
     clientId,
     controller: new AbortController(),
     remembered: [],
+    memorySourceIds: new Set(),
     text: "",
     cancellable: true,
     finished: false,

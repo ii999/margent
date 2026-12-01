@@ -9,8 +9,8 @@ import {
   type Chapter,
   type PatchLayer,
   type SourceVersion,
-} from "@interleaf/document";
-import type { SourcePosition } from "@interleaf/protocol";
+} from "@margent/document";
+import type { SourcePosition } from "@margent/protocol";
 
 export function indexLocations(source: SourceVersion | undefined) {
   const locations = new Map<

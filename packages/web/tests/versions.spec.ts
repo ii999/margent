@@ -1,6 +1,6 @@
 // Source versions in the reader: moving to a new version, the update notice, detached patches
 // with their former passages, re-anchoring and deletion, earlier versions, and checks for updates.
-import type { Chapter, Patch } from "@interleaf/document";
+import type { Chapter, Patch } from "@margent/document";
 import { expect, test, type Page } from "@playwright/test";
 import { library, sourceId } from "./library.js";
 
@@ -241,7 +241,10 @@ test("Check for updates reports a source that is up to date", async ({ page, con
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
   await page.getByRole("button", { name: "Versions" }).click();
-  await page.getByRole("menuitem", { name: "Check for updates" }).click();
+  await page
+    .getByRole("dialog", { name: "Versions" })
+    .getByRole("button", { name: "Check for updates" })
+    .click();
   await expect(page.getByText("“A fixed chapter” is up to date.")).toBeVisible();
 });
 

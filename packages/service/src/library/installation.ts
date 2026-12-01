@@ -4,19 +4,23 @@
 // and `settings.toml`, which holds the settings that describe this installation: the location of
 // the library, the folders marked as the reader's own writing, the model the reader chose, the
 // budget mode, and the checks of the gate. The installation also keeps the receipts of its pause
-// and gloss reports here. These files stay outside the library folder, which may be synchronized.
+// and gloss reports here, and `measurement.toml`, the random ID that names it in exported
+// measurements. These files stay outside the library folder, which may be synchronized.
 
+import { randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import {
+  DEFAULT_TOKEN_BUDGET_TIER,
   MemoryId,
+  TokenBudgetTier,
   type BudgetSettings,
   type GateSettings,
   type Settings,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import {
   createFileExclusively,
   parseFailure,
@@ -28,6 +32,7 @@ import { ID_PATTERN, newId } from "./ids.js";
 import { DiagnosticError } from "../diagnostics.js";
 
 const WRITER_FILE = "writer.toml";
+const MEASUREMENT_FILE = "measurement.toml";
 const SETTINGS_FILE = "settings.toml";
 /** The receipt files of the reports that history records once per ID, by kind of report. */
 const RECEIPT_FILES = { pause: "pause-receipts.toml", gloss: "gloss-receipts.toml" } as const;
@@ -36,6 +41,7 @@ const PAUSE_RECEIPT_LIMIT = 1_000;
 const DEFAULT_LIBRARY_FOLDER = "Library";
 
 const WriterFile = Compile(Type.Object({ id: Type.String({ pattern: ID_PATTERN.source }) }));
+const MeasurementFile = Compile(Type.Object({ id: MemoryId }));
 const ReceiptsFile = Compile(
   Type.Object(
     { ids: Type.Array(MemoryId, { maxItems: PAUSE_RECEIPT_LIMIT, uniqueItems: true }) },
@@ -51,6 +57,7 @@ const SettingsFile = Compile(
       Type.Object({ provider: Type.String({ minLength: 1 }), id: Type.String({ minLength: 1 }) }),
     ),
     budget: Type.Optional(Type.Union([Type.Literal("high"), Type.Literal("low")])),
+    tokenBudget: Type.Optional(TokenBudgetTier),
     lowBudget: Type.Optional(
       Type.Object({
         importScan: Type.Optional(Type.Boolean()),
@@ -64,12 +71,13 @@ const SettingsFile = Compile(
 );
 
 /**
- * A new installation starts in the high-budget mode, with the calls of the low-budget mode
- * switched off, and with every check of the gate on.
+ * A new installation starts in the high-budget mode with the medium token budget tier, with the
+ * calls of the low-budget mode switched off, and with every check of the gate on.
  */
 const DEFAULT_BUDGET: BudgetSettings = {
   mode: "high",
   lowBudget: { importScan: false, rulesAhead: false },
+  tokenBudget: DEFAULT_TOKEN_BUDGET_TIER,
 };
 const DEFAULT_GATE: GateSettings = { link: true, image: true };
 
@@ -119,6 +127,25 @@ export class Installation {
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  /**
+   * The random ID that names this installation in exported measurements, created on first use. It
+   * serves nothing else, so an export cannot be linked to the library or its writer ID.
+   */
+  async measurementId(): Promise<string> {
+    const file = join(this.#dataFolder, MEASUREMENT_FILE);
+    let text = await readTextIfExists(file);
+    if (text === undefined) {
+      const id = randomUUID();
+      if (await createFileExclusively(file, stringify({ id }))) return id;
+      text = (await readTextIfExists(file)) ?? "";
+    }
+    const value = parseToml(text, file);
+    if (!MeasurementFile.Check(value)) {
+      throw new InstallationError(`${file} does not hold a measurement ID.`);
+    }
+    return value.id;
   }
 
   /** The model the reader chose for the agent, or null for the default. */
@@ -172,7 +199,15 @@ export class Installation {
 
   async setBudget(budget: BudgetSettings): Promise<Settings> {
     await this.#write(() => {
-      this.#settings = { ...this.#settings, budget };
+      this.#settings = {
+        ...this.#settings,
+        budget: {
+          mode: budget.mode,
+          lowBudget: { ...budget.lowBudget },
+          tokenBudget:
+            budget.tokenBudget ?? this.#settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
+        },
+      };
     });
     return this.#settings;
   }
@@ -207,6 +242,7 @@ export class Installation {
             ownWriting: [...this.#settings.ownWriting],
             ...(this.#model === null ? {} : { model: { ...this.#model } }),
             budget: this.#settings.budget.mode,
+            tokenBudget: this.#settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
             lowBudget: { ...this.#settings.budget.lowBudget },
             gate: { ...this.#settings.gate },
           }),
@@ -276,7 +312,7 @@ async function readSettings(
   const value = text === undefined ? {} : parseToml(text, file);
   if (!SettingsFile.Check(value)) {
     throw new InstallationError(
-      `${file} is not valid: \`library\` must be a path, \`ownWriting\` a list of paths, \`model\` a table with \`provider\` and \`id\`, \`budget\` "high" or "low", and \`lowBudget\` and \`gate\` tables of switches.`,
+      `${file} is not valid: \`library\` must be a path, \`ownWriting\` a list of paths, \`model\` a table with \`provider\` and \`id\`, \`budget\` "high" or "low", \`tokenBudget\` "low", "medium", "high", or "max", and \`lowBudget\` and \`gate\` tables of switches.`,
     );
   }
   const library = value.library ?? join(dataFolder, DEFAULT_LIBRARY_FOLDER);
@@ -290,6 +326,7 @@ async function readSettings(
       budget: {
         mode: value.budget ?? DEFAULT_BUDGET.mode,
         lowBudget: { ...DEFAULT_BUDGET.lowBudget, ...value.lowBudget },
+        tokenBudget: value.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
       },
       gate: { ...DEFAULT_GATE, ...value.gate },
     },

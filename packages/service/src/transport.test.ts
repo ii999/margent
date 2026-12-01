@@ -87,6 +87,10 @@ const handlers: Handlers = {
   deleteConversation: notFound,
   allowConversationItem: notFound,
   scanSource: notFound,
+  reportMeasurements: () => Promise.resolve({ status: 204 }),
+  measurementReport: notFound,
+  measurementExport: notFound,
+  usageSummary: notFound,
 };
 
 let webRoot: string;
@@ -94,7 +98,7 @@ let transport: Transport;
 let address: string;
 
 beforeAll(async () => {
-  webRoot = await mkdtemp(join(tmpdir(), "interleaf-transport-"));
+  webRoot = await mkdtemp(join(tmpdir(), "margent-transport-"));
   await writeFile(join(webRoot, "index.html"), PAGE);
   transport = await startTransport({
     secret: SECRET,
@@ -217,7 +221,7 @@ describe("HTTP requests", () => {
 describe("events connection", () => {
   it("sends hello after an authorized handshake", async () => {
     const result = await openEvents({ Host: address, Origin: `http://${address}`, Cookie: cookie });
-    expect(result).toEqual({ hello: { type: "hello", service: "interleaf" } });
+    expect(result).toEqual({ hello: { type: "hello", service: "margent" } });
   });
 
   it("refuses a handshake without the secret", async () => {

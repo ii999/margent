@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256"><title>Folded M</title><defs><linearGradient id="g0" x1="0%" y1="0%" x2="80%" y2="100%"><stop stop-color="#172f2d"/><stop offset="1" stop-color="#0c201e"/></linearGradient></defs><rect width="256" height="256" fill="url(#g0)"/><path fill="#37564c" d="M48 186V83l50-24 54 48 56-32v106l-56 28-54-47Z"/>
+<path fill="#e4f3df" d="M48 180V77l50-24v104Z"/>
+<path fill="#99c8b7" d="M98 53l54 47v103l-54-46Z"/>
+<path fill="#f4f7e8" d="M152 100l56-31v105l-56 29Z"/>
+<path fill="#087161" d="m177 86 13-7v47l-7-2-6 10Z"/></svg>

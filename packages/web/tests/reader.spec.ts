@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { blockText, isLeafBlock, type Transaction } from "@interleaf/document";
+import { blockText, isLeafBlock, type Transaction } from "@margent/document";
 import { chapter, forms, header, inserted, library, rewritten, sourceId } from "./library.js";
 
 async function open(page: Page) {
@@ -173,12 +173,12 @@ test("reader notes synchronize across windows, edit conditionally, and use windo
   await page
     .getByRole("textbox", { name: "Margin note", exact: true })
     .fill("A shared reader note");
-  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(false);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(false);
   await page.getByRole("button", { name: "Save note", exact: true }).click();
   await settle(other);
   await expect(notes(other)).toContainText("A shared reader note");
   expect(peer.layer.patches[0]?.anchor.quote).toBe("The reader follow");
-  expect(await other.evaluate(() => window.interleaf?.undo())).toBe(false);
+  expect(await other.evaluate(() => window.margent?.undo())).toBe(false);
   await notes(page).getByRole("button", { name: "Inspect patch" }).click();
   await page.getByRole("button", { name: "Edit note", exact: true }).click();
   await page.getByRole("textbox", { name: "Margin note", exact: true }).fill("Edited reader note");
@@ -190,9 +190,9 @@ test("reader notes synchronize across windows, edit conditionally, and use windo
     expected: { operation: "marginNote" },
   });
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(true);
   await expect(notes(other)).toContainText("A shared reader note");
-  expect(await page.evaluate(() => window.interleaf?.redo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.redo())).toBe(true);
   await expect(notes(other)).toContainText("Edited reader note");
   await notes(page).getByRole("button", { name: "Inspect patch" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
@@ -222,7 +222,7 @@ test("collapsed and detached patches stay inspectable, and preference changes re
     "The reader follows a passage",
   );
   await page.evaluate(() =>
-    window.interleaf?.preferencesChanged({ insertedBlockStyle: "sheet", marginNoteStyle: "card" }),
+    window.margent?.preferencesChanged({ insertedBlockStyle: "sheet", marginNoteStyle: "card" }),
   );
   await expect(page.locator("html")).toHaveAttribute("data-inserted-block-style", "sheet");
   await expect(page.locator("html")).toHaveAttribute("data-margin-note-style", "card");

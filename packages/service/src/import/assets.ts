@@ -8,7 +8,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 import type { ImageOutcome } from "./html/convert.js";
 import type { Element as XastElement, Root as XastRoot, RootContent } from "xast";
 import { fromXml } from "xast-util-from-xml";

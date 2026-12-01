@@ -7,7 +7,7 @@
 
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import type { ServerMessage, UpdateSourceResponse } from "@interleaf/protocol";
+import type { ServerMessage, UpdateSourceResponse } from "@margent/protocol";
 import { describeError } from "./diagnostics.js";
 import type { Documents } from "./documents.js";
 import type { Library } from "./library/library.js";

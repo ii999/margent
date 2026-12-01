@@ -10,7 +10,7 @@
 
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 import { AssetStore } from "./assets.js";
 import { importEpub } from "./epub.js";
 import { IdAllocator } from "./ids.js";

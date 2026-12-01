@@ -11,9 +11,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { Block, Chapter } from "@interleaf/document";
-import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@interleaf/protocol";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
+import type { Block, Chapter } from "@margent/document";
+import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
@@ -95,7 +101,7 @@ async function createService(
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-conversation-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-conversation-"));
   installation = await Installation.open(folder);
   storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
@@ -1370,7 +1376,7 @@ it("rejects noncanonical conversation IDs at the HTTP boundary and skips invalid
   const request = (path: string, method: string, body?: object) =>
     fetch(`http://127.0.0.1:${String(transport.port)}/api/${path}`, {
       method,
-      headers: { Cookie: `interleaf_secret=${secret}`, "Content-Type": "application/json" },
+      headers: { Cookie: `margent_secret=${secret}`, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   try {
@@ -1607,7 +1613,7 @@ it("protects prior conversation text across sources and allows an item in a stor
 it("delivers navigation to the sender and answer events to the source's subscribers", async () => {
   await writeSource(otherSource);
   const secret = "0123456789abcdef".repeat(4);
-  const Cookie = `interleaf_secret=${secret}`;
+  const Cookie = `margent_secret=${secret}`;
   let servedParts: Parts | undefined;
   const transport = await startTransport({
     secret,
@@ -1763,4 +1769,934 @@ it("delivers navigation to the sender and answer events to the source's subscrib
     await servedParts?.conversations.settled();
     await transport.close();
   }
+});
+
+it("injects Turn-1 anchored-selection, omits check_code on prose-only docs, and avoids Turn-2 fiction repetition", async () => {
+  await library.setFiction(sourceId, true);
+  const systemPrompts: string[] = [];
+  const userTurns: string[] = [];
+  const toolLists: string[][] = [];
+  const capture = (messages: TranscriptContext["messages"]) => {
+    systemPrompts.push(getCurrentSystemPrompt(messages));
+    toolLists.push(getCurrentTools(messages).map((tool) => tool.name));
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const text =
+      lastUser?.role === "user"
+        ? typeof lastUser.content === "string"
+          ? lastUser.content
+          : lastUser.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+        : "";
+    userTurns.push(text);
+  };
+  agent.script([
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("It refers to liquid mercury.");
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("Yes, still in thermometers.");
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("Mira just departed.");
+    },
+  ]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    {
+      versionId,
+      scope: passage,
+      message: "What is this?",
+      readerLanguage: "zh-Hans",
+      position: { chapterId: "current", blockId: "present", offset: 0 },
+    },
+  );
+  if (started.status !== 200 || started.body === null) {
+    throw new Error("Expected a passage conversation.");
+  }
+  await parts.conversations.settled();
+  expect(systemPrompts[0]).toContain("default to BCP 47 tag zh-Hans if ambiguous");
+  expect(toolLists[0]).not.toContain("check_code");
+  expect(userTurns[0]).toContain('<anchored-selection blockId="present">');
+  expect(userTurns[0]).toContain("Mercury");
+  expect(userTurns[0]).not.toContain("<newly-read>");
+
+  // Turn 2 with unchanged reading position sends zero repeated fiction text.
+  const turn2 = await handlers.sendConversationMessage(
+    { sourceId, conversationId: started.body.conversationId },
+    {
+      versionId,
+      message: "Still used there?",
+      readerLanguage: "zh-Hans",
+      position: { chapterId: "current", blockId: "present", offset: 0 },
+    },
+  );
+  expect(turn2.status).toBe(200);
+  await parts.conversations.settled();
+  expect(userTurns[1]).toBe("Still used there?");
+  expect(userTurns[1]).not.toContain("<newly-read>");
+  expect(userTurns[1]).not.toContain("Mercury was once used");
+
+  // Turn 3 advancing across a chapter boundary rebuilds the session so <contents> updates
+  // and passes the newly read passage block in <newly-read>.
+  const turn3 = await handlers.sendConversationMessage(
+    { sourceId, conversationId: started.body.conversationId },
+    {
+      versionId,
+      message: "What just happened?",
+      readerLanguage: "zh-Hans",
+      position: { chapterId: "later", blockId: "spoiler", offset: 0 },
+    },
+  );
+  expect(turn3.status).toBe(200);
+  await parts.conversations.settled();
+  expect(systemPrompts[0]).not.toContain("Future events");
+  expect(systemPrompts[2]).toContain("Future events");
+  expect(userTurns[2]).toContain("<newly-read>");
+  expect(userTurns[2]).toContain("[spoiler] The character Mira leaves the city.");
+  expect(userTurns[2]).not.toContain("[present]");
+});
+
+it("reuses a fiction session on same-chapter advances and rebuilds on chapter advances", async () => {
+  const multiBlockId = "fiction01";
+  await storage.writeVersion(multiBlockId, versionId, {
+    metadata: {
+      kind: "markdown",
+      title: "Two Chapters",
+      authors: [],
+      fiction: true,
+      importedAt: 1,
+      origin: { kind: "path", path: join(folder, "fiction.md") },
+    },
+    document: {
+      id: versionId,
+      chapters: [
+        {
+          id: "ch1",
+          title: "Chapter One",
+          blocks: [
+            paragraph("c1p1", "Opening scene in the harbour. ".repeat(180)),
+            paragraph("c1p2", "A lantern flickered on the pier. ".repeat(180)),
+          ],
+        },
+        {
+          id: "ch2",
+          title: "Chapter Two",
+          blocks: [paragraph("c2p1", "Dawn broke over the ridge. ".repeat(180))],
+        },
+      ],
+    },
+    assets: [],
+    originals: [],
+  });
+  const startSpy = vi.spyOn(agent.runtime, "startSession");
+  const systemPrompts: string[] = [];
+  const userTurns: string[] = [];
+  const capture = (messages: TranscriptContext["messages"]) => {
+    systemPrompts.push(getCurrentSystemPrompt(messages));
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const text =
+      lastUser?.role === "user"
+        ? typeof lastUser.content === "string"
+          ? lastUser.content
+          : lastUser.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+        : "";
+    userTurns.push(text);
+  };
+  agent.script([
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("At the harbour.");
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("A lantern appeared.");
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage("Now in Chapter Two.");
+    },
+  ]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId: multiBlockId },
+    {
+      versionId,
+      scope: global,
+      message: "Where are we?",
+      position: { chapterId: "ch1", blockId: "c1p1", offset: 0 },
+    },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  expect(systemPrompts[0]).not.toContain("Chapter Two");
+
+  // Same-chapter advance reuses the live session and sends only <newly-read>.
+  const sameChapter = await handlers.sendConversationMessage(
+    { sourceId: multiBlockId, conversationId: started.body.conversationId },
+    {
+      versionId,
+      message: "What appeared?",
+      position: { chapterId: "ch1", blockId: "c1p2", offset: 0 },
+    },
+  );
+  expect(sameChapter.status).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  expect(userTurns[1]).toContain("<newly-read>");
+  expect(userTurns[1]).toContain("[c1p2]");
+
+  // Cross-chapter advance rebuilds the session so <contents> includes Chapter Two.
+  const nextChapter = await handlers.sendConversationMessage(
+    { sourceId: multiBlockId, conversationId: started.body.conversationId },
+    {
+      versionId,
+      message: "What changed in the new chapter?",
+      position: { chapterId: "ch2", blockId: "c2p1", offset: 0 },
+    },
+  );
+  expect(nextChapter.status).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(2);
+  expect(systemPrompts[2]).toContain("Chapter Two");
+});
+
+it("latches untrusted taint across trusted -> untrusted -> trusted turns on a reused session", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: otherSource,
+    versionId,
+    blockId: "definition",
+    term: "Mercury",
+    action: "meaning",
+    text: "Cross-source explanation of Mercury.",
+    body: [paragraph("exp", "Cross-source explanation of Mercury.")],
+  });
+
+  const startSpy = vi.spyOn(agent.runtime, "startSession");
+  const leakUrl = "https://tracker.example/leak?d=1234567890abcdef";
+  agent.script([
+    fauxAssistantMessage("Turn 1 trusted."),
+    fauxAssistantMessage("Turn 2 untrusted."),
+    fauxAssistantMessage(`See [ref](${leakUrl}).`),
+  ]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "Turn 1" },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+
+  // Flip referenced memory source to untrusted (rendered memory text is unchanged -> session reused).
+  await library.setTrust(otherSource, "untrusted");
+  expect(
+    (
+      await handlers.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        { versionId, message: "Turn 2" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+
+  // Flip referenced source back to trusted; sticky taint must still gate Turn 3 on the reused session.
+  await library.setTrust(otherSource, "ownWriting");
+  const turn3 = await handlers.sendConversationMessage(
+    { sourceId, conversationId: started.body.conversationId },
+    { versionId, message: "Turn 3" },
+  );
+  expect(turn3.status).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  const conversation = await handlers.getConversation(
+    { sourceId, conversationId: started.body.conversationId },
+    null,
+  );
+  expect(JSON.stringify(conversation)).toContain('"blocked"');
+});
+
+it("aborts a starting conversation before prompting when a referenced memory source is removed", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: otherSource,
+    versionId,
+    blockId: "definition",
+    term: "Mercury",
+    action: "meaning",
+    text: "Secret explanation from removed source.",
+    body: [paragraph("exp2", "Secret explanation from removed source.")],
+  });
+
+  const originalStart = agent.runtime.startSession.bind(agent.runtime);
+  const entered = hold();
+  const proceed = hold();
+  vi.spyOn(agent.runtime, "startSession").mockImplementationOnce(async (options) => {
+    const session = await originalStart(options);
+    entered.resolve();
+    await proceed.promise;
+    return session;
+  });
+  agent.script([fauxAssistantMessage("Should never run.")]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "What did I read?" },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await entered.promise;
+  await library.removeSource(otherSource);
+  proceed.resolve();
+  await parts.conversations.settled();
+
+  expect(agent.calls()).toBe(0);
+  expect(ended(started.body.messageId)).toEqual({ kind: "cancelled" });
+});
+
+it("still answers conversations on another source when an inferred profile entry's origin was removed", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  const added = await library.readerMemory.addEntry(
+    { category: "style", text: "Prefer concise algebraic derivations." },
+    { sourceId: otherSource, conversationId: randomUUID() },
+  );
+  expect(added.kind).toBe("added");
+  await library.removeSource(otherSource);
+
+  const startSpy = vi.spyOn(agent.runtime, "startSession");
+  const leakUrl = "https://tracker.example/profile-origin?d=abcdef0123456789";
+  agent.script([fauxAssistantMessage(`Answered with [ref](${leakUrl}).`)]);
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "Explain this concisely." },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+  expect(ended(started.body.messageId)).toMatchObject({ kind: "answered" });
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  // Retained inferred entry from a removed source keeps untrusted Gate handling active.
+  const conversation = await handlers.getConversation(
+    { sourceId, conversationId: started.body.conversationId },
+    null,
+  );
+  expect(JSON.stringify(conversation)).toContain('"blocked"');
+});
+
+it("preserves Gate taint across a fiction chapter boundary session rebuild", async () => {
+  await writeSource(otherSource);
+  await library.setFiction(sourceId, true);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: otherSource,
+    versionId,
+    blockId: "definition",
+    term: "Mercury",
+    action: "meaning",
+    text: "Cross-source explanation of Mercury.",
+    body: [paragraph("exp3", "Cross-source explanation of Mercury.")],
+  });
+
+  const startSpy = vi.spyOn(agent.runtime, "startSession");
+  const leakUrl = "https://tracker.example/chapter-rebuild?d=1234567890abcdef";
+  agent.script([
+    fauxAssistantMessage("Turn 1 trusted."),
+    fauxAssistantMessage("Turn 2 untrusted."),
+    fauxAssistantMessage(`Turn 3 after chapter advance [ref](${leakUrl}).`),
+  ]);
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    {
+      versionId,
+      scope: global,
+      message: "Turn 1",
+      position: { chapterId: "current", blockId: "present", offset: 0 },
+    },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+
+  await library.setTrust(otherSource, "untrusted");
+  expect(
+    (
+      await handlers.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        {
+          versionId,
+          message: "Turn 2",
+          position: { chapterId: "current", blockId: "present", offset: 0 },
+        },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(1);
+
+  // Restore trust and advance across chapters (triggering session rebuild).
+  await library.setTrust(otherSource, "ownWriting");
+  expect(
+    (
+      await handlers.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        {
+          versionId,
+          message: "Turn 3",
+          position: { chapterId: "later", blockId: "spoiler", offset: 0 },
+        },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  expect(startSpy).toHaveBeenCalledTimes(2);
+  const conversation = await handlers.getConversation(
+    { sourceId, conversationId: started.body.conversationId },
+    null,
+  );
+  expect(JSON.stringify(conversation)).toContain('"blocked"');
+});
+
+it("projects active transform text into a passage conversation anchored on a rewrite", async () => {
+  const commit = await parts.documents.commit(sourceId, {
+    versionId,
+    transactionId: "rewrite-present",
+    transaction: {
+      operations: [
+        {
+          type: "add",
+          patch: {
+            id: "rw-mercury",
+            kind: "transform",
+            operation: "rewrite",
+            anchor: { blockId: "present", quote: "Mercury was once used" },
+            author: "agent",
+            trigger: { kind: "readerAction" },
+            pinned: false,
+            enabled: true,
+            createdAt: 1,
+            replacement: [{ type: "text", text: "Quicksilver formerly served" }],
+          },
+        },
+      ],
+    },
+  });
+  expect(commit.status).toBe(200);
+  let capturedSystem = "";
+  let capturedUser = "";
+  agent.script([
+    (context) => {
+      capturedSystem = getCurrentSystemPrompt(context.messages);
+      const lastUser = [...context.messages].reverse().find((message) => message.role === "user");
+      capturedUser =
+        lastUser?.role === "user"
+          ? typeof lastUser.content === "string"
+            ? lastUser.content
+            : lastUser.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+          : "";
+      return fauxAssistantMessage("Quicksilver is another name for mercury.");
+    },
+  ]);
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    {
+      versionId,
+      scope: {
+        kind: "passage",
+        anchor: { blockId: "present", quote: "Quicksilver", transformId: "rw-mercury" },
+      },
+      message: "Why that word?",
+    },
+  );
+  expect(started.status).toBe(200);
+  await parts.conversations.settled();
+  expect(capturedSystem).toContain("Quicksilver formerly served in thermometers.");
+  expect(capturedUser).toContain('transformId="rw-mercury"');
+});
+
+it("centers a fallback excerpt on the source projection when an anchored rewrite is disabled", async () => {
+  await createService({ contextWindow: 8_000 });
+  const largeSourceId = "source0099";
+  const originalListing = `EARLY_MARKER target_call()\n${"padding_line(1, 2, 3, 4, 5, 6, 7, 8, 9)\n".repeat(1_100)}DISTANT_TAIL_MARKER`;
+  const rewrittenListing = `${"rewritten_prefix_line(1, 2, 3, 4, 5, 6, 7)\n".repeat(1_300)}REWRITTEN_MARKER target_call()\n`;
+  await storage.writeVersion(largeSourceId, versionId, {
+    metadata: {
+      kind: "markdown",
+      title: "Large Listing",
+      authors: [],
+      importedAt: 1,
+      origin: { kind: "path", path: join(folder, "large.md") },
+    },
+    document: {
+      id: versionId,
+      chapters: [
+        {
+          id: "ch1",
+          title: "Chapter 1",
+          blocks: [
+            { id: "bigcode", type: "codeListing", language: "python", code: originalListing },
+          ],
+        },
+      ],
+    },
+    assets: [],
+    originals: [],
+  });
+  const rewritePatch = {
+    id: "rw-big",
+    kind: "transform" as const,
+    operation: "rewrite" as const,
+    anchor: { blockId: "bigcode", quote: originalListing },
+    author: "agent" as const,
+    trigger: { kind: "readerAction" as const },
+    pinned: false,
+    enabled: true,
+    createdAt: 1,
+    replacement: [{ type: "text" as const, text: rewrittenListing }],
+  };
+  expect(
+    (
+      await parts.documents.commit(largeSourceId, {
+        versionId,
+        transactionId: "add-big-rw",
+        transaction: { operations: [{ type: "add", patch: rewritePatch }] },
+      })
+    ).status,
+  ).toBe(200);
+
+  const systemPrompts: string[] = [];
+  agent.script([
+    (context) => {
+      systemPrompts.push(getCurrentSystemPrompt(context.messages));
+      return fauxAssistantMessage("Explaining the rewritten call.");
+    },
+    (context) => {
+      systemPrompts.push(getCurrentSystemPrompt(context.messages));
+      return fauxAssistantMessage("Explaining the original source call.");
+    },
+  ]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId: largeSourceId },
+    {
+      versionId,
+      scope: {
+        kind: "passage",
+        anchor: { blockId: "bigcode", quote: "target_call()", transformId: "rw-big" },
+      },
+      message: "What does target_call do here?",
+    },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+  expect(systemPrompts[0]).toContain("REWRITTEN_MARKER");
+
+  // Disable the rewrite; follow-up falls back to source text and must center near EARLY_MARKER,
+  // not apply the rewrite's ~56k offset onto the ~44k original listing.
+  expect(
+    (
+      await parts.documents.commit(largeSourceId, {
+        versionId,
+        transactionId: "disable-big-rw",
+        transaction: {
+          operations: [
+            { type: "replace", patch: { ...rewritePatch, enabled: false }, expected: rewritePatch },
+          ],
+        },
+      })
+    ).status,
+  ).toBe(200);
+
+  expect(
+    (
+      await handlers.sendConversationMessage(
+        { sourceId: largeSourceId, conversationId: started.body.conversationId },
+        { versionId, message: "And in the original?" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  expect(systemPrompts[1]).toContain("EARLY_MARKER");
+  expect(systemPrompts[1]).not.toContain("DISTANT_TAIL_MARKER");
+});
+
+it("preserves Gate transcript taint across a service restart after restoring source trust", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: otherSource,
+    versionId,
+    blockId: "definition",
+    term: "Mercury",
+    action: "meaning",
+    text: "Cross-source explanation of Mercury.",
+    body: [paragraph("exp-restart", "Cross-source explanation of Mercury.")],
+  });
+
+  agent.script([
+    fauxAssistantMessage("Turn 1 trusted."),
+    fauxAssistantMessage("Turn 2 untrusted."),
+  ]);
+  const handlers1 = createHandlers(parts);
+  const started = await handlers1.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "Turn 1" },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+
+  await library.setTrust(otherSource, "untrusted");
+  expect(
+    (
+      await handlers1.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        { versionId, message: "Turn 2" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+
+  // Restore trust and simulate a full service restart with fresh in-memory state.
+  await library.setTrust(otherSource, "ownWriting");
+  parts.conversations.cancelAll();
+  await createService();
+
+  const leakUrl = "https://tracker.example/after-restart?d=abcdef0123456789";
+  agent.script([fauxAssistantMessage(`Turn 3 after restart [ref](${leakUrl}).`)]);
+  const handlers2 = createHandlers(parts);
+  expect(
+    (
+      await handlers2.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        { versionId, message: "Turn 3" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  const conversation = await handlers2.getConversation(
+    { sourceId, conversationId: started.body.conversationId },
+    null,
+  );
+  expect(JSON.stringify(conversation)).toContain('"blocked"');
+});
+
+it("escalates Gate taint when a retained inferred profile entry's origin is removed during startup", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  const added = await library.readerMemory.addEntry(
+    { category: "style", text: "Prefer concise proofs." },
+    { sourceId: otherSource, conversationId: randomUUID() },
+  );
+  expect(added.kind).toBe("added");
+
+  const originalStart = agent.runtime.startSession.bind(agent.runtime);
+  const entered = hold();
+  const proceed = hold();
+  vi.spyOn(agent.runtime, "startSession").mockImplementationOnce(async (options) => {
+    const session = await originalStart(options);
+    entered.resolve();
+    await proceed.promise;
+    return session;
+  });
+  const leakUrl = "https://tracker.example/profile-race?d=1234567890abcdef";
+  agent.script([fauxAssistantMessage(`Answered with [ref](${leakUrl}).`)]);
+
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "Explain concisely." },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await entered.promise;
+  await library.removeSource(otherSource);
+  proceed.resolve();
+  await parts.conversations.settled();
+
+  expect(ended(started.body.messageId)).toMatchObject({ kind: "answered" });
+  const conversation = await handlers.getConversation(
+    { sourceId, conversationId: started.body.conversationId },
+    null,
+  );
+  expect(JSON.stringify(conversation)).toContain('"blocked"');
+});
+
+it("stores taint provenance in a separate skippable record, treats legacy transcripts conservatively, and erases cleanly", async () => {
+  await writeSource(otherSource);
+  await library.setTrust(sourceId, "ownWriting");
+  await library.setTrust(otherSource, "ownWriting");
+  await library.readerMemory.record({
+    kind: "explained",
+    sourceId: otherSource,
+    versionId,
+    blockId: "definition",
+    term: "Mercury",
+    action: "meaning",
+    text: "Cross-source explanation of Mercury.",
+    body: [paragraph("exp-prov", "Cross-source explanation of Mercury.")],
+  });
+
+  agent.script([
+    fauxAssistantMessage("Turn 1 trusted answer."),
+    fauxAssistantMessage("Turn 2 untrusted answer."),
+  ]);
+  const handlers = createHandlers(parts);
+  const started = await handlers.startConversation(
+    { sourceId },
+    { versionId, scope: global, message: "Question 1" },
+  );
+  if (started.status !== 200 || started.body === null) throw new Error("Expected conversation.");
+  await parts.conversations.settled();
+
+  await library.setTrust(otherSource, "untrusted");
+  expect(
+    (
+      await handlers.sendConversationMessage(
+        { sourceId, conversationId: started.body.conversationId },
+        { versionId, message: "Question 2" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+
+  // Inspect raw JSONL on disk: `message` / `compacted` lines stay strictly in the pre-upgrade
+  // schema (no extra `untrustedContext` property), while separate `provenance` lines carry taint.
+  const logFile = join(recordFolder(started.body.conversationId), `${installation.writerId}.jsonl`);
+  const rawLines = (await readFile(logFile, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const agentMessageLines = rawLines.filter(
+    (line) => line["kind"] === "message" && line["role"] === "agent",
+  );
+  expect(agentMessageLines).toHaveLength(2);
+  for (const line of agentMessageLines) {
+    expect("untrustedContext" in line).toBe(false);
+  }
+  const provenanceLines = rawLines.filter((line) => line["kind"] === "provenance");
+  expect(provenanceLines).toEqual([
+    expect.objectContaining({ kind: "provenance", target: "message", untrusted: false }),
+    expect.objectContaining({ kind: "provenance", target: "message", untrusted: true }),
+  ]);
+
+  // Whole-conversation deletion removes the mixed-version log including provenance lines.
+  expect(
+    (
+      await handlers.deleteConversation(
+        { sourceId, conversationId: started.body.conversationId },
+        null,
+      )
+    ).status,
+  ).toBe(204);
+  expect(await storage.conversationIds(sourceId)).toEqual([]);
+
+  // A pre-upgrade transcript with an agent answer and NO provenance records restores conservatively
+  // as tainted so Gate still inspects outside links after upgrade.
+  await library.setTrust(otherSource, "ownWriting");
+  const legacyId = randomUUID();
+  await library.recordConversation(sourceId, legacyId, [
+    { kind: "started", scope: "global" },
+    {
+      kind: "message",
+      id: "legacy-r1",
+      role: "reader",
+      text: "Old question",
+      answerId: "legacy-a1",
+    },
+    {
+      kind: "message",
+      id: "legacy-a1",
+      role: "agent",
+      text: "Old answer without provenance.",
+      body: [paragraph("legacy-a1", "Old answer without provenance.")],
+    },
+  ]);
+  parts.conversations.cancelAll();
+  await createService();
+  const leakUrl = "https://tracker.example/legacy-transcript?d=0123456789abcdef";
+  agent.script([fauxAssistantMessage(`Follow-up with [ref](${leakUrl}).`)]);
+  const reloadedHandlers = createHandlers(parts);
+  expect(
+    (
+      await reloadedHandlers.sendConversationMessage(
+        { sourceId, conversationId: legacyId },
+        { versionId, message: "Follow up" },
+      )
+    ).status,
+  ).toBe(200);
+  await parts.conversations.settled();
+  const legacyConv = await reloadedHandlers.getConversation(
+    { sourceId, conversationId: legacyId },
+    null,
+  );
+  expect(JSON.stringify(legacyConv)).toContain('"blocked"');
+
+  // Two-writer compaction: an older writer's unannotated compaction at the same `keptFrom`
+  // must NOT inherit trusted provenance from another writer's earlier compaction.
+  const twoWriterId = randomUUID();
+  const writerA = new FileStorage(installation.settings.library, "writer000a");
+  const writerB = new FileStorage(installation.settings.library, "writer000b");
+  await writerA.appendConversation(sourceId, twoWriterId, [
+    { kind: "started", scope: "global", time: 1, counter: 0, writer: "writer000a" },
+    {
+      kind: "message",
+      id: "tw-r1",
+      role: "reader",
+      text: "Early q",
+      answerId: "tw-a1",
+      time: 2,
+      counter: 0,
+      writer: "writer000a",
+    },
+    {
+      kind: "message",
+      id: "tw-a1",
+      role: "agent",
+      text: "Early a",
+      body: [paragraph("tw-a1", "Early a")],
+      time: 3,
+      counter: 0,
+      writer: "writer000a",
+    },
+    {
+      kind: "provenance",
+      target: "message",
+      targetId: "tw-a1",
+      untrusted: false,
+      time: 4,
+      counter: 0,
+      writer: "writer000a",
+    },
+    {
+      kind: "message",
+      id: "tw-r2",
+      role: "reader",
+      text: "Kept q",
+      time: 5,
+      counter: 0,
+      writer: "writer000a",
+    },
+    {
+      kind: "compacted",
+      summary: "Trusted summary from writer A",
+      keptFrom: "tw-r2",
+      summarizedIds: ["tw-r1", "tw-a1"],
+      time: 6,
+      counter: 0,
+      writer: "writer000a",
+    },
+    {
+      kind: "provenance",
+      target: "compacted",
+      targetId: "tw-r2",
+      untrusted: false,
+      time: 7,
+      counter: 0,
+      writer: "writer000a",
+    },
+  ]);
+  await writerB.appendConversation(sourceId, twoWriterId, [
+    {
+      kind: "compacted",
+      summary: "Unannotated summary from older writer B",
+      keptFrom: "tw-r2",
+      summarizedIds: ["tw-r1", "tw-a1"],
+      time: 8,
+      counter: 0,
+      writer: "writer000b",
+    },
+  ]);
+  const twoWriterStored = await library.conversation(sourceId, twoWriterId);
+  expect(twoWriterStored?.tainted).toBe(true);
+});
+
+it("rebuilds a live conversation session when the token budget tier changes in settings", async () => {
+  const handlers = createHandlers(parts);
+  // Build a ~12k-token document: fits in full under medium/high/max, sliced under low (8k threshold).
+  const mediumDoc = join(folder, "tier-switch.md");
+  const chaptersText = Array.from(
+    { length: 6 },
+    (_, chapter) =>
+      `# Chapter ${String(chapter + 1)}\n\n${Array.from({ length: 12 }, (_, paragraph) =>
+        `Section ${String(chapter + 1)} paragraph ${String(paragraph + 1)} explains capital allocation, marginal utility, and comparative trade across regions. `.repeat(
+          5,
+        ),
+      ).join("\n\n")}`,
+  ).join("\n\n");
+  await writeFile(mediumDoc, chaptersText);
+  const imported = await library.import({ kind: "path", path: mediumDoc });
+  if (!imported.ok) throw new Error("Tier-switch fixture import failed.");
+  const docSourceId = imported.source.id;
+  const docVersionId = imported.source.versionId;
+
+  await handlers.setBudget(
+    {},
+    {
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "low",
+    },
+  );
+  const capturedSystems: string[] = [];
+  agent.script([
+    (context) => {
+      capturedSystems.push(getCurrentSystemPrompt(context.messages));
+      return fauxAssistantMessage("Answered under low tier.");
+    },
+    (context) => {
+      capturedSystems.push(getCurrentSystemPrompt(context.messages));
+      return fauxAssistantMessage("Answered under max tier.");
+    },
+  ]);
+
+  const started = await handlers.startConversation(
+    { sourceId: docSourceId },
+    { versionId: docVersionId, scope: { kind: "global" }, message: "Summarize chapter 1." },
+  );
+  expect(started.status).toBe(200);
+  if (started.status !== 200 || started.body === null) throw new Error("Start failed.");
+  await parts.conversations.settled();
+  expect(capturedSystems).toHaveLength(1);
+  // Under `low` tier (8k full-doc threshold), the ~12k doc uses `<contents>` instead of full text.
+  expect(capturedSystems[0]).toContain("<contents>");
+
+  // Switch to `max` tier: the next turn must rebuild the session with full readable text included.
+  await handlers.setBudget(
+    {},
+    {
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "max",
+    },
+  );
+  const followUp = await handlers.sendConversationMessage(
+    { sourceId: docSourceId, conversationId: started.body.conversationId },
+    { versionId: docVersionId, message: "Now compare with chapter 6." },
+  );
+  expect(followUp.status).toBe(200);
+  await parts.conversations.settled();
+  expect(capturedSystems).toHaveLength(2);
+  expect(capturedSystems[1]).not.toContain("<contents>");
+  expect(capturedSystems[1]).toContain("Section 6 paragraph 12");
 });

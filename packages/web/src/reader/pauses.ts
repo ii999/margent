@@ -1,4 +1,4 @@
-import type { PauseRequest } from "@interleaf/protocol";
+import type { PauseRequest } from "@margent/protocol";
 import { useEffect, useMemo, useRef } from "react";
 import { call } from "../api.js";
 import type { Connection } from "../connection.js";

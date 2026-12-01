@@ -5,6 +5,7 @@ export * from "./events.js";
 export * from "./gate.js";
 export * from "./layer.js";
 export * from "./library.js";
+export * from "./measurement.js";
 export * from "./memory.js";
 export * from "./routes.js";
 export * from "./rules.js";

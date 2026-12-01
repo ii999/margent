@@ -12,7 +12,7 @@ import {
   type Inline,
   type InsertedBlock,
   type LeafBlock,
-} from "@interleaf/document";
+} from "@margent/document";
 import { convertDocuments } from "../import/html/convert.js";
 import { IdAllocator } from "../import/ids.js";
 import { parseMarkdown } from "../import/markdown.js";

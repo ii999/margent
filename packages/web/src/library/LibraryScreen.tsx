@@ -1,17 +1,19 @@
-import type { ImportInput, ImportResponse, SourceSummary } from "@interleaf/protocol";
+import type { ImportInput, ImportResponse, SourceSummary } from "@margent/protocol";
 import {
   BookOpenIcon,
   FileIcon,
   FolderIcon,
   GlobeIcon,
   MoreHorizontalIcon,
-  RefreshCwIcon,
   PenLineIcon,
   PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
   SettingsIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
 import { navigate, type AppContext } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
@@ -24,18 +26,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
+import { GlassPill } from "../components/ui/glass.js";
+import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
-import { shell } from "../shell.js";
+import { shell, type LibraryFilter, type NativeMenuItem } from "../shell.js";
 import {
+  checkForUpdate,
   describeImportError,
   describeScanError,
   describeScanStatus,
-  checkForUpdate,
   describeWarning,
   kindLabel,
   originLabel,
 } from "./describe.js";
 import { AddressDialog, PathDialog } from "./ImportDialogs.js";
+import { ReleaseNotice, WelcomePanel } from "./LibraryNotices.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 
 /** The outcome of one import, shown until the reader dismisses it. */
@@ -49,6 +54,19 @@ interface ImportOutcome {
 
 let nextOutcomeId = 1;
 
+function matchesFilter(source: SourceSummary, filter: LibraryFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "books":
+      return source.kind === "epub";
+    case "docs":
+      return source.kind !== "epub";
+    case "own":
+      return source.trust === "ownWriting";
+  }
+}
+
 export function LibraryScreen({ app }: { app: AppContext }) {
   const t = useT();
   const [sources, setSources] = useState<SourceSummary[] | undefined>(undefined);
@@ -56,6 +74,8 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
   const [removing, setRemoving] = useState<SourceSummary | undefined>();
+  const [filter, setFilter] = useState<LibraryFilter>("all");
+  const [search, setSearch] = useState("");
 
   const load = useCallback(() => {
     call("library", {}, null).then(
@@ -122,92 +142,255 @@ export function LibraryScreen({ app }: { app: AppContext }) {
     [runImport],
   );
 
+  // Sync Library filter/search state to native macOS toolbar.
+  useEffect(() => {
+    shell.updateChromeState({
+      screen: "library",
+      filter,
+      search,
+      totalCount: sources?.length ?? 0,
+    });
+  }, [filter, search, sources?.length]);
+
+  // Listen to native macOS toolbar filter, search, and import commands.
+  useEffect(() => {
+    return shell.onAction((action) => {
+      switch (action.type) {
+        case "setLibraryFilter":
+          setFilter(action.filter);
+          break;
+        case "setLibrarySearch":
+          setSearch(action.query);
+          break;
+        case "import":
+          if (action.kind === "address") setDialog("address");
+          else void chooseAndImport(action.kind);
+          break;
+        default:
+          break;
+      }
+    });
+  }, [chooseAndImport]);
+
+  const requestRemove = useCallback(
+    async (source: SourceSummary) => {
+      const titleChars = Array.from(source.title);
+      const displayTitle =
+        titleChars.length > 120 ? `${titleChars.slice(0, 119).join("")}…` : source.title;
+      const nativeChoice = await shell.confirmDestructive({
+        title: t("library.removeTitle", { title: displayTitle }),
+        message: t("library.removeBody"),
+        confirmLabel: t("library.removeConfirm"),
+        cancelLabel: t("agent.cancel"),
+      });
+      if (nativeChoice === null) {
+        setRemoving(source);
+        return;
+      }
+      if (!nativeChoice) return;
+      try {
+        await call("removeSource", { sourceId: source.id }, null);
+        setSources((current) => current?.filter((entry) => entry.id !== source.id));
+      } catch (error) {
+        if (isSourceRemoved(error) || (error instanceof ServiceError && error.status === 404)) {
+          setSources((current) => current?.filter((entry) => entry.id !== source.id));
+        } else {
+          app.setNotice(t("library.removeFailed"));
+        }
+      }
+    },
+    [app, t],
+  );
+
+  const visibleSources = useMemo(() => {
+    if (sources === undefined) return undefined;
+    const query = search.trim().toLowerCase();
+    return sources.filter((source) => {
+      if (!matchesFilter(source, filter)) return false;
+      if (query === "") return true;
+      return (
+        source.title.toLowerCase().includes(query) ||
+        source.authors.some((author) => author.toLowerCase().includes(query)) ||
+        originLabel(source).toLowerCase().includes(query)
+      );
+    });
+  }, [sources, filter, search]);
+
+  const usesNative = shell.usesNativeChrome;
+  const hasTopBanner =
+    app.connectionState !== "connected" || app.notice !== undefined || outcomes.length > 0;
+
   return (
-    <div className="grid h-full grid-rows-[auto_auto_1fr]">
-      <header className="flex h-12 items-center gap-2 border-b border-line bg-chrome px-4">
-        <h1 className="m-0 text-sm font-semibold">{t("library.title")}</h1>
-        <div className="flex-1" />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm">
-              <PlusIcon />
-              {t("import.menu")}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
-              <FileIcon />
-              {t("import.file")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
-              <FolderIcon />
-              {t("import.folder")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setDialog("address");
-              }}
-            >
-              <GlobeIcon />
-              {t("import.address")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("settings.title")}
-          title={t("settings.title")}
-          onClick={() => {
-            setDialog("settings");
-          }}
+    <div className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+      <div className="top-edge-fade" aria-hidden="true" />
+
+      {!usesNative && (
+        <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-5 py-2.5 select-none">
+          <div className="pointer-events-auto flex items-center gap-3">
+            <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink">
+              {t("library.title")}
+            </h1>
+            <SegmentedControl
+              ariaLabel={t("library.filter")}
+              value={filter}
+              onValueChange={setFilter}
+              options={[
+                { value: "all", label: t("library.filter.all") },
+                { value: "books", label: t("library.filter.books") },
+                { value: "docs", label: t("library.filter.docs") },
+                { value: "own", label: t("library.filter.own") },
+              ]}
+            />
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2">
+            <GlassPill className="hidden h-9 w-52 px-3 sm:inline-flex">
+              <SearchIcon className="mr-1.5 size-3.5 shrink-0 text-ink3" aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                }}
+                placeholder={t("library.search")}
+                aria-label={t("library.search")}
+                className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink3"
+              />
+              {search !== "" && (
+                <button
+                  type="button"
+                  aria-label={t("action.close")}
+                  className="ml-1 flex size-4 items-center justify-center rounded-full text-ink3 hover:text-ink"
+                  onClick={() => {
+                    setSearch("");
+                  }}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              )}
+            </GlassPill>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="prominent" size="sm" className="h-9 rounded-full px-3.5 shadow-sm">
+                  <PlusIcon className="size-3.5" />
+                  {t("import.menu")}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
+                  <FileIcon />
+                  {t("import.file")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
+                  <FolderIcon />
+                  {t("import.folder")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setDialog("address");
+                  }}
+                >
+                  <GlobeIcon />
+                  {t("import.address")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <GlassPill className="p-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 rounded-full text-ink"
+                aria-label={t("settings.title")}
+                title={`${t("settings.title")} (⌘,)`}
+                onClick={() => {
+                  if (!shell.openSettings("general")) {
+                    setDialog("settings");
+                  }
+                }}
+              >
+                <SettingsIcon className="size-4" />
+              </Button>
+            </GlassPill>
+          </div>
+        </header>
+      )}
+
+      <main className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[74px] pb-14 sm:px-9">
+        {usesNative && <h1 className="sr-only">{t("library.title")}</h1>}
+
+        <div
+          className={
+            hasTopBanner
+              ? "mx-auto mb-6 grid max-w-[1120px] gap-2.5"
+              : "mx-auto mb-4 grid max-w-[1120px] gap-2.5 empty:mb-0"
+          }
         >
-          <SettingsIcon />
-        </Button>
-      </header>
-
-      <div>
-        <ConnectionNotice state={app.connectionState} />
-        {app.notice !== undefined && (
-          <div
-            role="status"
-            className="flex items-center gap-2 border-b border-line bg-surface px-4 py-2.5 text-[13px]"
-          >
-            <p className="m-0 min-w-0 flex-1">{app.notice}</p>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                app.setNotice(undefined);
+          <ConnectionNotice state={app.connectionState} />
+          <ReleaseNotice app={app} />
+          {app.notice !== undefined && (
+            <GlassPill className="mx-auto max-w-[min(780px,100%)] px-4 py-1.5">
+              <div role="status" className="flex w-full items-center gap-2.5 text-[13px] text-ink">
+                <p className="m-0 min-w-0 flex-1">{app.notice}</p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-full px-2.5 text-[12px]"
+                  onClick={() => {
+                    app.setNotice(undefined);
+                  }}
+                >
+                  {t("action.dismiss")}
+                </Button>
+              </div>
+            </GlassPill>
+          )}
+          {outcomes.length > 0 && (
+            <ImportOutcomes
+              outcomes={outcomes}
+              onDismiss={(id) => {
+                setOutcomes((current) => current.filter((outcome) => outcome.id !== id));
               }}
-            >
-              {t("action.dismiss")}
-            </Button>
-          </div>
-        )}
-        {outcomes.length > 0 && (
-          <ImportOutcomes
-            outcomes={outcomes}
-            onDismiss={(id) => {
-              setOutcomes((current) => current.filter((outcome) => outcome.id !== id));
-            }}
-          />
-        )}
-      </div>
+            />
+          )}
+        </div>
 
-      <main className="overflow-y-auto px-8 pt-7 pb-10">
         {loadFailed && <p className="text-center text-warn">{t("library.loadFailed")}</p>}
+
+        <WelcomePanel
+          app={app}
+          sources={sources}
+          onImport={(kind) => {
+            if (kind === "address") setDialog("address");
+            else void chooseAndImport(kind);
+          }}
+        />
+
         {sources?.length === 0 && (
-          <div className="mx-auto mt-16 max-w-md text-center text-ink2">
-            <BookOpenIcon className="mx-auto mb-3 size-8 text-ink3" />
-            <p className="mb-1 text-[15px] font-semibold text-ink">{t("library.empty.title")}</p>
-            <p>{t("library.empty.body")}</p>
+          <div className="mx-auto mt-20 max-w-md rounded-[18px] border border-line bg-surface/80 px-8 py-10 text-center text-ink2 shadow-[var(--card-shadow)]">
+            <BookOpenIcon className="mx-auto mb-3.5 size-9 text-ink3" />
+            <p className="mb-1.5 font-serif text-[17px] font-semibold text-ink">
+              {t("library.empty.title")}
+            </p>
+            <p className="m-0 text-[13.5px] leading-relaxed">{t("library.empty.body")}</p>
           </div>
         )}
-        {sources !== undefined && sources.length > 0 && (
-          <ul className="mx-auto grid max-w-[1100px] list-none grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5 p-0">
-            {sources.map((source) => (
-              <SourceCard key={source.id} source={source} onRemove={setRemoving} />
+
+        {sources !== undefined && sources.length > 0 && visibleSources?.length === 0 && (
+          <p className="mt-16 text-center text-[13.5px] text-ink3">{t("library.noMatches")}</p>
+        )}
+
+        {visibleSources !== undefined && visibleSources.length > 0 && (
+          <ul className="mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-4 p-0">
+            {visibleSources.map((source) => (
+              <SourceCard
+                key={source.id}
+                source={source}
+                onRemove={(entry) => {
+                  void requestRemove(entry);
+                }}
+              />
             ))}
           </ul>
         )}
@@ -303,10 +486,15 @@ function RemoveSourceDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose} disabled={busy}>
+          <Button variant="outline" className="rounded-full" onClick={onClose} disabled={busy}>
             {t("agent.cancel")}
           </Button>
-          <Button variant="destructive" onClick={() => void remove()} disabled={busy}>
+          <Button
+            variant="destructive"
+            className="rounded-full"
+            onClick={() => void remove()}
+            disabled={busy}
+          >
             {t("library.removeConfirm")}
           </Button>
         </div>
@@ -346,44 +534,108 @@ function SourceCard({
       setScanning(false);
     }
   };
+
+  const openNativeMenu = async (x: number, y: number): Promise<void> => {
+    const items: NativeMenuItem[] = [
+      { id: "open", title: t("library.open"), symbol: "book" },
+      ...(canScan ? [{ id: "scan", title: t("scan.action"), symbol: "magnifyingglass" }] : []),
+      { id: "update", title: t("update.check"), symbol: "arrow.clockwise" },
+      {
+        id: "trust",
+        title: t(own ? "trust.unmarkSource" : "trust.markSource"),
+        symbol: "pencil.line",
+        separatorBefore: true,
+      },
+      {
+        id: "fiction",
+        title: t(source.fiction ? "fiction.unmark" : "fiction.mark"),
+        symbol: "book.closed",
+      },
+      {
+        id: "remove",
+        title: t("library.remove"),
+        symbol: "trash",
+        destructive: true,
+        separatorBefore: true,
+      },
+    ];
+    const choice = await shell.showContextMenu(items, x, y);
+    switch (choice) {
+      case "open":
+        navigate({ screen: "reader", sourceId: source.id });
+        break;
+      case "scan":
+        void runScan();
+        break;
+      case "update":
+        void checkForUpdate(t, source).then(setUpdateNotice);
+        break;
+      case "trust":
+        setTrust(own ? "untrusted" : "ownWriting");
+        break;
+      case "fiction":
+        setFiction(!source.fiction);
+        break;
+      case "remove":
+        onRemove(source);
+        break;
+      default:
+        break;
+    }
+  };
+
   return (
-    <li className="relative rounded-[10px] border border-line bg-surface p-3.5 text-left text-ink hover:border-ink3">
+    <li
+      className="group relative rounded-[14px] border border-line bg-surface p-4 text-left text-ink shadow-[var(--card-shadow)] transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-[var(--card-shadow-hover)]"
+      onContextMenu={(event) => {
+        if (!shell.usesNativeChrome) return;
+        event.preventDefault();
+        void openNativeMenu(event.clientX, event.clientY);
+      }}
+    >
       <button
         type="button"
-        className="grid w-full cursor-pointer grid-cols-[56px_1fr] gap-3.5 pr-7 text-left text-ink"
+        className="grid w-full cursor-pointer grid-cols-[58px_1fr] gap-4 pr-7 text-left text-ink"
         onClick={() => {
           navigate({ screen: "reader", sourceId: source.id });
         }}
       >
         <span
           aria-hidden
-          className="h-[76px] w-14 overflow-hidden rounded-[3px_6px_6px_3px] p-1.5 font-serif text-[10px] leading-tight font-semibold text-white shadow-[inset_3px_0_0_rgb(0_0_0/18%)]"
-          style={{ background: coverColor(source.id) }}
+          className="relative flex h-[80px] w-[58px] flex-col justify-between overflow-hidden rounded-[3px_7px_7px_3px] p-2 font-serif text-[10px] leading-[1.2] font-semibold text-white/95 shadow-[inset_4px_0_0_rgb(0_0_0/22%),inset_6px_0_0_rgb(255_255_255/14%),0_3px_8px_rgb(0_0_0/14%)]"
+          style={{
+            background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
+          }}
         >
-          {source.title}
+          <span className="line-clamp-4">{source.title}</span>
+          <span className="h-[1px] w-5 bg-white/35" />
         </span>
         <span className="min-w-0">
-          <span className="block font-serif text-[15px] leading-snug font-semibold">
+          <span className="block font-serif text-[15.5px] leading-snug font-semibold text-ink">
             {source.title}
           </span>
           {source.authors.length > 0 && (
-            <span className="block text-xs text-ink2">{source.authors.join(", ")}</span>
+            <span className="mt-0.5 block truncate text-[12.5px] text-ink2">
+              {source.authors.join(", ")}
+            </span>
           )}
-          <span className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-ink2">
-            <span className="rounded-full border border-line px-2">
+          <span className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] text-ink2">
+            <span className="rounded-full border border-line bg-paper px-2 py-0.5">
               {kindLabel(t, source.kind)}
             </span>
             {own && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-reader-line bg-reader-tint px-2 text-reader">
+              <span className="inline-flex items-center gap-1 rounded-full border border-reader-line/50 bg-reader-tint px-2 py-0.5 text-reader">
                 <PenLineIcon className="size-3" />
                 {t("trust.ownWriting")}
               </span>
             )}
             {source.fiction && (
-              <span className="rounded-full border border-line px-2">{t("fiction.label")}</span>
+              <span className="rounded-full border border-line bg-paper px-2 py-0.5">
+                {t("fiction.label")}
+              </span>
             )}
           </span>
-          <span className="mt-1.5 block truncate text-[11px] text-ink3">
+          <span className="mt-2 block truncate text-[11.5px] text-ink3">
             {source.updatedAt === undefined
               ? t("library.importedFrom", {
                   origin: originLabel(source),
@@ -395,18 +647,20 @@ function SourceCard({
                 })}
           </span>
           {scanLabel !== undefined && (
-            <span className="mt-1 block text-[11px] text-ink2">{scanLabel}</span>
+            <span className="mt-1 block text-[11.5px] text-ink2">{scanLabel}</span>
           )}
         </span>
       </button>
+
       {updateNotice !== undefined && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[70px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5 pl-[74px]">
           <p role="status" className="m-0 min-w-0 flex-1 text-xs text-ink2">
             {updateNotice}
           </p>
           <Button
             variant="ghost"
             size="sm"
+            className="h-7 rounded-full"
             onClick={() => {
               setUpdateNotice(undefined);
             }}
@@ -415,12 +669,14 @@ function SourceCard({
           </Button>
         </div>
       )}
+
       {(canScan || scanError !== undefined) && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[70px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 pl-[74px]">
           {canScan && (
             <Button
               variant="outline"
               size="sm"
+              className="h-7 rounded-full px-3 text-[12px]"
               disabled={scanning}
               onClick={() => {
                 void runScan();
@@ -436,83 +692,99 @@ function SourceCard({
           )}
         </div>
       )}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute top-2 right-2 size-7"
-            aria-label={t("library.sourceMenu", { title: source.title })}
-          >
-            <MoreHorizontalIcon />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={() => {
-              navigate({ screen: "reader", sourceId: source.id });
-            }}
-          >
-            <BookOpenIcon />
-            {t("library.open")}
-          </DropdownMenuItem>
-          {canScan && (
+
+      {shell.usesNativeChrome ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="absolute top-2.5 right-2.5 size-7 rounded-full text-ink2 opacity-75 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          aria-label={t("library.sourceMenu", { title: source.title })}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            void openNativeMenu(rect.right, rect.bottom + 4);
+          }}
+        >
+          <MoreHorizontalIcon className="size-4" />
+        </Button>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute top-2.5 right-2.5 size-7 rounded-full text-ink2 opacity-75 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              aria-label={t("library.sourceMenu", { title: source.title })}
+            >
+              <MoreHorizontalIcon className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
             <DropdownMenuItem
               onSelect={() => {
-                void runScan();
+                navigate({ screen: "reader", sourceId: source.id });
               }}
             >
-              {t("scan.action")}
+              <BookOpenIcon />
+              {t("library.open")}
             </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            onSelect={() => {
-              void checkForUpdate(t, source).then(setUpdateNotice);
-            }}
-          >
-            <RefreshCwIcon />
-            {t("update.check")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {own ? (
+            {canScan && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  void runScan();
+                }}
+              >
+                {t("scan.action")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={() => {
-                setTrust("untrusted");
+                void checkForUpdate(t, source).then(setUpdateNotice);
               }}
             >
-              <PenLineIcon />
-              {t("trust.unmarkSource")}
+              <RefreshCwIcon />
+              {t("update.check")}
             </DropdownMenuItem>
-          ) : (
+            <DropdownMenuSeparator />
+            {own ? (
+              <DropdownMenuItem
+                onSelect={() => {
+                  setTrust("untrusted");
+                }}
+              >
+                <PenLineIcon />
+                {t("trust.unmarkSource")}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                onSelect={() => {
+                  setTrust("ownWriting");
+                }}
+              >
+                <PenLineIcon />
+                {t("trust.markSource")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={() => {
-                setTrust("ownWriting");
+                setFiction(!source.fiction);
               }}
             >
-              <PenLineIcon />
-              {t("trust.markSource")}
+              <BookOpenIcon />
+              {t(source.fiction ? "fiction.unmark" : "fiction.mark")}
             </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            onSelect={() => {
-              setFiction(!source.fiction);
-            }}
-          >
-            <BookOpenIcon />
-            {t(source.fiction ? "fiction.unmark" : "fiction.mark")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-warn [&_svg]:text-warn"
-            onSelect={() => {
-              onRemove(source);
-            }}
-          >
-            <Trash2Icon />
-            {t("library.remove")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-warn [&_svg]:text-warn"
+              onSelect={() => {
+                onRemove(source);
+              }}
+            >
+              <Trash2Icon />
+              {t("library.remove")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
   );
 }
@@ -526,9 +798,12 @@ function ImportOutcomes({
 }) {
   const t = useT();
   return (
-    <ul className="m-0 flex list-none flex-col gap-1.5 border-b border-line bg-surface px-4 py-2.5">
+    <ul className="mx-auto m-0 flex w-full max-w-[780px] list-none flex-col gap-2 p-0">
       {outcomes.map((outcome) => (
-        <li key={outcome.id} className="flex items-start gap-2 text-[13px]">
+        <li
+          key={outcome.id}
+          className="flex items-start gap-2.5 rounded-[14px] border border-line bg-surface px-4 py-2.5 text-[13px] shadow-[var(--card-shadow)]"
+        >
           <div className="min-w-0 flex-1">
             <ImportOutcomeText outcome={outcome} />
           </div>
@@ -536,6 +811,7 @@ function ImportOutcomes({
             <Button
               variant="ghost"
               size="sm"
+              className="h-7 rounded-full"
               onClick={() => {
                 onDismiss(outcome.id);
               }}
@@ -585,9 +861,9 @@ function ImportOutcomeText({ outcome }: { outcome: ImportOutcome }) {
   );
 }
 
-const COVER_COLORS = ["#6b4f3a", "#3d5a6c", "#5a6b3d", "#6c3d4f", "#4a4a6b", "#7a5c2e", "#2f5d55"];
+const COVER_COLORS = ["#6b4f3a", "#3d5a6c", "#526542", "#6e3e4d", "#484a6b", "#7c5e32", "#2c5f5a"];
 
-/** A stable color for a source's cover, derived from its ID. */
+/** A stable heritage cloth cover color for a source, derived from its ID. */
 function coverColor(id: string): string {
   let hash = 0;
   for (const character of id) {

@@ -19,7 +19,7 @@ import {
   type Block,
   type Chapter,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   FetchedName,
   type ChapterResponse,
@@ -36,8 +36,9 @@ import {
   type TrustBasis,
   type TrustLevel,
   type ImportError,
+  type MeasurementEvent,
   type VersionSummary,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
@@ -51,7 +52,7 @@ import {
   type Timestamp,
 } from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
-import { newId } from "./ids.js";
+import { measurementKey, newId } from "./ids.js";
 import type { Installation } from "./installation.js";
 import { ReaderMemory, type ReaderMemorySnapshot } from "./reader-memory.js";
 import type { HistoryErasure } from "./memory-records.js";
@@ -65,6 +66,7 @@ import {
 import type {
   ConversationDeletion,
   LibraryStorage,
+  MeasurementRecord,
   PatchRecord,
   RemovalsRead,
   ScanRecord,
@@ -74,6 +76,8 @@ import type {
   StoredSource,
   StoredVersion,
   NewVersion,
+  ServiceMeasurement,
+  UsageRecord,
   VersionMetadata,
 } from "./storage.js";
 import { SourceRemovedError } from "./storage.js";
@@ -143,6 +147,8 @@ export class Library {
   readonly #fetch: typeof globalThis.fetch | undefined;
   readonly #now: () => number;
   readonly #log: (message: string) => void;
+  /** The writes of measurements in progress. */
+  readonly #measuring = new Set<Promise<void>>();
   /**
    * The sources that a removal record of any writer names, as this writer has read them, each with
    * the stopping of its work, which completes when every part of the service has stopped it.
@@ -830,6 +836,56 @@ export class Library {
       operation,
       sourceId,
     });
+  }
+
+  /**
+   * Appends a measurement of the service to this writer's measurement log, observed now.
+   * Measurement never fails the work it observes: a failed write is logged.
+   */
+  measure(...measurements: readonly ServiceMeasurement[]): void {
+    if (measurements.length === 0) return;
+    const at = Date.now();
+    const write = this.#storage
+      .appendMeasurements(
+        measurements.map((measurement) => ({ ...this.#stamp(), ...measurement, at })),
+      )
+      .catch((error: unknown) => {
+        this.#log(`measurements were not recorded: ${describeError(error)}`);
+      })
+      .finally(() => {
+        this.#measuring.delete(write);
+      });
+    this.#measuring.add(write);
+  }
+
+  /** Waits for the measurements being written, such as before the service stops. */
+  async measurementsWritten(): Promise<void> {
+    await Promise.all(this.#measuring);
+  }
+
+  /**
+   * Appends the events a window observed to this writer's measurement log, each patch named by
+   * its opaque key.
+   */
+  async recordMeasurementEvents(events: readonly MeasurementEvent[]): Promise<void> {
+    await this.#storage.appendMeasurements(
+      events.map((event) => {
+        const stamp = this.#stamp();
+        if (!("patchId" in event)) return { ...stamp, ...event };
+        const { patchId, ...rest } = event;
+        return { ...stamp, ...rest, patch: measurementKey(event.sourceId, patchId) };
+      }),
+    );
+  }
+
+  /** The records of every writer's measurement log. */
+  readMeasurements(): Promise<readonly MeasurementRecord[]> {
+    return this.#storage.readMeasurements();
+  }
+
+  /** The records of every writer's usage log. */
+  readUsage(): Promise<readonly UsageRecord[]> {
+    return this.#storage.readUsage();
   }
 
   async list(): Promise<SourceSummary[]> {

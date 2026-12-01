@@ -1,4 +1,4 @@
-import type { ProfileEntry, ProfileEntryRequest } from "@interleaf/protocol";
+import type { ProfileEntry, ProfileEntryRequest } from "@margent/protocol";
 import { useState } from "react";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
@@ -43,7 +43,7 @@ function EntryForm({
   const changed = entry !== undefined && (category !== entry.category || trimmed !== entry.text);
   return (
     <form
-      className="grid gap-2 rounded-md border border-line p-2 text-xs"
+      className="grid gap-2.5 rounded-[12px] border border-line bg-paper p-3 text-xs"
       onSubmit={(event) => {
         event.preventDefault();
         void save({ category, text: trimmed }).then((saved) => {
@@ -51,44 +51,41 @@ function EntryForm({
         });
       }}
     >
-      <label className="grid gap-1">
-        {t("memory.category")}
-        <select
-          className="h-8 rounded-md border border-line bg-surface px-2"
-          value={category}
-          disabled={busy}
-          onChange={(event) => {
-            setCategory(event.target.value as ProfileEntryRequest["category"]);
-          }}
-        >
-          {categories.map((value) => (
-            <option key={value} value={value}>
-              {t(`memory.category.${value}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grid gap-1">
-        {t("memory.entryText")}
-        {/*
-          Entries hold names and values such as "pnpm" or "localhost:5433", which the system's
-          autocorrection and writing suggestions would change. In the macOS web view a pending
-          suggestion also takes the first click after typing, so the button missed it.
-        */}
-        <Input
-          required
-          disabled={busy}
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
-          autoComplete="off"
-          {...{ writingsuggestions: "false" }}
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-          }}
-        />
-      </label>
+      <div className="grid gap-2.5 sm:grid-cols-[170px_1fr]">
+        <label className="grid gap-1 font-medium text-ink2">
+          {t("memory.category")}
+          <select
+            className="h-9 rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
+            value={category}
+            disabled={busy}
+            onChange={(event) => {
+              setCategory(event.target.value as ProfileEntryRequest["category"]);
+            }}
+          >
+            {categories.map((value) => (
+              <option key={value} value={value}>
+                {t(`memory.category.${value}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 font-medium text-ink2">
+          {t("memory.entryText")}
+          <Input
+            required
+            disabled={busy}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            {...{ writingsuggestions: "false" }}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+            }}
+          />
+        </label>
+      </div>
       {tooLong && (
         <span role="alert" className="text-warn">
           {t("memory.tooLong")}
@@ -96,11 +93,17 @@ function EntryForm({
       )}
       {changed && <p className="m-0 text-ink2">{t("memory.editExplanations")}</p>}
       <div className="flex gap-2">
-        <Button size="sm" type="submit" disabled={busy || !trimmed || tooLong}>
+        <Button
+          size="sm"
+          variant="prominent"
+          className="rounded-full"
+          type="submit"
+          disabled={busy || !trimmed || tooLong}
+        >
           {t(entry ? "memory.save" : "memory.add")}
         </Button>
         {cancel && (
-          <Button size="sm" variant="ghost" type="button" onClick={cancel}>
+          <Button size="sm" variant="ghost" className="rounded-full" type="button" onClick={cancel}>
             {t("agent.cancel")}
           </Button>
         )}
@@ -158,48 +161,56 @@ export function MemorySettings({ connection }: { connection: Connection }) {
   const loadError = (refresh: () => void) => (
     <p role="alert" className="m-0 text-xs text-warn">
       {t("memory.loadFailed")}{" "}
-      <Button size="sm" variant="ghost" onClick={refresh}>
+      <Button size="sm" variant="ghost" className="rounded-full" onClick={refresh}>
         {t("memory.retry")}
       </Button>
     </p>
   );
   return (
     <>
-      <section aria-label={t("memory.profile")} className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("memory.profile")}</h3>
-        <p className="m-0 text-xs text-ink2">{t("memory.intro")}</p>
+      <section aria-label={t("memory.profile")} className="grid gap-3">
+        <div className="grid gap-0.5">
+          <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+            {t("memory.profile")}
+          </h3>
+          <p className="m-0 text-xs text-ink2">{t("memory.intro")}</p>
+        </div>
         {profile.failed && loadError(profile.refresh)}
         {categories.map((category) => {
           const entries = profile.value?.entries.filter((entry) => entry.category === category);
           if (!entries?.length) return null;
           return (
-            <div key={category} className="grid gap-1">
-              <h4 className="m-0 text-xs font-semibold">{t(`memory.category.${category}`)}</h4>
-              <ul className="m-0 grid list-none gap-1 p-0">
+            <div key={category} className="grid gap-1.5">
+              <h4 className="m-0 text-xs font-semibold text-ink2">
+                {t(`memory.category.${category}`)}
+              </h4>
+              <ul className="settings-group m-0 list-none p-0">
                 {entries.map((entry) => (
-                  <li key={entry.id}>
+                  <li key={entry.id} className="border-t border-line first:border-t-0">
                     {editing === entry.id ? (
-                      <EntryForm
-                        entry={entry}
-                        busy={busy}
-                        cancel={() => {
-                          setEditing(undefined);
-                        }}
-                        save={async (draft) => {
-                          const ok = await change(
-                            () => call("updateProfileEntry", { entryId: entry.id }, draft),
-                            profile.refresh,
-                          );
-                          if (ok) setEditing(undefined);
-                          return ok;
-                        }}
-                      />
+                      <div className="p-2.5">
+                        <EntryForm
+                          entry={entry}
+                          busy={busy}
+                          cancel={() => {
+                            setEditing(undefined);
+                          }}
+                          save={async (draft) => {
+                            const ok = await change(
+                              () => call("updateProfileEntry", { entryId: entry.id }, draft),
+                              profile.refresh,
+                            );
+                            if (ok) setEditing(undefined);
+                            return ok;
+                          }}
+                        />
+                      </div>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-1 rounded-md border border-line p-2 text-xs">
-                        <div className="min-w-0 flex-1 break-words">
+                      <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0 flex-1 break-words text-ink">
                           {entry.text}
                           {entry.origin === "inferred" && (
-                            <div className="text-ink3">
+                            <div className="mt-0.5 text-[11px] text-ink3">
                               {t("memory.inferred", {
                                 source:
                                   profile.value?.titles.get(entry.from?.sourceId ?? "") ??
@@ -211,6 +222,7 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="h-7 rounded-full"
                           onClick={() => {
                             setEditing(entry.id);
                           }}
@@ -220,6 +232,7 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="h-7 rounded-full text-warn hover:text-warn"
                           onClick={() => {
                             setRemoval({ kind: "profile", id: entry.id, text: entry.text });
                           }}
@@ -239,40 +252,43 @@ export function MemorySettings({ connection }: { connection: Connection }) {
           save={(draft) => change(() => call("addProfileEntry", {}, draft), profile.refresh)}
         />
       </section>
-      <section aria-label={t("memory.history")} className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("memory.history")}</h3>
+
+      <section aria-label={t("memory.history")} className="grid gap-2.5">
+        <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+          {t("memory.history")}
+        </h3>
         {history.failed && loadError(history.refresh)}
         {history.value && (
           <>
             <p className="m-0 text-xs text-ink2">
               {t.plural("memory.passages", history.value.passages)}
             </p>
-            <ul className="m-0 grid list-none gap-1 p-0">
-              {history.value.explained.map((record) => (
-                <li
-                  key={record.id}
-                  className="flex items-center gap-2 rounded-md border border-line p-2 text-xs"
-                >
-                  <div className="min-w-0 flex-1 break-words">
-                    {record.term}
-                    <div className="text-ink3">
-                      {record.sourceTitle} · {t.date(record.createdAt)}
+            {history.value.explained.length > 0 && (
+              <ul className="settings-group m-0 list-none p-0">
+                {history.value.explained.map((record) => (
+                  <li key={record.id} className="settings-row text-xs">
+                    <div className="min-w-0 flex-1 break-words">
+                      <span className="font-medium text-ink">{record.term}</span>
+                      <div className="mt-0.5 text-[11px] text-ink3">
+                        {record.sourceTitle} · {t.date(record.createdAt)}
+                      </div>
                     </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setRemoval({ kind: "record", id: record.id, text: record.term });
-                    }}
-                  >
-                    {t("memory.remove")}
-                  </Button>
-                </li>
-              ))}
-            </ul>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 rounded-full"
+                      onClick={() => {
+                        setRemoval({ kind: "record", id: record.id, text: record.term });
+                      }}
+                    >
+                      {t("memory.remove")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <Button
-              className="justify-self-start"
+              className="justify-self-start rounded-full"
               size="sm"
               variant="outline"
               onClick={() => {
@@ -285,11 +301,13 @@ export function MemorySettings({ connection }: { connection: Connection }) {
           </>
         )}
       </section>
+
       {error && !removal && (
         <p role="alert" className="text-xs text-warn">
           {t(error)}
         </p>
       )}
+
       {removal && (
         <Dialog
           open
@@ -324,6 +342,7 @@ export function MemorySettings({ connection }: { connection: Connection }) {
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
+                className="rounded-full"
                 onClick={() => {
                   setRemoval(undefined);
                 }}
@@ -331,7 +350,12 @@ export function MemorySettings({ connection }: { connection: Connection }) {
               >
                 {t("agent.cancel")}
               </Button>
-              <Button variant="destructive" onClick={() => void remove(removal)} disabled={busy}>
+              <Button
+                variant="destructive"
+                className="rounded-full"
+                onClick={() => void remove(removal)}
+                disabled={busy}
+              >
                 {t(removal.kind === "clear" ? "memory.clear" : "patch.delete")}
               </Button>
             </div>

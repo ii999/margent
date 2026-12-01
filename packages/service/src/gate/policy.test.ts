@@ -82,7 +82,7 @@ describe("the policy module", () => {
     let policy: PolicyInputs;
 
     beforeAll(async () => {
-      folder = await mkdtemp(join(tmpdir(), "interleaf-memory-policy-"));
+      folder = await mkdtemp(join(tmpdir(), "margent-memory-policy-"));
       const installation = await Installation.open(folder);
       const storage = new FileStorage(installation.settings.library, installation.writerId);
       await storage.initialize();

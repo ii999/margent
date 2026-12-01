@@ -9,9 +9,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
+import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
+import { applyAppearanceToRoot } from "./palette.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
-import { shell, interleaf, type Preferences } from "./shell.js";
+import { shell, margent, type Preferences } from "./shell.js";
 
 export const DEFAULT_TEXT_SIZE = 18;
 export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
@@ -97,9 +99,11 @@ export function App() {
 
   useEffect(() => {
     const unsubscribe = connection.onState(setConnectionState);
+    const unfollow = measurements.follow(connection);
     connection.connect();
     return () => {
       unsubscribe();
+      unfollow();
       connection.disconnect();
     };
   }, [connection]);
@@ -115,8 +119,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    window.interleaf = interleaf;
-    interleaf.preferencesChanged = (changed) => {
+    window.margent = margent;
+    margent.preferencesChanged = (changed) => {
       setPreferenceState((current) => ({ ...current, ...changed }));
     };
     shell.preferences().then(setPreferenceState, () => {
@@ -135,7 +139,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.lang = language;
-    document.documentElement.dataset["theme"] = preferences?.theme ?? "light";
+    applyAppearanceToRoot(document.documentElement, preferences);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";
@@ -180,7 +184,7 @@ export function App() {
 /**
  * The reader of one source. Each version shown, and each new version, mounts the reader screen
  * again, while the operations on the source stay followed, so that an operation started on one
- * version reports its outcome on the next.
+ * version reports its outcome on the next, and the reading session lasts.
  */
 function SourceReader({
   app,
@@ -199,6 +203,15 @@ function SourceReader({
 }) {
   const { connection } = app;
   const tracker = useMemo(() => new OperationTracker(route.sourceId), [route.sourceId]);
+  // One reading session from opening the source to leaving it, across its versions.
+  const [measurement, setMeasurement] = useState<MeasurementSession>();
+  useEffect(() => {
+    const opened = new MeasurementSession(route.sourceId, measurements);
+    setMeasurement(opened);
+    return () => {
+      void opened.close();
+    };
+  }, [route.sourceId]);
   useEffect(
     () =>
       connection.onMessage((message) => {
@@ -212,6 +225,7 @@ function SourceReader({
       app={app}
       sourceId={route.sourceId}
       tracker={tracker}
+      {...(measurement === undefined ? {} : { measurement })}
       {...(route.versionId === undefined
         ? {}
         : {

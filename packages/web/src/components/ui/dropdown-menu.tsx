@@ -7,7 +7,7 @@ export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 
 export function DropdownMenuContent({
   className,
-  sideOffset = 4,
+  sideOffset = 6,
   ...props
 }: ComponentProps<typeof MenuPrimitive.Content>) {
   return (
@@ -15,7 +15,7 @@ export function DropdownMenuContent({
       <MenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-44 rounded-lg border border-line bg-surface p-1 text-[13px] text-ink shadow-[var(--shadow)]",
+          "margent-menu-content z-50 min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
           className,
         )}
         {...props}
@@ -31,7 +31,7 @@ export function DropdownMenuItem({
   return (
     <MenuPrimitive.Item
       className={cn(
-        "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-ink/8 [&_svg]:size-4 [&_svg]:text-ink2",
+        "flex cursor-default items-center gap-2 rounded-[9px] px-2.5 py-1.5 transition-colors duration-100 outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-ink/8 [&_svg]:size-4 [&_svg]:text-ink2",
         className,
       )}
       {...props}

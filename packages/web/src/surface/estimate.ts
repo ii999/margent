@@ -4,7 +4,7 @@
  * the document surface; other blocks are estimated from their structure.
  */
 
-import { blockText, type Block } from "@interleaf/document";
+import { blockText, type Block } from "@margent/document";
 import { layout, prepare, type PreparedText } from "@chenglou/pretext";
 
 const SERIF = '"Iowan Old Style", "Songti SC"';

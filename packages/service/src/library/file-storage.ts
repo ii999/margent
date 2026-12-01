@@ -13,6 +13,7 @@
 //   reader/{profile,history}/<writer>.jsonl       Reader memory
 //   removals/<writer>.jsonl                       Sources removed from the library
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
+//   measurements/<writer>.jsonl                   Counts and IDs that measure reading with the product
 //
 // A version is written into a hidden folder and renamed into place when it is complete. Every file
 // that changes belongs to one writer, so no two writers ever change the same file. The one
@@ -31,18 +32,23 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import {
   ConversationId,
   ConversationRecord,
   HistoryRecord,
+  Action,
   InputKind,
+  ListingState,
+  PatchOperation,
+  SessionId,
+  StartedKind,
   ProfileRecord,
   SourceOrigin,
   PatchSchema,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import {
   entryExists,
@@ -53,10 +59,11 @@ import {
   syncFolder,
   writeFileAtomic,
 } from "./files.js";
-import { ID_PATTERN, newId } from "./ids.js";
+import { ID_PATTERN, MEASUREMENT_KEY_PATTERN, newId } from "./ids.js";
 import type {
   FetchedFiles,
   LibraryStorage,
+  MeasurementRecord,
   NewVersion,
   RemovalsRead,
   SourceRecord,
@@ -115,6 +122,86 @@ const Stamp = {
   counter: Type.Integer({ minimum: 0, exclusiveMaximum: COUNTER_LIMIT }),
   writer: Type.String({ pattern: ID_PATTERN.source }),
 };
+const closed = <Properties extends Record<string, TSchema>>(properties: Properties) =>
+  Type.Object(properties, { additionalProperties: false });
+const UsageLine = Compile(
+  closed({
+    ...Stamp,
+    kind: Type.Literal("usage"),
+    provider: Type.String(),
+    model: Type.String(),
+    operation: Type.String(),
+    sourceId: Type.String({ pattern: ID_PATTERN.source }),
+    input: Type.Number({ minimum: 0 }),
+    output: Type.Number({ minimum: 0 }),
+    cacheRead: Type.Number({ minimum: 0 }),
+    cacheWrite: Type.Number({ minimum: 0 }),
+    reasoning: Type.Optional(Type.Number({ minimum: 0 })),
+    cost: Type.Number({ minimum: 0 }),
+  }),
+);
+const measured = {
+  ...Stamp,
+  at: Type.Integer({ minimum: 0 }),
+  sourceId: Type.String({ pattern: ID_PATTERN.source }),
+};
+const inSession = { ...measured, id: SessionId, sessionId: SessionId };
+const patchKey = Type.String({ pattern: MEASUREMENT_KEY_PATTERN.source });
+/** Every line of a measurement log is closed, so that a line carrying anything more is not read. */
+const MeasurementLine = Compile(
+  Type.Union([
+    closed({
+      ...measured,
+      kind: Type.Literal("started"),
+      sessionId: Type.Optional(SessionId),
+      what: StartedKind,
+      action: Type.Optional(Action),
+    }),
+    closed({ ...inSession, kind: Type.Literal("sessionOpened") }),
+    closed({ ...inSession, kind: Type.Literal("sessionActive") }),
+    closed({ ...inSession, kind: Type.Literal("sessionClosed") }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchDisplayed"),
+      patch: patchKey,
+      operation: PatchOperation,
+      author: Type.Union([Type.Literal("agent"), Type.Literal("reader")]),
+      listing: Type.Optional(ListingState),
+    }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchInspected"),
+      patch: patchKey,
+      how: Type.Union([Type.Literal("peek"), Type.Literal("compare")]),
+    }),
+    closed({
+      ...inSession,
+      kind: Type.Literal("patchOpened"),
+      patch: patchKey,
+      how: Type.Union([Type.Literal("open"), Type.Literal("follow"), Type.Literal("inspect")]),
+    }),
+    closed({
+      ...measured,
+      kind: Type.Literal("patchCreated"),
+      patch: patchKey,
+      operation: PatchOperation,
+      listing: Type.Boolean(),
+    }),
+    closed({
+      ...measured,
+      kind: Type.Literal("patchReverted"),
+      patch: patchKey,
+      how: Type.Union([Type.Literal("removed"), Type.Literal("switchedOff")]),
+    }),
+    closed({
+      ...measured,
+      kind: Type.Literal("readiness"),
+      versionId: Type.String({ pattern: ID_PATTERN.source }),
+      ready: Type.Integer({ minimum: 0 }),
+      total: Type.Integer({ minimum: 0 }),
+    }),
+  ]),
+);
 const conversationId = Compile(ConversationId);
 const conversationLine = Compile(
   Type.Union(
@@ -330,7 +417,7 @@ export class FileStorage implements LibraryStorage {
       }
       if (value.format > LIBRARY_FORMAT) {
         throw new LibraryFormatError(
-          `The library at ${this.#root} has format ${String(value.format)}, which needs a newer version of Interleaf.`,
+          `The library at ${this.#root} has format ${String(value.format)}, which needs a newer version of Margent.`,
         );
       }
     }
@@ -756,11 +843,52 @@ export class FileStorage implements LibraryStorage {
   }
 
   async appendUsage(record: UsageRecord): Promise<void> {
-    const file = join(this.#root, "usage", `${this.#writer}.jsonl`);
+    await this.#appendWriterLog("usage", [record]);
+  }
+
+  readUsage(): Promise<readonly UsageRecord[]> {
+    return this.#readWriterLogs("usage", (value) => UsageLine.Check(value));
+  }
+
+  async appendMeasurements(records: readonly MeasurementRecord[]): Promise<void> {
+    if (records.length > 0) await this.#appendWriterLog("measurements", records);
+  }
+
+  readMeasurements(): Promise<readonly MeasurementRecord[]> {
+    return this.#readWriterLogs("measurements", (value) => MeasurementLine.Check(value));
+  }
+
+  async #appendWriterLog(folder: string, records: readonly Stamped[]): Promise<void> {
+    const file = join(this.#root, folder, `${this.#writer}.jsonl`);
     await this.#serialized(file, async () => {
       await mkdir(dirname(file), { recursive: true });
-      await appendLog(file, [record]);
+      await appendLog(file, records);
     });
+  }
+
+  /**
+   * The complete records of every writer's log in a folder of the library. A line that is not a
+   * record of the kind, such as one a newer version wrote, or a record that names another writer
+   * is left out.
+   */
+  async #readWriterLogs<Record extends Stamped>(
+    folder: string,
+    check: (value: unknown) => value is Record,
+  ): Promise<readonly Record[]> {
+    const records: Record[] = [];
+    const path = join(this.#root, folder);
+    for (const name of await listFolder(path)) {
+      if (!name.endsWith(".jsonl")) continue;
+      const writer = name.slice(0, -6);
+      if (!ID_PATTERN.test(writer)) continue;
+      const text = await readTextIfExists(join(path, name));
+      if (text === undefined) continue;
+      for (const line of text.split("\n").slice(0, -1)) {
+        const value = parseJsonLine(line);
+        if (check(value) && value.writer === writer) records.push(value);
+      }
+    }
+    return records;
   }
 
   readProfileRecords(): Promise<readonly StampedProfileRecord[]> {

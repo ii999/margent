@@ -1,6 +1,6 @@
 // The move of a layer and its rules to a new source version.
-import { compose, type Patch, type SourceVersion } from "@interleaf/document";
-import type { Rule } from "@interleaf/protocol";
+import { compose, type Patch, type SourceVersion } from "@margent/document";
+import type { Rule } from "@margent/protocol";
 import { describe, expect, it } from "vitest";
 import { ruleSetOf, type UnstampedRuleRecord } from "./rule-records.js";
 import type { SourceRecord } from "./storage.js";

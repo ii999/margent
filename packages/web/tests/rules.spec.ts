@@ -6,15 +6,14 @@ import type {
   Patch,
   RewritePatch,
   Verification,
-} from "@interleaf/document";
-import type {
-  AgentStatus,
-  GlossReport,
-  Rule,
-  RuleParameters,
-  RuleScope,
-} from "@interleaf/protocol";
+} from "@margent/document";
+import type { AgentStatus, GlossReport, Rule, RuleParameters, RuleScope } from "@margent/protocol";
 import { library, passage, sourceId, versionId } from "./library.js";
+
+/** The ID of a window's reading session, which rule requests name. */
+const SESSION = expect.stringMatching(
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+);
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const RUST = "11111111-1111-4111-8111-111111111111";
@@ -220,6 +219,7 @@ test("the rule list counts the blocks a rule's enabled patches modify in the cur
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
 
+  await page.getByRole("button", { name: "Contents" }).click();
   await page
     .getByRole("navigation", { name: "Contents" })
     .getByRole("button", { name: "Later" })
@@ -297,6 +297,7 @@ test("Make a rule previews a rule on the selected block, and its promotion contr
         parameters: { kind: "codeTranslation", language: "rust" },
         wording: "Keep the comments",
         scope: { kind: "block", blockId: "c1" },
+        readingSession: SESSION,
       },
     ]);
   await expect(panel).toBeHidden();
@@ -370,7 +371,7 @@ test("a failed preview reports its message", async ({ page, context }) => {
   await expect.poll(() => peer.ruleRequests.created.length).toBe(1);
   const created = peer.rules[0];
   if (created === undefined) throw new Error("No rule was created");
-  expect(created.parameters).toEqual({ kind: "gloss", subjects: ["terms"] });
+  expect(created.parameters).toEqual({ kind: "gloss", subjects: ["terms"], language: "en" });
   peer.ruleEvent({
     type: "ruleApplied",
     sourceId,
@@ -410,7 +411,10 @@ test("the rule list pauses, restricts, rewords, retries, and deletes a rule, and
     .toEqual([{ ruleId: RUST, body: { state: "paused" } }]);
   await expect(entry).toContainText("Paused");
   await entry.getByRole("button", { name: "Resume" }).click();
-  await expect.poll(() => peer.ruleRequests.updated.at(-1)?.body).toEqual({ state: "active" });
+  // The resume names the reading session, in which the service counts the start.
+  await expect
+    .poll(() => peer.ruleRequests.updated.at(-1)?.body)
+    .toEqual({ state: "active", readingSession: SESSION });
 
   const scope = entry.getByRole("group", { name: "Scope" });
   await expect(scope.getByRole("button", { name: "The document" })).toHaveAttribute(
@@ -483,9 +487,10 @@ test("the rule list pauses, restricts, rewords, retries, and deletes a rule, and
     .toEqual([
       {
         versionId,
-        parameters: { kind: "gloss", subjects: ["terms", "people"] },
+        parameters: { kind: "gloss", subjects: ["terms", "people"], language: "en" },
         wording: "Only before the first chapter",
         scope: { kind: "document" },
+        readingSession: SESSION,
       },
     ]);
   await expect(
@@ -506,6 +511,7 @@ test("the rule list pauses, restricts, rewords, retries, and deletes a rule, and
       parameters: { kind: "alongside", mode: "translation", language: "zh-Hans" },
       wording: "",
       scope: { kind: "chapter", chapterId: "examples" },
+      readingSession: SESSION,
     });
 });
 

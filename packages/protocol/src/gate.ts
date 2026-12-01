@@ -3,7 +3,7 @@
  * source that was not scanned at import.
  */
 
-import type { Block } from "@interleaf/document";
+import type { Block } from "@margent/document";
 import { Type, type Static } from "typebox";
 import { Id } from "./library.js";
 

@@ -17,9 +17,9 @@ import {
   toDisplayPosition,
   type Chapter,
   type Selection,
-} from "@interleaf/document";
+} from "@margent/document";
 import katex from "katex";
-import type { ExplainedTerm } from "@interleaf/protocol";
+import type { ExplainedTerm } from "@margent/protocol";
 import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { HeightEstimator } from "./estimate.js";
 import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";
@@ -75,12 +75,19 @@ export interface SurfaceOptions {
   readonly onMarker?: (marker: TermMarker | undefined) => void;
   /** Called when a chapter is shown and when the view settles after scrolling. */
   readonly onReadingView?: (view: ReadingView) => void;
+  /**
+   * Called with the IDs of the patches within the view whenever the view settles, also when the
+   * source range in view is unchanged, such as after a patch arrived or a page turned.
+   */
+  readonly onPatchesShown?: (patchIds: readonly string[]) => void;
   /** Called in the paginated form when the page or its estimated number changes. */
   readonly onPage?: (page: PageReport) => void;
 }
 
 /** Distance in pixels below the top edge of the container at which the top passage is read. */
 const TOP_INSET = 4;
+/** Extra top clearance for explicit reader jumps (TOC, command palette, links) below the floating toolbar. */
+const JUMP_TOP_INSET = 72;
 /** How long the view stays still before it counts as settled after scrolling. */
 const SETTLE_MS = 150;
 /** The shortest interval between two reports of the reading view. */
@@ -108,6 +115,8 @@ export class DocumentSurface {
   #lastReported: ViewPosition | undefined;
   #frame = 0;
   #patchView: PatchView | undefined;
+  /** The timer that samples the patches in view after a chapter or layer is rendered. */
+  #shownTimer = 0;
   #transitionFrame = 0;
   #transitioning = false;
   #focusedBlock: string | undefined;
@@ -711,7 +720,10 @@ export class DocumentSurface {
       if (top === undefined || top < edge - 0.5) low = middle + 1;
       else high = middle;
     }
-    const target = rangeAt(leaf, Math.min(low, length));
+    // When clamping a downward drag (`below`), `low` is the first character on the hidden line
+    // below `band.bottom`; step back by one character so the caret stays on the last visible line.
+    const clamped = below ? Math.max(0, low - 1) : Math.min(low, length);
+    const target = rangeAt(leaf, clamped);
     selection.setBaseAndExtent(
       selection.anchorNode,
       selection.anchorOffset,
@@ -812,6 +824,47 @@ export class DocumentSurface {
     return { first: id(first), last: id(last), ahead: id(ahead) };
   }
 
+  /**
+   * The IDs of the patches shown within the view: their marks, rewritten blocks, inserted blocks,
+   * margin notes, and open popovers. In the paginated view, content outside the page's band is
+   * clipped and does not count; an open popover lies in the top layer above the page.
+   */
+  patchesInView(): string[] {
+    const article = this.#article;
+    if (article === undefined) return [];
+    const view = this.#options.container.getBoundingClientRect();
+    const band = this.#pages?.band();
+    const page =
+      band === undefined
+        ? view
+        : {
+            top: Math.max(view.top, band.top),
+            bottom: Math.min(view.bottom, band.bottom),
+            left: view.left,
+            right: view.right,
+          };
+    const ids = new Set<string>();
+    for (const element of article.querySelectorAll<HTMLElement>(
+      "[data-patch], [data-shown-patch]",
+    )) {
+      const id = element.dataset["patch"] ?? element.dataset["shownPatch"];
+      if (id === undefined || ids.has(id) || element.closest("[hidden]") !== null) continue;
+      const popover = element.popover !== null;
+      if (popover && !element.matches(":popover-open")) continue;
+      const bounds = popover ? view : page;
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (
+        rect.bottom > bounds.top &&
+        rect.top < bounds.bottom &&
+        rect.right > bounds.left &&
+        rect.left < bounds.right
+      )
+        ids.add(id);
+    }
+    return [...ids];
+  }
+
   /** Reports the reading view after the view settles, at most once per interval. */
   #scheduleView(): void {
     window.clearTimeout(this.#viewTimer);
@@ -826,6 +879,7 @@ export class DocumentSurface {
 
   #reportView(always: boolean): void {
     const view = this.readingView();
+    this.#options.onPatchesShown?.(this.patchesInView());
     if (view === undefined) return;
     const key = JSON.stringify(view);
     if (!always && key === this.#viewReported) return;
@@ -867,6 +921,11 @@ export class DocumentSurface {
       this.#resizeObserver.observe(block);
     }
     if (this.#form === "scroll") this.#estimate();
+    // A new layer or chapter can show patches although the source range in view stays the same.
+    window.clearTimeout(this.#shownTimer);
+    this.#shownTimer = window.setTimeout(() => {
+      this.#options.onPatchesShown?.(this.patchesInView());
+    }, SETTLE_MS);
   }
 
   /**
@@ -1124,14 +1183,13 @@ export class DocumentSurface {
     // measure. Showing it for the measurement lays it out; once it is in the view it stays so.
     const block = topLevelBlock(element);
     block.style.contentVisibility = "visible";
+    const inset = options.flash === true ? JUMP_TOP_INSET : TOP_INSET;
     const place = (): void => {
       const top =
         (position.offset > 0 && element.dataset["leaf"] !== undefined
           ? lineTopAt(element, position.offset)
           : undefined) ?? element.getBoundingClientRect().top;
-      this.#setScroll(
-        container.scrollTop + top - container.getBoundingClientRect().top - TOP_INSET,
-      );
+      this.#setScroll(container.scrollTop + top - container.getBoundingClientRect().top - inset);
     };
     // The first placement lays out the blocks around the target; their actual heights may differ
     // from the prediction, so the target is placed again once they are known.
@@ -1186,6 +1244,7 @@ export class DocumentSurface {
 
   destroy(): void {
     window.clearTimeout(this.#viewTimer);
+    window.clearTimeout(this.#shownTimer);
     this.#clear();
     this.#resizeObserver.disconnect();
     this.#mathObserver.disconnect();

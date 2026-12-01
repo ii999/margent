@@ -1,9 +1,4 @@
-import {
-  createAnchor,
-  createLayer,
-  type PatchLayer,
-  type SourceVersion,
-} from "@interleaf/document";
+import { createAnchor, createLayer, type PatchLayer, type SourceVersion } from "@margent/document";
 import { describe, expect, it } from "vitest";
 import { selectionKind } from "./selection-kind.js";
 

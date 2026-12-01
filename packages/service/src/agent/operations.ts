@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  blockText,
   createAnchor,
   indexLeafBlocks,
   resolveAnchor,
@@ -15,7 +16,7 @@ import {
   type Block,
   type LeafBlock,
   type Patch,
-} from "@interleaf/document";
+} from "@margent/document";
 import {
   LANDING_FORMS,
   TERM_LIMIT,
@@ -28,7 +29,7 @@ import {
   type OperationOutcome,
   type OperationRequest,
   type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
@@ -38,22 +39,26 @@ import {
   explanationDependencies,
   type ExplanationDependencies,
 } from "../library/memory-records.js";
-import { versionTextOf } from "../rules/chain.js";
 import type { AgentSettings } from "./agent.js";
 import type { Credentials } from "./credentials.js";
-import { assembleContext, conceptLineage, readableBlocks } from "./context.js";
+import {
+  assembleContext,
+  readableBlocks,
+  resolveActiveBlock,
+  resolveContextSelectionRange,
+} from "./context.js";
 import type { Listings } from "./listings.js";
 import { answerBlocks, historyBody, historyText, insertedAnswer, replacementOf } from "./output.js";
+import { actionInstruction, actionPrompt, readerMemoryPrompt, systemPrompt } from "./prompts.js";
 import {
-  ACTION_SPECS,
-  actionPrompt,
-  maxTokens,
-  memoryBudget,
-  readerMemoryPrompt,
-  systemPrompt,
-  targetWords,
-} from "./prompts.js";
+  actionContextProfile,
+  actionMemoryPolicy,
+  actionOutputSpec,
+  actionReasoning,
+  type ReasoningLevel,
+} from "./policy.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
+import { startMeasurement } from "../measurement/measurement.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
 const KEPT_POPOVERS = 100;
@@ -86,6 +91,8 @@ interface RunningOperation {
   };
   /** For a translation of a whole code listing, the language its rewrite is verified in. */
   readonly listingLanguage?: string;
+  /** Source IDs of retained inferred profile entries whose removal must escalate Gate taint. */
+  readonly profileOriginSourceIds: ReadonlySet<string>;
   readonly controller: AbortController;
   cancellable: boolean;
   text: string;
@@ -98,6 +105,7 @@ interface KeptPopover {
   readonly body: readonly Block[];
   readonly text: string;
   readonly trigger?: "conversation";
+  readonly untrusted?: boolean;
 }
 
 export interface OperationsOptions {
@@ -211,14 +219,23 @@ export class Operations {
         : undefined;
     const visible = readableBlocks(source, summary.fiction, target.id, positionBlock);
 
-    const spec = ACTION_SPECS[action];
     const flagged = new Set(
       (await library.flagged(sourceId, current.versionId)).map((passage) => passage.blockId),
     );
-    const lineage =
-      kind === "word" && (action === "meaning" || action === "background")
-        ? conceptLineage(source, target.id, selectionText, flagged)
-        : undefined;
+    const activeView = resolveActiveBlock(source, current.layer, exact.value.anchor);
+    const selectionRange = resolveContextSelectionRange(
+      source,
+      current.layer,
+      exact.value.anchor,
+      activeView,
+    );
+    const displayedBlockText = activeView?.displayedText ?? blockText(target);
+    const isWholeBlock = selectionText.trim() === displayedBlockText.trim();
+    const isInlineCode = kind === "code" && target.type !== "codeListing";
+    const wantsLineage =
+      (action === "meaning" || action === "background") &&
+      (kind === "word" || kind === "character");
+    const tokenBudget = settings.tokenBudget();
     const context = assembleContext({
       sourceId,
       source,
@@ -226,17 +243,27 @@ export class Operations {
       fiction: summary.fiction,
       selectionBlockId: target.id,
       ...(positionBlock === undefined ? {} : { positionBlockId: positionBlock }),
-      scope: spec.scope,
+      profile: actionContextProfile(action),
       contextWindow: model.contextWindow,
+      maxOutputTokens: model.maxTokens,
+      tokenBudget,
       flagged,
+      ...(activeView === undefined ? {} : { activeBlocks: new Map([[target.id, activeView]]) }),
+      ...(wantsLineage ? { lineageTerm: selectionText } : {}),
+      ...(action === "character" ? { characterName: selectionText } : {}),
+      selectionQuote: selectionText,
+      ...(selectionRange === undefined ? {} : { selectionRange }),
+    });
+    const outputSpec = actionOutputSpec(action, selectionText, {
+      selectionKind: kind,
+      characterMatches: context.characterMatches,
     });
     const term = kind === "word" || kind === "character" ? selectionText : undefined;
     const listingLanguage =
       action === "translation" &&
       request.language !== undefined &&
       target.type === "codeListing" &&
-      selectionText ===
-        versionTextOf(sourceId, current.layer, target, exact.value.anchor.transformId)?.trim()
+      isWholeBlock
         ? request.language
         : undefined;
     const recordsExplanation =
@@ -256,7 +283,9 @@ export class Operations {
         ...(term === undefined ? {} : { term }),
         ...(summary.fiction ? { visible } : {}),
       },
-      memoryBudget(model.contextWindow),
+      actionMemoryPolicy(action, summary.fiction),
+      model.contextWindow,
+      { tier: tokenBudget, maxOutputTokens: model.maxTokens },
     );
     await memory.record({
       kind: "asked",
@@ -265,6 +294,16 @@ export class Operations {
       blockId: target.id,
       via: action,
     });
+    const requestDescription = actionInstruction({
+      action,
+      selectionKind: kind,
+      selection: selectionText,
+      isWholeBlock,
+      isInlineCode,
+      ...(request.language === undefined ? {} : { codeLanguage: request.language }),
+      characterMatches: context.characterMatches,
+      readerLanguage: request.readerLanguage,
+    });
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,
@@ -272,11 +311,12 @@ export class Operations {
         sourceId,
         inContext: new Set([sourceId]),
         memory: snapshot,
-        untrusted: summary.trust === "untrusted" || memoryPrompt.untrusted,
+        untrusted:
+          summary.trust === "untrusted" ||
+          memoryPrompt.untrusted ||
+          [...memoryPrompt.profileOriginSourceIds].some((dep) => library.isSourceRemoved(dep)),
         request: {
-          request: spec.instruction(
-            request.language === undefined ? {} : { language: request.language },
-          ),
+          request: requestDescription,
           subject: selectionText,
         },
         model,
@@ -290,7 +330,7 @@ export class Operations {
       action,
       form: LANDING_FORMS[action],
       anchor: selection.anchor,
-      targetWords: targetWords(action, selectionText),
+      targetWords: outputSpec.targetWords,
       ...(recordsExplanation
         ? {
             explanation: {
@@ -303,6 +343,7 @@ export class Operations {
           }
         : {}),
       ...(listingLanguage === undefined ? {} : { listingLanguage }),
+      profileOriginSourceIds: memoryPrompt.profileOriginSourceIds,
       controller: new AbortController(),
       cancellable: true,
       text: "",
@@ -314,23 +355,33 @@ export class Operations {
 
     const run = this.#run(operation, target, {
       model,
-      systemPrompt: systemPrompt(summary.title, context),
+      systemPrompt: systemPrompt(summary.title, context, {
+        form: outputSpec.form,
+        fiction: summary.fiction,
+      }),
       prompt: actionPrompt({
         action,
+        selectionKind: kind,
         selection: selectionText,
+        selectionBlockId: target.id,
+        isWholeBlock,
+        isInlineCode,
         context,
         readerLanguage: request.readerLanguage,
         memory: [memoryPrompt.profile, memoryPrompt.history],
-        ...(lineage === undefined ? {} : { lineage }),
         ...(request.language === undefined ? {} : { codeLanguage: request.language }),
       }),
-      maxTokens: maxTokens(action, selectionText),
+      maxAnswerTokens: outputSpec.maxAnswerTokens,
+      reasoning: actionReasoning(action, selectionText, target.type),
       cacheKey: context.cacheKey,
     }).finally(() => {
       this.#running.delete(operation.id);
       this.#settled.delete(run);
     });
     this.#settled.add(run);
+    library.measure(
+      startMeasurement(sourceId, request.readingSession, "operation", request.action),
+    );
     return { status: 200, body: { operationId: operation.id } };
   }
 
@@ -529,7 +580,8 @@ export class Operations {
       readonly model: { readonly provider: string; readonly id: string };
       readonly systemPrompt: string;
       readonly prompt: string;
-      readonly maxTokens: number;
+      readonly maxAnswerTokens: number;
+      readonly reasoning: ReasoningLevel;
       readonly cacheKey: string;
     },
   ): Promise<void> {
@@ -607,6 +659,20 @@ export class Operations {
     }
   }
 
+  async #hasUntrustedOrigin(origins: ReadonlySet<string>): Promise<boolean> {
+    if (origins.size === 0) return false;
+    const { library } = this.#options;
+    const trusts = await Promise.all(
+      [...origins].map(async (dep) =>
+        library.isSourceRemoved(dep) ? undefined : (await library.summary(dep))?.trust,
+      ),
+    );
+    return (
+      trusts.some((trust) => trust !== "ownWriting") ||
+      [...origins].some((dep) => library.isSourceRemoved(dep))
+    );
+  }
+
   /** Commits the result, or keeps it as a popover. */
   async #land(
     operation: RunningOperation,
@@ -615,12 +681,24 @@ export class Operations {
   ): Promise<OperationOutcome> {
     const header = this.#header(operation.anchor);
     const signal = operation.controller.signal;
+    let untrusted =
+      operation.gate.untrusted ||
+      (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds));
     const gated = <T>(content: T): Promise<T> =>
-      this.#options.gate.apply(content, { ...operation.gate, signal });
+      this.#options.gate.apply(content, {
+        ...operation.gate,
+        untrusted,
+        signal,
+      });
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
-        const body = await gated(answerBlocks(text, header.id, operation.hasLocation));
+        let body = await gated(answerBlocks(text, header.id, operation.hasLocation));
+        if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
+          untrusted = true;
+          body = await gated(answerBlocks(text, header.id, operation.hasLocation));
+        }
+        // Check abort synchronously immediately before crossing the non-cancellable boundary.
         signal.throwIfAborted();
         operation.cancellable = false;
         this.#keepPopover(operation.id, {
@@ -629,25 +707,37 @@ export class Operations {
           anchor: operation.anchor,
           body,
           text,
+          untrusted,
         });
-        await this.#recordExplanation(operation, body);
+        await this.#recordExplanation(operation, body, untrusted);
         return { kind: "popover", body };
       }
-      case "insertBlocks":
+      case "insertBlocks": {
+        let blocks = await gated(insertedAnswer(text, header.id, operation.hasLocation));
+        if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
+          untrusted = true;
+          blocks = await gated(insertedAnswer(text, header.id, operation.hasLocation));
+        }
         patch = {
           ...header,
           kind: "annotation",
           operation: "insertBlocks",
-          blocks: await gated(insertedAnswer(text, header.id, operation.hasLocation)),
+          blocks,
         };
         break;
+      }
       case "rewrite": {
         const language = operation.listingLanguage;
+        let replacement = await gated(replacementOf(text, target, operation.hasLocation));
+        if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
+          untrusted = true;
+          replacement = await gated(replacementOf(text, target, operation.hasLocation));
+        }
         patch = {
           ...header,
           kind: "transform",
           operation: "rewrite",
-          replacement: await gated(replacementOf(text, target, operation.hasLocation)),
+          replacement,
           // A rewrite of a whole listing is verified after it lands.
           ...(language === undefined
             ? {}
@@ -680,7 +770,7 @@ export class Operations {
       return { kind: "failed", reason: versionChanged ? "sourceUpdated" : "rejected" };
     }
     if (patch.operation === "insertBlocks") {
-      await this.#recordExplanation(operation, patch.blocks);
+      await this.#recordExplanation(operation, patch.blocks, untrusted);
     }
     if (patch.operation === "rewrite" && operation.listingLanguage !== undefined) {
       this.#track(
@@ -701,10 +791,19 @@ export class Operations {
   async #recordExplanation(
     operation: RunningOperation,
     delivered: readonly Block[],
+    untrusted: boolean,
   ): Promise<void> {
     const explanation = operation.explanation;
     if (explanation === undefined) return;
     try {
+      let effectiveUntrusted = untrusted;
+      if (!effectiveUntrusted) {
+        try {
+          effectiveUntrusted = await this.#hasUntrustedOrigin(operation.profileOriginSourceIds);
+        } catch {
+          effectiveUntrusted = true;
+        }
+      }
       const body = historyBody(delivered);
       await this.#options.library.readerMemory.record({
         kind: "explained",
@@ -715,7 +814,7 @@ export class Operations {
         action: operation.action,
         text: historyText(body),
         body,
-        ...(operation.gate.untrusted ? { untrustedContext: true } : {}),
+        ...(effectiveUntrusted ? { untrustedContext: true } : {}),
         ...explanation.dependencies,
       });
     } catch (error) {

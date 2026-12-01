@@ -6,7 +6,7 @@
  * content are fetched at import, so that displaying the page later sends no request to the site.
  */
 
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 import { Readability } from "@mozilla/readability";
 import { fromHtml } from "hast-util-from-html";
 import { parseHTML } from "linkedom";

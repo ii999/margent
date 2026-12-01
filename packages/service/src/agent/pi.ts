@@ -9,12 +9,15 @@
 // reveals nothing about the reader, because pi appends it to every system prompt.
 
 import {
+  getSupportedThinkingLevels,
   InMemoryCredentialStore,
   InMemoryModelsStore,
   type Api,
   type AssistantMessage,
   type Model,
   type Provider,
+  type ThinkingBudgets,
+  type ThinkingLevel,
   type Usage,
 } from "@earendil-works/pi-ai";
 import {
@@ -30,6 +33,7 @@ import {
   type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { Credentials } from "./credentials.js";
+import type { ReasoningLevel } from "./policy.js";
 import type { Endpoint } from "./providers.js";
 import { MissingCredentialError, ProviderError } from "./runtime.js";
 import type {
@@ -46,6 +50,168 @@ import { REMEMBER_ABOUT_READER } from "./tools.js";
 
 /** The working directory pi reports to the model. */
 const WORKING_DIRECTORY = "/";
+
+const ORDERED_THINKING_LEVELS: readonly ThinkingLevel[] = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+/** Default token budgets for token-budget reasoning providers in sessions and completions. */
+const SESSION_THINKING_BUDGETS: ThinkingBudgets = {
+  minimal: 1_024,
+  low: 2_048,
+  medium: 4_096,
+  high: 12_288,
+};
+
+/**
+ * Extra output ceiling added for providers whose `maxTokens` covers both reasoning and visible
+ * answer tokens. Covers every `ThinkingLevel` key so clamping never produces NaN.
+ */
+const SHARED_CEILING_HEADROOM: Readonly<Record<ThinkingLevel, number>> = {
+  minimal: 4_096,
+  low: 6_144,
+  medium: 12_288,
+  high: 20_480,
+  xhigh: 32_768,
+  max: 32_768,
+};
+
+/** Minimum base `maxTokens` for Anthropic budget-based thinking so pi-ai preserves the thinking budget. */
+const ANTHROPIC_MIN_ANSWER_TOKENS = 1_024;
+
+/**
+ * Resolves `requested` against `model`'s supported thinking levels by preferring equal or lower
+ * non-`"off"` levels before falling back upward. Avoids pi-ai's upward-first `clampThinkingLevel`,
+ * which would promote `"xhigh"` to `"max"` or `"medium"` to `"high"` on models that skip levels.
+ */
+export function resolveModelThinkingLevel(
+  model: Model<Api>,
+  requested: ReasoningLevel,
+): ThinkingLevel | undefined {
+  if (!model.reasoning) return undefined;
+  const supported = getSupportedThinkingLevels(model).filter(
+    (level): level is ThinkingLevel => level !== "off",
+  );
+  if (supported.length === 0) return undefined;
+  const requestedIndex = ORDERED_THINKING_LEVELS.indexOf(requested);
+  for (let i = requestedIndex; i >= 0; i -= 1) {
+    const candidate = ORDERED_THINKING_LEVELS[i];
+    if (candidate !== undefined && supported.includes(candidate)) return candidate;
+  }
+  for (let i = requestedIndex + 1; i < ORDERED_THINKING_LEVELS.length; i += 1) {
+    const candidate = ORDERED_THINKING_LEVELS[i];
+    if (candidate !== undefined && supported.includes(candidate)) return candidate;
+  }
+  return supported[0];
+}
+
+const PI_CONTEXT_SAFETY_TOKENS = 4_096;
+const PI_CONTEXT_SAFETY_RATIO = 0.15;
+const PI_MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768;
+const PI_CHARS_PER_TOKEN = 3.5;
+
+function estimatePiInputTokens(systemPrompt: string, prompt: string): number {
+  return (
+    (systemPrompt === "" ? 0 : Math.ceil(systemPrompt.length / PI_CHARS_PER_TOKEN)) +
+    Math.ceil(prompt.length / PI_CHARS_PER_TOKEN)
+  );
+}
+
+/** Matches pi-ai's `clampMaxTokensToContext` so reported limits match what the provider receives. */
+function clampMaxTokensToContext(
+  model: Model<Api>,
+  inputTokens: number | undefined,
+  maxTokens: number,
+): number {
+  if (inputTokens === undefined || model.contextWindow <= 0) return Math.max(1, maxTokens);
+  const margin = Math.max(
+    PI_CONTEXT_SAFETY_TOKENS,
+    Math.ceil(inputTokens * PI_CONTEXT_SAFETY_RATIO),
+  );
+  let room = model.contextWindow - inputTokens - margin;
+  if (room < PI_MIN_OUTPUT_WITH_RATIO_MARGIN) {
+    room = Math.min(
+      PI_MIN_OUTPUT_WITH_RATIO_MARGIN,
+      model.contextWindow - inputTokens - PI_CONTEXT_SAFETY_TOKENS,
+    );
+  }
+  return Math.min(maxTokens, Math.max(1, room));
+}
+
+function extractPayloadMaxTokens(payload: unknown): number | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const record = payload as Record<string, unknown>;
+  for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  }
+  for (const nestedKey of ["generationConfig", "config"]) {
+    const nested = record[nestedKey];
+    if (typeof nested === "object" && nested !== null) {
+      const value = (nested as Record<string, unknown>)["maxOutputTokens"];
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+    }
+  }
+  return undefined;
+}
+
+/** Provider-safe `streamSimple` token ceiling and thinking options for one completion call. */
+export function resolveCompletionBudget(
+  model: Model<Api>,
+  maxAnswerTokens: number,
+  requested: ReasoningLevel,
+  inputTokens?: number,
+): {
+  readonly maxTokens: number;
+  readonly effectiveMaxTokens: number;
+  readonly reasoning?: ThinkingLevel;
+  readonly thinkingBudgets?: ThinkingBudgets;
+} {
+  const safeAnswer = Math.max(1, maxAnswerTokens);
+  const reasoning = resolveModelThinkingLevel(model, requested);
+  if (reasoning === undefined) {
+    const maxTokens = Math.min(safeAnswer, model.maxTokens);
+    return {
+      maxTokens,
+      effectiveMaxTokens: clampMaxTokensToContext(model, inputTokens, maxTokens),
+    };
+  }
+  const thinkingBudgets: ThinkingBudgets =
+    requested === "xhigh"
+      ? { ...SESSION_THINKING_BUDGETS, high: 24_576 }
+      : SESSION_THINKING_BUDGETS;
+  const forceAdaptive =
+    model.compat !== undefined &&
+    "forceAdaptiveThinking" in model.compat &&
+    model.compat.forceAdaptiveThinking === true;
+  const anthropicAddsBudget = model.api === "anthropic-messages" && !forceAdaptive;
+  if (anthropicAddsBudget) {
+    const maxTokens = Math.min(Math.max(ANTHROPIC_MIN_ANSWER_TOKENS, safeAnswer), model.maxTokens);
+    const budgetKey: keyof ThinkingBudgets =
+      reasoning === "xhigh" || reasoning === "max" ? "high" : reasoning;
+    const budget = thinkingBudgets[budgetKey] ?? 0;
+    const clampedBase = clampMaxTokensToContext(model, inputTokens, maxTokens);
+    const adjusted = Math.min(clampedBase + budget, model.maxTokens);
+    return {
+      maxTokens,
+      effectiveMaxTokens: clampMaxTokensToContext(model, inputTokens, adjusted),
+      reasoning,
+      thinkingBudgets,
+    };
+  }
+  const maxTokens = Math.min(safeAnswer + SHARED_CEILING_HEADROOM[reasoning], model.maxTokens);
+  return {
+    maxTokens,
+    effectiveMaxTokens: clampMaxTokensToContext(model, inputTokens, maxTokens),
+    reasoning,
+    thinkingBudgets,
+  };
+}
 
 function omitMemoryToolArguments(
   messages: SessionBeforeCompactEvent["preparation"]["messagesToSummarize"],
@@ -71,7 +237,7 @@ function protectMemoryInCompaction(event: unknown): Promise<void> {
   return Promise.resolve();
 }
 
-const COMPACTION_EXTENSION = "<interleaf-compaction>";
+const COMPACTION_EXTENSION = "<margent-compaction>";
 
 /** A resource loader that discovers nothing and supplies the service's system prompt. */
 class ReadingResourceLoader implements ResourceLoader {
@@ -258,7 +424,7 @@ export class PiRuntime implements AgentRuntime {
 
   /**
    * Fails unless the reader's credential for `providerId` is set on pi. Without one, pi would look
-   * for a key in the environment, which the reader never handed to Interleaf.
+   * for a key in the environment, which the reader never handed to Margent.
    */
   async #requireCredential(providerId: string): Promise<void> {
     await this.#synchronized;
@@ -348,12 +514,15 @@ export class PiRuntime implements AgentRuntime {
       const entryId = manager.appendMessage(message);
       if (entry.id !== undefined) restoredIds.set(entryId, entry.id);
     }
+    const initialThinking =
+      resolveModelThinkingLevel(current.model, options.thinkingLevel) ?? "off";
     const { session } = await createAgentSession({
       cwd: WORKING_DIRECTORY,
       model: current.model,
-      thinkingLevel: "off",
+      thinkingLevel: initialThinking,
       modelRuntime: runtime,
       settingsManager: SettingsManager.inMemory({
+        thinkingBudgets: SESSION_THINKING_BUDGETS,
         compaction: {
           reserveTokens: Math.min(16384, Math.floor(current.model.contextWindow / 4)),
           keepRecentTokens: Math.min(20000, Math.floor(current.model.contextWindow / 3)),
@@ -457,6 +626,16 @@ export class PiRuntime implements AgentRuntime {
           });
         }
         current = next;
+        // Apply per-turn thinking level AFTER `session.setModel`, which resets thinking level for
+        // the new model, and restore the session baseline on turns that omit an override.
+        const turnThinking =
+          resolveModelThinkingLevel(
+            current.model,
+            nextTurn?.thinkingLevel ?? options.thinkingLevel,
+          ) ?? "off";
+        if (session.thinkingLevel !== turnThinking) {
+          session.setThinkingLevel(turnThinking);
+        }
         const signal = nextTurn?.signal;
         signal?.throwIfAborted();
         turn = nextTurn;
@@ -502,6 +681,14 @@ async function complete(
   model: Model<Api>,
   request: CompletionRequest,
 ): Promise<CompletionOutcome> {
+  const inputTokens = estimatePiInputTokens(request.systemPrompt, request.prompt);
+  const budget = resolveCompletionBudget(
+    model,
+    request.maxAnswerTokens,
+    request.reasoning,
+    inputTokens,
+  );
+  let observedMaxTokens: number | undefined;
   const stream = runtime.streamSimple(
     model,
     {
@@ -509,10 +696,18 @@ async function complete(
       messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
     },
     {
-      maxTokens: Math.min(request.maxTokens, model.maxTokens),
+      maxTokens: budget.maxTokens,
+      ...(budget.reasoning === undefined
+        ? {}
+        : { reasoning: budget.reasoning, thinkingBudgets: budget.thinkingBudgets }),
       signal: request.signal,
       sessionId: request.cacheKey,
       timeoutMs: 120_000,
+      onPayload: (payload) => {
+        const limit = extractPayloadMaxTokens(payload);
+        if (limit !== undefined) observedMaxTokens = limit;
+        return undefined;
+      },
     },
   );
   for await (const event of stream) {
@@ -535,6 +730,7 @@ async function complete(
         text: textOf(message),
         usage,
         cutOff: message.stopReason === "length",
+        maxTokens: observedMaxTokens ?? budget.effectiveMaxTokens,
       };
   }
 }
@@ -586,6 +782,7 @@ function callUsageFor(model: { provider: string; id: string }, usage: Usage): Ca
     output: usage.output,
     cacheRead: usage.cacheRead,
     cacheWrite: usage.cacheWrite,
+    ...(usage.reasoning !== undefined && usage.reasoning > 0 ? { reasoning: usage.reasoning } : {}),
     cost: usage.cost.total,
   };
 }

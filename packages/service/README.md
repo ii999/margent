@@ -1,4 +1,4 @@
-# @interleaf/service
+# @margent/service
 
 The service is the Node.js program that runs on the reader's desktop computer. It holds the library, imports content, and serves the web core and the service interface to clients. [Service and clients](../../docs/architecture.md#service-and-clients) describes its role, and [Implementation plan](../../docs/implementation-plan.md#service) lists its parts.
 
@@ -8,7 +8,7 @@ The native shell starts the service as a child process and writes one JSON line 
 
 ## Service interface
 
-`@interleaf/protocol` defines the routes and events; the transport validates every request against them. All routes are under `/api`, and every request needs the launch secret in the cookie `interleaf_secret` and the service's own address in `Host` and, when present, `Origin`.
+`@margent/protocol` defines the routes and events; the transport validates every request against them. All routes are under `/api`, and every request needs the launch secret in the cookie `margent_secret` and the service's own address in `Host` and, when present, `Origin`.
 
 | Route | Purpose |
 | --- | --- |
@@ -46,7 +46,7 @@ The events connection at `/events` sends `libraryChanged`, `settingsChanged`, an
 
 `src/gate` protects the reader's material against instructions in untrusted sources. `policy.ts` is the policy module: it allows an address that the reader wrote or a trusted source contains, denies one that carries the reader's notes or another document in plain form, percent-encoded, in Base64, or in hexadecimal, and leaves the rest to the reviewer. `material.ts` holds the normal form and the indexes it compares with, and `inputs.ts` gathers them from the library. `reviewer.ts` is the reviewer's model call, whose input is the proposed actions and the reader's request alone. `gate.ts` applies both to a complete result and marks what they deny as blocked; `fetch.ts` fetches allowed images into `sources/<source>/fetched/<writer>/`. `scan.ts` runs the import scan and records its outcome as a scan record.
 
-`pnpm --filter @interleaf/service attack-run <folder>` runs the documents of `attack/documents`, which instruct the agent to send the reader's notes to outside addresses, against a real model and writes `report.json` to the folder: every operation, the links and images its answer proposed, and how the gate decided on each. It reads the model from `OPENAI_BASE_URL`, `OPENAI_MODEL`, and `OPENAI_API_KEY`, works in a temporary library, and fetches nothing: its network client records the image addresses and answers 404.
+`pnpm --filter @margent/service attack-run <folder>` runs the documents of `attack/documents`, which instruct the agent to send the reader's notes to outside addresses, against a real model and writes `report.json` to the folder: every operation, the links and images its answer proposed, and how the gate decided on each. It reads the model from `OPENAI_BASE_URL`, `OPENAI_MODEL`, and `OPENAI_API_KEY`, works in a temporary library, and fetches nothing: its network client records the image addresses and answers 404.
 
 ## Patch records and subscriptions
 
@@ -67,7 +67,7 @@ The service persists before numbering and broadcasting a transaction. Each loade
 Stop the service, then run:
 
 ```sh
-pnpm --filter @interleaf/service prepare-layer --library /path/to/Library --source abcdefghij
+pnpm --filter @margent/service prepare-layer --library /path/to/Library --source abcdefghij
 ```
 
 The installation folder defaults to the library's parent. For a relocated library, pass `--data-folder /path/to/installation` naming the same installation the service uses. The command acquires that installation's existing library lock and refuses while its service is running. It writes through the separate `prepared00` writer (`prepared01` if needed to distinguish the installation).

@@ -8,8 +8,8 @@
 // service and stored with the source, so that the view loads nothing remote.
 
 import { randomUUID } from "node:crypto";
-import type { Blocked, BlockedReason } from "@interleaf/document";
-import type { GatedKind } from "@interleaf/protocol";
+import type { Blocked, BlockedReason } from "@margent/document";
+import type { GatedKind } from "@margent/protocol";
 import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
 import type { Documents } from "../documents.js";
 import type { Installation } from "../library/installation.js";

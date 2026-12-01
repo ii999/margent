@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Block, Chapter, Patch } from "@interleaf/document";
+import type { Block, Chapter, Patch } from "@margent/document";
 import { inserted, library, passage, rewritten, sourceId } from "./library.js";
 
 const words = (count: number, seed: number): string =>
@@ -72,7 +72,7 @@ async function openPages(page: Page, textSize: number, firstBlock = "h0") {
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator(`[data-block="${firstBlock}"]`)).toBeAttached();
   await page.evaluate(
-    (size) => window.interleaf?.preferencesChanged({ view: "pages", textSize: size }),
+    (size) => window.margent?.preferencesChanged({ view: "pages", textSize: size }),
     textSize,
   );
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
@@ -298,13 +298,13 @@ test("switching views keeps the passage at the top", async ({ page, context }) =
       element.getBoundingClientRect().top - container.getBoundingClientRect().top;
   });
   await page.waitForTimeout(100);
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
   await expect(page.locator(".page-foot")).toBeVisible();
   const first = (await readPage(page)).visible[0];
   expect(first?.leaf).toBe("p12");
   await turn(page);
   const second = (await readPage(page)).visible[0];
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   const top = await page.evaluate(() => {
     const container = document.querySelector(".reader-scroll");
@@ -562,7 +562,7 @@ test("turning across a chapter end counts on and returns to the page the reader 
       element.getBoundingClientRect().top - container.getBoundingClientRect().top + 40;
   });
   await page.waitForTimeout(100);
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
   await expect(page.locator(".page-foot")).toBeVisible();
   while (!(await lastPage(page))) await turn(page);
   const last = await readPage(page);
@@ -628,7 +628,7 @@ test("switching views inside inserted content keeps that passage at the top", as
     await turn(page);
   }
   expect(start?.leaf).toBe("answer-text");
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   // The scroll view settles once the blocks around the passage are laid out.
   await expect
@@ -686,12 +686,12 @@ for (const [where, order] of [
       expect(line).toBeGreaterThan(0);
     } else {
       // The scrolling view puts the answer's top at the top, and the page begins there.
-      await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+      await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
       await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
       await page.locator(".inserted-block.streaming").evaluate((element) => {
         element.scrollIntoView({ block: "start" });
       });
-      await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+      await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
       await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
       line = 0;
       await expect.poll(firstInAnswer).toBe(line);
@@ -783,11 +783,11 @@ test("a page that continues a table keeps its row across view switches", async (
   const row = await firstRowAtTop(page);
   expect(row).toMatch(/^Row [1-9]/u);
 
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "scroll" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   // The scrolling view settles its position once the heights around it are estimated.
   await expect.poll(() => firstRowAtTop(page)).toBe(row);
-  await page.evaluate(() => window.interleaf?.preferencesChanged({ view: "pages" }));
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
   await expect(page.locator(".page-foot")).toBeVisible();
   await expect.poll(() => firstRowAtTop(page)).toBe(row);
 });

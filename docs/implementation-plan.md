@@ -1,6 +1,6 @@
 # Implementation Plan
 
-This document describes how Interleaf is built: the layout of the repository, the modules and what each one owns, the structural choices that the architecture leaves to implementation, the order of the work, and the conditions under which each milestone counts as complete. It follows the [product and technical decisions](directions.md#product-decisions), which are binding, and the [architecture](architecture.md).
+This document describes how Margent is built: the layout of the repository, the modules and what each one owns, the structural choices that the architecture leaves to implementation, the order of the work, and the conditions under which each milestone counts as complete. It follows the [product and technical decisions](directions.md#product-decisions), which are binding, and the [architecture](architecture.md).
 
 The plan covers stage 1 of the [staged scope](directions.md#staged-scope) on macOS in detail, because that is the first working version and it tests the [assumptions the product rests on](directions.md#assumptions-to-validate). The work after it, which is the remaining e-book formats, the iOS client, stages 2 and 3, and the later platforms, is described in outline together with what it reuses from stage 1.
 

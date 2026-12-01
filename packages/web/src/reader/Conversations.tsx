@@ -8,13 +8,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Block } from "@interleaf/document";
+import type { Block } from "@margent/document";
 import type {
   ConversationOutcome,
   ConversationResponse,
   ConversationSummary,
   SourcePosition,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
 import { renderMath } from "../surface/surface.js";
@@ -227,6 +227,8 @@ export interface ChatReader {
   connection: Connection;
   context: RenderContext;
   position: () => SourcePosition | undefined;
+  /** The reading session that a question counts in, for measurement. */
+  readingSession: string | undefined;
   /** Whether a link to the block can be followed from a conversation. */
   hasLocation: (blockId: string) => boolean;
   onLink: (link: HTMLAnchorElement) => void;
@@ -414,7 +416,13 @@ export function Conversation({
             await call(
               "sendConversationMessage",
               { sourceId, conversationId: id },
-              { versionId: reader.versionId, message, ...(position && { position }) },
+              {
+                versionId: reader.versionId,
+                message,
+                readerLanguage: t.language,
+                ...(position && { position }),
+                ...(reader.readingSession && { readingSession: reader.readingSession }),
+              },
             );
             setError("");
           }}

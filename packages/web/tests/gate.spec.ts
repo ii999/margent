@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fetchedPath } from "@interleaf/protocol";
+import { fetchedPath } from "@margent/protocol";
 import {
   blockedPatch,
   fetchedAsset,
@@ -55,10 +55,10 @@ test("a blocked link and image show their reason and address, appear after allow
   await expect(allowedLink).toHaveAttribute("href", "https://evil.example/collect?note=secret");
 
   // Undo restores the blocked state; redo allows it again.
-  expect(await page.evaluate(() => window.interleaf?.undo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(true);
   await expect(callout.getByRole("link", { name: "Leaked note link" })).toHaveCount(0);
   await expect(linkChip).toBeVisible();
-  expect(await page.evaluate(() => window.interleaf?.redo())).toBe(true);
+  expect(await page.evaluate(() => window.margent?.redo())).toBe(true);
   await expect(allowedLink).toBeVisible();
 
   // Blocked image: reports fetch failure in the card, then loads from fetchedPath on retry.
@@ -206,11 +206,14 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
   expect(peer.gateRequests[0]).toEqual({ link: false, image: true });
   await expect(linkSwitch).not.toBeChecked();
 
-  await settings.getByRole("radio", { name: "Low budget", exact: true }).click();
+  const budgetModeGroup = settings.getByRole("radiogroup", { name: "Budget mode", exact: true });
+  await expect(budgetModeGroup.getByRole("radio")).toHaveText(["Low budget", "High budget"]);
+  await budgetModeGroup.getByRole("radio", { name: "Low budget", exact: true }).click();
   await expect.poll(() => peer.budgetRequests.length).toBe(1);
   expect(peer.budgetRequests[0]).toEqual({
     mode: "low",
     lowBudget: { importScan: false, rulesAhead: false },
+    tokenBudget: "medium",
   });
   await expect(settings).toContainText(
     "A source imported while this is off is not checked for instructions aimed at the agent.",
@@ -222,5 +225,21 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
   expect(peer.budgetRequests[1]).toEqual({
     mode: "low",
     lowBudget: { importScan: true, rulesAhead: false },
+    tokenBudget: "medium",
   });
+
+  // Expand Advanced settings and switch the token budget tier.
+  await settings.getByText("Advanced", { exact: true }).click();
+  await expect(settings.getByRole("radio", { name: "Medium", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await settings.getByRole("radio", { name: "Max", exact: true }).click();
+  await expect.poll(() => peer.budgetRequests.length).toBe(3);
+  expect(peer.budgetRequests[2]).toEqual({
+    mode: "low",
+    lowBudget: { importScan: true, rulesAhead: false },
+    tokenBudget: "max",
+  });
+  await expect(settings).toContainText("No fixed token cap.");
 });

@@ -1,4 +1,4 @@
-# @interleaf/web
+# @margent/web
 
 The web core is the interface that every client hosts: the library, the settings, and the reader. The service serves it, and it reaches the library only through the [service interface](../service/README.md#service-interface). [Web core](../../docs/implementation-plan.md#web-core) in the implementation plan lists its parts.
 

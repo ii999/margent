@@ -11,7 +11,7 @@ import {
   type RouteName,
   type RouteParams,
   type RouteResponse,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 
 export const clientId = crypto.randomUUID();
 
@@ -52,7 +52,7 @@ export async function call<Name extends RouteName>(
           headers: {
             "Content-Type": "application/json",
             ...((name === "startConversation" || name === "sendConversationMessage") && {
-              "X-Interleaf-Client": clientId,
+              "X-Margent-Client": clientId,
             }),
           },
           body: JSON.stringify(body),

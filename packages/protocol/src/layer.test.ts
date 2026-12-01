@@ -1,4 +1,4 @@
-import type { Patch } from "@interleaf/document";
+import type { Patch } from "@margent/document";
 import fc from "fast-check";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";

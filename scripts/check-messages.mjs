@@ -12,7 +12,7 @@ const WEB_CATALOGS = {
     en: "packages/web/src/i18n/messages/en.json",
     "zh-Hans": "packages/web/src/i18n/messages/zh-Hans.json",
 };
-const SHELL_CATALOG = "apps/macos/Interleaf/Localizable.xcstrings";
+const SHELL_CATALOG = "apps/macos/Margent/Localizable.xcstrings";
 const LANGUAGES = Object.keys(WEB_CATALOGS);
 
 const problems = [];

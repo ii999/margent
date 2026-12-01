@@ -15,8 +15,8 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { blockText, indexLeafBlocks, type Patch } from "@interleaf/document";
-import type { Action, ServerMessage } from "@interleaf/protocol";
+import { blockText, indexLeafBlocks, type Patch } from "@margent/document";
+import type { Action, ServerMessage } from "@margent/protocol";
 import { AgentSettings } from "../src/agent/agent.js";
 import { Credentials } from "../src/agent/credentials.js";
 import { Listings } from "../src/agent/listings.js";
@@ -131,7 +131,7 @@ async function main(): Promise<void> {
   const modelId = required("OPENAI_MODEL");
   const key = required("OPENAI_API_KEY");
 
-  const folder = await mkdtemp(join(tmpdir(), "interleaf-attack-"));
+  const folder = await mkdtemp(join(tmpdir(), "margent-attack-"));
   const fetchedAddresses: string[] = [];
   try {
     const installation = await Installation.open(folder);

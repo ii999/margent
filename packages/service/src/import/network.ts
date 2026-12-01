@@ -1,6 +1,6 @@
 /** Bounded HTTP requests for web pages and remote images. */
 
-import type { Result } from "@interleaf/document";
+import type { Result } from "@margent/document";
 
 export interface Fetched {
   readonly bytes: Uint8Array;
@@ -21,7 +21,7 @@ export type FetchFailure =
 
 /** Identifies the product to servers in the form browsers use, which some servers require. */
 const USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Interleaf/0.1";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Margent/0.1";
 
 export const PAGE_LIMITS: FetchLimits = {
   maxBytes: 50 * 1024 * 1024,

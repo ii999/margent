@@ -1,4 +1,4 @@
-export type { Verification } from "@interleaf/document";
+export type { Verification } from "@margent/document";
 export {
   CONCURRENT_VERIFICATIONS,
   WORKSPACE_FOLDER,

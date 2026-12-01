@@ -14,7 +14,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { Id } from "./library.js";
+import { Id, SessionId } from "./library.js";
 import { AnchorSchema, BlockSchema } from "./layer.js";
 import { SourcePosition } from "./document.js";
 
@@ -177,6 +177,8 @@ export const OperationRequest = Type.Object({
   language: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
   /** The reader's interface language as a BCP 47 tag, in which explanations are written. */
   readerLanguage: Type.String({ minLength: 2, maxLength: 35 }),
+  /** The window's reading session, in which the service counts the start for measurement. */
+  readingSession: Type.Optional(SessionId),
 });
 export type OperationRequest = Static<typeof OperationRequest>;
 

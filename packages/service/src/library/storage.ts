@@ -4,15 +4,19 @@
 // be replaced without touching the rest of the service. `FileStorage` is its one adapter, which
 // writes the on-disk format described in docs/architecture.md.
 
-import type { Patch, SourceVersion } from "@interleaf/document";
+import type { Patch, SourceVersion } from "@margent/document";
 import type {
+  Action,
   ConversationRecord,
   HistoryRecord,
   InputKind,
+  MeasurementEvent,
+  PatchOperation,
   ProfileRecord,
   SourceOrigin,
+  StartedKind,
   TrustLevel,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { DiagnosticError } from "../diagnostics.js";
 import type { Stamped } from "./clock.js";
 import type { HistoryErasure } from "./memory-records.js";
@@ -188,9 +192,63 @@ export type UsageRecord = Stamped & {
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
+  /** Reasoning tokens included in `output`, when the provider reported a non-zero count. */
+  readonly reasoning?: number;
   /** The cost in US dollars, from the model catalog's prices. */
   readonly cost: number;
 };
+
+/**
+ * A measurement that the service makes: a start the reader made, which it accepted; a patch that
+ * the agent wrote or a passage conversation, a reader's revert of an agent patch, or the readiness
+ * counts of a reading session of the rule scheduler. It holds IDs and counts, and no text. `patch`
+ * is the opaque key of a patch (`measurementKey`), never its ID.
+ */
+export type ServiceMeasurement =
+  | {
+      readonly kind: "started";
+      readonly sourceId: string;
+      /** The window's reading session that made the request, absent when it named none. */
+      readonly sessionId?: string;
+      readonly what: StartedKind;
+      readonly action?: Action;
+    }
+  | {
+      readonly kind: "patchCreated";
+      readonly sourceId: string;
+      readonly patch: string;
+      readonly operation: PatchOperation;
+      /** Whether the patch is a rewrite of a whole code listing. */
+      readonly listing: boolean;
+    }
+  | {
+      readonly kind: "patchReverted";
+      readonly sourceId: string;
+      readonly patch: string;
+      readonly how: "removed" | "switchedOff";
+    }
+  | {
+      readonly kind: "readiness";
+      readonly sourceId: string;
+      readonly versionId: string;
+      readonly ready: number;
+      readonly total: number;
+    };
+
+/** A window's event as the log keeps it: its patch named by its opaque key. */
+export type StoredMeasurementEvent = MeasurementEvent extends infer Event
+  ? Event extends { readonly patchId: string }
+    ? Omit<Event, "patchId"> & { readonly patch: string }
+    : Event
+  : never;
+
+/**
+ * A line of a writer's measurement log: a measurement of the service or an event of a window, with
+ * `at`, the wall-clock time at which it was observed. The stamp orders the records; `at` places
+ * them in time, since a stamp can run ahead of the clock after a record from another writer.
+ */
+export type MeasurementRecord = Stamped &
+  ((ServiceMeasurement & { readonly at: number }) | StoredMeasurementEvent);
 
 /** A reading position stored as an anchor in a source version. */
 export interface StoredPosition {
@@ -318,6 +376,12 @@ export interface LibraryStorage {
   writePosition(sourceId: string, device: string, position: StoredPosition): Promise<void>;
   /** Appends a record to this writer's usage log. */
   appendUsage(record: UsageRecord): Promise<void>;
+  /** The records of every writer's usage log, in no particular order. */
+  readUsage(): Promise<readonly UsageRecord[]>;
+  /** Appends records to this writer's measurement log. */
+  appendMeasurements(records: readonly MeasurementRecord[]): Promise<void>;
+  /** The records of every writer's measurement log, in no particular order. */
+  readMeasurements(): Promise<readonly MeasurementRecord[]>;
   /**
    * Stores an image that this writer fetched for agent output in a source, named by its content.
    * Returns whether it created the file. Writing a name that exists leaves the file as it is.

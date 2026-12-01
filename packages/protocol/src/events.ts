@@ -14,7 +14,7 @@ export const EVENTS_PATH = "/events";
 
 /** Messages the service sends. */
 export const ServerMessage = Type.Union([
-  Type.Object({ type: Type.Literal("hello"), service: Type.Literal("interleaf") }),
+  Type.Object({ type: Type.Literal("hello"), service: Type.Literal("margent") }),
   Type.Object({ type: Type.Literal("pong"), id: Type.String() }),
   /** The list of sources, or the trust of one of them, changed. */
   Type.Object({ type: Type.Literal("libraryChanged") }),

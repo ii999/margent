@@ -8,13 +8,14 @@
  * the web core never receives a key and cannot change where one is sent.
  */
 
-import type { AgentStatus } from "@interleaf/protocol";
-import { KeyRoundIcon, PlusIcon } from "lucide-react";
+import type { AgentStatus } from "@margent/protocol";
+import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { useT } from "../i18n/i18n.js";
+import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
 
 /** The value of `openCredentials` that opens the shell's form for a new endpoint. */
@@ -71,34 +72,46 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
 
   return (
     <>
-      <section className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("settings.agent")}</h3>
-        <p className="m-0 text-xs text-ink2">{t("settings.agent.description")}</p>
-        <ul className="m-0 grid list-none gap-1 p-0">
+      <section className="grid gap-2.5">
+        <div className="grid gap-0.5">
+          <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+            {t("settings.agent")}
+          </h3>
+          <p className="m-0 text-xs text-ink2">{t("settings.agent.description")}</p>
+        </div>
+
+        <ul className="settings-group m-0 list-none p-0">
           {status?.providers.map((provider) => (
-            <li
-              key={provider.id}
-              className="flex items-center gap-2 rounded-md border border-line px-2 py-1"
-            >
+            <li key={provider.id} className="settings-row">
               <span className="min-w-0 flex-1 text-xs">
-                {provider.name}
-                <span className="ml-2 text-ink3">
-                  {t(
-                    provider.hasCredential
-                      ? "settings.agent.hasKey"
-                      : provider.endpoint !== undefined && !provider.agreed
-                        ? "settings.agent.endpointUnagreed"
-                        : "settings.agent.noKey",
-                  )}
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-ink">{provider.name}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[11px]",
+                      provider.hasCredential ? "bg-accent-tint text-accent" : "bg-chrome text-ink3",
+                    )}
+                  >
+                    {t(
+                      provider.hasCredential
+                        ? "settings.agent.hasKey"
+                        : provider.endpoint !== undefined && !provider.agreed
+                          ? "settings.agent.endpointUnagreed"
+                          : "settings.agent.noKey",
+                    )}
+                  </span>
                 </span>
                 {provider.endpoint !== undefined && (
-                  <span className="block truncate text-ink3">{provider.endpoint.baseUrl}</span>
+                  <span className="mt-0.5 block truncate font-mono text-[11px] text-ink3">
+                    {provider.endpoint.baseUrl}
+                  </span>
                 )}
               </span>
               {shell.canOpenCredentials && provider.endpoint !== undefined && (
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="rounded-full"
                   onClick={() => {
                     shell.openCredentials(provider.id);
                   }}
@@ -110,8 +123,9 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                 provider.endpoint === undefined &&
                 !provider.hasCredential && (
                   <Button
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
+                    className="rounded-full"
                     onClick={() => {
                       shell.openCredentials(provider.id);
                     }}
@@ -122,11 +136,12 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
             </li>
           ))}
         </ul>
+
         {status?.refusedEndpoints.map((refused, index) => (
           <p
             key={refused.id ?? `refused-${String(index)}`}
             role="alert"
-            className="m-0 flex items-center gap-2 rounded-md border border-line bg-warn-tint px-2 py-1 text-xs text-warn"
+            className="m-0 flex items-center gap-2 rounded-[12px] border border-warn/25 bg-warn-tint px-3 py-2 text-xs text-warn"
           >
             <span className="min-w-0 flex-1">
               {t("settings.agent.refused", {
@@ -138,6 +153,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
               <Button
                 variant="ghost"
                 size="sm"
+                className="rounded-full"
                 onClick={() => {
                   if (refused.id !== null) shell.openCredentials(refused.id);
                 }}
@@ -147,73 +163,86 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
             )}
           </p>
         ))}
+
         {shell.canOpenCredentials ? (
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               size="sm"
+              className="rounded-full"
               onClick={() => {
                 shell.openCredentials();
               }}
             >
-              <KeyRoundIcon />
+              <KeyRoundIcon className="size-3.5" />
               {t("settings.agent.manage")}
             </Button>
             <Button
               variant="outline"
               size="sm"
+              className="rounded-full"
               onClick={() => {
                 shell.openCredentials(NEW_ENDPOINT);
               }}
             >
-              <PlusIcon />
+              <PlusIcon className="size-3.5" />
               {t("settings.agent.addEndpoint")}
             </Button>
           </div>
         ) : (
           <p className="m-0 text-xs text-ink3">{t("settings.agent.unavailable")}</p>
         )}
-        <label className="grid gap-1 text-xs">
-          <span className="font-semibold">{t("settings.agent.model")}</span>
-          {status === undefined || status.models.length === 0 ? (
-            <span className="text-ink3">{t("settings.agent.noModel")}</span>
-          ) : (
-            <select
-              className="h-8 rounded-md border border-line bg-surface px-2 text-[13px]"
-              value={chosen}
-              onChange={(event) => {
-                setModel(event.target.value);
-              }}
-            >
-              <option value="">
-                {t("settings.agent.defaultModel", { model: effectiveName ?? "" })}
-              </option>
-              {status.models.map((model) => (
-                <option
-                  key={`${model.provider}/${model.id}`}
-                  value={`${model.provider}/${model.id}`}
-                >
-                  {status.providers.find((provider) => provider.id === model.provider)?.name ??
-                    model.provider}{" "}
-                  · {model.name}
+
+        <div className="settings-group">
+          <label className="settings-row text-xs">
+            <span className="font-medium text-ink">{t("settings.agent.model")}</span>
+            {status === undefined || status.models.length === 0 ? (
+              <span className="text-ink3">{t("settings.agent.noModel")}</span>
+            ) : (
+              <select
+                className="h-8 max-w-[320px] rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
+                value={chosen}
+                onChange={(event) => {
+                  setModel(event.target.value);
+                }}
+              >
+                <option value="">
+                  {t("settings.agent.defaultModel", { model: effectiveName ?? "" })}
                 </option>
-              ))}
-            </select>
-          )}
-        </label>
+                {status.models.map((model) => (
+                  <option
+                    key={`${model.provider}/${model.id}`}
+                    value={`${model.provider}/${model.id}`}
+                  >
+                    {status.providers.find((provider) => provider.id === model.provider)?.name ??
+                      model.provider}{" "}
+                    · {model.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </label>
+        </div>
       </section>
 
-      <section className="grid gap-2">
-        <h3 className="m-0 text-[13px] font-semibold">{t("settings.privacy")}</h3>
-        <p className="m-0 text-xs text-ink2">
-          {names === ""
-            ? t("settings.privacy.none")
-            : t("settings.privacy.agreed", { providers: names })}
-        </p>
-        <div className="grid gap-2 rounded-md border border-line p-3 text-xs text-ink2">
-          <strong className="text-ink">{t("notice.title", { provider: noticeProvider })}</strong>
+      <section className="grid gap-2.5">
+        <div className="grid gap-0.5">
+          <h3 className="m-0 flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+            <ShieldCheckIcon className="size-3.5 text-accent" aria-hidden="true" />
+            {t("settings.privacy")}
+          </h3>
+          <p className="m-0 text-xs text-ink2">
+            {names === ""
+              ? t("settings.privacy.none")
+              : t("settings.privacy.agreed", { providers: names })}
+          </p>
+        </div>
+        <div className="grid gap-2 rounded-[13px] border border-line bg-paper p-4 text-xs leading-relaxed text-ink2">
+          <strong className="text-[13px] text-ink">
+            {t("notice.title", { provider: noticeProvider })}
+          </strong>
           <p className="m-0">{t("notice.intro", { provider: noticeProvider })}</p>
-          <p className="m-0">{t("notice.sent")}</p>
+          <p className="m-0 font-medium text-ink">{t("notice.sent")}</p>
           <ul className="m-0 grid gap-1 pl-4">
             <li>{t("notice.sent.document")}</li>
             <li>{t("notice.sent.selection")}</li>

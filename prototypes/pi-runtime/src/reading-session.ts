@@ -1,4 +1,4 @@
-// Builds pi agent sessions the way the Interleaf service would: no built-in
+// Builds pi agent sessions the way the Margent service would: no built-in
 // coding tools, the reading tools registered in their place, and every
 // input that pi would otherwise discover on disk (resources, settings,
 // credentials, custom models) supplied by the service.

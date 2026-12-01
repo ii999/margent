@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyTransaction, type Patch } from "@interleaf/document";
+import { applyTransaction, type Patch } from "@margent/document";
 import { beforeEach, describe, expect, it } from "vitest";
 import { describeError } from "../diagnostics.js";
 import { COUNTER_LIMIT, HybridClock, MAX_DRIFT } from "./clock.js";
@@ -21,8 +21,8 @@ let data: string;
 let documents: string;
 
 beforeEach(async () => {
-  data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
-  documents = await mkdtemp(join(tmpdir(), "interleaf-documents-"));
+  data = await mkdtemp(join(tmpdir(), "margent-data-"));
+  documents = await mkdtemp(join(tmpdir(), "margent-documents-"));
   await mkdir(join(documents, "mine"));
   await writeFile(join(documents, "mine", "note.md"), NOTE);
   await writeFile(join(documents, "other.md"), NOTE);
@@ -95,6 +95,34 @@ describe("library", () => {
       expect(installation.settings.ownWriting).toEqual([]);
       expect((await Installation.open(data)).settings.ownWriting).toEqual([]);
     }
+  });
+
+  it("defaults tokenBudget to medium, persists changes, preserves omitted tier, and rejects invalid values", async () => {
+    const installation = await Installation.open(data);
+    expect(installation.settings.budget.tokenBudget).toBe("medium");
+
+    await installation.setBudget({
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "max",
+    });
+    expect(installation.settings.budget.tokenBudget).toBe("max");
+    expect((await Installation.open(data)).settings.budget.tokenBudget).toBe("max");
+
+    // Older clients omitting `tokenBudget` preserve the stored tier instead of resetting it.
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: true, rulesAhead: false },
+    });
+    expect(installation.settings.budget.tokenBudget).toBe("max");
+    expect((await Installation.open(data)).settings.budget).toEqual({
+      mode: "low",
+      lowBudget: { importScan: true, rulesAhead: false },
+      tokenBudget: "max",
+    });
+
+    await writeFile(join(data, "settings.toml"), 'budget = "high"\ntokenBudget = "extreme"\n');
+    await expect(Installation.open(data)).rejects.toThrow("tokenBudget");
   });
 
   it("keeps a mark made after an interrupted append of this writer", async () => {

@@ -1,14 +1,14 @@
 // Runs the built service for development in a browser, on a fixed port with a fixed secret and a
-// data folder under .dev/, or the one INTERLEAF_DEV_DATA names. Build first with `pnpm build`. The browser needs the cookie
-// `interleaf_secret` with the secret below, set on http://127.0.0.1:<port>.
+// data folder under .dev/, or the one MARGENT_DEV_DATA names. Build first with `pnpm build`. The browser needs the cookie
+// `margent_secret` with the secret below, set on http://127.0.0.1:<port>.
 
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const port = Number(process.env.INTERLEAF_DEV_PORT ?? 4317);
-const dataFolder = process.env.INTERLEAF_DEV_DATA ?? `${root}.dev/dev-data`;
+const port = Number(process.env.MARGENT_DEV_PORT ?? 4317);
+const dataFolder = process.env.MARGENT_DEV_DATA ?? `${root}.dev/dev-data`;
 mkdirSync(dataFolder, { recursive: true });
 
 const child = spawn(process.execPath, [`${root}packages/service/dist/service.mjs`], {

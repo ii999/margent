@@ -14,7 +14,7 @@ import { TRUST_SERVICE } from "./profile.js";
 const execFileAsync = promisify(execFile);
 
 /** The file name of the sandbox sweep helper. */
-export const SANDBOX_SWEEP_HELPER = "interleaf-sandbox-sweep";
+export const SANDBOX_SWEEP_HELPER = "margent-sandbox-sweep";
 
 export interface SandboxSweep {
   /** The path of the helper binary. */
@@ -35,7 +35,7 @@ export function locateSandboxSweep(moduleUrl: string): string | undefined {
 
 /** A new marker for a verification's profile. */
 export function newSweepMarker(): string {
-  return `org.interleaf.verification.${randomUUID()}`;
+  return `org.margent.verification.${randomUUID()}`;
 }
 
 /**

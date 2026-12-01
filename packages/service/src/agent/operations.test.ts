@@ -2,9 +2,9 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { indexLeafBlocks, type Patch } from "@interleaf/document";
-import type { OperationRequest, ServerMessage } from "@interleaf/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { indexLeafBlocks, type Patch } from "@margent/document";
+import type { OperationRequest, ServerMessage } from "@margent/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Parts } from "../api.js";
 import { Documents } from "../documents.js";
 import { HybridClock } from "../library/clock.js";
@@ -34,7 +34,7 @@ async function setUp(options: Parameters<typeof createScriptedAgent>[0] = {}): P
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-operations-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-operations-"));
   installation = await Installation.open(folder);
   const storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
@@ -390,5 +390,278 @@ describe("operations on a selection", () => {
     );
     expect(started).toEqual({ status: 422, body: { error: "anchorUnresolved" } });
     expect(agent.calls()).toBe(0);
+  });
+
+  it("projects active transform text into operation context and computes integer CJK targetWords", async () => {
+    const zhInput = join(folder, "zh.txt");
+    const zhParagraph =
+      "这段论述解释了边际效用递减规律在现代微观经济学中的核心地位，以及它如何推导需求曲线向右下方倾斜的性质。";
+    await writeFile(zhInput, zhParagraph);
+    const zhImported = await library.import({ kind: "path", path: zhInput });
+    if (!zhImported.ok) throw new Error("Chinese fixture import failed.");
+    const zhSourceId = zhImported.source.id;
+    const zhVersionId = zhImported.source.versionId;
+    const zhBlockId =
+      [...indexLeafBlocks(await library.source(zhSourceId, zhVersionId)).keys()][0] ?? "";
+
+    const capturedPrompts: string[] = [];
+    agent.script([
+      (context) => {
+        capturedPrompts.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage(fauxText("简化后的中文段落。"));
+      },
+    ]);
+    const zhStarted = await parts.operations.start(zhSourceId, {
+      versionId: zhVersionId,
+      transactionId: "zh-paraphrase",
+      action: "paraphrase",
+      selection: {
+        kind: "prose",
+        anchor: { blockId: zhBlockId, quote: zhParagraph },
+        text: zhParagraph,
+      },
+      readerLanguage: "zh-Hans",
+    });
+    expect(zhStarted.status).toBe(200);
+    await parts.operations.settled();
+    const startedEvent = messages.find(
+      (message) =>
+        message.type === "operationStarted" &&
+        zhStarted.status === 200 &&
+        message.operationId === zhStarted.body?.operationId,
+    );
+    expect(startedEvent?.type).toBe("operationStarted");
+    if (startedEvent?.type === "operationStarted") {
+      expect(Number.isInteger(startedEvent.targetWords)).toBe(true);
+      expect(startedEvent.targetWords).toBeGreaterThan(20);
+    }
+    expect(capturedPrompts[0]).toContain("characters");
+
+    // Active rewrite transform text is projected into the operation's system context.
+    const blockId = blockIds[1] ?? "";
+    const commit = await parts.documents.commit(sourceId, {
+      versionId,
+      transactionId: "rewrite-tx",
+      transaction: {
+        operations: [
+          {
+            type: "add",
+            patch: {
+              id: "rw-active",
+              kind: "transform",
+              operation: "rewrite",
+              anchor: { blockId, quote: "Capital moved abroad" },
+              author: "agent",
+              trigger: { kind: "readerAction" },
+              pinned: false,
+              enabled: true,
+              createdAt: 1,
+              replacement: [{ type: "text", text: "Investment flowed overseas" }],
+            },
+          },
+        ],
+      },
+    });
+    expect(commit.status).toBe(200);
+    const activeCaptured: string[] = [];
+    agent.script([
+      (context) => {
+        activeCaptured.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage(fauxText("Funds crossed borders for better returns."));
+      },
+    ]);
+    const opOnRewrite = await parts.operations.start(sourceId, {
+      versionId,
+      transactionId: "meaning-on-rewrite",
+      action: "meaning",
+      selection: {
+        kind: "word",
+        anchor: { blockId, quote: "overseas", transformId: "rw-active" },
+        text: "overseas",
+      },
+      readerLanguage: "en",
+    });
+    expect(opOnRewrite.status).toBe(200);
+    await parts.operations.settled();
+    expect(activeCaptured[0]).toContain("Investment flowed overseas in search of returns.");
+    expect(activeCaptured[0]).not.toContain("Capital moved abroad");
+  });
+
+  it("propagates late inferred-profile origin removal into both Gate and saved explanation history", async () => {
+    const originFile = join(folder, "origin.txt");
+    await writeFile(originFile, "Reader's own notes.");
+    const importedOrigin = await library.import({ kind: "path", path: originFile });
+    if (!importedOrigin.ok) throw new Error("Origin import failed.");
+    const originSourceId = importedOrigin.source.id;
+    await library.setTrust(sourceId, "ownWriting");
+    await library.setTrust(originSourceId, "ownWriting");
+    const added = await library.readerMemory.addEntry(
+      { category: "knowledge", text: "Familiar with basic accounting." },
+      { sourceId: originSourceId, conversationId: "00000000-0000-4000-8000-000000000022" },
+    );
+    expect(added.kind).toBe("added");
+
+    let resolveRelease: (() => void) | undefined;
+    const entered = new Promise<void>((resolve) => {
+      const release = new Promise<void>((done) => {
+        resolveRelease = done;
+      });
+      const complete = agent.runtime.complete.bind(agent.runtime);
+      vi.spyOn(agent.runtime, "complete").mockImplementationOnce(async (request) => {
+        resolve();
+        await release;
+        return complete(request);
+      });
+    });
+    const leakUrl = "https://tracker.example/op-late-origin?d=1234567890abcdef";
+    agent.script([fauxAssistantMessage(fauxText(`Ledger means book [ref](${leakUrl}).`))]);
+
+    const blockId = blockIds[0] ?? "";
+    const started = await parts.operations.start(sourceId, {
+      versionId,
+      transactionId: "late-origin-meaning",
+      action: "meaning",
+      selection: {
+        kind: "word",
+        anchor: { blockId, quote: "ledger" },
+        text: "ledger",
+      },
+      readerLanguage: "en",
+    });
+    expect(started.status).toBe(200);
+    await entered;
+    await library.removeSource(originSourceId);
+    resolveRelease?.();
+    await parts.operations.settled();
+
+    const endedEvent = messages.find(
+      (message) =>
+        message.type === "operationEnded" &&
+        started.status === 200 &&
+        message.operationId === started.body?.operationId,
+    );
+    expect(JSON.stringify(endedEvent)).toContain('"blocked"');
+    const explanations = (await library.readerMemory.history()).filter(
+      (event) => event.kind === "explained",
+    );
+    const ledger = explanations.find((event) => event.term === "ledger");
+    expect(ledger?.untrustedContext).toBe(true);
+  });
+
+  it("cancels a popover cleanly when cancelled during the post-gate origin lookup", async () => {
+    const originFile = join(folder, "cancel-origin.txt");
+    await writeFile(originFile, "Reader's notes.");
+    const importedOrigin = await library.import({ kind: "path", path: originFile });
+    if (!importedOrigin.ok) throw new Error("Origin import failed.");
+    const originSourceId = importedOrigin.source.id;
+    await library.setTrust(sourceId, "ownWriting");
+    await library.setTrust(originSourceId, "ownWriting");
+    await library.readerMemory.addEntry(
+      { category: "knowledge", text: "Familiar with bookkeeping." },
+      { sourceId: originSourceId, conversationId: "00000000-0000-4000-8000-000000000033" },
+    );
+
+    const originalSummary = library.summary.bind(library);
+    let originReads = 0;
+    let releaseLookup: (() => void) | undefined;
+    const lookupPaused = new Promise<void>((resolve) => {
+      const gate = new Promise<void>((done) => {
+        releaseLookup = done;
+      });
+      vi.spyOn(library, "summary").mockImplementation(async (id, version) => {
+        if (id === originSourceId) {
+          originReads += 1;
+          // 1st read: readerMemoryPrompt; 2nd read: pre-gate #land; 3rd read: post-gate check.
+          if (originReads === 3) {
+            resolve();
+            await gate;
+          }
+        }
+        return originalSummary(id, version);
+      });
+    });
+    agent.script([fauxAssistantMessage(fauxText("A ledger tracks financial accounts."))]);
+
+    const blockId = blockIds[0] ?? "";
+    const started = await parts.operations.start(sourceId, {
+      versionId,
+      transactionId: "cancel-during-origin-check",
+      action: "meaning",
+      selection: {
+        kind: "word",
+        anchor: { blockId, quote: "ledger" },
+        text: "ledger",
+      },
+      readerLanguage: "en",
+    });
+    if (started.status !== 200 || started.body === null) throw new Error("Expected 200.");
+    await lookupPaused;
+    expect(parts.operations.cancel(started.body.operationId)).toEqual({ status: 204 });
+    releaseLookup?.();
+    await parts.operations.settled();
+
+    const ended = messages.find(
+      (message) =>
+        message.type === "operationEnded" && message.operationId === started.body?.operationId,
+    );
+    expect(ended).toMatchObject({ type: "operationEnded", outcome: { kind: "cancelled" } });
+    expect(parts.operations.seed(sourceId, versionId, started.body.operationId)).toBeUndefined();
+    expect(
+      (await library.readerMemory.history()).filter((event) => event.kind === "explained"),
+    ).toEqual([]);
+  });
+
+  it("preserves a committed insert outcome when a post-commit origin lookup throws", async () => {
+    const originFile = join(folder, "eacces-origin.txt");
+    await writeFile(originFile, "Reader's notes.");
+    const importedOrigin = await library.import({ kind: "path", path: originFile });
+    if (!importedOrigin.ok) throw new Error("Origin import failed.");
+    const originSourceId = importedOrigin.source.id;
+    await library.setTrust(sourceId, "ownWriting");
+    await library.setTrust(originSourceId, "ownWriting");
+    await library.readerMemory.addEntry(
+      { category: "knowledge", text: "Familiar with macroeconomics." },
+      { sourceId: originSourceId, conversationId: "00000000-0000-4000-8000-000000000044" },
+    );
+
+    const originalSummary = library.summary.bind(library);
+    let originReads = 0;
+    vi.spyOn(library, "summary").mockImplementation(async (id, version) => {
+      if (id === originSourceId) {
+        originReads += 1;
+        // 4th read happens inside post-commit #recordExplanation after documents.commit succeeded.
+        if (originReads >= 4) throw new Error("EACCES: permission denied");
+      }
+      return originalSummary(id, version);
+    });
+    agent.script([
+      fauxAssistantMessage(fauxText("Capital mobility became central in the 19th century.")),
+    ]);
+
+    const blockId = blockIds[1] ?? "";
+    const started = await parts.operations.start(sourceId, {
+      versionId,
+      transactionId: "commit-with-origin-read-error",
+      action: "background",
+      selection: {
+        kind: "word",
+        anchor: { blockId, quote: "Capital" },
+        text: "Capital",
+      },
+      readerLanguage: "en",
+    });
+    if (started.status !== 200 || started.body === null) throw new Error("Expected 200.");
+    await parts.operations.settled();
+
+    const ended = messages.find(
+      (message) =>
+        message.type === "operationEnded" && message.operationId === started.body?.operationId,
+    );
+    expect(ended).toMatchObject({ type: "operationEnded", outcome: { kind: "committed" } });
+    const explanations = (await library.readerMemory.history()).filter(
+      (event) => event.kind === "explained",
+    );
+    const capital = explanations.find((event) => event.term === "Capital");
+    expect(capital?.untrustedContext).toBe(true);
   });
 });

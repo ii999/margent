@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -11,3 +11,14 @@ export function newId(): string {
 }
 
 export const ID_PATTERN = /^[a-z0-9]{10}$/u;
+
+/**
+ * The opaque key under which measurement records name a patch: 24 hexadecimal digits of a hash of
+ * the source and the patch ID. Patch IDs are chosen by clients and can hold any text; the key holds
+ * none of it, and the same patch has the same key in every record.
+ */
+export function measurementKey(sourceId: string, patchId: string): string {
+  return createHash("sha256").update(`${sourceId}\0${patchId}`).digest("hex").slice(0, 24);
+}
+
+export const MEASUREMENT_KEY_PATTERN = /^[0-9a-f]{24}$/u;

@@ -59,7 +59,7 @@ function indent(text: string, limit = 6): string {
 // ---------------------------------------------------------------------------
 
 const systemTmp = fs.realpathSync(os.tmpdir());
-const work = fs.realpathSync(fs.mkdtempSync(path.join(systemTmp, "interleaf-sandbox-")));
+const work = fs.realpathSync(fs.mkdtempSync(path.join(systemTmp, "margent-sandbox-")));
 const profilesDir = path.join(work, "profiles");
 const libraryDir = path.join(work, "library");
 const outsideDir = path.join(work, "outside");
@@ -480,7 +480,7 @@ async function main(): Promise<void> {
     console.log(`work directory kept: ${work}`);
   } else if (
     path.dirname(work) === systemTmp &&
-    path.basename(work).startsWith("interleaf-sandbox-")
+    path.basename(work).startsWith("margent-sandbox-")
   ) {
     fs.rmSync(work, { recursive: true });
   }

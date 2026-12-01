@@ -23,7 +23,7 @@ import type {
   Inline,
   ListItem,
   TableCell,
-} from "@interleaf/document";
+} from "@margent/document";
 import type { IdAllocator } from "../ids.js";
 import type { ImportWarning } from "../types.js";
 import { codeLanguage } from "./code.js";

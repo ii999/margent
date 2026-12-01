@@ -1,7 +1,8 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { SourcePosition } from "./document.js";
 import { AnchorSchema, BlockSchema } from "./layer.js";
-import { ConversationId, Id } from "./library.js";
+import { ConversationId, Id, SessionId } from "./library.js";
+import { LanguageTag } from "./rules.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
   return Type.Object(properties, { additionalProperties: false });
@@ -34,6 +35,10 @@ export const StartConversationRequest = object({
   message: ReaderText,
   seed: Type.Optional(ConversationSeed),
   position: Type.Optional(SourcePosition),
+  /** The reader's UI language tag, used when the message language is ambiguous. */
+  readerLanguage: Type.Optional(LanguageTag),
+  /** The window's reading session, in which the service counts the question for measurement. */
+  readingSession: Type.Optional(SessionId),
 });
 export type StartConversationRequest = Static<typeof StartConversationRequest>;
 
@@ -47,6 +52,10 @@ export const SendConversationMessageRequest = object({
   versionId: Id,
   message: ReaderText,
   position: Type.Optional(SourcePosition),
+  /** The reader's UI language tag, used when the message language is ambiguous. */
+  readerLanguage: Type.Optional(LanguageTag),
+  /** The window's reading session, in which the service counts the question for measurement. */
+  readingSession: Type.Optional(SessionId),
 });
 export type SendConversationMessageRequest = Static<typeof SendConversationMessageRequest>;
 
@@ -150,6 +159,16 @@ export const ConversationRecord = Type.Union([
     summary: Type.String(),
     keptFrom: ConversationMessageId,
     summarizedIds: Type.Optional(Type.Array(ConversationMessageId)),
+  }),
+  /**
+   * Trust provenance for an agent message or compaction summary, stored in its own record so
+   * older clients with `additionalProperties: false` skip it without dropping answers or summaries.
+   */
+  object({
+    kind: Type.Literal("provenance"),
+    target: Type.Union([Type.Literal("message"), Type.Literal("compacted")]),
+    targetId: ConversationMessageId,
+    untrusted: Type.Boolean(),
   }),
   object({ kind: Type.Literal("deleted") }),
 ]);

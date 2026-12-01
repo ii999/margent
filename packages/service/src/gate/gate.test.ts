@@ -9,13 +9,8 @@ import {
   type Patch,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
-import {
-  fetchedPath,
-  routes,
-  type OperationRequest,
-  type ServerMessage,
-} from "@interleaf/protocol";
+} from "@margent/document";
+import { fetchedPath, routes, type OperationRequest, type ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SECRET_COOKIE_NAME } from "../access.js";
 import { createHandlers, DESKTOP_DEVICE, type Parts } from "../api.js";
@@ -75,7 +70,7 @@ async function importText(name: string, text: string): Promise<{ id: string; ver
 }
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-gate-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-gate-"));
   installation = await Installation.open(folder);
   storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();

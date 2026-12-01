@@ -5,16 +5,17 @@ import {
   type Patch,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import type {
   NumberedTransaction,
   ServerMessage,
   SubscribeLayer,
   SubmitTransactionRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import type { HandlerResult } from "./api.js";
 import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
+import { transactionMeasurements } from "./measurement/measurement.js";
 
 interface OpenDocument {
   versionId: string;
@@ -180,6 +181,9 @@ export class Documents {
         layer,
         applied.value.layer,
       );
+      // The settlement carries out a reader's deletion of a rule on some writer, so the agent
+      // patches it removes count as reverted, like those the deletion removed where it was made.
+      this.library.measure(...transactionMeasurements(sourceId, layer, transaction, true));
       return applied.value.layer;
     } catch (error) {
       this.log(
@@ -288,6 +292,14 @@ export class Documents {
         applied.value.layer,
         request.transactionId,
         request.transaction,
+      );
+      this.library.measure(
+        ...transactionMeasurements(
+          sourceId,
+          previous,
+          request.transaction,
+          apply === applyClientTransaction,
+        ),
       );
       if (apply === applyClientTransaction) {
         // In the source's queue, so that what follows from the change, such as an exclusion of a

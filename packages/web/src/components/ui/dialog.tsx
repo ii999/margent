@@ -7,29 +7,45 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
+const DIALOG_WIDTHS = {
+  default: "w-[min(520px,calc(100vw-32px))]",
+  lg: "w-[min(680px,calc(100vw-32px))]",
+  xl: "w-[min(740px,calc(100vw-32px))]",
+} as const;
+
 export function DialogContent({
   className,
   children,
   closeLabel,
+  size = "default",
+  hideDefaultClose = false,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { closeLabel: string; children: ReactNode }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {
+  closeLabel: string;
+  size?: keyof typeof DIALOG_WIDTHS;
+  hideDefaultClose?: boolean;
+  children: ReactNode;
+}) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/25" />
+      <DialogPrimitive.Overlay className="margent-dialog-overlay fixed inset-0 z-50" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl border border-line bg-surface p-5 text-ink shadow-[var(--shadow)]",
+          "margent-dialog-content fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[20px] border border-line-strong bg-surface p-5 text-ink shadow-[var(--shadow)] outline-none",
+          DIALOG_WIDTHS[size],
           className,
         )}
         {...props}
       >
         {children}
-        <DialogPrimitive.Close
-          className="absolute top-3 right-3 rounded-md p-1 text-ink3 hover:bg-ink/8 hover:text-ink"
-          aria-label={closeLabel}
-        >
-          <XIcon className="size-4" />
-        </DialogPrimitive.Close>
+        {!hideDefaultClose && (
+          <DialogPrimitive.Close
+            className="absolute top-3.5 right-3.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-ink3 transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] hover:bg-ink/8 hover:text-ink active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            aria-label={closeLabel}
+          >
+            <XIcon className="size-4" />
+          </DialogPrimitive.Close>
+        )}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
@@ -37,7 +53,10 @@ export function DialogContent({
 
 export function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
   return (
-    <DialogPrimitive.Title className={cn("text-[15px] font-semibold", className)} {...props} />
+    <DialogPrimitive.Title
+      className={cn("text-[15px] font-semibold tracking-[-0.01em]", className)}
+      {...props}
+    />
   );
 }
 
@@ -46,6 +65,9 @@ export function DialogDescription({
   ...props
 }: ComponentProps<typeof DialogPrimitive.Description>) {
   return (
-    <DialogPrimitive.Description className={cn("text-[13px] text-ink2", className)} {...props} />
+    <DialogPrimitive.Description
+      className={cn("text-[13px] leading-relaxed text-ink2", className)}
+      {...props}
+    />
   );
 }

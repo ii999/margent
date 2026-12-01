@@ -12,8 +12,28 @@ export const BudgetMode = Type.Union([Type.Literal("high"), Type.Literal("low")]
 export type BudgetMode = Static<typeof BudgetMode>;
 
 /**
- * The budget mode and the switches of the low-budget mode, one for each kind of call the product
- * makes on its own initiative. In the high-budget mode every kind runs.
+ * Fallback token ceiling tier for document context, reader memory, reading tools, and standing
+ * rewrite rules. Within the chosen tier's ceiling, tasks assemble full needed structure and trim
+ * by priority only on overflow:
+ * - `"low"`: tight ceilings for lower token usage (32k context fallback).
+ * - `"medium"` (default): balanced fallback ceilings (120k context fallback).
+ * - `"high"`: generous ceilings for large sections and books (256k context fallback).
+ * - `"max"`: no fixed token cap; bounded only by the active model's context window minus reserved
+ *   output budget.
+ */
+export const TokenBudgetTier = Type.Union([
+  Type.Literal("low"),
+  Type.Literal("medium"),
+  Type.Literal("high"),
+  Type.Literal("max"),
+]);
+export type TokenBudgetTier = Static<typeof TokenBudgetTier>;
+
+export const DEFAULT_TOKEN_BUDGET_TIER: TokenBudgetTier = "medium";
+
+/**
+ * The budget mode, the switches of the low-budget mode, and the optional token budget tier
+ * (defaulting to `"medium"` when omitted by older clients).
  */
 export const BudgetSettings = Type.Object({
   mode: BudgetMode,
@@ -23,6 +43,8 @@ export const BudgetSettings = Type.Object({
     /** The application of standing rewrite rules further ahead than the next screens. */
     rulesAhead: Type.Boolean(),
   }),
+  /** Fallback token ceiling tier configured under Advanced budget settings (default `"medium"`). */
+  tokenBudget: Type.Optional(TokenBudgetTier),
 });
 export type BudgetSettings = Static<typeof BudgetSettings>;
 

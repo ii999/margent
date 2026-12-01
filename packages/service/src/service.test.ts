@@ -17,7 +17,7 @@ let webRoot: string;
 const running: ChildProcessWithoutNullStreams[] = [];
 
 beforeAll(async () => {
-  const folder = await mkdtemp(join(tmpdir(), "interleaf-service-"));
+  const folder = await mkdtemp(join(tmpdir(), "margent-service-"));
   program = join(folder, "service.mjs");
   webRoot = folder;
   await build({
@@ -28,7 +28,7 @@ beforeAll(async () => {
     target: "node22.19",
     outfile: program,
     banner: {
-      js: "import { createRequire as __interleafCreateRequire } from 'node:module'; const require = __interleafCreateRequire(import.meta.url);",
+      js: "import { createRequire as __margentCreateRequire } from 'node:module'; const require = __margentCreateRequire(import.meta.url);",
     },
     logLevel: "silent",
   });
@@ -56,7 +56,7 @@ async function start(dataFolder: string): Promise<Started> {
 
 describe("service program", () => {
   it("refuses to run on a library that another of its services holds, and says why", async () => {
-    const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
+    const data = await mkdtemp(join(tmpdir(), "margent-data-"));
     const first = await start(data);
     expect(first.event).toMatchObject({ event: "listening" });
 
@@ -72,7 +72,7 @@ describe("service program", () => {
   });
 
   it("starts after a service that held the library was ended without a clean shutdown", async () => {
-    const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
+    const data = await mkdtemp(join(tmpdir(), "margent-data-"));
     const first = await start(data);
     first.child.kill("SIGKILL");
     await once(first.child, "exit");
@@ -82,7 +82,7 @@ describe("service program", () => {
   });
 
   it("takes credentials from standard input and reveals none of them", async () => {
-    const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
+    const data = await mkdtemp(join(tmpdir(), "margent-data-"));
     const started = await start(data);
     let log = "";
     started.child.stderr.on("data", (chunk: Buffer) => {
@@ -104,7 +104,7 @@ describe("service program", () => {
       })}\n`,
     );
     const address = `http://127.0.0.1:${String(started.event["port"])}`;
-    const headers = { Cookie: `interleaf_secret=${SECRET}` };
+    const headers = { Cookie: `margent_secret=${SECRET}` };
     let status: { providers: { id: string; hasCredential: boolean; agreed: boolean }[] };
     let text: string;
     do {
@@ -132,7 +132,7 @@ describe("service program", () => {
   });
 
   it("releases the lock when the shell closes standard input", async () => {
-    const data = await mkdtemp(join(tmpdir(), "interleaf-data-"));
+    const data = await mkdtemp(join(tmpdir(), "margent-data-"));
     const first = await start(data);
     first.child.stdin.end();
     const [status] = (await once(first.child, "exit")) as [number];

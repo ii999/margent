@@ -1,0 +1,205 @@
+import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@margent/document";
+import type { Rule, SourceSummary } from "@margent/protocol";
+import { useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
+import { SegmentedControl, type SegmentedOption } from "../components/ui/segmented.js";
+import { useT } from "../i18n/i18n.js";
+import type { FolioTab } from "../shell.js";
+import type { BlockedChip, RenderContext } from "../surface/render.js";
+import { PatchListTab } from "./PatchControls.js";
+import { DeleteRuleDialog, RuleListBody, type RuleListContentProps } from "./RuleControls.js";
+import { VersionsTab } from "./VersionControls.js";
+
+/**
+ * Centered document Folio workbench uniting Patches, Detached patches, Standing Rules, and
+ * Source Versions under a top segmented tab bar.
+ */
+export function FolioDialog({
+  tab,
+  onTabChange,
+  onClose,
+  sourceId,
+  source,
+  shownVersion,
+  readOnly,
+  layer,
+  detached,
+  composed,
+  context,
+  ruleProps,
+  onInspectPatch,
+  onStartReanchor,
+  onDeleteDetached,
+  submit,
+  onLink,
+  onBlocked,
+  onVersionChecked,
+}: {
+  readonly tab: FolioTab | undefined;
+  readonly onTabChange: (tab: FolioTab) => void;
+  readonly onClose: () => void;
+  readonly sourceId: string;
+  readonly source: SourceSummary | undefined;
+  readonly shownVersion: string | undefined;
+  readonly readOnly: boolean;
+  readonly layer: PatchLayer;
+  readonly detached: ReadonlySet<string>;
+  readonly composed: ComposedDocument | undefined;
+  readonly context: RenderContext;
+  readonly ruleProps: Omit<RuleListContentProps, "onRequestDelete">;
+  readonly onInspectPatch: (id: string) => void;
+  readonly onStartReanchor: (patch: Patch) => void;
+  readonly onDeleteDetached: (patch: Patch) => void;
+  readonly submit: (transaction: Transaction) => Promise<boolean>;
+  readonly onLink: (link: HTMLAnchorElement) => void;
+  readonly onBlocked?: (blocked: BlockedChip) => void;
+  readonly onVersionChecked: (notice: string) => void;
+}) {
+  const t = useT();
+  const [deletingRule, setDeletingRule] = useState<Rule>();
+
+  const activeTab = tab ?? "patches";
+  const ruleCount = ruleProps.session.rules?.length ?? 0;
+
+  const options: SegmentedOption<FolioTab>[] = [
+    {
+      value: "patches",
+      label: t("patch.layer"),
+      ...(layer.patches.length > 0
+        ? {
+            badge: (
+              <span className="rounded-full bg-chrome px-1.5 py-0.5 text-[10.5px] leading-none text-ink2 tabular-nums">
+                {layer.patches.length}
+              </span>
+            ),
+          }
+        : {}),
+    },
+    ...(detached.size > 0 || activeTab === "detached"
+      ? [
+          {
+            value: "detached" as const,
+            label: t("patch.detached", { count: detached.size }),
+          },
+        ]
+      : []),
+    ...(!readOnly
+      ? [
+          {
+            value: "rules" as const,
+            label: t("rules.button", { count: ruleCount }),
+          },
+        ]
+      : []),
+    {
+      value: "versions",
+      label: t("versions.menu"),
+    },
+  ];
+
+  const title = ((): string => {
+    switch (activeTab) {
+      case "patches":
+        return t("patch.layer");
+      case "detached":
+        return t("patch.detached", { count: detached.size });
+      case "rules":
+        return t("rules.title");
+      case "versions":
+        return t("versions.menu");
+    }
+  })();
+
+  const description = ((): string => {
+    switch (activeTab) {
+      case "patches":
+      case "detached":
+        return t("patch.layerDescription");
+      case "rules":
+        return t("rules.description");
+      case "versions":
+        return t("versions.description");
+    }
+  })();
+
+  return (
+    <>
+      <Dialog
+        open={tab !== undefined}
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <DialogContent size="lg" closeLabel={t("action.close")} className="gap-4">
+          <div className="grid gap-3 pr-8">
+            <div className="grid gap-1">
+              <DialogTitle>{title}</DialogTitle>
+              <DialogDescription>{description}</DialogDescription>
+            </div>
+            <SegmentedControl
+              mode="tabs"
+              ariaLabel={t("reader.folioTabs")}
+              value={activeTab}
+              onValueChange={onTabChange}
+              options={options}
+            />
+          </div>
+
+          <div role="tabpanel" className="grid gap-3">
+            {(activeTab === "patches" || activeTab === "detached") && (
+              <PatchListTab
+                sourceId={sourceId}
+                readOnly={readOnly}
+                mode={activeTab === "detached" ? "detached" : "all"}
+                layer={layer}
+                detached={detached}
+                context={context}
+                onCloseFolio={onClose}
+                onInspect={(id) => {
+                  onClose();
+                  onInspectPatch(id);
+                }}
+                onStartReanchor={(patch) => {
+                  onClose();
+                  onStartReanchor(patch);
+                }}
+                onDeleteDetached={(patch) => {
+                  onClose();
+                  onDeleteDetached(patch);
+                }}
+                submit={submit}
+                onLink={onLink}
+                {...(onBlocked === undefined ? {} : { onBlocked })}
+              />
+            )}
+
+            {activeTab === "rules" && !readOnly && (
+              <RuleListBody {...ruleProps} composed={composed} onRequestDelete={setDeletingRule} />
+            )}
+
+            {activeTab === "versions" && source !== undefined && (
+              <VersionsTab
+                source={source}
+                shownVersion={shownVersion}
+                onChecked={onVersionChecked}
+                onNavigate={onClose}
+              />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <DeleteRuleDialog
+        rule={deletingRule}
+        layer={layer}
+        onClose={() => {
+          setDeletingRule(undefined);
+        }}
+        onDelete={async (rule) => {
+          await ruleProps.session.remove(rule.id);
+          setDeletingRule(undefined);
+        }}
+      />
+    </>
+  );
+}

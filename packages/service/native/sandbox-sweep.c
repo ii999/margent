@@ -1,7 +1,7 @@
-// interleaf-sandbox-sweep: ends every process of the current user that runs in one verification's
+// margent-sandbox-sweep: ends every process of the current user that runs in one verification's
 // sandbox.
 //
-// Usage: interleaf-sandbox-sweep MARKER DENIED
+// Usage: margent-sandbox-sweep MARKER DENIED
 //
 // A verification's profile allows looking up the Mach service MARKER, a name unique to that
 // verification that no service registers, and denies looking up DENIED. A process belongs to the
@@ -47,7 +47,7 @@ static int in_verification(pid_t pid, const char *marker, const char *denied) {
 
 int main(int argc, char **argv) {
   if (argc != 3) {
-    fprintf(stderr, "usage: interleaf-sandbox-sweep MARKER DENIED\n");
+    fprintf(stderr, "usage: margent-sandbox-sweep MARKER DENIED\n");
     return 64;
   }
   const char *marker = argv[1];
@@ -59,18 +59,18 @@ int main(int argc, char **argv) {
   for (int pass = 0; pass < PASSES; pass += 1) {
     int count = proc_listallpids(NULL, 0);
     if (count <= 0) {
-      perror("interleaf-sandbox-sweep: proc_listallpids");
+      perror("margent-sandbox-sweep: proc_listallpids");
       return 1;
     }
     size_t capacity = (size_t)count + 256;
     pid_t *pids = calloc(capacity, sizeof(pid_t));
     if (pids == NULL) {
-      perror("interleaf-sandbox-sweep: calloc");
+      perror("margent-sandbox-sweep: calloc");
       return 1;
     }
     count = proc_listallpids(pids, (int)(capacity * sizeof(pid_t)));
     if (count < 0) {
-      perror("interleaf-sandbox-sweep: proc_listallpids");
+      perror("margent-sandbox-sweep: proc_listallpids");
       free(pids);
       return 1;
     }
@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
       alive += 1;
       if (pass == 0) found += 1;
       if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
-        fprintf(stderr, "interleaf-sandbox-sweep: kill %d: %s\n", (int)pid, strerror(errno));
+        fprintf(stderr, "margent-sandbox-sweep: kill %d: %s\n", (int)pid, strerror(errno));
       }
     }
     free(pids);
@@ -98,6 +98,6 @@ int main(int argc, char **argv) {
     }
     usleep(PASS_DELAY_US);
   }
-  fprintf(stderr, "interleaf-sandbox-sweep: processes of the verification survived SIGKILL\n");
+  fprintf(stderr, "margent-sandbox-sweep: processes of the verification survived SIGKILL\n");
   return 2;
 }

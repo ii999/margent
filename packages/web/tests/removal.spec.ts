@@ -170,7 +170,7 @@ test("a first read that fails after a reconnection is made again and finds a mis
 }) => {
   const peer = await library(context);
   const documentRead = peer.holdDocument();
-  const lost = page.getByText("The connection to the Interleaf service was lost.");
+  const lost = page.getByText("The connection to the Margent service was lost.");
   await page.goto(`/#/read/${sourceId}`);
   await documentRead.held;
   await expect(lost).toHaveCount(0);
@@ -223,7 +223,7 @@ test("a removal answered for a chapter of an earlier load attempt still counts",
   });
   peer.failChapter("chapter", "internal");
   const secondRead = peer.holdChapter("second");
-  const lost = page.getByText("The connection to the Interleaf service was lost.");
+  const lost = page.getByText("The connection to the Margent service was lost.");
   await page.goto(`/#/read/${sourceId}`);
   await secondRead.held;
   await expect(page.getByText("The document could not be loaded.")).toBeVisible();

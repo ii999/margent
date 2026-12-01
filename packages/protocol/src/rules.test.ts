@@ -1,4 +1,4 @@
-import type { SourceVersion } from "@interleaf/document";
+import type { SourceVersion } from "@margent/document";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import {
@@ -97,6 +97,10 @@ describe("rule protocol", () => {
     expect(update.Check({ state: "paused" })).toBe(true);
     expect(update.Check({ scope: { kind: "chapter", chapterId: "c1" } })).toBe(true);
     expect(update.Check({})).toBe(false);
+    // A reading session alone changes nothing.
+    const readingSession = "66666666-6666-4666-8666-666666666666";
+    expect(update.Check({ readingSession })).toBe(false);
+    expect(update.Check({ state: "active", readingSession })).toBe(true);
     expect(update.Check({ state: "deleted" })).toBe(false);
   });
 

@@ -14,14 +14,19 @@ import {
   type Patch,
   type PatchLayer,
   type Transaction,
-} from "@interleaf/document";
+} from "@margent/document";
 import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
-import { termKey } from "@interleaf/protocol";
+import { termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
   AgentStatus,
   CreateRuleRequest,
   GlossReport,
+  MeasurementEvent,
+  MeasurementExport,
+  MeasurementReport,
+  MeasurementsRequest,
+  Period,
   ReadingWindow,
   Rule,
   RuleMessage,
@@ -55,7 +60,30 @@ import type {
   Settings,
   SourceSummary,
   SubmitTransactionRequest,
-} from "@interleaf/protocol";
+  UsageSummary,
+} from "@margent/protocol";
+
+const noShare = { count: 0, of: 0, threshold: 0.5, bound: "atLeast" } as const;
+/** A measurement report without data. */
+export const emptyReport: MeasurementReport = {
+  period: { from: null, to: null },
+  sessions: { count: 0, long: 0, medianLength: null },
+  started: { operations: 0, conversations: 0, rules: 0 },
+  willingness: { sessionsWithStart: noShare, patchesKept: noShare },
+  reuse: { displayedAgain: noShare, opened: noShare },
+  accuracy: {
+    inspected: { ...noShare, bound: "atMost" },
+    listings: { pending: 0, verified: 0, failed: 0, unverified: 0 },
+  },
+  pace: { ready: noShare },
+};
+const zeroUsage = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+const emptyUsage: UsageSummary = {
+  period: { from: null, to: null },
+  total: zeroUsage,
+  byOperation: [],
+  bySource: [],
+};
 
 export const sourceId = "source0001";
 export const versionId = "version001";
@@ -333,6 +361,10 @@ export async function library(
     readonly dropFirstGlossResponse?: boolean;
     readonly rules?: readonly Rule[];
     readonly agent?: AgentStatus;
+    /** A library without sources. */
+    readonly emptyLibrary?: boolean;
+    readonly measurementReport?: MeasurementReport;
+    readonly usage?: UsageSummary;
     readonly conversations?: readonly (ConversationResponse & {
       readonly title: string;
       readonly createdAt: number;
@@ -340,6 +372,8 @@ export async function library(
     })[];
   } = {},
 ) {
+  const measurementEvents: MeasurementEvent[] = [];
+  const measurementPeriods: Period[] = [];
   let rules: Rule[] = [...(options.rules ?? [])];
   const ruleRequests = {
     created: [] as CreateRuleRequest[],
@@ -391,7 +425,11 @@ export async function library(
   let settings: Settings = {
     library: "/library",
     ownWriting: [],
-    budget: { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+    budget: {
+      mode: "high",
+      lowBudget: { importScan: false, rulesAhead: false },
+      tokenBudget: "medium",
+    },
     gate: { link: true, image: true },
   };
   let allowRejection: AllowRejection | undefined;
@@ -806,7 +844,7 @@ export async function library(
         updatedAt: createdAt,
         messageCount: 1,
       });
-      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      senders.set(messageId, route.request().headers()["x-margent-client"] ?? "");
       changeChat(id);
       await route.fulfill({ json: { conversationId: id, messageId } });
     } else if (chat && method === "GET") {
@@ -814,7 +852,7 @@ export async function library(
     } else if (chat && path.endsWith("/messages") && method === "POST") {
       const body = route.request().postDataJSON() as SendConversationMessageRequest;
       const messageId = crypto.randomUUID();
-      senders.set(messageId, route.request().headers()["x-interleaf-client"] ?? "");
+      senders.set(messageId, route.request().headers()["x-margent-client"] ?? "");
       if (waiting.has(chat.id)) {
         await route.fulfill({ status: 409, json: { error: "busy" } });
         return;
@@ -927,7 +965,32 @@ export async function library(
       }
       await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
-      await route.fulfill({ json: { sources: removed ? [] : [sourceSummary] } });
+      await route.fulfill({
+        json: { sources: removed || options.emptyLibrary === true ? [] : [sourceSummary] },
+      });
+    } else if (path === "/api/measurements" && method === "POST") {
+      const body = route.request().postDataJSON() as MeasurementsRequest;
+      measurementEvents.push(...body.events);
+      await route.fulfill({ status: 204 });
+    } else if (path === "/api/measurements/report" && method === "POST") {
+      const period = route.request().postDataJSON() as Period;
+      measurementPeriods.push(period);
+      await route.fulfill({ json: { ...(options.measurementReport ?? emptyReport), period } });
+    } else if (path === "/api/measurements/export" && method === "POST") {
+      const period = route.request().postDataJSON() as Period;
+      await route.fulfill({
+        json: {
+          format: "margent-measurements/1",
+          exportedAt: Date.UTC(2026, 10, 27),
+          application: "1.2.3",
+          installation: "installation",
+          report: { ...(options.measurementReport ?? emptyReport), period },
+          sessions: [],
+        } satisfies MeasurementExport,
+      });
+    } else if (path === "/api/usage" && method === "POST") {
+      const period = route.request().postDataJSON() as Period;
+      await route.fulfill({ json: { ...(options.usage ?? emptyUsage), period } });
     } else if (path === "/api/settings" && method === "GET") {
       await route.fulfill({ json: settings });
     } else if (path === "/api/settings/budget" && method === "PUT") {
@@ -1130,6 +1193,8 @@ export async function library(
   return {
     apply,
     pauses,
+    measurementEvents,
+    measurementPeriods,
     ruleRequests,
     readingWindows,
     glossReports,

@@ -43,7 +43,7 @@ import {
   type Toolchain,
   type ToolchainKind,
 } from "./toolchains.js";
-import type { Verification } from "@interleaf/document";
+import type { Verification } from "@margent/document";
 
 export type SettledVerification = Exclude<Verification, { state: "pending" }>;
 
@@ -84,7 +84,7 @@ export interface VerifierOptions {
   /** The sandbox-exec binary; /usr/bin/sandbox-exec by default. */
   readonly sandboxExec?: string | undefined;
   /**
-   * The sandbox sweep helper (`interleaf-sandbox-sweep`), which ends the processes that outlive a
+   * The sandbox sweep helper (`margent-sandbox-sweep`), which ends the processes that outlive a
    * step. Without it nothing runs and listings stay unverified.
    */
   readonly sandboxSweep: string | undefined;
@@ -103,7 +103,7 @@ export const CONCURRENT_VERIFICATIONS = 2;
  * named by the process ID of the service that created it, a hyphen, and six letters or digits, so
  * that a later service recognizes the workspaces of a service that ended without removing them.
  */
-export const WORKSPACE_FOLDER = "interleaf-verify";
+export const WORKSPACE_FOLDER = "margent-verify";
 const WORKSPACE_NAME = /^([1-9]\d{0,9})-[A-Za-z0-9]{6}$/u;
 /** The largest process ID that macOS hands out is far below this bound. */
 const PID_LIMIT = 2 ** 31 - 1;

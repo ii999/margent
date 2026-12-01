@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@interleaf/protocol";
+import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@margent/protocol";
 import { chapter, library, rewritten, sourceId, versionId } from "./library.js";
 
 const deletionTiming =
-  "Interleaf removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Interleaf reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
+  "Margent removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Margent reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
 
 const pauseAtStart = {
   id: expect.stringMatching(
@@ -58,6 +58,7 @@ test("profile entries can be added, edited in place, and permanently deleted, wi
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
   const profile = page.getByRole("region", { name: "Reader profile" });
   await expect(profile).toContainText("Inferred · A fixed chapter");
   await expect(profile).toContainText("Inferred · Source not in this library");
@@ -102,6 +103,7 @@ test("reading history refreshes on events and supports removing an explanation a
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
   const history = page.getByRole("region", { name: "Reading history" });
   await expect(history).toContainText("2 passages");
   peer.explain({

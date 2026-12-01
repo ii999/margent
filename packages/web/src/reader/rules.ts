@@ -7,7 +7,7 @@
  * awaited from its creation until the service reports its outcome for the block.
  */
 
-import type { ComposedDocument, LeafBlock, Patch, PatchLayer } from "@interleaf/document";
+import type { ComposedDocument, LeafBlock, Patch, PatchLayer } from "@margent/document";
 import {
   CODE_LANGUAGES,
   isRuleCandidate,
@@ -19,7 +19,7 @@ import {
   type RuleParameters,
   type ServerMessage,
   type UpdateRuleRequest,
-} from "@interleaf/protocol";
+} from "@margent/protocol";
 import { call, ServiceError } from "../api.js";
 import type { Translator } from "../i18n/i18n.js";
 
@@ -351,8 +351,22 @@ export class RuleSession {
       : [...rules, rule];
   }
 
+  /**
+   * The reading session in which the service counts a rule the reader creates or switches on, for
+   * measurement.
+   */
+  readingSession: string | undefined;
+
+  #session(): { readingSession?: string } {
+    return this.readingSession === undefined ? {} : { readingSession: this.readingSession };
+  }
+
   async create(request: CreateRuleRequest): Promise<Rule> {
-    const response = await call("createRule", { sourceId: this.#sourceId }, request);
+    const response = await call(
+      "createRule",
+      { sourceId: this.#sourceId },
+      { ...request, ...this.#session() },
+    );
     if (response === null) throw new Error("The service answered a new rule without the rule.");
     const { rule } = response;
     this.#replace(rule);
@@ -364,7 +378,12 @@ export class RuleSession {
   }
 
   async update(rule: Rule, body: UpdateRuleRequest): Promise<Rule> {
-    const response = await call("updateRule", { sourceId: this.#sourceId, ruleId: rule.id }, body);
+    const response = await call(
+      "updateRule",
+      { sourceId: this.#sourceId, ruleId: rule.id },
+      // Only a switch to active can be a start.
+      { ...body, ...(body.state === "active" ? this.#session() : {}) },
+    );
     if (response === null) throw new Error("The service answered a rule change without the rule.");
     const updated = response.rule;
     this.#replace(updated);

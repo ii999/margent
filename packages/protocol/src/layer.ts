@@ -23,7 +23,7 @@ import type {
   RejectReason,
   Transaction,
   Verification,
-} from "@interleaf/document";
+} from "@margent/document";
 import { Type, type Static, type TSchema } from "typebox";
 import { ConversationId, Id } from "./library.js";
 

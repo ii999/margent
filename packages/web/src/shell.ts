@@ -1,28 +1,118 @@
 /**
  * The native shell's services to the web core: file and folder selection, the device's
- * preferences, opening outside addresses in the reader's browser, and the window in which the
- * reader adds model credentials, which the web core never sees.
+ * preferences, opening outside addresses in the reader's browser, the native settings/credentials
+ * window, native window chrome synchronization, the newer release that the shell's update check
+ * found, and saving an exported file where the reader chooses.
  *
- * The shell answers messages on the `interleaf` script message handler. Outside the shell, as when
- * the web core is opened in a browser during development, file selection is unavailable,
- * preferences last until the page is reloaded, and outside addresses open in a new tab.
+ * The shell answers messages on the `margent` script message handler. Outside the shell, as when
+ * the web core is opened in a browser during development or in Playwright tests, file selection is
+ * unavailable, preferences last until the page is reloaded, outside addresses open in a new tab,
+ * no update is found, native chrome is off so the web core renders its own Liquid Glass chrome,
+ * and an exported file is downloaded.
  */
 
 export type Language = "en" | "zh-Hans";
 /** A chosen interface language, or `system` to follow the languages the system prefers. */
 export type LanguageChoice = Language | "system";
-export type Theme = "light" | "sepia" | "dark";
+export type Theme = "light" | "sepia" | "dark" | "oled";
+export type ColorPreset = "teal" | "cobalt" | "forest" | "indigo" | "plum" | "graphite";
+/** Interface accent color: follow the OS accent color or pick a curated ink palette. */
+export type AccentColor = "system" | ColorPreset;
+/** Agent annotation color: follow the interface accent color or pick an independent palette. */
+export type AgentColor = "match" | ColorPreset;
+/** Resolved sRGB hex strings of the OS accent color for light and dark appearances. */
+export interface SystemAccentColors {
+  readonly light: string;
+  readonly dark: string;
+}
+export type FolioTab = "patches" | "detached" | "rules" | "versions";
+export type SettingsTab = "general" | "models" | "memory" | "safety" | "insights";
+export type LibraryFilter = "all" | "books" | "docs" | "own";
 
 /** Preferences of this device. An absent value follows the default. */
 export interface Preferences {
   readonly language?: LanguageChoice;
   readonly theme?: Theme;
+  /** Interface accent color for prominent actions, switches, selection rings, and focus indicators. */
+  readonly accent?: AccentColor;
+  /** Independent color for agent annotations, margin notes, glosses, and chat messages. */
+  readonly agentColor?: AgentColor;
+  /** Read-only OS accent colors supplied by the native shell when `accent` is `"system"`. */
+  readonly systemAccent?: SystemAccentColors;
   /** The text size of documents in CSS pixels. */
   readonly textSize?: number;
   readonly insertedBlockStyle?: "rule" | "sheet" | "indented";
   readonly marginNoteStyle?: "rule" | "card" | "plain";
   /** The form in which documents are read: scrolling, or one page at a time. */
   readonly view?: "scroll" | "pages";
+  /** Whether the application checks for a newer release; on unless the reader switched it off. */
+  readonly updateCheck?: boolean;
+  /** Whether the reader closed the welcome panel of the library. */
+  readonly welcomeClosed?: boolean;
+}
+
+/** A published release newer than the running application. */
+export interface Update {
+  readonly version: string;
+  readonly current: string;
+  /** The release's page, which opens in the reader's browser. */
+  readonly url: string;
+}
+
+export interface ChromeHeading {
+  readonly blockId: string;
+  readonly level: number;
+  readonly text: string;
+}
+
+export interface ChromeChapter {
+  readonly id: string;
+  readonly title: string;
+  readonly headings: readonly ChromeHeading[];
+}
+
+/** State pushed to the native macOS toolbar and popovers whenever the web core updates. */
+export type ChromeState =
+  | {
+      readonly screen: "library";
+      readonly filter: LibraryFilter;
+      readonly search: string;
+      readonly totalCount: number;
+    }
+  | {
+      readonly screen: "reader";
+      readonly title: string;
+      readonly authors: readonly string[];
+      readonly chapters: readonly ChromeChapter[];
+      readonly chapterId: string | undefined;
+      readonly readOnly: boolean;
+      readonly canGoBack: boolean;
+      readonly detachedCount: number;
+      readonly ruleCount: number;
+      readonly patchCount: number;
+      readonly chatOpen: boolean;
+    };
+
+/** Commands sent from the native macOS toolbar, popovers, or menus to the web core. */
+export type ShellAction =
+  | { readonly type: "navigateLibrary" }
+  | { readonly type: "openChapter"; readonly chapterId: string; readonly blockId?: string }
+  | { readonly type: "goBack" }
+  | { readonly type: "openFolio"; readonly tab: FolioTab }
+  | { readonly type: "toggleChat" }
+  | { readonly type: "openCommandPalette" }
+  | { readonly type: "stepTextSize"; readonly direction: 1 | -1 }
+  | { readonly type: "checkForUpdates" }
+  | { readonly type: "setLibraryFilter"; readonly filter: LibraryFilter }
+  | { readonly type: "setLibrarySearch"; readonly query: string }
+  | { readonly type: "import"; readonly kind: "file" | "folder" | "address" };
+
+export interface NativeMenuItem {
+  readonly id: string;
+  readonly title: string;
+  readonly symbol?: string;
+  readonly destructive?: boolean;
+  readonly separatorBefore?: boolean;
 }
 
 type Command =
@@ -31,7 +121,26 @@ type Command =
   | { readonly command: "getPreferences" }
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
   | { readonly command: "openExternal"; readonly url: string }
-  | { readonly command: "openCredentials"; readonly provider?: string };
+  | { readonly command: "openCredentials"; readonly provider?: string }
+  | { readonly command: "openSettings"; readonly tab?: SettingsTab }
+  | { readonly command: "updateChromeState"; readonly state: ChromeState }
+  | {
+      readonly command: "showContextMenu";
+      readonly items: readonly NativeMenuItem[];
+      readonly x: number;
+      readonly y: number;
+    }
+  | {
+      readonly command: "confirmDestructive";
+      readonly title: string;
+      readonly message: string;
+      readonly confirmLabel: string;
+      readonly cancelLabel: string;
+    }
+  | { readonly command: "getUpdate" }
+  | { readonly command: "dismissUpdate"; readonly version: string }
+  | { readonly command: "saveFile"; readonly name: string; readonly contents: string }
+  | { readonly command: "takeMeasurements" };
 
 interface MessageHandler {
   postMessage(message: Command): Promise<unknown>;
@@ -39,20 +148,42 @@ interface MessageHandler {
 
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { interleaf?: MessageHandler } };
+    webkit?: { messageHandlers?: { margent?: MessageHandler } };
+    /** Injected at document start by the macOS shell when native toolbar chrome is active. */
+    __margentNativeChrome?: boolean;
     /** Called by the shell before the application quits or the service stops. */
-    interleaf?: typeof interleaf;
+    margent?: typeof margent;
   }
 }
 
-export const interleaf = {
+const actionListeners = new Set<(action: ShellAction) => void>();
+
+export const margent = {
   prepareToClose: (): Promise<void> => Promise.resolve(),
   preferencesChanged: (preferences: Preferences): void => {
     memoryPreferences = { ...memoryPreferences, ...preferences };
   },
   undo: (): Promise<boolean> => Promise.resolve(false),
   redo: (): Promise<boolean> => Promise.resolve(false),
+  /** Called by the shell when the newer release to show changes. */
+  updateChanged: (update: unknown): void => {
+    for (const listener of updateListeners) listener(updateOf(update));
+  },
+  /** Called by the shell when a native toolbar item, popover, or menu invokes a web action. */
+  dispatchAction: (action: unknown): void => {
+    const parsed = parseAction(action);
+    if (parsed === null) return;
+    for (const listener of actionListeners) listener(parsed);
+  },
+  /**
+   * Called by the shell right before it loads the web core of a restarted service, whose address
+   * differs: the measurement events this page has not sent, as JSON, which the shell hands to
+   * the next page (`shell.takeMeasurements`). The page records no measurement afterwards.
+   */
+  unsentMeasurements: (): string | null => null,
 };
+
+const updateListeners = new Set<(update: Update | null) => void>();
 
 export function isEditing(): boolean {
   const active = document.activeElement;
@@ -65,12 +196,17 @@ export function isEditing(): boolean {
 }
 
 function handler(): MessageHandler | undefined {
-  return window.webkit?.messageHandlers?.interleaf;
+  return window.webkit?.messageHandlers?.margent;
 }
 
 let memoryPreferences: Preferences = {};
 
 export const shell = {
+  /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
+  get usesNativeChrome(): boolean {
+    return handler() !== undefined && window.__margentNativeChrome === true;
+  },
+
   /** Whether the shell can select files and folders for import. */
   get canChooseFiles(): boolean {
     return handler() !== undefined;
@@ -116,6 +252,116 @@ export const shell = {
     });
   },
 
+  /**
+   * Opens the native Settings window when native chrome is active and returns true; otherwise
+   * returns false so the web core opens its own Settings dialog.
+   */
+  openSettings(tab?: SettingsTab): boolean {
+    if (!this.usesNativeChrome) return false;
+    void handler()?.postMessage({
+      command: "openSettings",
+      ...(tab === undefined ? {} : { tab }),
+    });
+    return true;
+  },
+
+  /** Pushes current library or reader toolbar state to the native macOS shell. */
+  updateChromeState(state: ChromeState): void {
+    if (!this.usesNativeChrome) return;
+    void handler()?.postMessage({ command: "updateChromeState", state });
+  },
+
+  /** Subscribes to commands sent from native macOS toolbar items, popovers, or menus. */
+  onAction(listener: (action: ShellAction) => void): () => void {
+    actionListeners.add(listener);
+    return () => {
+      actionListeners.delete(listener);
+    };
+  },
+
+  /**
+   * Shows a native context menu anchored at viewport coordinates `(x, y)` when native chrome is
+   * active, resolving to the chosen item ID or `null` when dismissed.
+   */
+  async showContextMenu(
+    items: readonly NativeMenuItem[],
+    x: number,
+    y: number,
+  ): Promise<string | null> {
+    if (!this.usesNativeChrome) return null;
+    const choice = await handler()?.postMessage({ command: "showContextMenu", items, x, y });
+    return typeof choice === "string" ? choice : null;
+  },
+
+  /**
+   * Shows a native destructive confirmation sheet when native chrome is active. Resolves to
+   * `true` when confirmed, `false` when cancelled, or `null` when native confirmation is unused.
+   */
+  async confirmDestructive(options: {
+    readonly title: string;
+    readonly message: string;
+    readonly confirmLabel: string;
+    readonly cancelLabel: string;
+  }): Promise<boolean | null> {
+    if (!this.usesNativeChrome) return null;
+    try {
+      const confirmed = await handler()?.postMessage({
+        command: "confirmDestructive",
+        ...options,
+      });
+      return confirmed === true;
+    } catch {
+      return null;
+    }
+  },
+
+  /** The newer release that the shell's update check found and the reader has not dismissed. */
+  async update(): Promise<Update | null> {
+    return updateOf(await handler()?.postMessage({ command: "getUpdate" }));
+  },
+
+  /** Calls `listener` whenever the newer release to show changes; returns the unsubscriber. */
+  onUpdate(listener: (update: Update | null) => void): () => void {
+    updateListeners.add(listener);
+    return () => {
+      updateListeners.delete(listener);
+    };
+  },
+
+  /** Hides the notice of `version` until a newer release appears. */
+  dismissUpdate(version: string): void {
+    void handler()?.postMessage({ command: "dismissUpdate", version });
+  },
+
+  /**
+   * Saves `contents` as a file that the reader places in a save panel, with `name` suggested.
+   * Resolves to whether the file was saved; the reader may cancel.
+   */
+  async saveFile(name: string, contents: string): Promise<boolean> {
+    const native = handler();
+    if (native === undefined) {
+      const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+      return true;
+    }
+    return (await native.postMessage({ command: "saveFile", name, contents })) === true;
+  },
+
+  /** Whether the shell carries unsent measurement events from one page of the web core to the next. */
+  get carriesMeasurements(): boolean {
+    return handler() !== undefined;
+  },
+
+  /** The measurement events, as JSON, that the page before this one left unsent, or null. */
+  async takeMeasurements(): Promise<string | null> {
+    const kept = await handler()?.postMessage({ command: "takeMeasurements" });
+    return typeof kept === "string" ? kept : null;
+  },
+
   /** Opens an http, https, or mailto address in the reader's browser or mail application. */
   openExternal(url: string): void {
     const native = handler();
@@ -127,8 +373,67 @@ export const shell = {
   },
 };
 
+function updateOf(value: unknown): Update | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { version, current, url } = value as Record<string, unknown>;
+  return typeof version === "string" && typeof current === "string" && typeof url === "string"
+    ? { version, current, url }
+    : null;
+}
+
 function paths(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
+}
+
+function parseAction(value: unknown): ShellAction | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const type = record["type"];
+  switch (type) {
+    case "navigateLibrary":
+    case "goBack":
+    case "toggleChat":
+    case "openCommandPalette":
+    case "checkForUpdates":
+      return { type };
+    case "openChapter": {
+      const chapterId = record["chapterId"];
+      const blockId = record["blockId"];
+      if (typeof chapterId !== "string") return null;
+      return typeof blockId === "string" ? { type, chapterId, blockId } : { type, chapterId };
+    }
+    case "openFolio": {
+      const tab = record["tab"];
+      if (tab === "patches" || tab === "detached" || tab === "rules" || tab === "versions") {
+        return { type, tab };
+      }
+      return null;
+    }
+    case "stepTextSize": {
+      const direction = record["direction"];
+      return direction === 1 || direction === -1 ? { type, direction } : null;
+    }
+    case "setLibraryFilter": {
+      const filter = record["filter"];
+      if (filter === "all" || filter === "books" || filter === "docs" || filter === "own") {
+        return { type, filter };
+      }
+      return null;
+    }
+    case "setLibrarySearch": {
+      const query = record["query"];
+      return typeof query === "string" ? { type, query } : null;
+    }
+    case "import": {
+      const kind = record["kind"];
+      if (kind === "file" || kind === "folder" || kind === "address") {
+        return { type, kind };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
 }

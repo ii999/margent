@@ -17,8 +17,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import type { SourceVersion } from "@interleaf/document";
-import type { ServerMessage } from "@interleaf/protocol";
+import type { SourceVersion } from "@margent/document";
+import type { ServerMessage } from "@margent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHandlers, type Handlers, type Parts } from "../api.js";
 import { SourceRemovedError } from "./storage.js";
@@ -138,7 +138,7 @@ let handlers: Handlers;
 let events: ServerMessage[];
 
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), "interleaf-removal-"));
+  folder = await mkdtemp(join(tmpdir(), "margent-removal-"));
   await writeFile(join(folder, "note.md"), NOTE);
   await writeFile(join(folder, "other.md"), NOTE);
   installation = await Installation.open(join(folder, "data"));
@@ -812,7 +812,7 @@ it("removes abandoned verification workspaces at startup and keeps everything el
   // workspace folder named as workspaces were named earlier.
   const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
   const running = join(workspaces, `${String(process.pid)}-${suffix}`);
-  const outside = join(parent, `interleaf-verify-${ended}-${suffix}`);
+  const outside = join(parent, `margent-verify-${ended}-${suffix}`);
   const target = join(folder, "target");
   const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
   const created = [abandoned, lookalike, running, outside];

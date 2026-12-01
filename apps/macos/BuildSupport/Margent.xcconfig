@@ -1,0 +1,42 @@
+// Build settings of the Margent application target.
+
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+PRODUCT_NAME = Margent
+PRODUCT_BUNDLE_IDENTIFIER = app.margent.Margent
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+GENERATE_INFOPLIST_FILE = YES
+// Keys that Xcode's generated Info.plist has no setting for; merged into the generated file.
+INFOPLIST_FILE = BuildSupport/Info.plist
+INFOPLIST_KEY_NSPrincipalClass = NSApplication
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
+
+// The GitHub repository whose latest release the update check compares with this version.
+MARGENT_RELEASE_REPOSITORY = ii999/margent
+
+MACOSX_DEPLOYMENT_TARGET = 15.0
+SWIFT_VERSION = 6.0
+SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+SWIFT_APPROACHABLE_CONCURRENCY = YES
+
+// Signed to run locally. The hardened runtime is on in every configuration so that
+// development builds run under the restrictions a notarized release requires.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+ENABLE_HARDENED_RUNTIME = YES
+// Xcode omits the hardened runtime flag when it signs ad hoc ("Sign to Run Locally"),
+// so the flag is also passed to codesign directly.
+OTHER_CODE_SIGN_FLAGS = $(inherited) --options=runtime
+// Keeps the whole program in the main executable in debug builds, so that the
+// hardened runtime's library validation has no separately signed debug dylib to load.
+ENABLE_DEBUG_DYLIB = NO
+
+// BuildSupport/bundle-service.sh builds the packages in the workspace, which lie
+// outside the inputs and outputs Xcode's script sandbox would permit.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
+// Machine-specific settings such as NODE_BINARY and PNPM_BINARY. The file is
+// optional and not tracked.
+#include? "Local.xcconfig"

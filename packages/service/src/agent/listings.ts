@@ -6,7 +6,7 @@
 // replaced it starts a verification of its own.
 
 import { randomUUID } from "node:crypto";
-import { inlineText, type RewritePatch } from "@interleaf/document";
+import { inlineText, type RewritePatch } from "@margent/document";
 import { describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { SettledVerification, VerifyRequest, VerifyResult } from "../verify/index.js";

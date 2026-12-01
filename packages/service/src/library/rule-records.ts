@@ -7,7 +7,7 @@
 // losing entry is recomputed. A rule keeps its newest decisions.
 
 import { createHash } from "node:crypto";
-import { Rule, RuleBlockOutcome, RuleId, type RuleParameters } from "@interleaf/protocol";
+import { Rule, RuleBlockOutcome, RuleId, type RuleParameters } from "@margent/protocol";
 import { Type } from "typebox";
 import { compareStamped, type Stamped } from "./clock.js";
 import { ID_PATTERN } from "./ids.js";

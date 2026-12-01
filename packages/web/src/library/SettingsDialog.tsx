@@ -1,15 +1,26 @@
-import type { BudgetSettings, GateSettings, Settings } from "@interleaf/protocol";
-import { FolderPlusIcon, XIcon } from "lucide-react";
+import {
+  DEFAULT_TOKEN_BUDGET_TIER,
+  type BudgetSettings,
+  type GateSettings,
+  type Settings,
+  type TokenBudgetTier,
+} from "@margent/protocol";
+import { CheckIcon, ChevronRightIcon, FolderPlusIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
+import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
+import { SegmentedControl } from "../components/ui/segmented.js";
+import { Switch } from "../components/ui/switch.js";
 import { LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import { shell, type Language } from "../shell.js";
+import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
+import { shell, type Language, type SettingsTab } from "../shell.js";
 import { AgentSettings } from "./AgentSettings.js";
+import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
 
 const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
@@ -17,22 +28,33 @@ const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
   "zh-Hans": "简体中文",
 };
 
+function defaultTab(): SettingsTab {
+  return window.location.hash.startsWith("#/read/") ? "safety" : "general";
+}
+
 export function SettingsDialog({
   app,
   open,
+  initialTab,
   onOpenChange,
 }: {
   app: AppContext;
   open: boolean;
+  initialTab?: SettingsTab;
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useT();
+  const [tab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
   const [settings, setSettings] = useState<Settings | undefined>();
   const [typedPath, setTypedPath] = useState("");
-  // The settings as last shown, which each change to the own-writing list starts from, and the
-  // saves of that list, which are sent one at a time so the service stores the last of them.
   const shown = useRef<Settings | undefined>(undefined);
   const saves = useRef({ pending: 0, queue: Promise.resolve() });
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab ?? defaultTab());
+    }
+  }, [open, initialTab]);
 
   const show = useCallback((value: Settings | undefined) => {
     shown.current = value;
@@ -40,7 +62,6 @@ export function SettingsDialog({
   }, []);
   const load = useCallback(() => {
     void call("settings", {}, null).then((value) => {
-      // While saves are pending, the service may report a list that a later save replaces.
       if (saves.current.pending === 0) {
         show(value ?? undefined);
       }
@@ -74,7 +95,6 @@ export function SettingsDialog({
       );
       state.pending -= 1;
       if (state.pending === 0) {
-        // After a failed save, the setting shown is the one the service kept.
         if (saved === undefined) {
           load();
         } else {
@@ -123,204 +143,349 @@ export function SettingsDialog({
   };
 
   const language = app.preferences.language ?? "system";
+  const theme = resolveTheme(app.preferences.theme);
+  const tokenBudget: TokenBudgetTier = settings?.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeLabel={t("action.close")} className="gap-5">
-        <DialogTitle>{t("settings.title")}</DialogTitle>
-
-        <section className="grid gap-2">
-          <h3 className="m-0 text-[13px] font-semibold">{t("settings.language")}</h3>
-          <div
-            className="flex flex-wrap gap-1.5"
-            role="radiogroup"
-            aria-label={t("settings.language")}
-          >
-            {(["system", ...LANGUAGES] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={language === option}
-                className={cn(
-                  "h-7 rounded-md border border-line px-2.5 text-[13px]",
-                  language === option
-                    ? "border-ink bg-ink text-paper"
-                    : "bg-surface hover:border-ink3",
-                )}
-                onClick={() => {
-                  app.setPreferences({ language: option });
-                }}
-              >
-                {option === "system" ? t("settings.language.system") : LANGUAGE_NAMES[option]}
-              </button>
-            ))}
+      <DialogContent size="xl" closeLabel={t("action.close")} className="gap-5">
+        <div className="grid gap-3.5 pr-8">
+          <DialogTitle>{t("settings.title")}</DialogTitle>
+          <div className="overflow-x-auto pb-0.5">
+            <SegmentedControl
+              mode="tabs"
+              ariaLabel={t("settings.tabs")}
+              value={tab}
+              onValueChange={setTab}
+              options={[
+                { value: "general", label: t("settings.tab.general") },
+                { value: "models", label: t("settings.tab.models") },
+                { value: "memory", label: t("settings.tab.memory") },
+                { value: "safety", label: t("settings.tab.safety") },
+                { value: "insights", label: t("settings.tab.insights") },
+              ]}
+            />
           </div>
-        </section>
+        </div>
 
-        <AgentSettings app={app} open={open} />
-        {open && <MemorySettings connection={app.connection} />}
+        <div role="tabpanel" className="grid gap-5">
+          {tab === "general" && (
+            <>
+              <section className="grid gap-2">
+                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                  {t("settings.language")}
+                </h3>
+                <div className="settings-group">
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("settings.language")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("settings.language")}
+                      value={language}
+                      onValueChange={(option) => {
+                        app.setPreferences({ language: option });
+                      }}
+                      options={(["system", ...LANGUAGES] as const).map((option) => ({
+                        value: option,
+                        label:
+                          option === "system"
+                            ? t("settings.language.system")
+                            : LANGUAGE_NAMES[option],
+                      }))}
+                    />
+                  </div>
+                </div>
+              </section>
 
-        <section className="grid gap-2">
-          <h3 className="m-0 text-[13px] font-semibold">{t("settings.budget")}</h3>
-          <p className="m-0 text-xs text-ink2">{t("settings.budget.description")}</p>
-          <div
-            className="flex flex-wrap gap-1.5"
-            role="radiogroup"
-            aria-label={t("settings.budget")}
-          >
-            {(["high", "low"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={settings?.budget.mode === mode}
-                disabled={settings === undefined}
-                className={cn(
-                  "h-7 rounded-md border border-line px-2.5 text-[13px]",
-                  settings?.budget.mode === mode
-                    ? "border-ink bg-ink text-paper"
-                    : "bg-surface hover:border-ink3",
-                )}
-                onClick={() => {
-                  changeBudget((current) => ({ ...current, mode }));
-                }}
-              >
-                {t(`settings.budget.${mode}`)}
-              </button>
-            ))}
-          </div>
-          {settings?.budget.mode === "low" && (
-            <div className="grid gap-1.5">
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={t("settings.budget.importScan")}
-                  className="mt-0.5 accent-ink"
-                  checked={settings.budget.lowBudget.importScan}
-                  onChange={(event) => {
-                    const importScan = event.target.checked;
-                    changeBudget((current) => ({
-                      ...current,
-                      lowBudget: { ...current.lowBudget, importScan },
-                    }));
-                  }}
-                />
-                <span className="grid gap-0.5 text-xs">
-                  <span className="font-medium text-ink">{t("settings.budget.importScan")}</span>
-                  <span className="text-ink2">{t("settings.budget.importScan.description")}</span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={t("settings.budget.rulesAhead")}
-                  className="mt-0.5 accent-ink"
-                  checked={settings.budget.lowBudget.rulesAhead}
-                  onChange={(event) => {
-                    const rulesAhead = event.target.checked;
-                    changeBudget((current) => ({
-                      ...current,
-                      lowBudget: { ...current.lowBudget, rulesAhead },
-                    }));
-                  }}
-                />
-                <span className="grid gap-0.5 text-xs">
-                  <span className="font-medium text-ink">{t("settings.budget.rulesAhead")}</span>
-                  <span className="text-ink2">{t("settings.budget.rulesAhead.description")}</span>
-                </span>
-              </label>
-            </div>
-          )}
-        </section>
-
-        <section id="settings-gate" className="grid gap-2">
-          <h3 className="m-0 text-[13px] font-semibold">{t("settings.gate")}</h3>
-          <p className="m-0 text-xs text-ink2">{t("settings.gate.description")}</p>
-          <div className="grid gap-1.5">
-            {(["link", "image"] as const).map((kind) => (
-              <label
-                key={kind}
-                className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-2.5 py-2"
-              >
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={t(`settings.gate.${kind}`)}
-                  className="mt-0.5 accent-ink"
-                  disabled={settings === undefined}
-                  checked={settings?.gate[kind] ?? true}
-                  onChange={(event) => {
-                    const enabled = event.target.checked;
-                    changeGate((current) => ({ ...current, [kind]: enabled }));
-                  }}
-                />
-                <span className="grid gap-0.5 text-xs">
-                  <span className="font-medium text-ink">{t(`settings.gate.${kind}`)}</span>
-                  <span className="text-ink2">{t(`settings.gate.${kind}.consequence`)}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </section>
-
-        <section className="grid gap-2">
-          <h3 className="m-0 text-[13px] font-semibold">{t("settings.ownWriting")}</h3>
-          <p className="m-0 text-xs text-ink2">{t("settings.ownWriting.description")}</p>
-          {settings?.ownWriting.length === 0 && (
-            <p className="m-0 text-xs text-ink3">{t("settings.ownWriting.none")}</p>
-          )}
-          <ul className="m-0 grid list-none gap-1 p-0">
-            {settings?.ownWriting.map((path) => (
-              <li
-                key={path}
-                className="flex items-center gap-2 rounded-md border border-line px-2 py-1"
-              >
-                <span className="min-w-0 flex-1 truncate text-xs" title={path}>
-                  {path}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6"
-                  aria-label={t("settings.ownWriting.remove", { path })}
-                  onClick={() => {
-                    changeOwnWriting((current) => current.filter((entry) => entry !== path));
-                  }}
+              <section className="grid gap-2.5">
+                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                  {t("reader.theme")}
+                </h3>
+                <div
+                  role="radiogroup"
+                  aria-label={t("reader.theme")}
+                  className="grid grid-cols-4 gap-2"
                 >
-                  <XIcon />
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {shell.canChooseFiles ? (
-            <div>
-              <Button variant="outline" size="sm" onClick={() => void addFolders()}>
-                <FolderPlusIcon />
-                {t("settings.ownWriting.add")}
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={addTyped} className="flex gap-2">
-              <Input
-                placeholder="/Users/…"
-                value={typedPath}
-                onChange={(event) => {
-                  setTypedPath(event.target.value);
-                }}
-              />
-              <Button type="submit" variant="outline" disabled={!typedPath.trim().startsWith("/")}>
-                {t("settings.ownWriting.addPath")}
-              </Button>
-            </form>
-          )}
-        </section>
+                  {PAPER_SWATCHES.map((swatch) => {
+                    const selected = theme === swatch.value;
+                    return (
+                      <button
+                        key={swatch.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={cn(
+                          "color-swatch flex cursor-pointer items-center justify-center gap-1.5 rounded-[13px] px-2.5 py-3 text-[13px] font-medium transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                          selected && "ring-2 ring-accent ring-offset-2 ring-offset-surface",
+                        )}
+                        style={{
+                          backgroundColor: swatch.bg,
+                          color: swatch.ink,
+                          border: `1px solid ${swatch.border}`,
+                        }}
+                        onClick={() => {
+                          app.setPreferences({ theme: swatch.value });
+                        }}
+                      >
+                        {selected && <CheckIcon className="size-3.5 shrink-0" />}
+                        <span>{t(`theme.${swatch.value}`)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="settings-group">
+                  <div className="p-3.5">
+                    <AccentColorPicker
+                      preferences={app.preferences}
+                      onChange={(accent) => {
+                        app.setPreferences({ accent });
+                      }}
+                    />
+                  </div>
+                  <div className="border-t border-line p-3.5">
+                    <AgentColorPicker
+                      preferences={app.preferences}
+                      onChange={(agentColor) => {
+                        app.setPreferences({ agentColor });
+                      }}
+                    />
+                  </div>
+                </div>
+              </section>
 
-        <section className="grid gap-1">
-          <h3 className="m-0 text-[13px] font-semibold">{t("settings.library")}</h3>
-          <p className="m-0 text-xs break-all text-ink2">{settings?.library}</p>
-        </section>
+              <UpdateSettings app={app} />
+
+              <section className="grid gap-2">
+                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                  {t("settings.library")}
+                </h3>
+                <div className="settings-group">
+                  <div className="settings-row">
+                    <p className="m-0 font-mono text-xs break-all text-ink2">{settings?.library}</p>
+                  </div>
+                </div>
+              </section>
+            </>
+          )}
+
+          {tab === "models" && <AgentSettings app={app} open={open} />}
+
+          {tab === "memory" && open && <MemorySettings connection={app.connection} />}
+
+          {tab === "safety" && (
+            <>
+              <section className="grid gap-2.5">
+                <div className="grid gap-0.5">
+                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                    {t("settings.budget")}
+                  </h3>
+                  <p className="m-0 text-xs text-ink2">{t("settings.budget.description")}</p>
+                </div>
+                <div className="settings-group">
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">{t("settings.budget")}</span>
+                    <SegmentedControl
+                      ariaLabel={t("settings.budget")}
+                      value={settings?.budget.mode}
+                      disabled={settings === undefined}
+                      onValueChange={(mode) => {
+                        changeBudget((current) => ({ ...current, mode }));
+                      }}
+                      options={[
+                        { value: "low", label: t("settings.budget.low") },
+                        { value: "high", label: t("settings.budget.high") },
+                      ]}
+                    />
+                  </div>
+                  {settings?.budget.mode === "low" && (
+                    <>
+                      <div className="settings-row">
+                        <span className="grid gap-0.5 text-xs">
+                          <span className="font-medium text-ink">
+                            {t("settings.budget.importScan")}
+                          </span>
+                          <span className="text-ink2">
+                            {t("settings.budget.importScan.description")}
+                          </span>
+                        </span>
+                        <Switch
+                          aria-label={t("settings.budget.importScan")}
+                          checked={settings.budget.lowBudget.importScan}
+                          onCheckedChange={(importScan) => {
+                            changeBudget((current) => ({
+                              ...current,
+                              lowBudget: { ...current.lowBudget, importScan },
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <span className="grid gap-0.5 text-xs">
+                          <span className="font-medium text-ink">
+                            {t("settings.budget.rulesAhead")}
+                          </span>
+                          <span className="text-ink2">
+                            {t("settings.budget.rulesAhead.description")}
+                          </span>
+                        </span>
+                        <Switch
+                          aria-label={t("settings.budget.rulesAhead")}
+                          checked={settings.budget.lowBudget.rulesAhead}
+                          onCheckedChange={(rulesAhead) => {
+                            changeBudget((current) => ({
+                              ...current,
+                              lowBudget: { ...current.lowBudget, rulesAhead },
+                            }));
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
+                  <details className="settings-disclosure group">
+                    <summary className="settings-disclosure-summary">
+                      <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                        <ChevronRightIcon
+                          className="size-3.5 shrink-0 text-ink3 group-open:rotate-90 motion-safe:transition-transform"
+                          aria-hidden="true"
+                        />
+                        <span>{t("settings.budget.advanced")}</span>
+                      </span>
+                      <span className="text-xs text-ink2">
+                        {t(`settings.budget.tokenTier.${tokenBudget}`)}
+                      </span>
+                    </summary>
+                    <div className="settings-disclosure-body">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[13px] font-medium text-ink">
+                          {t("settings.budget.tokenTier")}
+                        </span>
+                        <SegmentedControl
+                          ariaLabel={t("settings.budget.tokenTier")}
+                          ariaDescribedBy="settings-token-budget-description"
+                          value={tokenBudget}
+                          disabled={settings === undefined}
+                          onValueChange={(tier) => {
+                            changeBudget((current) => ({ ...current, tokenBudget: tier }));
+                          }}
+                          options={[
+                            { value: "low", label: t("settings.budget.tokenTier.low") },
+                            { value: "medium", label: t("settings.budget.tokenTier.medium") },
+                            { value: "high", label: t("settings.budget.tokenTier.high") },
+                            { value: "max", label: t("settings.budget.tokenTier.max") },
+                          ]}
+                        />
+                      </div>
+                      <p
+                        id="settings-token-budget-description"
+                        className="m-0 text-xs leading-relaxed text-ink2"
+                      >
+                        {t(`settings.budget.tokenTier.${tokenBudget}.description`)}
+                      </p>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <section id="settings-gate" className="grid gap-2.5">
+                <div className="grid gap-0.5">
+                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                    {t("settings.gate")}
+                  </h3>
+                  <p className="m-0 text-xs text-ink2">{t("settings.gate.description")}</p>
+                </div>
+                <div className="settings-group">
+                  {(["link", "image"] as const).map((kind) => (
+                    <div key={kind} className="settings-row">
+                      <span className="grid gap-0.5 text-xs">
+                        <span className="font-medium text-ink">{t(`settings.gate.${kind}`)}</span>
+                        <span className="text-ink2">{t(`settings.gate.${kind}.consequence`)}</span>
+                      </span>
+                      <Switch
+                        aria-label={t(`settings.gate.${kind}`)}
+                        disabled={settings === undefined}
+                        checked={settings?.gate[kind] ?? true}
+                        onCheckedChange={(enabled) => {
+                          changeGate((current) => ({ ...current, [kind]: enabled }));
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="grid gap-2.5">
+                <div className="grid gap-0.5">
+                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                    {t("settings.ownWriting")}
+                  </h3>
+                  <p className="m-0 text-xs text-ink2">{t("settings.ownWriting.description")}</p>
+                </div>
+                <div className="settings-group">
+                  {settings?.ownWriting.length === 0 && (
+                    <div className="settings-row">
+                      <p className="m-0 text-xs text-ink3">{t("settings.ownWriting.none")}</p>
+                    </div>
+                  )}
+                  {settings?.ownWriting.map((path) => (
+                    <div key={path} className="settings-row">
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-xs text-ink"
+                        title={path}
+                      >
+                        {path}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 rounded-full"
+                        aria-label={t("settings.ownWriting.remove", { path })}
+                        onClick={() => {
+                          changeOwnWriting((current) => current.filter((entry) => entry !== path));
+                        }}
+                      >
+                        <XIcon className="size-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                {shell.canChooseFiles ? (
+                  <div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => void addFolders()}
+                    >
+                      <FolderPlusIcon className="size-3.5" />
+                      {t("settings.ownWriting.add")}
+                    </Button>
+                  </div>
+                ) : (
+                  <form onSubmit={addTyped} className="flex gap-2">
+                    <Input
+                      placeholder="/Users/…"
+                      value={typedPath}
+                      onChange={(event) => {
+                        setTypedPath(event.target.value);
+                      }}
+                    />
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      className="rounded-full"
+                      disabled={!typedPath.trim().startsWith("/")}
+                    >
+                      {t("settings.ownWriting.addPath")}
+                    </Button>
+                  </form>
+                )}
+              </section>
+            </>
+          )}
+
+          {tab === "insights" && open && <MeasurementSettings />}
+        </div>
       </DialogContent>
     </Dialog>
   );

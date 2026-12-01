@@ -1,6 +1,6 @@
 # pi runtime prototype
 
-Interleaf's service embeds the [pi](https://github.com/earendil-works/pi) agent harness as a library (see [Agent runtime](../../docs/architecture.md#agent-runtime)). The programs in this package answer four questions about pi that the design depends on: whether several agent sessions can run concurrently in one process, where pi stores session files, whether a resource loader supplied by the service keeps out a pi installation's configuration, and how long the first streamed token takes for a short operation on a whole book.
+Margent's service embeds the [pi](https://github.com/earendil-works/pi) agent harness as a library (see [Agent runtime](../../docs/architecture.md#agent-runtime)). The programs in this package answer four questions about pi that the design depends on: whether several agent sessions can run concurrently in one process, where pi stores session files, whether a resource loader supplied by the service keeps out a pi installation's configuration, and how long the first streamed token takes for a short operation on a whole book.
 
 All results below were observed on 2026-11-14 with `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-agent-core` 1.5.2, Node.js 24.19.0, on macOS.
 

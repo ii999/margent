@@ -17,9 +17,9 @@ import {
   type Inline,
   type LeafBlock,
   type SourceVersion,
-} from "@interleaf/document";
+} from "@margent/document";
 import { Type, type Static, type TSchema } from "typebox";
-import { Id } from "./library.js";
+import { Id, SessionId } from "./library.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
   return Type.Object(properties, { additionalProperties: false });
@@ -80,7 +80,7 @@ export const GlossSubject = Type.Union([
 export type GlossSubject = Static<typeof GlossSubject>;
 
 /** A BCP 47 language tag, such as `zh-Hans`. */
-const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-z0-9-]+$" });
+export const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-z0-9-]+$" });
 
 /**
  * The kind of a rule and its parameters.
@@ -89,7 +89,7 @@ const LanguageTag = Type.String({ minLength: 2, maxLength: 35, pattern: "^[A-Za-
  *   in examples with the reader's, taken from the environment entries of the reader profile.
  * - `codeTranslation` rewrites a code listing in the programming language `language`.
  * - `gloss` adds a short gloss to the first occurrence of each term, person, work, or event of the
- *   chosen `subjects`.
+ *   chosen `subjects`, optionally written in `language`.
  * - `alongside` shows a paraphrase of a paragraph, or its translation into `language`, after it.
  */
 export const RuleParameters = Type.Union([
@@ -98,6 +98,7 @@ export const RuleParameters = Type.Union([
   object({
     kind: Type.Literal("gloss"),
     subjects: Type.Array(GlossSubject, { minItems: 1, maxItems: 4, uniqueItems: true }),
+    language: Type.Optional(LanguageTag),
   }),
   object({ kind: Type.Literal("alongside"), mode: Type.Literal("paraphrase") }),
   object({
@@ -177,17 +178,27 @@ export const CreateRuleRequest = object({
   parameters: RuleParameters,
   wording: RuleWording,
   scope: RuleScope,
+  /** The window's reading session, in which the service counts the new rule for measurement. */
+  readingSession: Type.Optional(SessionId),
 });
 export type CreateRuleRequest = Static<typeof CreateRuleRequest>;
 
-/** Changes a rule's wording, scope, or state. At least one property is present. */
+/**
+ * Changes a rule's wording, scope, or state; at least one of them is present, whether or not the
+ * body names a reading session. A change from paused to active counts as a start in
+ * `readingSession`.
+ */
 export const UpdateRuleRequest = Type.Object(
   {
     wording: Type.Optional(RuleWording),
     scope: Type.Optional(RuleScope),
     state: Type.Optional(RuleState),
+    readingSession: Type.Optional(SessionId),
   },
-  { additionalProperties: false, minProperties: 1 },
+  {
+    additionalProperties: false,
+    anyOf: [{ required: ["wording"] }, { required: ["scope"] }, { required: ["state"] }],
+  },
 );
 export type UpdateRuleRequest = Static<typeof UpdateRuleRequest>;
 
