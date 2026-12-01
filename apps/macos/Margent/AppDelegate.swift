@@ -3,6 +3,7 @@ import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: Logging.subsystem, category: "shell")
+    private var iconAppearanceObservation: NSKeyValueObservation?
     private var windows: [ReaderWindow] = []
     /// The service run the windows show, once the service is ready.
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
@@ -13,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if #unavailable(macOS 26) {
+            observeLegacyDockIconAppearance()
+        }
         NSApp.mainMenu = MainMenu.make()
         settingsWindow.onPreferencesChange = { [weak self] change in
             self?.applyPreferencesChange(change, except: nil)
@@ -25,6 +29,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openWindow()
         ModelEndpoints.removeReplacedKeys()
         supervisor.start()
+    }
+
+    private func observeLegacyDockIconAppearance() {
+        guard let url = Bundle.main.url(forResource: "CeladonNight", withExtension: "icns"),
+              let nightIcon = NSImage(contentsOf: url) else {
+            logger.error("Could not load CeladonNight.icns for the dark Dock icon.")
+            return
+        }
+        iconAppearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { _, _ in
+            Task { @MainActor in
+                let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+                NSApp.applicationIconImage = appearance == .darkAqua ? nightIcon : nil
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

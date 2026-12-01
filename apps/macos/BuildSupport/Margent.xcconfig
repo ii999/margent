@@ -1,5 +1,6 @@
 // Build settings of the Margent application target.
 
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 PRODUCT_NAME = Margent
 PRODUCT_BUNDLE_IDENTIFIER = app.margent.Margent
 MARKETING_VERSION = 0.1.0
