@@ -9,6 +9,7 @@ import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import type { Preferences } from "../shell.js";
+import type { ViewForm } from "../surface/surface.js";
 
 /**
  * Floating Liquid Glass `Aa` appearance popover unifying paper theme swatches, accent and agent
@@ -17,15 +18,19 @@ import type { Preferences } from "../shell.js";
 export function AppearancePopover({
   open,
   textSize,
+  view,
   preferences,
   onStepTextSize,
+  onSetView,
   onSetPreferences,
   onClose,
 }: {
   readonly open: boolean;
   readonly textSize: number;
+  readonly view: ViewForm;
   readonly preferences: Preferences;
   readonly onStepTextSize: (direction: 1 | -1) => void;
+  readonly onSetView: (view: ViewForm) => void;
   readonly onSetPreferences: (changed: Preferences) => void;
   readonly onClose: () => void;
 }) {
@@ -60,7 +65,6 @@ export function AppearancePopover({
   if (!open) return null;
 
   const theme = resolveTheme(preferences.theme);
-  const view = preferences.view ?? "scroll";
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
 
@@ -182,7 +186,7 @@ export function AppearancePopover({
               fullWidth
               value={view}
               onValueChange={(next) => {
-                onSetPreferences({ view: next });
+                onSetView(next);
               }}
               options={[
                 { value: "scroll", label: t("reader.view.scroll") },

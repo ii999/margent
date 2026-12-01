@@ -18,10 +18,10 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// The name of the cookie that carries the launch secret; the service reads the same name.
     nonisolated static let secretCookieName = "margent_secret"
     private static let handlerName = "margent"
-    private static let importExtensions = ["epub", "md", "markdown", "mdown", "mkd", "txt", "text"]
+    private static let importExtensions = ["epub", "azw3", "mobi", "azw", "md", "markdown", "mdown", "mkd", "txt", "text"]
     private static let closeTimeout: Duration = .milliseconds(1500)
 
-    let webView: WKWebView
+    let webView: MargentWebView
     /// Called when the page's title changes.
     var onTitleChange: ((String) -> Void)?
     /// Called when the web core changed the device's preferences, with what the change changed.
@@ -50,16 +50,16 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         // A non-persistent store keeps the launch secret, and anything else the page
         // stores, in memory only.
         configuration.websiteDataStore = .nonPersistent()
-        // Signal native macOS chrome synchronously before first paint so web fallback chrome
-        // never flashes.
+        // Signal native macOS chrome and trackpad paging synchronously before first paint so web
+        // fallback chrome never flashes and DOM wheel listeners do not double-turn pages.
         configuration.userContentController.addUserScript(
             WKUserScript(
-                source: "window.__margentNativeChrome = true;",
+                source: "window.__margentNativeChrome = true; window.__margentNativeWheel = true;",
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
         )
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = MargentWebView(frame: .zero, configuration: configuration)
         super.init()
         applyTheme(.current)
         configuration.userContentController.addScriptMessageHandler(
@@ -69,6 +69,18 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         )
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        webView.onPaginatedWheelTurn = { [weak self] direction, x, y, axis in
+            guard let self else { return }
+            Task {
+                await self.dispatchAction([
+                    "type": "turnPage",
+                    "direction": direction,
+                    "x": x,
+                    "y": y,
+                    "axis": axis,
+                ])
+            }
+        }
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -109,6 +121,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             )
             keptMeasurements = unsent as? String ?? keptMeasurements
         }
+        webView.isPaginatedReader = false
         webView.load(URLRequest(url: Self.webCoreURL(of: endpoint, continuing: webView.url, from: previous)))
     }
 
@@ -167,6 +180,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             forName: Self.handlerName,
             contentWorld: .page
         )
+        webView.onPaginatedWheelTurn = nil
+        webView.isPaginatedReader = false
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
@@ -358,6 +373,11 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             guard let raw = body["state"] as? [String: Any], let state = ChromeState(message: raw) else {
                 return (nil, "Invalid chrome state.")
             }
+            if case .reader(let reader) = state {
+                webView.isPaginatedReader = reader.view == "pages"
+            } else {
+                webView.isPaginatedReader = false
+            }
             onChromeStateChange?(state)
             return (nil, nil)
         case "showContextMenu":
@@ -517,6 +537,131 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     private static func url(_ url: URL, isServedBy endpoint: ServiceEndpoint) -> Bool {
         url.scheme == "http" && url.host() == "127.0.0.1" && url.port == endpoint.port
+    }
+}
+
+/// `WKWebView` subclass that reads physical trackpad gesture phases (`NSEvent.phase` and
+/// `NSEvent.momentumPhase`) directly from AppKit for paginated reading.
+///
+/// Relying solely on DOM `wheel` events in `WKWebView` stalls consecutive trackpad page turns when
+/// the block under a stationary pointer becomes `display: none` (`.off-page`), and exposes no phase
+/// distinction between active finger swipes and inertia coasting. Tracking AppKit phases directly
+/// guarantees every physical swipe turns one page without requiring pointer movement, while still
+/// forwarding events to `super.scrollWheel` so scrollable code blocks, popovers, and chat panels
+/// keep native scrolling and momentum.
+final class MargentWebView: WKWebView {
+    /// Minimum accumulated trackpad delta (in AppKit scrolling points) to commit a page turn.
+    private static let trackpadThreshold: CGFloat = 30
+    /// Quiet window (seconds) separating discrete notched scroll-wheel bursts.
+    private static let discreteWheelDebounce: TimeInterval = 0.18
+    /// Safety reset interval (seconds) if a trackpad gesture ends without delivering `.ended`.
+    private static let gestureTimeout: TimeInterval = 0.5
+
+    var isPaginatedReader = false {
+        didSet {
+            if !isPaginatedReader {
+                resetWheelGesture()
+            }
+        }
+    }
+
+    var onPaginatedWheelTurn: ((_ direction: Int, _ x: CGFloat, _ y: CGFloat, _ axis: String) -> Void)?
+
+    private var wheelAccumX: CGFloat = 0
+    private var wheelAccumY: CGFloat = 0
+    private var wheelTurnedInGesture = false
+    private var lastTrackpadTimestamp: TimeInterval = 0
+    private var lastDiscreteTimestamp: TimeInterval = 0
+    private var discreteLocked = false
+
+    override func scrollWheel(with event: NSEvent) {
+        if isPaginatedReader {
+            handlePaginatedScrollWheel(event)
+        }
+        super.scrollWheel(with: event)
+    }
+
+    private func handlePaginatedScrollWheel(_ event: NSEvent) {
+        guard event.modifierFlags.intersection([.control, .command, .option]).isEmpty else {
+            resetWheelGesture()
+            return
+        }
+
+        if event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) {
+            // Momentum coasting must never double-turn pages or block the next physical swipe.
+            if !event.momentumPhase.isEmpty {
+                return
+            }
+
+            let phase = event.phase
+            let stale = lastTrackpadTimestamp > 0 && (event.timestamp - lastTrackpadTimestamp) > Self.gestureTimeout
+            if phase.contains(.mayBegin) || phase.contains(.began) || stale {
+                wheelAccumX = 0
+                wheelAccumY = 0
+                wheelTurnedInGesture = false
+            }
+            lastTrackpadTimestamp = event.timestamp
+
+            // Negate AppKit deltas to match DOM WheelEvent polarity (two-finger swipe left -> +1).
+            wheelAccumX += -event.scrollingDeltaX
+            wheelAccumY += -event.scrollingDeltaY
+
+            if !wheelTurnedInGesture {
+                let horizontal = abs(wheelAccumX) >= abs(wheelAccumY)
+                let primary = horizontal ? wheelAccumX : wheelAccumY
+                if abs(primary) >= Self.trackpadThreshold {
+                    wheelTurnedInGesture = true
+                    emitPageTurn(
+                        direction: primary > 0 ? 1 : -1,
+                        axis: horizontal ? "x" : "y",
+                        at: event.locationInWindow
+                    )
+                }
+            }
+
+            if phase.contains(.ended) || phase.contains(.cancelled) {
+                wheelAccumX = 0
+                wheelAccumY = 0
+                wheelTurnedInGesture = false
+            }
+            return
+        }
+
+        // Discrete scroll-wheel mouse (or precise device without phases).
+        let dx = -event.scrollingDeltaX
+        let dy = -event.scrollingDeltaY
+        let horizontal = abs(dx) > abs(dy)
+        let delta = horizontal ? dx : dy
+        guard abs(delta) > 0 else { return }
+
+        let now = event.timestamp
+        if now - lastDiscreteTimestamp > Self.discreteWheelDebounce {
+            discreteLocked = false
+        }
+        lastDiscreteTimestamp = now
+        guard !discreteLocked else { return }
+        discreteLocked = true
+        emitPageTurn(
+            direction: delta > 0 ? 1 : -1,
+            axis: horizontal ? "x" : "y",
+            at: event.locationInWindow
+        )
+    }
+
+    private func emitPageTurn(direction: Int, axis: String, at locationInWindow: NSPoint) {
+        let local = convert(locationInWindow, from: nil)
+        let clampedX = min(max(0, local.x), bounds.width)
+        let topDownY = isFlipped ? local.y : bounds.height - local.y
+        let clampedY = min(max(0, topDownY), bounds.height)
+        onPaginatedWheelTurn?(direction, clampedX, clampedY, axis)
+    }
+
+    private func resetWheelGesture() {
+        wheelAccumX = 0
+        wheelAccumY = 0
+        wheelTurnedInGesture = false
+        lastTrackpadTimestamp = 0
+        discreteLocked = false
     }
 }
 

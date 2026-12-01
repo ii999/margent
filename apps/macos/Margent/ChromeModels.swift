@@ -344,6 +344,8 @@ nonisolated struct ReaderChromeState: Equatable, Sendable {
     let ruleCount: Int
     let patchCount: Int
     let chatOpen: Bool
+    let view: String
+    let isBook: Bool
 }
 
 nonisolated enum ChromeState: Equatable, Sendable {
@@ -386,6 +388,8 @@ nonisolated enum ChromeState: Equatable, Sendable {
                 return ChromeChapter(id: id, title: chapterTitle, headings: headings)
             }
             let chapterId = Self.cappedString(message["chapterId"], maxLength: 200)
+            let rawView = message["view"] as? String
+            let view = (rawView == "scroll" || rawView == "pages") ? rawView! : "scroll"
             self = .reader(ReaderChromeState(
                 title: title,
                 authors: authors,
@@ -396,7 +400,9 @@ nonisolated enum ChromeState: Equatable, Sendable {
                 detachedCount: max(0, message["detachedCount"] as? Int ?? 0),
                 ruleCount: max(0, message["ruleCount"] as? Int ?? 0),
                 patchCount: max(0, message["patchCount"] as? Int ?? 0),
-                chatOpen: Self.boolValue(message["chatOpen"])
+                chatOpen: Self.boolValue(message["chatOpen"]),
+                view: view,
+                isBook: Self.boolValue(message["isBook"])
             ))
 
         default:

@@ -46,6 +46,7 @@ import type {
   GateSettings,
   ExplainedSummary,
   HistoryResponse,
+  InputKind,
   PauseRequest,
   ProfileEntry,
   ProfileEntryRequest,
@@ -351,6 +352,7 @@ export async function library(
   context: BrowserContext,
   patches: readonly Patch[] = [],
   options: {
+    readonly kind?: InputKind;
     readonly chapter?: Chapter;
     readonly otherChapters?: readonly Chapter[];
     readonly flagged?: readonly FlaggedPassage[];
@@ -409,7 +411,7 @@ export async function library(
   let sourceSummary: SourceSummary = {
     id: sourceId,
     versionId,
-    kind: "plainText",
+    kind: options.kind ?? "plainText",
     title: "A fixed chapter",
     authors: ["Source author"],
     origin: { kind: "path", path: "/fixture.txt" },

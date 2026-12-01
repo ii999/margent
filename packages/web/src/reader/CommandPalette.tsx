@@ -23,6 +23,7 @@ import {
   resolveTheme,
 } from "../palette.js";
 import { shell, type FolioTab, type Preferences } from "../shell.js";
+import type { ViewForm } from "../surface/surface.js";
 
 interface PaletteItem {
   readonly id: string;
@@ -41,9 +42,11 @@ export function CommandPalette({
   open,
   chapters,
   readOnly,
+  view,
   preferences,
   onClose,
   onSelectChapter,
+  onSetView,
   onSetPreferences,
   onOpenFolio,
   onToggleChat,
@@ -53,9 +56,11 @@ export function CommandPalette({
   readonly open: boolean;
   readonly chapters: readonly OutlineChapter[];
   readonly readOnly: boolean;
+  readonly view: ViewForm;
   readonly preferences: Preferences;
   readonly onClose: () => void;
   readonly onSelectChapter: (chapterId: string, blockId?: string) => void;
+  readonly onSetView: (view: ViewForm) => void;
   readonly onSetPreferences: (changed: Preferences) => void;
   readonly onOpenFolio: (tab: FolioTab) => void;
   readonly onToggleChat: () => void;
@@ -170,14 +175,14 @@ export function CommandPalette({
           onSetPreferences({ agentColor });
         },
       })),
-      ...(["scroll", "pages"] as const).map((view) => ({
-        id: `view-${view}`,
+      ...(["scroll", "pages"] as const).map((option) => ({
+        id: `view-${option}`,
         section: "appearance" as const,
-        label: `${t("reader.view")}: ${t(`reader.view.${view}`)}`,
-        ...((preferences.view ?? "scroll") === view ? { detail: "●" } : {}),
+        label: `${t("reader.view")}: ${t(`reader.view.${option}`)}`,
+        ...(view === option ? { detail: "●" } : {}),
         icon: <BookOpenIcon className="size-4 text-ink2" />,
         run: () => {
-          onSetPreferences({ view });
+          onSetView(option);
         },
       })),
     ];
@@ -217,12 +222,13 @@ export function CommandPalette({
     preferences.theme,
     preferences.accent,
     preferences.agentColor,
-    preferences.view,
+    view,
     chapters,
     onToggleContents,
     onOpenFolio,
     onToggleChat,
     onBackToLibrary,
+    onSetView,
     onSetPreferences,
     onSelectChapter,
   ]);

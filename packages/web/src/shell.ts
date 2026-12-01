@@ -91,6 +91,8 @@ export type ChromeState =
       readonly ruleCount: number;
       readonly patchCount: number;
       readonly chatOpen: boolean;
+      readonly view: "scroll" | "pages";
+      readonly isBook: boolean;
     };
 
 /** Commands sent from the native macOS toolbar, popovers, or menus to the web core. */
@@ -102,6 +104,14 @@ export type ShellAction =
   | { readonly type: "toggleChat" }
   | { readonly type: "openCommandPalette" }
   | { readonly type: "stepTextSize"; readonly direction: 1 | -1 }
+  | { readonly type: "setView"; readonly view: "scroll" | "pages" }
+  | {
+      readonly type: "turnPage";
+      readonly direction: 1 | -1;
+      readonly x?: number;
+      readonly y?: number;
+      readonly axis?: "x" | "y";
+    }
   | { readonly type: "checkForUpdates" }
   | { readonly type: "setLibraryFilter"; readonly filter: LibraryFilter }
   | { readonly type: "setLibrarySearch"; readonly query: string }
@@ -151,6 +161,8 @@ declare global {
     webkit?: { messageHandlers?: { margent?: MessageHandler } };
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
     __margentNativeChrome?: boolean;
+    /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
+    __margentNativeWheel?: boolean;
     /** Called by the shell before the application quits or the service stops. */
     margent?: typeof margent;
   }
@@ -205,6 +217,11 @@ export const shell = {
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
     return handler() !== undefined && window.__margentNativeChrome === true;
+  },
+
+  /** Whether the host translates native macOS trackpad/wheel gestures into `turnPage` actions. */
+  get usesNativeWheel(): boolean {
+    return handler() !== undefined && window.__margentNativeWheel === true;
   },
 
   /** Whether the shell can select files and folders for import. */
@@ -414,6 +431,24 @@ function parseAction(value: unknown): ShellAction | null {
     case "stepTextSize": {
       const direction = record["direction"];
       return direction === 1 || direction === -1 ? { type, direction } : null;
+    }
+    case "setView": {
+      const view = record["view"];
+      return view === "scroll" || view === "pages" ? { type, view } : null;
+    }
+    case "turnPage": {
+      const direction = record["direction"];
+      if (direction !== 1 && direction !== -1) return null;
+      const x = record["x"];
+      const y = record["y"];
+      const axis = record["axis"];
+      return {
+        type,
+        direction,
+        ...(typeof x === "number" && Number.isFinite(x) ? { x } : {}),
+        ...(typeof y === "number" && Number.isFinite(y) ? { y } : {}),
+        ...(axis === "x" || axis === "y" ? { axis } : {}),
+      };
     }
     case "setLibraryFilter": {
       const filter = record["filter"];

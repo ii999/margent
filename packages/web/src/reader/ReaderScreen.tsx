@@ -65,6 +65,7 @@ import {
   DocumentSurface,
   type PageReport,
   type ReadingView,
+  type ViewForm,
   type ViewPosition,
 } from "../surface/surface.js";
 import {
@@ -110,6 +111,7 @@ import {
 } from "./rules.js";
 import { currentSelectionBox, SelectionPill, type AnchorBox } from "./SelectionPill.js";
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
+import { isBookKind, resolveViewForm } from "./view-mode.js";
 
 /** The outline of the source's latest version, or of an earlier version without a position. */
 function readDocument(sourceId: string, versionId: string | undefined) {
@@ -263,7 +265,24 @@ export function ReaderScreen({
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
-  const viewForm = app.preferences.view ?? "scroll";
+  const sourceKind = document_?.source.kind;
+  const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
+  // Session-local override when the reader switches a non-book document out of scrolling mode.
+  const [documentViewOverride, setDocumentViewOverride] = useState<ViewForm | undefined>();
+  const viewForm: ViewForm =
+    sourceKind === undefined
+      ? "scroll"
+      : resolveViewForm(sourceKind, app.preferences.view, documentViewOverride);
+  const changeViewForm = useCallback(
+    (next: ViewForm) => {
+      if (bookSource) {
+        app.setPreferences({ view: next });
+      } else {
+        setDocumentViewOverride(next);
+      }
+    },
+    [bookSource, app],
+  );
   const [page, setPage] = useState<PageReport | undefined>();
   const pageRef = useRef<PageReport | undefined>(undefined);
 
@@ -294,14 +313,10 @@ export function ReaderScreen({
     () => new Map([...(leafIndex ?? [])].map(([id, entry]) => [id, entry.chapterId])),
     [leafIndex],
   );
-  const chapterBlockIds = useMemo(() => {
-    if (chapterId === undefined || leafIndex === undefined) return [];
-    const ids: string[] = [];
-    for (const [id, entry] of leafIndex) {
-      if (entry.chapterId === chapterId) ids.push(id);
-    }
-    return ids;
-  }, [chapterId, leafIndex]);
+  const documentBlockIds = useMemo(
+    () => (leafIndex === undefined ? [] : [...leafIndex.keys()]),
+    [leafIndex],
+  );
   const documentOptions = useMemo(
     () => kindOptions([...(leafIndex?.values() ?? [])].map((entry) => entry.block)),
     [leafIndex],
@@ -625,27 +640,48 @@ export function ReaderScreen({
 
   const reportPosition = useCallback(
     (position: ViewPosition) => {
-      const current = chapterRef.current;
+      const current = position.chapterId ?? chapterRef.current;
       if (current === undefined) {
         return;
+      }
+      if (chapterRef.current !== current) {
+        chapterRef.current = current;
+        setChapterId(current);
       }
       setReadingBlock(position.blockId);
       if (pending.current !== undefined) {
         window.clearTimeout(pending.current.timer);
       }
       pending.current = {
-        position: { chapterId: current, ...position },
+        position: { chapterId: current, blockId: position.blockId, offset: position.offset },
         timer: window.setTimeout(() => void flushPosition(), POSITION_DELAY_MS),
       };
     },
     [flushPosition],
   );
 
-  /** Loads a chapter into the surface and places the given position at the top. */
+  const renderedViewRef = useRef<typeof patchView>(undefined);
+
+  /** Opens a chapter or scrolls to it in continuous scrolling mode. */
   const openChapter = useCallback(
     (id: string, position?: ViewPosition, flash = false) => {
       const surface = surfaceRef.current;
       if (surface === undefined) {
+        return;
+      }
+      const view = currentView.current;
+      if (view === undefined) {
+        return;
+      }
+      if (surface.form === "scroll" && surface.hasDocument) {
+        chapterRef.current = id;
+        setChapterId(id);
+        closeMarker();
+        if (position !== undefined) {
+          surface.scrollTo(position, { flash });
+        } else {
+          surface.scrollToChapter(id);
+        }
         return;
       }
       if (chapterRef.current === id && surface.contains(position?.blockId ?? "")) {
@@ -654,9 +690,8 @@ export function ReaderScreen({
         }
         return;
       }
-      const view = currentView.current;
-      const chapter = view?.composed.chapters.find((entry) => entry.id === id);
-      if (chapter === undefined || view === undefined) {
+      const chapter = view.composed.chapters.find((entry) => entry.id === id);
+      if (chapter === undefined) {
         return;
       }
       versionRef.current = view.source.id;
@@ -664,14 +699,18 @@ export function ReaderScreen({
       setReadingBlock(undefined);
       closeMarker();
       setChapterId(id);
+      renderedViewRef.current = view;
       surface.show(
-        chapter,
+        view.composed.chapters,
+        id,
         renderContext(sourceId, view.source.id, document_?.source.language, t),
         surface.fontSize,
         view,
       );
       if (position !== undefined) {
         surface.scrollTo(position, { flash });
+      } else if (surface.form === "scroll" && id !== view.composed.chapters[0]?.id) {
+        surface.scrollToChapter(id);
       } else {
         const top = surface.topPosition();
         if (top !== undefined) {
@@ -919,6 +958,8 @@ export function ReaderScreen({
     if (viewForm === "scroll") {
       pageRef.current = undefined;
       setPage(undefined);
+    } else {
+      setChromeQuiet(false);
     }
   }, [viewForm]);
 
@@ -946,23 +987,30 @@ export function ReaderScreen({
     [openChapter],
   );
 
-  // In the paginated form, the arrow and page keys and the wheel turn the page.
+  // In the paginated form, the arrow, page, and space keys and the wheel turn whole pages.
   useEffect(() => {
     const container = containerRef.current;
     if (viewForm !== "pages" || container === null) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isEditing()) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || isEditing()) return;
       if (
         event.target instanceof Element &&
         event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null
       )
         return;
-      const direction =
-        event.key === "ArrowRight" || event.key === "PageDown"
-          ? 1
-          : event.key === "ArrowLeft" || event.key === "PageUp"
-            ? -1
-            : 0;
+      let direction: 1 | -1 | 0 = 0;
+      if (!event.shiftKey && (event.key === "ArrowRight" || event.key === "PageDown")) {
+        direction = 1;
+      } else if (!event.shiftKey && (event.key === "ArrowLeft" || event.key === "PageUp")) {
+        direction = -1;
+      } else if (event.key === " ") {
+        const interactive =
+          event.target instanceof Element &&
+          event.target.closest(
+            'a, button, summary, input, textarea, select, [role="button"], .patch-mark',
+          ) !== null;
+        if (!interactive) direction = event.shiftKey ? -1 : 1;
+      }
       if (direction === 0) return;
       event.preventDefault();
       turnPage(direction);
@@ -970,25 +1018,42 @@ export function ReaderScreen({
     let wheel = 0;
     let quiet = 0;
     let locked = false;
+    let lastDirection: 1 | -1 = 1;
+    let minAfterTurn = Infinity;
     const onWheel = (event: WheelEvent): void => {
       if (event.ctrlKey) return;
-      if (
-        event.target instanceof Element &&
-        (event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null ||
-          scrollsAlong(event.target, container, event))
-      )
-        return;
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const hit =
+        document.elementFromPoint(event.clientX, event.clientY) ??
+        (event.target instanceof Element ? event.target : null);
+      if (!canWheelTurnAt(hit, container, horizontal)) return;
       event.preventDefault();
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      const delta = (horizontal ? event.deltaX : event.deltaY) * scale;
+      const magnitude = Math.abs(delta);
+      if (locked) {
+        const reversed = delta !== 0 && Math.sign(delta) !== lastDirection && magnitude >= 12;
+        const freshGesture = minAfterTurn <= 4 && magnitude >= 14;
+        if (reversed || freshGesture) {
+          wheel = 0;
+          locked = false;
+        } else {
+          minAfterTurn = Math.min(minAfterTurn, magnitude);
+        }
+      }
       window.clearTimeout(quiet);
       quiet = window.setTimeout(() => {
         wheel = 0;
         locked = false;
-      }, 220);
+        minAfterTurn = Infinity;
+      }, 160);
       if (locked) return;
-      wheel += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      wheel += delta;
       if (Math.abs(wheel) < 40) return;
       locked = true;
-      turnPage(wheel > 0 ? 1 : -1);
+      lastDirection = wheel > 0 ? 1 : -1;
+      minAfterTurn = magnitude;
+      turnPage(lastDirection);
     };
     let swipe: { x: number; y: number; id: number } | undefined;
     const onDown = (event: PointerEvent): void => {
@@ -1002,14 +1067,19 @@ export function ReaderScreen({
       swipe = undefined;
       if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turnPage(dx < 0 ? 1 : -1);
     };
+    const usesNativeWheel = shell.usesNativeWheel;
     window.addEventListener("keydown", onKey);
-    container.addEventListener("wheel", onWheel, { passive: false });
+    if (!usesNativeWheel) {
+      window.addEventListener("wheel", onWheel, { passive: false });
+    }
     container.addEventListener("pointerdown", onDown);
     container.addEventListener("pointerup", onUp);
     return () => {
       window.clearTimeout(quiet);
       window.removeEventListener("keydown", onKey);
-      container.removeEventListener("wheel", onWheel);
+      if (!usesNativeWheel) {
+        window.removeEventListener("wheel", onWheel);
+      }
       container.removeEventListener("pointerdown", onDown);
       container.removeEventListener("pointerup", onUp);
     };
@@ -1184,10 +1254,15 @@ export function ReaderScreen({
   }, [document_, openChapter, textSize, patchView, earlier?.blockId, source]);
 
   useEffect(() => {
-    const chapter = composed?.chapters.find((entry) => entry.id === chapterRef.current);
-    if (chapter !== undefined && patchView !== undefined) {
+    if (
+      composed !== undefined &&
+      patchView !== undefined &&
+      chapterRef.current !== undefined &&
+      renderedViewRef.current !== patchView
+    ) {
+      renderedViewRef.current = patchView;
       closeMarker();
-      surfaceRef.current?.update(chapter, context, patchView);
+      surfaceRef.current?.update(composed.chapters, context, patchView);
     }
   }, [composed, context, patchView, closeMarker]);
 
@@ -1288,6 +1363,8 @@ export function ReaderScreen({
       ruleCount,
       patchCount: session.layer.patches.length,
       chatOpen,
+      view: viewForm,
+      isBook: bookSource,
     });
   }, [
     document_?.source.title,
@@ -1300,6 +1377,8 @@ export function ReaderScreen({
     ruleCount,
     session.layer.patches.length,
     chatOpen,
+    viewForm,
+    bookSource,
     t,
   ]);
 
@@ -1332,6 +1411,19 @@ export function ReaderScreen({
         case "stepTextSize":
           stepTextSize(action.direction);
           break;
+        case "setView":
+          changeViewForm(action.view);
+          break;
+        case "turnPage": {
+          const container = containerRef.current;
+          if (viewForm !== "pages" || container === null) break;
+          if (action.x !== undefined && action.y !== undefined) {
+            const hit = document.elementFromPoint(action.x, action.y);
+            if (!canWheelTurnAt(hit, container, action.axis === "x")) break;
+          }
+          turnPage(action.direction);
+          break;
+        }
         case "checkForUpdates":
           if (document_?.source !== undefined) {
             void checkForUpdate(t, document_.source).then(setCheckNotice);
@@ -1343,7 +1435,18 @@ export function ReaderScreen({
           break;
       }
     });
-  }, [openChapter, goBackHistory, openFolio, readOnly, stepTextSize, document_?.source, t]);
+  }, [
+    openChapter,
+    goBackHistory,
+    openFolio,
+    readOnly,
+    stepTextSize,
+    changeViewForm,
+    viewForm,
+    turnPage,
+    document_?.source,
+    t,
+  ]);
 
   const allowBlocked = async (): Promise<void> => {
     if (activeBlocked === undefined) return;
@@ -1674,6 +1777,15 @@ export function ReaderScreen({
   const previous = index > 0 ? chapters[index - 1] : undefined;
   const next = index >= 0 ? chapters[index + 1] : undefined;
 
+  const scrubberChapters = useMemo(
+    () =>
+      chapters.map((chapter, idx) => ({
+        id: chapter.id,
+        title: chapter.title || t("reader.untitledChapter", { number: idx + 1 }),
+      })),
+    [chapters, t],
+  );
+
   const inspectedPatch =
     noteEditor === undefined
       ? session.layer.patches.find((entry) => entry.id === inspected)
@@ -1744,8 +1856,10 @@ export function ReaderScreen({
           <AppearancePopover
             open={appearanceOpen}
             textSize={textSize}
+            view={viewForm}
             preferences={app.preferences}
             onStepTextSize={stepTextSize}
+            onSetView={changeViewForm}
             onSetPreferences={app.setPreferences}
             onClose={() => {
               setAppearanceOpen(false);
@@ -1798,60 +1912,40 @@ export function ReaderScreen({
         </div>
       )}
 
-      <div
-        ref={containerRef}
-        data-view={viewForm}
-        className="reader-scroll relative min-h-0 flex-1 overflow-y-auto"
-      >
+      <div ref={containerRef} className="reader-scroll relative min-h-0 flex-1">
         {state === "notFound" && (
           <p className="mt-28 text-center text-ink2">{t("reader.notFound")}</p>
         )}
         {state === "failed" && (
           <p className="mt-28 text-center text-warn">{t("reader.loadFailed")}</p>
         )}
-        <div className={hasTopBanner ? "reader-page px-11 pt-5" : "reader-page px-11 pt-[88px]"}>
+        <div
+          className={
+            viewForm === "pages"
+              ? hasTopBanner
+                ? "reader-page px-11 pt-5"
+                : "reader-page px-11 pt-[88px]"
+              : hasTopBanner
+                ? "reader-page px-11 pt-5 pb-40"
+                : "reader-page px-11 pt-[88px] pb-40"
+          }
+        >
           <div ref={hostRef} />
         </div>
         {state === "ready" && viewForm === "pages" && (
-          <PageControls page={page} onTurn={turnPage} />
-        )}
-        {state === "ready" && viewForm === "scroll" && (
-          <div className="mx-auto flex max-w-[680px] justify-between gap-4 px-11 pt-8 pb-40">
-            {previous !== undefined ? (
-              <Button
-                variant="outline"
-                className="rounded-full bg-surface/90 px-4"
-                onClick={() => {
-                  openChapter(previous.id);
-                }}
-              >
-                <ChevronLeftIcon className="size-4" />
-                <span className="max-w-60 truncate">
-                  {previous.title || t("reader.previousChapter")}
-                </span>
-              </Button>
-            ) : (
-              <span />
-            )}
-            {next !== undefined && (
-              <Button
-                variant="outline"
-                className="rounded-full bg-surface/90 px-4"
-                onClick={() => {
-                  openChapter(next.id);
-                }}
-              >
-                <span className="max-w-60 truncate">{next.title || t("reader.nextChapter")}</span>
-                <ChevronRightIcon className="size-4" />
-              </Button>
-            )}
-          </div>
+          <PageControls
+            page={page}
+            hasPrevious={previous !== undefined}
+            hasNext={next !== undefined}
+            onTurn={turnPage}
+          />
         )}
       </div>
 
       <ReadingScrubber
         containerRef={containerRef}
-        blockIds={chapterBlockIds}
+        blockIds={documentBlockIds}
+        chapters={scrubberChapters}
         patches={session.layer.patches}
         visible={state === "ready" && viewForm === "scroll"}
       />
@@ -2062,6 +2156,7 @@ export function ReaderScreen({
         open={commandsOpen}
         chapters={chapters}
         readOnly={readOnly}
+        view={viewForm}
         preferences={app.preferences}
         onClose={() => {
           setCommandsOpen(false);
@@ -2073,6 +2168,7 @@ export function ReaderScreen({
             blockId !== undefined,
           );
         }}
+        onSetView={changeViewForm}
         onSetPreferences={app.setPreferences}
         onOpenFolio={openFolio}
         onToggleChat={() => {
@@ -2193,12 +2289,26 @@ export function ReaderScreen({
 }
 
 /**
- * Whether an element between `target` and `container` can scroll along the main direction of a
- * wheel gesture: it lets its content overflow in that direction, and its content is larger than
- * it. Its position within the content does not matter.
+ * Whether a wheel or trackpad gesture targeting `target` should turn the page rather than scroll
+ * an overlay or an independently scrollable element inside the page (such as a wide code listing).
  */
-function scrollsAlong(target: Element, container: Element, event: WheelEvent): boolean {
-  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+function canWheelTurnAt(
+  target: Element | null,
+  container: HTMLElement,
+  horizontal: boolean,
+): boolean {
+  if (target === null || !container.contains(target)) return false;
+  if (target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null) {
+    return false;
+  }
+  return !scrollsAlongAxis(target, container, horizontal);
+}
+
+/**
+ * Whether an element between `target` and `container` can scroll along the given axis: it lets
+ * its content overflow in that direction, and its content is larger than it.
+ */
+function scrollsAlongAxis(target: Element, container: Element, horizontal: boolean): boolean {
   for (
     let element: Element | null = target;
     element !== null && element !== container;
@@ -2237,12 +2347,18 @@ function renderContext(
  */
 function PageControls({
   page,
+  hasPrevious,
+  hasNext,
   onTurn,
 }: {
   page: PageReport | undefined;
+  hasPrevious: boolean;
+  hasNext: boolean;
   onTurn: (direction: 1 | -1) => void;
 }) {
   const t = useT();
+  const atDocumentStart = page?.first === true && !hasPrevious;
+  const atDocumentEnd = page?.last === true && !hasNext;
   // Pressing an edge keeps the selection, so that it can be extended on the next page.
   const keep = (event: ReactPointerEvent): void => {
     event.preventDefault();
@@ -2253,6 +2369,7 @@ function PageControls({
         type="button"
         className="page-edge left-0"
         aria-label={t("reader.previousPage")}
+        disabled={atDocumentStart}
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
@@ -2263,50 +2380,55 @@ function PageControls({
         type="button"
         className="page-edge right-0"
         aria-label={t("reader.nextPage")}
+        disabled={atDocumentEnd}
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
           onTurn(1);
         }}
       />
-      <div className="page-foot pointer-events-none">
-        <GlassPill className="pointer-events-auto gap-1 px-1.5 py-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-full text-ink"
-            aria-label={t("reader.previousPage")}
-            title={t("reader.previousPage")}
-            onPointerDown={keep}
-            onClick={() => {
-              onTurn(-1);
-            }}
-          >
-            <ChevronLeftIcon className="size-3.5" />
-          </Button>
-          <p
-            className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
-            aria-live="polite"
-          >
-            {page === undefined
-              ? ""
-              : t("reader.pageOf", { number: page.number, count: page.count })}
-          </p>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-full text-ink"
-            aria-label={t("reader.nextPage")}
-            title={t("reader.nextPage")}
-            data-last={String(page?.last ?? false)}
-            onPointerDown={keep}
-            onClick={() => {
-              onTurn(1);
-            }}
-          >
-            <ChevronRightIcon className="size-3.5" />
-          </Button>
-        </GlassPill>
+      <div className="page-foot">
+        <div className="page-foot-pill" data-page-foot-pill="">
+          <GlassPill className="gap-1 px-1.5 py-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-full text-ink"
+              aria-label={t("reader.previousPage")}
+              title={t("reader.previousPage")}
+              disabled={atDocumentStart}
+              onPointerDown={keep}
+              onClick={() => {
+                onTurn(-1);
+              }}
+            >
+              <ChevronLeftIcon className="size-3.5" />
+            </Button>
+            <p
+              className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
+              aria-live="polite"
+            >
+              {page === undefined
+                ? ""
+                : t("reader.pageOf", { number: page.number, count: page.count })}
+            </p>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-full text-ink"
+              aria-label={t("reader.nextPage")}
+              title={t("reader.nextPage")}
+              disabled={atDocumentEnd}
+              data-last={String(page?.last ?? false)}
+              onPointerDown={keep}
+              onClick={() => {
+                onTurn(1);
+              }}
+            >
+              <ChevronRightIcon className="size-3.5" />
+            </Button>
+          </GlassPill>
+        </div>
       </div>
     </>
   );

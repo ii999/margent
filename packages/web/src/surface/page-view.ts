@@ -384,9 +384,9 @@ export class PageView {
     const first = shown[0];
     const firstGeometry = first === undefined ? undefined : run.geometry[run.items.indexOf(first)];
     const clip = firstGeometry === undefined ? 0 : start - firstGeometry.top;
-    const headroom = this.#headroom(run, start);
+    const headroom = clip > 0.5 ? 0 : this.#headroom(run, start);
     if (first !== undefined) {
-      first.style.marginTop = `${String(clip > 0.5 ? -clip : headroom)}px`;
+      first.style.marginTop = `${String(headroom - clip)}px`;
     }
     this.#article.style.height = `${String(end - start + headroom)}px`;
     // The layout of the page is final from here on; the rest only reads it.

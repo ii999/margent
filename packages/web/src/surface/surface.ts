@@ -1,20 +1,22 @@
 /**
- * The document surface. It renders one chapter into a host element inside a scroll container,
- * manages that part of the DOM itself, and reports the passage at the top of the view. It has a
- * scrolling form and a paginated form, and the chapter is rendered the same way in both.
+ * The document surface. It renders a document into a host element inside a viewport container,
+ * manages that part of the DOM itself, and reports the passage at the top of the view. It has two
+ * distinct forms:
  *
- * In the scrolling form, blocks outside the view are not laid out (`content-visibility: auto`)
- * and hold their predicted height. When a block above the passage at the top of the view changes
- * height, for example when it is laid out for the first time or an image loads, the surface
- * corrects the scroll offset so that the passage stays where it is on screen.
- *
- * In the paginated form, the chapter is shown one page at a time, as page-view.ts describes. The
- * page begins at the reading position and keeps its start when the content changes.
+ * - Scrolling (`"scroll"`): every chapter of the document flows continuously from top to bottom
+ *   in a single vertical scroll. Blocks outside the view are not laid out
+ *   (`content-visibility: auto`) and hold their predicted height. When a block above the passage
+ *   at the top of the view changes height, the surface corrects the scroll offset so that the
+ *   passage stays where it is on screen.
+ * - Paginated (`"pages"`): one chapter at a time is laid out into full, non-scrolling pages as
+ *   page-view.ts describes. The page begins at the reading position and keeps its start when the
+ *   content changes.
  */
 
 import {
   toSourcePosition,
   toDisplayPosition,
+  type Block,
   type Chapter,
   type Selection,
 } from "@margent/document";
@@ -23,12 +25,19 @@ import type { ExplainedTerm } from "@margent/protocol";
 import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { HeightEstimator } from "./estimate.js";
 import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";
-import { readBlockedChip, renderChapter, type BlockedChip, type RenderContext } from "./render.js";
+import {
+  readBlockedChip,
+  renderChapter,
+  renderChapters,
+  type BlockedChip,
+  type RenderContext,
+} from "./render.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 
-/** A location in the source text of a leaf block of the displayed chapter. */
+/** A location in the source text of a leaf block of the displayed document. */
 export interface ViewPosition {
+  readonly chapterId?: string;
   readonly blockId: string;
   readonly offset: number;
 }
@@ -104,6 +113,7 @@ export class DocumentSurface {
   readonly #resizeObserver: ResizeObserver;
   readonly #mathObserver: IntersectionObserver;
   #chapter: Chapter | undefined;
+  #context: RenderContext | undefined;
   #article: HTMLElement | undefined;
   #leafText: ReadonlyMap<string, string> = new Map();
   #fontSize = 18;
@@ -120,6 +130,8 @@ export class DocumentSurface {
   #transitionFrame = 0;
   #transitioning = false;
   #focusedBlock: string | undefined;
+  /** Chapter pinned by an explicit TOC jump when it sits near the clamped bottom of the document. */
+  #pinnedChapter: string | undefined;
   /** The scroll offset the surface itself set last, whose scroll event keeps the anchor. */
   #ownScroll: number | undefined;
   /** The scroll offset after the last scroll the surface set or observed. */
@@ -183,6 +195,7 @@ export class DocumentSurface {
       },
       { root: options.container, rootMargin: "1500px 0px" },
     );
+    options.container.dataset["view"] = this.#form;
     options.container.addEventListener("scroll", this.#onScroll, { passive: true });
     options.host.addEventListener("click", this.#onMarkerClick, true);
     options.host.addEventListener("click", this.#onClick);
@@ -201,6 +214,10 @@ export class DocumentSurface {
     return this.#fontSize;
   }
 
+  get hasDocument(): boolean {
+    return this.#article !== undefined;
+  }
+
   setExplainedTerms(terms: readonly ExplainedTerm[], sourceId: string, versionId: string): void {
     this.#markers.setTerms(terms, sourceId, versionId);
     if (this.#article) this.#markers.render(this.#article, this.#leafText);
@@ -213,34 +230,49 @@ export class DocumentSurface {
     // The displayed passage, not its source position: several places inside inserted content map
     // to the same source position, the block the insertion is anchored to.
     const position = this.#topDisplay();
+    const activeChapterId = position?.chapterId ?? this.#chapter?.id ?? this.#chapters[0]?.id;
     this.#form = form;
     this.#options.container.dataset["view"] = form;
-    const article = this.#article;
-    if (article === undefined) return;
+    const context = this.#context;
+    if (this.#article === undefined || context === undefined) return;
     this.#nextPages.clear();
     this.#previousPages.clear();
     this.#lastPages.clear();
     if (form === "pages") {
-      // The page's height is measured from the top of the chapter, which scrolling moves.
+      const chapter =
+        this.#chapters.find((entry) => entry.id === activeChapterId) ??
+        this.#chapter ??
+        this.#chapters[0];
+      if (chapter === undefined) return;
+      // Reset scroll before measuring the page's height from the top of the host.
       this.#setScroll(0);
-      this.#pages = new PageView(
-        article,
-        this.#pageHeight(),
-        (id) => this.#leafText.get(id)?.length ?? 0,
-      );
-      if (position !== undefined) this.#goTo(this.#pages, position);
-      else
-        this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
+      this.#renderChapter(chapter, context, this.#fontSize, this.#patchView);
+      const pages = this.#pages;
+      if (pages === undefined) return;
+      if (position !== undefined && this.contains(position.blockId)) {
+        this.#goTo(pages, position);
+      } else {
+        this.#layoutPage(pages, pages.forward(this.#firstStart(pages)), "jump");
+        const top = this.topPosition();
+        if (top !== undefined) this.#report(top);
+      }
       return;
     }
     this.#pages?.destroy();
     this.#pages = undefined;
     this.#page = undefined;
-    this.#estimate();
-    if (position === undefined || !this.#scrollToDisplay(position)) {
-      this.#setScroll(0);
-      this.#captureAnchor();
-    }
+    const chapters =
+      this.#chapters.length > 0
+        ? this.#chapters
+        : this.#chapter === undefined
+          ? []
+          : [this.#chapter];
+    const active = chapters.find((entry) => entry.id === activeChapterId) ?? chapters[0];
+    this.#renderScroll(chapters, active, context, this.#fontSize, this.#patchView);
+    if (position !== undefined && this.#scrollToDisplay(position)) return;
+    if (activeChapterId !== undefined && this.scrollToChapter(activeChapterId)) return;
+    this.#setScroll(0);
+    this.#captureAnchor();
   }
 
   /** Continues the page count from a page of another chapter that the reader turned from. */
@@ -371,7 +403,7 @@ export class DocumentSurface {
         oldShown.set(key, { element, height: element.getBoundingClientRect().height });
       }
     }
-    this.#render(chapter, context, this.#fontSize, patchView);
+    this.#renderChapter(chapter, context, this.#fontSize, patchView);
     const pages = this.#pages;
     if (pages === undefined) return;
     let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText);
@@ -515,24 +547,31 @@ export class DocumentSurface {
   #pageHeight(): number {
     const container = this.#options.container;
     const top =
-      this.#options.host.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    return Math.max(120, container.clientHeight - top - PAGE_FOOT);
+      this.#options.host.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop;
+    return Math.max(120, Math.floor(container.clientHeight - top - PAGE_FOOT));
   }
 
   #pageTopPosition(pages: PageView): ViewPosition | undefined {
     const display = this.#pageTopDisplay(pages);
-    return display && this.#sourcePosition(display.blockId, display.offset);
+    if (display === undefined) return undefined;
+    const source = this.#sourcePosition(display.blockId, display.offset);
+    return display.chapterId === undefined ? source : { ...source, chapterId: display.chapterId };
   }
 
   /** The displayed leaf and offset at which the page begins. */
   #pageTopDisplay(pages: PageView): ViewPosition | undefined {
+    const chapterId = this.#chapter?.id;
+    const withChapter = (blockId: string, offset: number): ViewPosition =>
+      chapterId === undefined ? { blockId, offset } : { chapterId, blockId, offset };
     const start = this.#page?.start;
     if (start?.leaf !== undefined && start.offset !== undefined) {
-      return { blockId: start.leaf, offset: start.offset };
+      return withChapter(start.leaf, start.offset);
     }
     // A page that continues a table begins at a row, which the table's text locates.
     const row = start === undefined ? undefined : pages.tablePosition(start);
-    if (row !== undefined) return { blockId: row.leaf, offset: row.offset };
+    if (row !== undefined) return withChapter(row.leaf, row.offset);
     const index = start === undefined ? 0 : Math.max(0, pages.indexOf(start.item));
     for (const item of pages.items.slice(index)) {
       for (const leaf of [
@@ -541,7 +580,7 @@ export class DocumentSurface {
       ]) {
         const id = leaf.dataset["block"];
         if (id !== undefined && (this.#leafText.get(id) ?? "").trim() !== "") {
-          return { blockId: id, offset: 0 };
+          return withChapter(id, 0);
         }
       }
     }
@@ -733,22 +772,99 @@ export class DocumentSurface {
     return true;
   }
 
-  /** Displays a chapter at its start. */
-  show(chapter: Chapter, context: RenderContext, fontSize: number, patchView?: PatchView): void {
-    this.#render(chapter, context, fontSize, patchView);
+  /**
+   * Displays the document: in scrolling mode every chapter flows continuously; in paginated mode
+   * the active chapter is laid out page by page.
+   */
+  show(
+    chapters: readonly Chapter[],
+    activeChapterId: string,
+    context: RenderContext,
+    fontSize: number,
+    patchView?: PatchView,
+  ): void {
+    this.#chapters = chapters;
+    const active = chapters.find((entry) => entry.id === activeChapterId) ?? chapters[0];
+    if (active === undefined) {
+      this.#clear();
+      return;
+    }
     this.#nextPages.clear();
     this.#previousPages.clear();
     this.#setScroll(0);
-    if (this.#pages !== undefined) {
-      this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
+    if (this.#form === "pages") {
+      this.#renderChapter(active, context, fontSize, patchView);
+      if (this.#pages !== undefined) {
+        this.#layoutPage(this.#pages, this.#pages.forward(this.#firstStart(this.#pages)), "jump");
+      }
     } else {
+      this.#renderScroll(chapters, active, context, fontSize, patchView);
       this.#captureAnchor();
     }
-    // A caller that opens the chapter at a position scrolls there before the frame.
+    // A caller that opens the document at a position scrolls there before the frame.
     window.clearTimeout(this.#viewTimer);
     this.#viewTimer = window.setTimeout(() => {
       this.#reportView(true);
     }, 0);
+  }
+
+  /**
+   * Scrolls to the beginning of a chapter in the continuous scrolling view. Returns false when
+   * the view is not scrolling or does not contain the chapter.
+   */
+  scrollToChapter(chapterId: string): boolean {
+    const article = this.#article;
+    if (article === undefined || this.#form !== "scroll") return false;
+    const section = article.querySelector<HTMLElement>(
+      `:scope > .doc-chapter[data-chapter="${CSS.escape(chapterId)}"]`,
+    );
+    if (section === null) return false;
+    const targetChapter = this.#chapters.find((entry) => entry.id === chapterId);
+    if (targetChapter !== undefined) this.#chapter = targetChapter;
+    const container = this.#options.container;
+    this.#pinnedChapter = undefined;
+    if (this.#chapters[0]?.id === chapterId) {
+      this.#setScroll(0);
+      this.#captureAnchor();
+    } else {
+      const firstChild = section.firstElementChild;
+      if (firstChild instanceof HTMLElement) firstChild.style.contentVisibility = "visible";
+      const place = (): void => {
+        const top = section.getBoundingClientRect().top;
+        this.#setScroll(
+          Math.max(
+            0,
+            container.scrollTop + top - container.getBoundingClientRect().top - JUMP_TOP_INSET,
+          ),
+        );
+      };
+      place();
+      place();
+      if (firstChild instanceof HTMLElement) firstChild.style.contentVisibility = "";
+      const clampedAtBottom =
+        container.scrollHeight - container.clientHeight - container.scrollTop <= 2 &&
+        section.getBoundingClientRect().top >
+          container.getBoundingClientRect().top + JUMP_TOP_INSET + 2;
+      if (clampedAtBottom) {
+        this.#pinnedChapter = chapterId;
+        this.#anchor = {
+          element: section,
+          top: section.getBoundingClientRect().top - container.getBoundingClientRect().top,
+        };
+      } else {
+        this.#captureAnchor();
+      }
+    }
+    for (const leaf of section.querySelectorAll<HTMLElement>("[data-leaf]")) {
+      const id = leaf.dataset["block"];
+      if (id !== undefined && (this.#leafText.get(id) ?? "").trim() !== "") {
+        const source = this.#sourcePosition(id, 0);
+        this.#report({ ...source, chapterId });
+        break;
+      }
+    }
+    this.#scheduleView();
+    return true;
   }
 
   /** Marks the blocks that a standing rewrite rule is being applied to. */
@@ -800,8 +916,7 @@ export class DocumentSurface {
     // blocks place the limit; the last source leaf of the last one that starts above it is ahead.
     // Popovers and other controls appended to the chapter hold no source leaf.
     const limit = bounds.bottom + 2 * bounds.height;
-    const blocks = [...article.children].flatMap((block) => {
-      if (!(block instanceof HTMLElement)) return [];
+    const blocks = topLevelElements(article).flatMap((block) => {
       const inner = [
         ...(block.dataset["leaf"] !== undefined ? [block] : []),
         ...block.querySelectorAll<HTMLElement>("[data-leaf]"),
@@ -888,15 +1003,49 @@ export class DocumentSurface {
     this.#options.onReadingView?.(view);
   }
 
-  /** Replaces the rendered chapter without changing the scroll offset. */
-  #render(chapter: Chapter, context: RenderContext, fontSize: number, patchView?: PatchView): void {
+  /** Replaces the rendered chapter in paginated mode without changing the scroll offset. */
+  #renderChapter(
+    chapter: Chapter,
+    context: RenderContext,
+    fontSize: number,
+    patchView?: PatchView,
+  ): void {
     this.#clear();
     this.#chapter = chapter;
+    this.#context = context;
     this.#patchView = patchView;
     this.#fontSize = fontSize;
     const rendered = renderChapter(chapter, context);
-    this.#article = rendered.element;
-    this.#leafText = rendered.leafText;
+    this.#attachArticle(rendered.element, rendered.leafText, context, fontSize, patchView);
+  }
+
+  /** Replaces the continuously rendered document in scrolling mode without changing scroll offset. */
+  #renderScroll(
+    chapters: readonly Chapter[],
+    active: Chapter | undefined,
+    context: RenderContext,
+    fontSize: number,
+    patchView?: PatchView,
+  ): void {
+    this.#clear();
+    this.#chapters = chapters;
+    this.#chapter = active ?? chapters[0];
+    this.#context = context;
+    this.#patchView = patchView;
+    this.#fontSize = fontSize;
+    const rendered = renderChapters(chapters, context);
+    this.#attachArticle(rendered.element, rendered.leafText, context, fontSize, patchView);
+  }
+
+  #attachArticle(
+    article: HTMLElement,
+    leafText: ReadonlyMap<string, string>,
+    context: RenderContext,
+    fontSize: number,
+    patchView?: PatchView,
+  ): void {
+    this.#article = article;
+    this.#leafText = leafText;
     if (patchView !== undefined)
       this.#decorationCleanup = decorateChapter(this.#article, context, patchView, this.#leafText);
     this.#article.style.setProperty("--fs", `${String(fontSize)}px`);
@@ -917,7 +1066,7 @@ export class DocumentSurface {
       this.#mathObserver.observe(element);
     }
     this.#resizeObserver.observe(this.#article);
-    for (const block of this.#article.children) {
+    for (const block of topLevelElements(this.#article)) {
       this.#resizeObserver.observe(block);
     }
     if (this.#form === "scroll") this.#estimate();
@@ -929,23 +1078,28 @@ export class DocumentSurface {
   }
 
   /**
-   * Displays a change of the patch layer in the displayed chapter. The focused block, which is the
+   * Displays a change of the patch layer in the displayed document. The focused block, which is the
    * block the reader last acted on while it is in view and otherwise the block at the top of the
    * view, keeps its screen offset: the scroll offset is corrected before the change is painted.
    * Blocks in view that changed cross-fade from their old content, and those below the focused
    * block also grow or shrink to their new height; a block above it takes its new height at once,
    * because animating it would move the focused block.
    */
-  update(chapter: Chapter, context: RenderContext, patchView: PatchView): void {
+  update(chapters: readonly Chapter[], context: RenderContext, patchView: PatchView): void {
+    this.#chapters = chapters;
     const old = this.#article;
-    if (old === undefined || this.#chapter?.id !== chapter.id) {
-      this.show(chapter, context, this.#fontSize, patchView);
+    const activeId = this.#chapter?.id ?? chapters[0]?.id;
+    const currentChapter = chapters.find((entry) => entry.id === activeId) ?? chapters[0];
+    if (old === undefined || currentChapter === undefined) {
+      if (currentChapter !== undefined) {
+        this.show(chapters, currentChapter.id, context, this.#fontSize, patchView);
+      }
       return;
     }
     for (const animation of this.#animations) animation.finish();
     this.#animations = [];
     if (this.#pages !== undefined) {
-      this.#updatePage(chapter, context, patchView);
+      this.#updatePage(currentChapter, context, patchView);
       return;
     }
     const container = this.#options.container;
@@ -966,8 +1120,7 @@ export class DocumentSurface {
               Math.max(0, focused.getBoundingClientRect().top - bounds.top)
             : focused.getBoundingClientRect().top - bounds.top;
     const oldBlocks = new Map<string, { element: HTMLElement; height: number; visible: boolean }>();
-    for (const child of old.children) {
-      if (!(child instanceof HTMLElement)) continue;
+    for (const child of topLevelElements(old)) {
       const id = blockIdOf(child);
       if (id === undefined) continue;
       const rect = child.getBoundingClientRect();
@@ -978,13 +1131,13 @@ export class DocumentSurface {
       });
     }
     const scrollTop = container.scrollTop;
-    this.#render(chapter, context, this.#fontSize, patchView);
+    this.#renderScroll(chapters, currentChapter, context, this.#fontSize, patchView);
     const article = this.#article;
     if (article === undefined) return;
+    const nextElements = topLevelElements(article);
     // Blocks that are not laid out keep the height they had, so that the correction below holds
     // until they are laid out, when the resize observer corrects again.
-    for (const child of article.children) {
-      if (!(child instanceof HTMLElement)) continue;
+    for (const child of nextElements) {
       const id = blockIdOf(child);
       const previous = id === undefined ? undefined : oldBlocks.get(id);
       if (previous !== undefined) {
@@ -1001,8 +1154,7 @@ export class DocumentSurface {
     }
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const view = container.getBoundingClientRect();
-    for (const child of article.children) {
-      if (!(child instanceof HTMLElement)) continue;
+    for (const child of nextElements) {
       const id = blockIdOf(child);
       const previous = id === undefined ? undefined : oldBlocks.get(id);
       const rect = child.getBoundingClientRect();
@@ -1196,10 +1348,16 @@ export class DocumentSurface {
     place();
     place();
     block.style.contentVisibility = "";
+    this.#pinnedChapter = undefined;
     this.#captureAnchor();
     // A jump moves the passage at the top without the reader scrolling, so it is reported here;
     // the scroll events it causes then find the position already reported.
-    this.#report(position);
+    const chapterId =
+      element.closest<HTMLElement>("[data-chapter]")?.dataset["chapter"] ??
+      position.chapterId ??
+      this.#chapter?.id;
+    const source = this.#sourcePosition(position.blockId, position.offset);
+    this.#report(chapterId === undefined ? source : { ...source, chapterId });
     if (options.flash === true) {
       // Restarting the animation needs a style recalculation between removing and adding the class.
       element.classList.remove("flash");
@@ -1212,7 +1370,9 @@ export class DocumentSurface {
   /** The source position of the passage at the top of the view. */
   topPosition(): ViewPosition | undefined {
     const display = this.#topDisplay();
-    return display && this.#sourcePosition(display.blockId, display.offset);
+    if (display === undefined) return undefined;
+    const source = this.#sourcePosition(display.blockId, display.offset);
+    return display.chapterId === undefined ? source : { ...source, chapterId: display.chapterId };
   }
 
   /** The displayed leaf and offset of the passage at the top of the view. */
@@ -1233,11 +1393,12 @@ export class DocumentSurface {
       if (leaf === undefined || id === undefined || (this.#leafText.get(id) ?? "").trim() === "") {
         continue;
       }
+      const chapterId =
+        leaf.closest<HTMLElement>("[data-chapter]")?.dataset["chapter"] ?? this.#chapter?.id;
       const rect = leaf.getBoundingClientRect();
-      if (index !== first || rect.top >= containerTop - 1) {
-        return { blockId: id, offset: 0 };
-      }
-      return { blockId: id, offset: this.#offsetAtTop(leaf, containerTop) };
+      const offset =
+        index !== first || rect.top >= containerTop - 1 ? 0 : this.#offsetAtTop(leaf, containerTop);
+      return chapterId === undefined ? { blockId: id, offset } : { chapterId, blockId: id, offset };
     }
     return undefined;
   }
@@ -1354,10 +1515,16 @@ export class DocumentSurface {
 
   #estimate(): void {
     const article = this.#article;
-    const chapter = this.#chapter;
-    if (article === undefined || chapter === undefined) {
+    if (article === undefined) {
       return;
     }
+    const chapters =
+      this.#chapters.length > 0
+        ? this.#chapters
+        : this.#chapter === undefined
+          ? []
+          : [this.#chapter];
+    if (chapters.length === 0) return;
     this.#width = article.clientWidth;
     this.#containerWidth = this.#options.container.clientWidth;
     for (const note of article.querySelectorAll<HTMLDetailsElement>(".margin-note")) {
@@ -1367,11 +1534,16 @@ export class DocumentSurface {
         note.dataset["layout"] = layout;
       }
     }
-    const byId = new Map(chapter.blocks.map((block) => [block.id, block]));
-    for (const element of article.children) {
-      const id = element instanceof HTMLElement ? element.dataset["block"] : undefined;
+    const byId = new Map<string, Block>();
+    for (const chapter of chapters) {
+      for (const block of chapter.blocks) {
+        byId.set(block.id, block);
+      }
+    }
+    for (const element of topLevelElements(article)) {
+      const id = element.dataset["block"];
       const block = id === undefined ? undefined : byId.get(id);
-      if (block !== undefined && element instanceof HTMLElement) {
+      if (block !== undefined) {
         const height = this.#estimator.height(block, this.#width, this.#fontSize);
         element.style.containIntrinsicSize = `auto ${String(Math.round(height))}px`;
       }
@@ -1385,7 +1557,7 @@ export class DocumentSurface {
       return;
     }
     const containerTop = this.#options.container.getBoundingClientRect().top;
-    const blocks = [...article.children];
+    const blocks = topLevelElements(article);
     const element = blocks[firstBelow(blocks, containerTop)];
     this.#anchor =
       element === undefined
@@ -1415,7 +1587,19 @@ export class DocumentSurface {
     }
     const own = this.#ownScroll;
     this.#ownScroll = undefined;
-    if (own === undefined || Math.abs(own - container.scrollTop) >= 1) {
+    const userScrolled =
+      Math.abs(container.scrollTop - this.#knownScroll) >= 1 &&
+      (own === undefined || Math.abs(own - container.scrollTop) >= 1);
+    if (this.#pinnedChapter !== undefined) {
+      const atBottom = container.scrollHeight - container.clientHeight - container.scrollTop <= 2;
+      if (atBottom) {
+        this.#knownScroll = container.scrollTop;
+        this.#scheduleView();
+        return;
+      }
+      this.#pinnedChapter = undefined;
+    }
+    if (userScrolled) {
       if (!this.#transitioning) {
         this.#captureAnchor();
       } else if (
@@ -1431,7 +1615,7 @@ export class DocumentSurface {
     }
     this.#knownScroll = container.scrollTop;
     this.#scheduleView();
-    if (this.#frame !== 0) {
+    if (!userScrolled || this.#frame !== 0) {
       return;
     }
     this.#frame = requestAnimationFrame(() => {
@@ -1445,8 +1629,14 @@ export class DocumentSurface {
 
   /** Reports the passage at the top of the view unless it is the one reported last. */
   #report(position: ViewPosition): void {
+    if (position.chapterId !== undefined && position.chapterId !== this.#chapter?.id) {
+      const nextChapter = this.#chapters.find((entry) => entry.id === position.chapterId);
+      if (nextChapter !== undefined) this.#chapter = nextChapter;
+    }
     if (
-      position.blockId !== this.#lastReported?.blockId ||
+      this.#lastReported === undefined ||
+      position.chapterId !== this.#lastReported.chapterId ||
+      position.blockId !== this.#lastReported.blockId ||
       position.offset !== this.#lastReported.offset
     ) {
       this.#lastReported = position;
@@ -1517,7 +1707,7 @@ export class DocumentSurface {
     for (const animation of this.#animations) animation.finish();
     this.#animations = [];
     this.#transitioning = false;
-    for (const element of this.#article?.children ?? []) {
+    for (const element of this.#article === undefined ? [] : topLevelElements(this.#article)) {
       this.#resizeObserver.unobserve(element);
     }
     if (this.#article !== undefined) {
@@ -1531,14 +1721,35 @@ export class DocumentSurface {
     this.#article = undefined;
     this.#chapter = undefined;
     this.#anchor = undefined;
+    this.#pinnedChapter = undefined;
     this.#lastReported = undefined;
   }
 }
 
-/** The child of the chapter element that contains `element`. */
+/** The top-level block elements of `article`, flattening `.doc-chapter` wrappers in scroll mode. */
+function topLevelElements(article: HTMLElement): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  for (const child of article.children) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.classList.contains("doc-chapter")) {
+      for (const grand of child.children) {
+        if (grand instanceof HTMLElement) result.push(grand);
+      }
+    } else {
+      result.push(child);
+    }
+  }
+  return result;
+}
+
+/** The top-level block element of the chapter that contains `element`. */
 function topLevelBlock(element: HTMLElement): HTMLElement {
   let current = element;
-  while (current.parentElement !== null && !current.parentElement.classList.contains("doc")) {
+  while (
+    current.parentElement !== null &&
+    !current.parentElement.classList.contains("doc") &&
+    !current.parentElement.classList.contains("doc-chapter")
+  ) {
     current = current.parentElement;
   }
   return current;
@@ -1607,10 +1818,14 @@ function isAbove(element: HTMLElement, focus: HTMLElement): boolean {
   );
 }
 
-/** The element of the article that holds `element`. */
+/** The top-level block element of the article or chapter section that holds `element`. */
 function topLevelOf(element: HTMLElement, article: HTMLElement | undefined): HTMLElement {
   let current = element;
-  while (current.parentElement !== null && current.parentElement !== article) {
+  while (
+    current.parentElement !== null &&
+    current.parentElement !== article &&
+    !current.parentElement.classList.contains("doc-chapter")
+  ) {
     current = current.parentElement;
   }
   return current;

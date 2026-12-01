@@ -148,13 +148,14 @@ final class AppearancePopoverModel {
     var languageRevision: Int = 0
 
     var onApply: (([String: Any]) -> Void)?
+    var onSetView: ((String) -> Void)?
 
-    func syncFromPreferences() {
+    func syncFromPreferences(view activeView: String? = nil) {
         theme = .current
         accent = .current
         agentColor = .current
         textSize = DevicePreferences.textSize
-        view = DevicePreferences.view
+        view = activeView ?? DevicePreferences.view
         insertedBlockStyle = DevicePreferences.insertedBlockStyle
         marginNoteStyle = DevicePreferences.marginNoteStyle
     }
@@ -279,7 +280,11 @@ struct AppearancePopoverView: View {
                     get: { model.view },
                     set: { value in
                         model.view = value
-                        model.onApply?(["view": value])
+                        if let onSetView = model.onSetView {
+                            onSetView(value)
+                        } else {
+                            model.onApply?(["view": value])
+                        }
                     }
                 )) {
                     Text(verbatim: Localized.string("appearance.view.scroll")).tag("scroll")

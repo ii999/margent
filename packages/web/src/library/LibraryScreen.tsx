@@ -29,6 +29,7 @@ import {
 import { GlassPill } from "../components/ui/glass.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
+import { isBookKind } from "../reader/view-mode.js";
 import { shell, type LibraryFilter, type NativeMenuItem } from "../shell.js";
 import {
   checkForUpdate,
@@ -59,9 +60,9 @@ function matchesFilter(source: SourceSummary, filter: LibraryFilter): boolean {
     case "all":
       return true;
     case "books":
-      return source.kind === "epub";
+      return isBookKind(source.kind);
     case "docs":
-      return source.kind !== "epub";
+      return !isBookKind(source.kind);
     case "own":
       return source.trust === "ownWriting";
   }

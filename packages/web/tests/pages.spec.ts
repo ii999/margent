@@ -191,7 +191,7 @@ for (const { name, width, size } of [
     context,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await library(context, [], { chapter: bookChapter() });
+    await library(context, [], { kind: "epub", chapter: bookChapter() });
     await openPages(page, size);
     const seen = new Map<string, number[]>();
     for (let index = 0; index < 400; index += 1) {
@@ -229,7 +229,7 @@ for (const { name, width, size } of [
 }
 
 test("a change above the page leaves its lines where they are", async ({ page, context }) => {
-  const peer = await library(context, [], { chapter: bookChapter() });
+  const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 18);
   await turn(page);
   await turn(page);
@@ -263,7 +263,7 @@ test("a change on the page keeps its start and leaves the pages before unchanged
   page,
   context,
 }) => {
-  const peer = await library(context, [], { chapter: bookChapter() });
+  const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 18);
   const pages = [await readPage(page)];
   await turn(page);
@@ -288,8 +288,11 @@ test("a change on the page keeps its start and leaves the pages before unchanged
 });
 
 test("switching views keeps the passage at the top", async ({ page, context }) => {
-  await library(context, [], { chapter: bookChapter() });
+  await library(context, [], { kind: "epub", chapter: bookChapter() });
   await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="h0"]')).toBeAttached();
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   await expect(page.locator('[data-block="p12"]')).toBeVisible();
   await page.locator('[data-block="p12"]').evaluate((element) => {
     const container = element.closest(".reader-scroll");
@@ -319,7 +322,7 @@ test("switching views keeps the passage at the top", async ({ page, context }) =
 });
 
 test("a selection extended across a turn is one range of one block", async ({ page, context }) => {
-  await library(context, [], { chapter: bookChapter() });
+  await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 32);
   // Turn until a page ends inside a paragraph.
   let divided: { leaf: string; lines: number; count: number } | undefined;
@@ -374,6 +377,7 @@ test("the edges, the foot, the keys, and the wheel turn pages, across chapters",
   context,
 }) => {
   await library(context, [], {
+    kind: "epub",
     chapter: bookChapter(),
     otherChapters: [
       {
@@ -450,7 +454,7 @@ test("streamed output lays out only the page it is on and leaves other pages alo
   page,
   context,
 }) => {
-  const peer = await library(context, [], { chapter: bookChapter() });
+  const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 18);
   await turn(page);
   const shown = await readPage(page);
@@ -502,7 +506,7 @@ test("a drag below the page's last line selects no line the page hides", async (
   page,
   context,
 }) => {
-  await library(context, [], { chapter: bookChapter() });
+  await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 32);
   for (let index = 0; index < 40; index += 1) {
     const lines = await readPage(page);
@@ -543,6 +547,7 @@ test("turning across a chapter end counts on and returns to the page the reader 
   context,
 }) => {
   await library(context, [], {
+    kind: "epub",
     chapter: bookChapter(),
     otherChapters: [
       {
@@ -554,6 +559,9 @@ test("turning across a chapter end counts on and returns to the page the reader 
   });
   // The pages start from a reading position in the middle of the chapter.
   await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="h0"]')).toBeAttached();
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   await expect(page.locator('[data-block="p12"]')).toBeVisible();
   await page.locator('[data-block="p12"]').evaluate((element) => {
     const container = element.closest(".reader-scroll");
@@ -580,7 +588,7 @@ test("switching views inside inserted content keeps that passage at the top", as
   page,
   context,
 }) => {
-  await library(context, [inserted("answer", "p3")], { chapter: bookChapter() });
+  await library(context, [inserted("answer", "p3")], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 18);
   /** The leaf and text offset of the first character of the topmost line in view. */
   const atTop = () =>
@@ -649,7 +657,7 @@ for (const [where, order] of [
     page,
     context,
   }) => {
-    const peer = await library(context, [], { chapter: bookChapter() });
+    const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
     await openPages(page, 18);
     const prefix = "0. ".length;
     await select(page, "p0", prefix, prefix + "The reader follows a passage".length);
@@ -769,7 +777,7 @@ test("a page that continues a table keeps its row across view switches", async (
   context,
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await library(context, [], { chapter: bookChapter() });
+  await library(context, [], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 32);
   const continues = () =>
     page.evaluate(() => {
@@ -798,6 +806,7 @@ test("a table row taller than the page is read across pages, and turning moves p
 }) => {
   await page.setViewportSize({ width: 720, height: 900 });
   await library(context, [], {
+    kind: "epub",
     chapter: {
       id: "chapter",
       title: "A tall row",
@@ -868,7 +877,7 @@ test("a page repaginates when an image on it loads, and no line is skipped", asy
       ...paragraphs.slice(1),
     ],
   };
-  await library(context, [], { chapter });
+  await library(context, [], { kind: "epub", chapter });
   let release: () => void = () => undefined;
   const loaded = new Promise<void>((resolve) => {
     release = resolve;
@@ -920,6 +929,7 @@ test("the wheel scrolls a wide code listing sideways and leaves the page where i
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await library(context, [], {
+    kind: "epub",
     chapter: {
       id: "chapter",
       title: "A wide listing",
@@ -962,6 +972,7 @@ test("a heading followed by a figure taller than the rest of its page does not r
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await library(context, [], {
+    kind: "epub",
     chapter: {
       id: "chapter",
       title: "A tall figure",
@@ -999,4 +1010,202 @@ test("a heading followed by a figure taller than the rest of its page does not r
   expect((await readPage(page)).visible.some((line) => line.leaf === "after")).toBe(true);
   // No page was shown twice on the way.
   expect(new Set(starts).size).toBe(starts.length);
+});
+
+test("scrolling mode flows continuously across chapters without chapter-turn buttons", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const titlePage: Chapter = {
+    id: "titlepage",
+    title: "Titlepage",
+    blocks: [{ type: "paragraph", id: "tp0", content: [{ type: "text", text: "A short cover." }] }],
+  };
+  await library(context, [], {
+    kind: "epub",
+    chapter: titlePage,
+    otherChapters: [bookChapter("main")],
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  // E-books default to paginated mode, and the reader can switch cleanly to continuous scroll.
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
+  await expect(page.locator(".page-foot")).toBeVisible();
+  await page.getByRole("button", { name: "Theme", exact: true }).click();
+  await page.getByRole("radio", { name: "Scrolling", exact: true }).click();
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  await expect(page.locator(".page-foot")).toHaveCount(0);
+
+  // Both the short frontmatter chapter and the next chapter are rendered continuously together.
+  await expect(page.locator('.doc-chapter[data-chapter="titlepage"]')).toBeVisible();
+  await expect(page.locator('.doc-chapter[data-chapter="main"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next chapter" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Previous chapter" })).toHaveCount(0);
+
+  // Scrolling continuously down into the second chapter moves into it and keeps the passage across view switches.
+  await page.locator('[data-block="p12"]').evaluate((element) => {
+    const container = element.closest(".reader-scroll");
+    if (container === null) throw new Error("No scroll container");
+    container.scrollTop +=
+      element.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  });
+  await page.waitForTimeout(120);
+  await page.getByRole("radio", { name: "Pages", exact: true }).click();
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
+  expect((await readPage(page)).visible[0]?.leaf).toBe("p12");
+  // In paginated mode the container is non-scrolling and Space / Shift+Space turn whole pages.
+  expect(
+    await page.locator(".reader-scroll").evaluate((el) => getComputedStyle(el).overflowY),
+  ).toBe("clip");
+  const beforeSpace = await pageNumber(page);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Space");
+  expect(await pageNumber(page)).toBe(beforeSpace + 1);
+  await page.keyboard.press("Shift+Space");
+  expect(await pageNumber(page)).toBe(beforeSpace);
+});
+
+for (const kind of ["markdown", "webPage"] as const) {
+  test(`${kind} opens in scrolling mode even when e-books prefer pages`, async ({
+    page,
+    context,
+  }) => {
+    await library(context, [], { kind, chapter: bookChapter() });
+    await page.goto(`/#/read/${sourceId}`);
+    await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
+    await expect(page.locator('[data-block="h0"]')).toBeVisible();
+    await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+    await expect(page.locator(".page-foot")).toHaveCount(0);
+  });
+}
+
+test("scrolling mode hides the native scrollbar and makes the progress bar clickable and draggable", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await library(context, [], {
+    kind: "markdown",
+    chapter: bookChapter("first"),
+    otherChapters: [
+      {
+        id: "second",
+        title: "Second chapter",
+        blocks: Array.from({ length: 20 }, (_, index) => ({
+          type: "paragraph" as const,
+          id: `s${String(index)}`,
+          content: [{ type: "text" as const, text: `${String(index)}. ${words(80, index)}` }],
+        })),
+      },
+    ],
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="h0"]')).toBeVisible();
+  expect(
+    await page.locator(".reader-scroll").evaluate((el) => getComputedStyle(el).scrollbarWidth),
+  ).toBe("none");
+
+  const slider = page.getByRole("slider", { name: "Reading progress" });
+  await expect(slider).toBeVisible();
+  const box = await slider.boundingBox();
+  if (box === null) throw new Error("Missing reading progress scrubber");
+
+  const clickX = box.x + box.width - 6;
+  const midY = box.y + box.height * 0.5;
+  await page.mouse.move(clickX, midY);
+  await expect(page.locator("[data-scrubber-tooltip]")).toBeVisible();
+  await expect(page.locator("[data-scrubber-tooltip]")).toContainText("50%");
+
+  await page.mouse.click(clickX, midY);
+  await expect
+    .poll(async () => {
+      const thumb = await page.locator("[data-scrubber-thumb]").boundingBox();
+      return thumb === null ? Infinity : Math.abs(thumb.y + thumb.height / 2 - midY);
+    })
+    .toBeLessThan(8);
+  const ratioAfterClick = await page.locator(".reader-scroll").evaluate((el) => {
+    const max = el.scrollHeight - el.clientHeight;
+    return max > 0 ? el.scrollTop / max : 0;
+  });
+  expect(Math.abs(ratioAfterClick - 0.5)).toBeLessThan(0.05);
+
+  // Dragging from 50% down to 80% tracks the pointer cleanly.
+  const endY = box.y + box.height * 0.8;
+  await page.mouse.move(clickX, midY);
+  await page.mouse.down();
+  await page.mouse.move(clickX, endY, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const thumb = await page.locator("[data-scrubber-thumb]").boundingBox();
+      return thumb === null ? Infinity : Math.abs(thumb.y + thumb.height / 2 - endY);
+    })
+    .toBeLessThan(8);
+  const ratioAfterDrag = await page.locator(".reader-scroll").evaluate((el) => {
+    const max = el.scrollHeight - el.clientHeight;
+    return max > 0 ? el.scrollTop / max : 0;
+  });
+  expect(Math.abs(ratioAfterDrag - 0.8)).toBeLessThan(0.05);
+});
+
+test("consecutive wheel turns work without moving the pointer and page controls auto-hide", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await library(context, [], { kind: "epub", chapter: bookChapter() });
+  await openPages(page, 18);
+
+  const label = page.locator(".page-foot p");
+  const pill = page.locator("[data-page-foot-pill]");
+  const pillOpacity = () => pill.evaluate((el) => Number(getComputedStyle(el).opacity));
+
+  // Place the stationary pointer directly over a visible paragraph in the middle of the page.
+  const firstParagraph = page.locator('[data-block="p1"]');
+  const pBox = await firstParagraph.boundingBox();
+  if (pBox === null) throw new Error("Expected p1 to be visible on page 1");
+  await page.mouse.move(pBox.x + pBox.width / 2, pBox.y + pBox.height / 2);
+
+  // Page controls are hidden by default while the pointer is on the reading surface.
+  await expect.poll(pillOpacity).toBe(0);
+
+  // Consecutive horizontal swipes without moving the pointer turn pages cleanly, even after the
+  // hovered block becomes `.off-page` (`display: none`).
+  await page.mouse.wheel(80, 0);
+  await expect(label).toContainText("Page 2 of about");
+  await page.waitForTimeout(200);
+  await page.mouse.wheel(80, 0);
+  await expect(label).toContainText("Page 3 of about");
+  // Immediate reversal without waiting for the quiet timer or moving the pointer turns back.
+  await page.mouse.wheel(-80, 0);
+  await expect(label).toContainText("Page 2 of about");
+
+  // Native shell turnPage actions also work consecutively at a stationary coordinate.
+  const point = { x: pBox.x + pBox.width / 2, y: pBox.y + pBox.height / 2 };
+  await page.evaluate(
+    ({ x, y }) =>
+      window.margent?.dispatchAction({ type: "turnPage", direction: 1, x, y, axis: "x" }),
+    point,
+  );
+  await expect(label).toContainText("Page 3 of about");
+  await page.evaluate(
+    ({ x, y }) =>
+      window.margent?.dispatchAction({ type: "turnPage", direction: -1, x, y, axis: "x" }),
+    point,
+  );
+  await expect(label).toContainText("Page 2 of about");
+
+  // Hovering the bottom foot strip reveals the page controls; moving back hides them.
+  const foot = page.locator(".page-foot");
+  const footBox = await foot.boundingBox();
+  if (footBox === null) throw new Error("Missing page foot");
+  await page.mouse.move(footBox.x + footBox.width / 2, footBox.y + footBox.height / 2);
+  await expect.poll(pillOpacity).toBe(1);
+
+  await page.mouse.move(pBox.x + pBox.width / 2, pBox.y + pBox.height / 2);
+  await expect.poll(pillOpacity).toBe(0);
+
+  // Keyboard focus inside the page controls reveals them as well.
+  await page.getByRole("button", { name: "Next page" }).last().focus();
+  await expect.poll(pillOpacity).toBe(1);
 });

@@ -123,9 +123,14 @@ export function App() {
     margent.preferencesChanged = (changed) => {
       setPreferenceState((current) => ({ ...current, ...changed }));
     };
-    shell.preferences().then(setPreferenceState, () => {
-      setPreferenceState({});
-    });
+    shell.preferences().then(
+      (loaded) => {
+        setPreferenceState((current) => ({ ...loaded, ...current }));
+      },
+      () => {
+        setPreferenceState((current) => current ?? {});
+      },
+    );
   }, []);
 
   const setPreferences = useCallback((changed: Preferences) => {

@@ -484,6 +484,7 @@ body,
 
 body {
   overflow: hidden;
+  overscroll-behavior-x: none;
   background: var(--paper);
   color: var(--ink);
   font: 13px/1.45 var(--font-sans);
@@ -760,6 +761,22 @@ body {
 .reader-scroll {
   container-type: inline-size;
   overflow-anchor: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+@supports not (scrollbar-width: none) {
+  .reader-scroll::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.doc-chapter + .doc-chapter {
+  margin-top: calc(var(--fs) * 3.5);
+  padding-top: calc(var(--fs) * 2.5);
+  border-top: 1px solid var(--line);
+}
+.doc-chapter > :is(.blk, .patch-row, .rewrite-block):last-child {
+  margin-bottom: 0;
 }
 
 /*
@@ -769,6 +786,8 @@ body {
  */
 .reader-scroll[data-view="pages"] {
   overflow: hidden;
+  overflow: clip;
+  overscroll-behavior: none;
 }
 .doc[data-view="pages"] {
   display: flow-root;
@@ -801,8 +820,12 @@ body {
   background: transparent;
   cursor: pointer;
 }
-.page-edge:hover {
+.page-edge:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.page-edge:disabled {
+  cursor: default;
+  pointer-events: none;
 }
 .page-foot {
   position: absolute;
@@ -814,6 +837,28 @@ body {
   gap: 8px;
   user-select: none;
   -webkit-user-select: none;
+}
+.page-foot-pill {
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 6px;
+    transition:
+      opacity 180ms var(--ease-out),
+      translate 200ms var(--ease-out);
+  }
+
+  .page-foot:hover &,
+  .page-foot:focus-within & {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  @media (hover: none) {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
 .doc .patch-row,
 .doc .rewrite-block {

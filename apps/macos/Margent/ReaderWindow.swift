@@ -155,6 +155,9 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             }
             self.onLocalPreferencesChange?(diff)
         }
+        appearanceModel.onSetView = { [weak self] value in
+            self?.setReaderView(value)
+        }
 
         webCore.onTitleChange = { [weak self] title in
             self?.window.title = title.isEmpty ? "Margent" : title
@@ -170,7 +173,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         window.appearance = NSAppearance(named: theme.appearanceName)
         window.backgroundColor = theme.paperNSColor
         webCore.applyTheme(theme)
-        appearanceModel.syncFromPreferences()
+        appearanceModel.syncFromPreferences(view: currentReaderView)
         indexModel.syncAppearance(theme: theme, accent: accent)
         if #available(macOS 26.0, *) {
             libraryImportItem?.backgroundTintColor = accent.toolbarTintNSColor(for: theme)
@@ -187,7 +190,26 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     /// Refreshes popover controls after device preferences changed elsewhere.
     func syncAppearanceControls() {
-        appearanceModel.syncFromPreferences()
+        appearanceModel.syncFromPreferences(view: currentReaderView)
+    }
+
+    private var currentReaderView: String {
+        if case .reader(let reader) = chromeState {
+            return reader.view
+        }
+        return DevicePreferences.view
+    }
+
+    private func setReaderView(_ value: String) {
+        guard case .reader(let reader) = chromeState else { return }
+        appearanceModel.view = value
+        if reader.isBook {
+            let change = DevicePreferences.update(["view": value])
+            appearanceModel.syncFromPreferences(view: value)
+            onLocalPreferencesChange?(change)
+        } else {
+            dispatch(["type": "setView", "view": value])
+        }
     }
 
     // MARK: - Chrome State Sync
@@ -225,6 +247,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         case .reader(let reader):
             indexModel.chapters = reader.chapters
             indexModel.currentChapterId = reader.chapterId
+            appearanceModel.view = reader.view
 
             readerGoBackItem?.isHidden = !reader.canGoBack
 
@@ -601,7 +624,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             return
         }
         indexPopover.performClose(nil)
-        appearanceModel.syncFromPreferences()
+        appearanceModel.syncFromPreferences(view: currentReaderView)
         if let item = readerAppearanceItem {
             appearancePopover.show(relativeTo: item)
         } else if let view = window.contentView {
@@ -653,16 +676,12 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     @objc func useScrollingView(_ sender: Any?) {
         guard toolbarMode == .reader else { return }
-        let change = DevicePreferences.update(["view": "scroll"])
-        appearanceModel.syncFromPreferences()
-        onLocalPreferencesChange?(change)
+        setReaderView("scroll")
     }
 
     @objc func usePagesView(_ sender: Any?) {
         guard toolbarMode == .reader else { return }
-        let change = DevicePreferences.update(["view": "pages"])
-        appearanceModel.syncFromPreferences()
-        onLocalPreferencesChange?(change)
+        setReaderView("pages")
     }
 
     @objc func checkDocumentUpdates(_ sender: Any?) {
@@ -673,7 +692,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private func stepTextSize(direction: Int) {
         let next = DevicePreferences.steppedTextSize(direction: direction)
         let change = DevicePreferences.update(["textSize": next])
-        appearanceModel.syncFromPreferences()
+        appearanceModel.syncFromPreferences(view: currentReaderView)
         onLocalPreferencesChange?(change)
     }
 
@@ -727,11 +746,11 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             return false
 
         case #selector(useScrollingView(_:)):
-            menuItem.state = DevicePreferences.view == "scroll" ? .on : .off
+            menuItem.state = currentReaderView == "scroll" ? .on : .off
             return toolbarMode == .reader
 
         case #selector(usePagesView(_:)):
-            menuItem.state = DevicePreferences.view == "pages" ? .on : .off
+            menuItem.state = currentReaderView == "pages" ? .on : .off
             return toolbarMode == .reader
 
         default:
@@ -758,6 +777,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         appearancePopover.performClose(nil)
         indexModel.onSelect = nil
         appearanceModel.onApply = nil
+        appearanceModel.onSetView = nil
         onOpenSettings = nil
         onLocalPreferencesChange = nil
         webCore.tearDown()
