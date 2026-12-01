@@ -49,6 +49,7 @@ struct GeneralSettingsTab: View {
                                         .font(.caption.weight(selected ? .semibold : .regular))
                                         .foregroundStyle(selected ? .primary : .secondary)
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -140,6 +141,7 @@ struct ModelsSettingsTab: View {
                             )
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                     }
 
@@ -150,6 +152,7 @@ struct ModelsSettingsTab: View {
                         )
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     Text(verbatim: Localized.string("credentials.serviceStarting"))
@@ -217,6 +220,8 @@ struct ModelsSettingsTab: View {
                                 Text(verbatim: endpointStatus(endpoint, credentials: credentials))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
                             }
                             Spacer()
                             Button(Localized.string("credentials.remove")) {
@@ -271,16 +276,21 @@ struct MemorySettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
-                    Picker("", selection: $newCategory) {
+                    Picker(Localized.string("settings.memory.category"), selection: $newCategory) {
                         ForEach(Self.categories, id: \.self) { category in
                             Text(verbatim: Self.categoryTitle(category)).tag(category)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 120)
+                    .fixedSize()
 
-                    TextField(Localized.string("settings.memory.addPlaceholder"), text: $newText)
-                        .textFieldStyle(.roundedBorder)
+                    TextField(
+                        "",
+                        text: $newText,
+                        prompt: Text(verbatim: Localized.string("settings.memory.addPlaceholder"))
+                    )
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
 
                     Button(Localized.string("settings.memory.add")) {
                         let text = newText
@@ -432,7 +442,13 @@ struct EditProfileEntrySheet: View {
             }
             TextEditor(text: $text)
                 .font(.body)
-                .frame(height: 96)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(height: 108)
+                .background(
+                    Color(nsColor: .textBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
@@ -457,30 +473,40 @@ struct EditProfileEntrySheet: View {
 
 struct SafetySettingsTab: View {
     @Bindable var store: SettingsStore
+    @State private var isAdvancedExpanded = false
 
     var body: some View {
         Form {
             if let settings = store.settings {
                 Section(Localized.string("settings.safety.budget")) {
-                    Picker(Localized.string("settings.safety.budget.mode"), selection: Binding(
-                        get: { settings.budget.mode },
-                        set: { mode in
-                            store.enqueueSettingsMutation(.setBudgetMode(mode))
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(verbatim: Localized.string("settings.safety.budget.mode"))
+                            Spacer()
+                            Picker(Localized.string("settings.safety.budget.mode"), selection: Binding(
+                                get: { settings.budget.mode },
+                                set: { mode in
+                                    store.enqueueSettingsMutation(.setBudgetMode(mode))
+                                }
+                            )) {
+                                Text(verbatim: Localized.string("settings.safety.budget.low")).tag("low")
+                                Text(verbatim: Localized.string("settings.safety.budget.high")).tag("high")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
                         }
-                    )) {
-                        Text(verbatim: Localized.string("settings.safety.budget.high")).tag("high")
-                        Text(verbatim: Localized.string("settings.safety.budget.low")).tag("low")
-                    }
-                    .pickerStyle(.segmented)
 
-                    Text(verbatim: Localized.string(
-                        settings.budget.mode == "low"
-                            ? "settings.safety.budget.lowHelp"
-                            : "settings.safety.budget.highHelp"
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: Localized.string(
+                            settings.budget.mode == "low"
+                                ? "settings.safety.budget.lowHelp"
+                                : "settings.safety.budget.highHelp"
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
 
                     if settings.budget.mode == "low" {
                         Toggle(Localized.string("settings.safety.budget.importScan"), isOn: Binding(
@@ -498,31 +524,55 @@ struct SafetySettingsTab: View {
                     }
 
                     let tokenBudget = settings.budget.tokenBudget ?? "medium"
-                    DisclosureGroup {
-                        Picker(Localized.string("settings.safety.budget.tokenTier"), selection: Binding(
-                            get: { tokenBudget },
-                            set: { tier in
-                                store.enqueueSettingsMutation(.setTokenBudget(tier))
-                            }
-                        )) {
-                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.low")).tag("low")
-                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.medium")).tag("medium")
-                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.high")).tag("high")
-                            Text(verbatim: Localized.string("settings.safety.budget.tokenTier.max")).tag("max")
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isAdvancedExpanded.toggle()
                         }
-                        .pickerStyle(.segmented)
-
-                        Text(verbatim: Self.tokenTierHelp(tokenBudget))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     } label: {
-                        HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 12, alignment: .center)
+                                .rotationEffect(.degrees(isAdvancedExpanded ? 90 : 0))
                             Text(verbatim: Localized.string("settings.safety.budget.advanced"))
+                                .foregroundStyle(.primary)
                             Spacer()
                             Text(verbatim: Self.tokenTierTitle(tokenBudget))
                                 .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isAdvancedExpanded {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .center, spacing: 12) {
+                                Text(verbatim: Localized.string("settings.safety.budget.tokenTier"))
+                                Spacer()
+                                Picker(Localized.string("settings.safety.budget.tokenTier"), selection: Binding(
+                                    get: { tokenBudget },
+                                    set: { tier in
+                                        store.enqueueSettingsMutation(.setTokenBudget(tier))
+                                    }
+                                )) {
+                                    Text(verbatim: Localized.string("settings.safety.budget.tokenTier.low")).tag("low")
+                                    Text(verbatim: Localized.string("settings.safety.budget.tokenTier.medium")).tag("medium")
+                                    Text(verbatim: Localized.string("settings.safety.budget.tokenTier.high")).tag("high")
+                                    Text(verbatim: Localized.string("settings.safety.budget.tokenTier.max")).tag("max")
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .fixedSize()
+                            }
+
+                            Text(verbatim: Self.tokenTierHelp(tokenBudget))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 2)
                     }
                 }
 

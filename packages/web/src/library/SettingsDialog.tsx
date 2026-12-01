@@ -284,8 +284,8 @@ export function SettingsDialog({
                         changeBudget((current) => ({ ...current, mode }));
                       }}
                       options={[
-                        { value: "high", label: t("settings.budget.high") },
                         { value: "low", label: t("settings.budget.low") },
+                        { value: "high", label: t("settings.budget.high") },
                       ]}
                     />
                   </div>

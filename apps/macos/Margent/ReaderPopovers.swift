@@ -189,6 +189,7 @@ struct AppearancePopoverView: View {
                                     .foregroundStyle(selected ? .primary : .secondary)
                             }
                             .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

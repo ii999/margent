@@ -206,7 +206,9 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
   expect(peer.gateRequests[0]).toEqual({ link: false, image: true });
   await expect(linkSwitch).not.toBeChecked();
 
-  await settings.getByRole("radio", { name: "Low budget", exact: true }).click();
+  const budgetModeGroup = settings.getByRole("radiogroup", { name: "Budget mode", exact: true });
+  await expect(budgetModeGroup.getByRole("radio")).toHaveText(["Low budget", "High budget"]);
+  await budgetModeGroup.getByRole("radio", { name: "Low budget", exact: true }).click();
   await expect.poll(() => peer.budgetRequests.length).toBe(1);
   expect(peer.budgetRequests[0]).toEqual({
     mode: "low",

@@ -195,6 +195,7 @@ struct EndpointForm: View {
                 Text(verbatim: Localized.string("endpoint.baseUrl.help"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 SecureField(
                     Localized.string("credentials.keyField"),
                     text: $key,

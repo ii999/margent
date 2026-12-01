@@ -347,10 +347,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             item.paletteLabel = Localized.string("toolbar.import")
             item.toolTip = Localized.string("toolbar.import")
             item.title = Localized.string("toolbar.import")
-            item.image = NSImage(
-                systemSymbolName: "plus",
-                accessibilityDescription: Localized.string("toolbar.import")
-            )
+            item.image = makeImportButtonImage(accessibilityDescription: Localized.string("toolbar.import"))
             item.showsIndicator = true
             item.isBordered = true
             item.menu = makeImportMenu()
@@ -494,6 +491,25 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         item.target = self
         item.action = action
         return item
+    }
+
+    /// Produces a resolution-independent template `plus` symbol sized and optically centered to
+    /// match the title font and dropdown chevron inside an `NSMenuToolbarItem` pill.
+    private func makeImportButtonImage(accessibilityDescription: String) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold, scale: .medium)
+        guard let symbol = NSImage(
+            systemSymbolName: "plus",
+            accessibilityDescription: accessibilityDescription
+        )?.withSymbolConfiguration(config) else {
+            return nil
+        }
+        let image = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect.offsetBy(dx: 0, dy: -0.5))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = accessibilityDescription
+        return image
     }
 
     private func makeImportMenu() -> NSMenu {
