@@ -82,6 +82,8 @@ export function describeImportError(error: ImportError): string {
       return `${error.path} is protected by DRM (${error.scheme}) and cannot be imported.`;
     case "malformedEpub":
       return `${error.path} is not a valid EPUB file: ${error.reason}`;
+    case "malformedKindle":
+      return `${error.path} is not a valid AZW3 or MOBI file: ${error.reason}`;
     case "emptyFolder":
       return `${error.path} contains no Markdown files.`;
     case "outsideFolder":

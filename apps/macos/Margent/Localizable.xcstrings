@@ -2115,13 +2115,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose EPUB, Markdown, or plain-text files."
+            "value": "Choose EPUB, AZW3, MOBI, Markdown, or plain-text files."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择 EPUB、Markdown 或纯文本文件。"
+            "value": "选择 EPUB、AZW3、MOBI、Markdown 或纯文本文件。"
           }
         }
       }

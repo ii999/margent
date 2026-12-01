@@ -20,9 +20,11 @@ export const ConversationId = Type.String({
   pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
 });
 
-/** The kinds of input that stage 1 imports. */
+/** The kinds of input that the service imports. */
 export const InputKind = Type.Union([
   Type.Literal("epub"),
+  Type.Literal("azw3"),
+  Type.Literal("mobi"),
   Type.Literal("markdown"),
   Type.Literal("markdownSet"),
   Type.Literal("plainText"),
@@ -164,6 +166,11 @@ export const ImportError = Type.Union([
   Type.Object({ kind: Type.Literal("invalidAddress"), url: Type.String() }),
   Type.Object({ kind: Type.Literal("drmProtected"), path: Type.String(), scheme: Type.String() }),
   Type.Object({ kind: Type.Literal("malformedEpub"), path: Type.String(), reason: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("malformedKindle"),
+    path: Type.String(),
+    reason: Type.String(),
+  }),
   Type.Object({ kind: Type.Literal("emptyFolder"), path: Type.String() }),
   /** A file that a Markdown set's settings or index name resolves outside the imported folder. */
   Type.Object({ kind: Type.Literal("outsideFolder"), path: Type.String(), folder: Type.String() }),

@@ -14,6 +14,7 @@ import type { Result } from "@margent/document";
 import { AssetStore } from "./assets.js";
 import { importEpub } from "./epub.js";
 import { IdAllocator } from "./ids.js";
+import { importKindle, KINDLE_EXTENSIONS } from "./kindle/index.js";
 import { importMarkdownFile, importMarkdownSet, MARKDOWN_EXTENSIONS } from "./markdown-files.js";
 import type { ReaderOutput } from "./reader.js";
 import { decodeText, plainTextBlocks, plainTextMetadata } from "./text.js";
@@ -33,6 +34,7 @@ export { describeImportError } from "./types.js";
 const PLAIN_TEXT_EXTENSIONS = [".txt", ".text"];
 const SUPPORTED = [
   ".epub",
+  ...KINDLE_EXTENSIONS,
   ...MARKDOWN_EXTENSIONS,
   ...PLAIN_TEXT_EXTENSIONS,
   "a folder of Markdown files",
@@ -91,6 +93,9 @@ async function readPath(
   const extension = path.extname(file).toLowerCase();
   if (extension === ".epub") {
     return importEpub(file, environment);
+  }
+  if ((KINDLE_EXTENSIONS as readonly string[]).includes(extension)) {
+    return importKindle(file, environment);
   }
   if (MARKDOWN_EXTENSIONS.includes(extension)) {
     return importMarkdownFile(file, environment);

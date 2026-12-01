@@ -36,7 +36,14 @@ import {
 } from "./html/tree.js";
 import type { IdAllocator } from "./ids.js";
 import { remoteImage } from "./network.js";
-import { decodePath, externalLink, schemeOf, splitFragment, type ReaderOutput } from "./reader.js";
+import {
+  decodePath,
+  externalLink,
+  namesFiction,
+  schemeOf,
+  splitFragment,
+  type ReaderOutput,
+} from "./reader.js";
 import { decodeText } from "./text.js";
 import type { ImportError, ImportWarning } from "./types.js";
 
@@ -156,17 +163,6 @@ function drmScheme(entries: Readonly<Record<string, Uint8Array>>): string | unde
     }
   }
   return undefined;
-}
-
-/**
- * Whether a subject of an EPUB file names fiction, such as "Fiction", "Detective and mystery
- * stories", or "Love stories", and not nonfiction.
- */
-function namesFiction(subject: string): boolean {
-  return (
-    /\b(fiction|novels?|stories|novellas?)\b|小说/iu.test(subject) &&
-    !/\bnon-?fiction\b/iu.test(subject)
-  );
 }
 
 interface PackageDocument {

@@ -63,6 +63,17 @@ export function decodePath(value: string): string {
   }
 }
 
+/**
+ * Whether a subject of an e-book names fiction, such as "Fiction", "Detective and mystery
+ * stories", or "Love stories", and not nonfiction.
+ */
+export function namesFiction(subject: string): boolean {
+  return (
+    /\b(fiction|novels?|stories|novellas?)\b|小说/iu.test(subject) &&
+    !/\bnon-?fiction\b/iu.test(subject)
+  );
+}
+
 async function readLocal(file: string): Promise<Result<Uint8Array, string>> {
   try {
     return { ok: true, value: new Uint8Array(await readFile(file)) };

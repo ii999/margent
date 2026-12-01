@@ -4,6 +4,7 @@ import path from "node:path";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import { importSource, type ImportOptions } from "./index.js";
+import { buildKf8Fixture, buildMobi6Fixture } from "./testing/kindle-fixture.js";
 
 const options: ImportOptions = {
   versionId: "v",
@@ -359,5 +360,47 @@ describe("plain text", () => {
         content: [{ type: "text", text: "/# A marker without its closing line stays prose." }],
       },
     ]);
+  });
+});
+
+describe("Kindle protection and malformed inputs", () => {
+  test("refuses DRM-protected AZW3 and MOBI files, naming the scheme", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-kindle-drm-"));
+    const mobi = path.join(folder, "locked.mobi");
+    const azw3 = path.join(folder, "locked.azw3");
+    await writeFile(mobi, buildMobi6Fixture({ html: "<p>Locked</p>", encryptionType: 1 }));
+    await writeFile(
+      azw3,
+      buildKf8Fixture({
+        sections: [{ skeleton: "<html><body><p>Locked</p></body></html>" }],
+        encryptionType: 2,
+      }),
+    );
+
+    expect(await importSource({ kind: "path", path: mobi }, options)).toEqual({
+      ok: false,
+      error: { kind: "drmProtected", path: mobi, scheme: "Mobipocket DRM" },
+    });
+    expect(await importSource({ kind: "path", path: azw3 }, options)).toEqual({
+      ok: false,
+      error: { kind: "drmProtected", path: azw3, scheme: "Amazon Kindle DRM" },
+    });
+  });
+
+  test("refuses KFX and truncated Kindle files with malformedKindle", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-kindle-bad-"));
+    const kfx = path.join(folder, "book.azw3");
+    const bad = path.join(folder, "broken.azw");
+    await writeFile(kfx, new TextEncoder().encode("CONT\x00\x00\x00\x00"));
+    await writeFile(bad, new Uint8Array([1, 2, 3, 4]));
+
+    expect(await importSource({ kind: "path", path: kfx }, options)).toEqual({
+      ok: false,
+      error: { kind: "malformedKindle", path: kfx, reason: "KFX format is not supported" },
+    });
+    expect(await importSource({ kind: "path", path: bad }, options)).toEqual({
+      ok: false,
+      error: { kind: "malformedKindle", path: bad, reason: "the file is truncated" },
+    });
   });
 });
