@@ -28,6 +28,7 @@ import {
   indexLeafBlocks,
   type Anchor,
   type Patch,
+  type PatchOperation,
   type SourceVersion,
 } from "@margent/document";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
@@ -132,6 +133,7 @@ export function ReaderScreen({
   earlier,
   update,
   onUpdated,
+  onDismissUpdate,
 }: {
   app: AppContext;
   sourceId: string;
@@ -145,11 +147,12 @@ export function ReaderScreen({
   update?: VersionUpdate;
   /** Called when the source gained a version, after the passage at the top was stored. */
   onUpdated: (update: VersionUpdate) => void;
+  /** Called when the reader dismisses the update notice. */
+  onDismissUpdate: () => void;
 }) {
   const t = useT();
   const readOnly = earlier !== undefined;
   const earlierVersion = earlier?.versionId;
-  const [updateNotice, setUpdateNotice] = useState(update);
   const [checkNotice, setCheckNotice] = useState<string>();
   const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
   const [tocOpen, setTocOpen] = useState(false);
@@ -191,7 +194,7 @@ export function ReaderScreen({
     [removeChat],
   );
   const threadIds = chats.entries
-    ?.filter((entry) => entry.scope === "passage" && !entry.passageUnavailable)
+    ?.filter((entry) => entry.scope === "passage" && (readOnly || !entry.passageUnavailable))
     .map(({ id }) => id)
     .sort()
     .join(",");
@@ -430,6 +433,7 @@ export function ReaderScreen({
         ? undefined
         : {
             source,
+            readOnly,
             layer: viewLayer,
             composed,
             ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
@@ -469,11 +473,12 @@ export function ReaderScreen({
                 operations: [{ type: "remove", patchId: patch.id, expected: patch }],
               });
             },
-            previews,
+            ...(readOnly ? {} : { previews }),
             glosses,
           },
     [
       source,
+      readOnly,
       composed,
       viewLayer,
       document_?.flagged,
@@ -521,6 +526,7 @@ export function ReaderScreen({
   }, [app.connection, session, sourceId, earlierVersion]);
 
   useEffect(() => {
+    if (readOnly) return;
     const unsubscribe = rules.onChange(() => {
       setRuleRevision((value) => value + 1);
     });
@@ -535,7 +541,7 @@ export function ReaderScreen({
       unsubscribe();
       unlisten();
     };
-  }, [app.connection, rules]);
+  }, [app.connection, rules, readOnly]);
 
   useEffect(() => {
     surfaceRef.current?.setApplying(rules.applyingBlocks);
@@ -798,7 +804,7 @@ export function ReaderScreen({
   const reportView = (view: ReadingView): void => {
     readingView.current = view;
     const versionId = versionRef.current;
-    if (versionId === undefined) return;
+    if (versionId === undefined || readOnly) return;
     rules.viewing(versionId);
     app.connection.send({
       type: "readingWindow",
@@ -1117,7 +1123,8 @@ export function ReaderScreen({
   }, [sourceId, session, loadAttempt, connection, refreshDocument, earlierVersion]);
 
   useEffect(() => {
-    return connection.onMessage((message) => {
+    let active = true;
+    const unlisten = connection.onMessage((message) => {
       if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
         setRemoved(true);
       } else if (
@@ -1128,6 +1135,7 @@ export function ReaderScreen({
         const top = positionRef.current();
         if (top !== undefined) reportPositionRef.current(top);
         void flushPositionRef.current().then(() => {
+          if (!active) return;
           onUpdatedRef.current({
             sourceId,
             reanchored: message.reanchored,
@@ -1147,6 +1155,10 @@ export function ReaderScreen({
         refreshDocument();
       }
     });
+    return () => {
+      active = false;
+      unlisten();
+    };
   }, [connection, sourceId, refreshDocument, earlierVersion]);
 
   const opened = useRef(false);
@@ -1429,9 +1441,31 @@ export function ReaderScreen({
 
   const reanchorPatch = async (patch: Patch, anchor: Anchor): Promise<void> => {
     const current = session.layer.patches.find((entry) => entry.id === patch.id) ?? patch;
-    const success = await session.change({
-      operations: [{ type: "replace", expected: current, patch: { ...current, anchor } }],
-    });
+    const operations: PatchOperation[] = [
+      { type: "replace", expected: current, patch: { ...current, anchor } },
+    ];
+    // Moving a detached transform to another block also moves the patches that depend on it,
+    // keeping their transform chain and quotations intact in the same undoable transaction.
+    if (current.kind === "transform" && current.anchor.blockId !== anchor.blockId) {
+      const moved = new Set<string>([current.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const entry of session.layer.patches) {
+          if (moved.has(entry.id)) continue;
+          if (entry.anchor.transformId !== undefined && moved.has(entry.anchor.transformId)) {
+            moved.add(entry.id);
+            grew = true;
+            operations.push({
+              type: "replace",
+              expected: entry,
+              patch: { ...entry, anchor: { ...entry.anchor, blockId: anchor.blockId } },
+            });
+          }
+        }
+      }
+    }
+    const success = await session.change({ operations });
     if (success) {
       setReanchoring(undefined);
       clearSelection();
@@ -1557,6 +1591,7 @@ export function ReaderScreen({
       id={id}
       reader={chatReader}
       thread={thread}
+      readOnly={readOnly}
       replyDisabled={chats.entries?.find((entry) => entry.id === id)?.passagePending === true}
       onClose={closeConversation}
       preview={
@@ -1646,7 +1681,7 @@ export function ReaderScreen({
 
   const hasTopBanner =
     earlierVersion !== undefined ||
-    updateNotice !== undefined ||
+    update !== undefined ||
     checkNotice !== undefined ||
     app.connectionState !== "connected" ||
     session.error !== undefined;
@@ -1724,16 +1759,14 @@ export function ReaderScreen({
           {earlierVersion !== undefined && (
             <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
           )}
-          {updateNotice !== undefined && (
+          {update !== undefined && (
             <UpdateNotice
-              update={updateNotice}
+              update={update}
               detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
               onShowDetached={() => {
                 openFolio("detached");
               }}
-              onDismiss={() => {
-                setUpdateNotice(undefined);
-              }}
+              onDismiss={onDismissUpdate}
             />
           )}
           {checkNotice !== undefined && (
@@ -1970,7 +2003,11 @@ export function ReaderScreen({
 
       <PatchStatusToasts
         reanchoring={reanchoring}
-        deleted={deletedPatch}
+        deleted={
+          session.layer.patches.some((entry) => entry.id === deletedPatch?.id)
+            ? undefined
+            : deletedPatch
+        }
         onCancelReanchor={() => {
           setReanchoring(undefined);
         }}
@@ -2131,6 +2168,7 @@ export function ReaderScreen({
       {activeBlocked !== undefined && (
         <BlockedActionCard
           item={activeBlocked}
+          readOnly={readOnly}
           error={allowError}
           allowing={allowing}
           onAllow={() => {

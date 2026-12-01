@@ -4,6 +4,7 @@ import {
   isLeafBlock,
   type InsertBlocksPatch,
   type RewritePatch,
+  applyClientTransaction,
   applyTransaction,
   createLayer,
   type Block,
@@ -364,6 +365,11 @@ export async function library(
     readonly emptyLibrary?: boolean;
     readonly measurementReport?: MeasurementReport;
     readonly usage?: UsageSummary;
+    readonly conversations?: readonly (ConversationResponse & {
+      readonly title: string;
+      readonly createdAt: number;
+      readonly updatedAt: number;
+    })[];
   } = {},
 ) {
   const measurementEvents: MeasurementEvent[] = [];
@@ -434,6 +440,19 @@ export async function library(
   const submissions: SubmitTransactionRequest[] = [];
   const conversations = new Map<string, ConversationResponse>();
   const summaries = new Map<string, ConversationSummary>();
+  for (const chat of options.conversations ?? []) {
+    const { title, createdAt, updatedAt, ...detail } = chat;
+    conversations.set(chat.id, { ...detail, messages: [...chat.messages] });
+    summaries.set(chat.id, {
+      id: chat.id,
+      scope: chat.scope,
+      ...(chat.patchId === undefined ? {} : { patchId: chat.patchId }),
+      title,
+      createdAt,
+      updatedAt,
+      messageCount: chat.messages.length,
+    });
+  }
   const senders = new Map<string, string>();
   const waiting = new Map<string, string>();
   const advance = (chat: ConversationResponse) => {
@@ -489,8 +508,12 @@ export async function library(
   const changeChat = (conversationId: string) => {
     broadcast({ type: "conversationChanged", sourceId, conversationId });
   };
-  const apply = (transaction: Transaction, transactionId: string = crypto.randomUUID()) => {
-    const result = applyTransaction(layer, transaction);
+  const apply = (
+    transaction: Transaction,
+    transactionId: string = crypto.randomUUID(),
+    asClient = false,
+  ) => {
+    const result = (asClient ? applyClientTransaction : applyTransaction)(layer, transaction);
     if (!result.ok) return result;
     layer = result.value.layer;
     sequence += 1;
@@ -1072,7 +1095,7 @@ export async function library(
     } else if (path.endsWith("/transactions")) {
       const body = route.request().postDataJSON() as SubmitTransactionRequest;
       submissions.push(body);
-      const result = apply(body.transaction, body.transactionId);
+      const result = apply(body.transaction, body.transactionId, true);
       await route.fulfill({
         status: result.ok ? 200 : 409,
         json: result.ok

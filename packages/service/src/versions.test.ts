@@ -496,3 +496,114 @@ it("keeps an edit of a copied rule when an interrupted move is completed", async
     "second wording",
   );
 });
+
+it("rejects retrying a rule of an earlier version with versionMismatch", async () => {
+  const { sourceId, versionId } = await importGuide();
+  const ruleId = "11111111-1111-4111-8111-111111111111";
+  await library.recordRules(sourceId, [
+    {
+      kind: "rule",
+      rule: {
+        id: ruleId,
+        versionId,
+        parameters: { kind: "alongside", mode: "paraphrase" },
+        wording: "",
+        scope: { kind: "document" },
+        state: "active",
+        revision: "a".repeat(64),
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  ]);
+  await writeFile(file, GUIDE.replace("as well", "too"));
+  const updated = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (updated.outcome !== "updated") throw new Error("No update.");
+  expect(await handlers.retryRule({ sourceId, ruleId }, null)).toEqual({
+    status: 409,
+    body: { error: "versionMismatch", versionId: updated.source.versionId },
+  });
+});
+
+it("does not scan a version that a newer version replaced before credentials arrived", async () => {
+  const { sourceId } = await importGuide();
+  await writeFile(file, GUIDE.replace("as well", "too"));
+  const first = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (first.outcome !== "updated") throw new Error("No first update.");
+  await writeFile(file, GUIDE.replace("as well", "also"));
+  const second = bodyOf(await handlers.updateSource({ sourceId }, null));
+  if (second.outcome !== "updated") throw new Error("No second update.");
+
+  await parts.scanner.afterImport(sourceId, first.source.versionId);
+  expect(await library.scanRecorded(sourceId, first.source.versionId)).toBe(false);
+  await parts.scanner.afterImport(sourceId, second.source.versionId);
+  expect(await library.scanRecorded(sourceId, second.source.versionId)).toBe(true);
+});
+
+it("does not restore records or patches of a copied rule deleted before a move finished", async () => {
+  const { sourceId, versionId } = await importGuide();
+  const blockId = await blockWith(sourceId, versionId, "The first paragraph stays the same.");
+  const ruleId = "22222222-2222-4222-8222-222222222222";
+  await library.recordRules(sourceId, [
+    {
+      kind: "rule",
+      rule: {
+        id: ruleId,
+        versionId,
+        parameters: { kind: "alongside", mode: "paraphrase" },
+        wording: "",
+        scope: { kind: "document" },
+        state: "active",
+        revision: "a".repeat(64),
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+    {
+      kind: "ruleResult",
+      ruleId,
+      versionId,
+      blockId,
+      key: "b".repeat(64),
+      outcome: "unchanged",
+      patchIds: [],
+      glossary: [],
+    },
+    {
+      kind: "ruleDecision",
+      id: "dec-1",
+      versionId,
+      ruleId,
+      text: "Keep phrasing plain.",
+    },
+  ]);
+  await writeFile(file, GUIDE.replace("is about to change", "has changed"));
+  const original = storage.appendRecords.bind(storage);
+  const append = vi
+    .spyOn(storage, "appendRecords")
+    .mockImplementation((id, records) =>
+      records.some((record) => record.kind === "versionMoved")
+        ? Promise.reject(new Error("interrupted"))
+        : original(id, records),
+    );
+  await expect(handlers.updateSource({ sourceId }, null)).rejects.toThrow("interrupted");
+  append.mockRestore();
+
+  const latest = await library.currentVersion(sourceId);
+  const copy = (await library.ruleSet(sourceId)).rules.find((rule) => rule.versionId === latest);
+  if (copy === undefined || latest === undefined) throw new Error("No copied rule.");
+  // Delete the copied rule before the interrupted move completes.
+  await library.recordRules(sourceId, [{ kind: "ruleDeleted", ruleId: copy.id }]);
+
+  await open();
+  await parts.documents.current(sourceId);
+  const records = await storage.readRecords(sourceId, { maintain: false });
+  expect(
+    records.some(
+      (record) =>
+        (record.kind === "ruleResult" || record.kind === "ruleDecision") &&
+        record.versionId === latest &&
+        record.ruleId === copy.id,
+    ),
+  ).toBe(false);
+});

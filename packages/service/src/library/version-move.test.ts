@@ -298,4 +298,83 @@ describe("planMove with results that cannot move", () => {
     );
     expect(folded).toEqual(copies.map((rule) => rule.id));
   });
+
+  it("drops a chapter rule's result and exclusion on a block that landed outside its mapped chapter, and drops a later rule's result whose input changed", () => {
+    const movedA = "First paragraph moves to chapter two.";
+    const movedB = "Second paragraph moves to chapter two.";
+    const stayedC = "Third paragraph stays in chapter one.";
+    const from = version("cccccccccc", [[movedA, movedB, stayedC], ["Other chapter text."]]);
+    // Most of chapter 0's blocks moved to chapter 1, so the chapter rule maps to chapter 1 while
+    // stayedC remains in chapter 0.
+    const to = version("dddddddddd", [[stayedC], [movedA, movedB, "Other chapter text."]]);
+    const stayedBlock = "cccccccccc.3";
+    const rewriteRule: Rule = {
+      ...RULE,
+      id: chapterRule,
+      versionId: from.id,
+      parameters: { kind: "substitution" },
+      scope: { kind: "chapter", chapterId: "cccccccccc.0" },
+      createdAt: 1,
+    };
+    const followRule: Rule = {
+      ...RULE,
+      id: documentRule,
+      versionId: from.id,
+      scope: { kind: "document" },
+      createdAt: 2,
+    };
+    const rewritePatch: Patch = {
+      id: "rw",
+      author: "agent",
+      trigger: { kind: "rule", ruleId: chapterRule },
+      anchor: { blockId: stayedBlock, quote: "Third" },
+      enabled: true,
+      pinned: false,
+      createdAt: 2,
+      kind: "transform",
+      operation: "rewrite",
+      replacement: [{ type: "text", text: "3rd" }],
+    };
+    // Computed after rewriteRule, quoting text that still matches the source block below.
+    const followPatch = result("follow", stayedBlock, "stays in chapter one", documentRule);
+    const records: SourceRecord[] = [
+      stamped({ kind: "rule", rule: rewriteRule }),
+      stamped({ kind: "rule", rule: followRule }),
+      stamped({
+        kind: "ruleResult",
+        ruleId: chapterRule,
+        versionId: from.id,
+        blockId: stayedBlock,
+        key: "a".repeat(64),
+        outcome: "modified",
+        patchIds: ["rw"],
+        glossary: [],
+      }),
+      stamped({
+        kind: "ruleResult",
+        ruleId: documentRule,
+        versionId: from.id,
+        blockId: stayedBlock,
+        key: "b".repeat(64),
+        outcome: "modified",
+        patchIds: ["follow"],
+        glossary: [],
+      }),
+      stamped({
+        kind: "ruleExcluded",
+        ruleId: chapterRule,
+        versionId: from.id,
+        blockId: stayedBlock,
+      }),
+    ];
+    const moved = planMove({
+      previous: from,
+      next: to,
+      layer: { patches: [rewritePatch, followPatch] },
+      ruleSet: ruleSetOf(records),
+    });
+    expect(moved.layer.patches).toEqual([]);
+    expect(moved.records.filter((record) => record.kind === "ruleResult")).toEqual([]);
+    expect(moved.records.filter((record) => record.kind === "ruleExcluded")).toEqual([]);
+  });
 });

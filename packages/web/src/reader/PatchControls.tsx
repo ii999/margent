@@ -145,20 +145,22 @@ export function PatchListTab({
                 >
                   {t("patch.reanchor")}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="rounded-full"
-                  onClick={() => {
-                    void submit({
-                      operations: [{ type: "remove", patchId: entry.id, expected: entry }],
-                    }).then((success) => {
-                      if (success) onDeleteDetached(entry);
-                    });
-                  }}
-                >
-                  {t("patch.delete")}
-                </Button>
+                {entry.operation !== "conversation" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => {
+                      void submit({
+                        operations: [{ type: "remove", patchId: entry.id, expected: entry }],
+                      }).then((success) => {
+                        if (success) onDeleteDetached(entry);
+                      });
+                    }}
+                  >
+                    {t("patch.delete")}
+                  </Button>
+                )}
               </>
             )}
             {entry.operation !== "conversation" && (

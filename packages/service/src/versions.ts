@@ -91,7 +91,9 @@ export class Versions {
     if (this.#following.has(key)) return;
     this.#following.add(key);
     const after = Promise.resolve(this.#options.ready)
-      .then(() => afterUpdate(sourceId, versionId))
+      .then(() => {
+        if (!this.#stopped) return afterUpdate(sourceId, versionId);
+      })
       .catch((error: unknown) => {
         log(`the work after a new version of source ${sourceId} failed: ${describeError(error)}`);
       })
@@ -245,8 +247,9 @@ export class Versions {
       observation.retry = setTimeout(() => {
         delete observation.retry;
         this.#arm(sourceId, observation);
-        // A change made while the watch was missing is found by reading the origin again.
-        this.#changed(sourceId, observation);
+        // A change made while the watch was missing is found by reading the origin again once
+        // the watch is back in place.
+        if (observation.watcher !== undefined) this.#changed(sourceId, observation);
       }, this.#options.watchRetry ?? WATCH_RETRY);
       observation.retry.unref();
     };

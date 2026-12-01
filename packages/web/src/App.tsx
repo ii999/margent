@@ -83,7 +83,18 @@ export function App() {
   });
 
   useEffect(() => {
-    if (route.screen === "reader") setNotice(undefined);
+    if (route.screen === "reader") {
+      setNotice(undefined);
+      setUpdate((current) =>
+        current.update === undefined || current.update.sourceId === route.sourceId
+          ? current
+          : { generation: current.generation },
+      );
+    } else {
+      setUpdate((current) =>
+        current.update === undefined ? current : { generation: current.generation },
+      );
+    }
   }, [route]);
 
   useEffect(() => {
@@ -161,6 +172,9 @@ export function App() {
           onUpdated={(next) => {
             setUpdate(({ generation }) => ({ generation: generation + 1, update: next }));
           }}
+          onDismissUpdate={() => {
+            setUpdate(({ generation }) => ({ generation }));
+          }}
         />
       )}
     </TranslatorProvider>
@@ -178,12 +192,14 @@ function SourceReader({
   update,
   generation,
   onUpdated,
+  onDismissUpdate,
 }: {
   app: AppContext;
   route: Extract<Route, { screen: "reader" }>;
   update?: VersionUpdate;
   generation: number;
   onUpdated: (update: VersionUpdate) => void;
+  onDismissUpdate: () => void;
 }) {
   const { connection } = app;
   const tracker = useMemo(() => new OperationTracker(route.sourceId), [route.sourceId]);
@@ -220,6 +236,7 @@ function SourceReader({
           })}
       {...(update === undefined ? {} : { update })}
       onUpdated={onUpdated}
+      onDismissUpdate={onDismissUpdate}
     />
   );
 }

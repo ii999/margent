@@ -238,6 +238,7 @@ export function Conversation({
   id,
   reader,
   thread = false,
+  readOnly = false,
   replyDisabled,
   onClose,
   preview,
@@ -245,6 +246,7 @@ export function Conversation({
   id: string;
   reader: ChatReader;
   thread?: boolean;
+  readOnly?: boolean;
   replyDisabled: boolean;
   onClose: (id: string) => void;
   preview?: { messageId: string; card: ReactNode } | undefined;
@@ -395,7 +397,7 @@ export function Conversation({
         stream?.messageId !== preview.messageId &&
         !shown.some((m) => m.id === preview.messageId) &&
         preview.card}
-      {stream && (
+      {!readOnly && stream && (
         <Button
           size="sm"
           onClick={() => {
@@ -405,52 +407,58 @@ export function Conversation({
           {t("chat.stop")}
         </Button>
       )}
-      <Composer
-        label={t("chat.reply")}
-        disabled={replyDisabled}
-        send={async (message) => {
-          const position = reader.position();
-          await call(
-            "sendConversationMessage",
-            { sourceId, conversationId: id },
-            {
-              versionId: reader.versionId,
-              message,
-              readerLanguage: t.language,
-              ...(position && { position }),
-              ...(reader.readingSession && { readingSession: reader.readingSession }),
-            },
-          );
-          setError("");
-        }}
-      />
+      {!readOnly && (
+        <Composer
+          label={t("chat.reply")}
+          disabled={replyDisabled}
+          send={async (message) => {
+            const position = reader.position();
+            await call(
+              "sendConversationMessage",
+              { sourceId, conversationId: id },
+              {
+                versionId: reader.versionId,
+                message,
+                readerLanguage: t.language,
+                ...(position && { position }),
+                ...(reader.readingSession && { readingSession: reader.readingSession }),
+              },
+            );
+            setError("");
+          }}
+        />
+      )}
       {(error || refreshError) && <p role="alert">{error || refreshError}</p>}
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => {
-          setConfirm(true);
-        }}
-      >
-        {t("chat.delete")}
-      </Button>
-      <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent closeLabel={t("action.close")}>
-          <DialogTitle>{t("chat.delete")}</DialogTitle>
-          <DialogDescription>{t("chat.confirm")}</DialogDescription>
+      {!readOnly && (
+        <>
           <Button
+            size="sm"
+            variant="ghost"
             onClick={() => {
-              perform(async () => {
-                await call("deleteConversation", { sourceId, conversationId: id }, null);
-                setConfirm(false);
-                onClose(id);
-              });
+              setConfirm(true);
             }}
           >
             {t("chat.delete")}
           </Button>
-        </DialogContent>
-      </Dialog>
+          <Dialog open={confirm} onOpenChange={setConfirm}>
+            <DialogContent closeLabel={t("action.close")}>
+              <DialogTitle>{t("chat.delete")}</DialogTitle>
+              <DialogDescription>{t("chat.confirm")}</DialogDescription>
+              <Button
+                onClick={() => {
+                  perform(async () => {
+                    await call("deleteConversation", { sourceId, conversationId: id }, null);
+                    setConfirm(false);
+                    onClose(id);
+                  });
+                }}
+              >
+                {t("chat.delete")}
+              </Button>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
     </section>
   );
 }

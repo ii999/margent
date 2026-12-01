@@ -371,7 +371,7 @@ test("a failed preview reports its message", async ({ page, context }) => {
   await expect.poll(() => peer.ruleRequests.created.length).toBe(1);
   const created = peer.rules[0];
   if (created === undefined) throw new Error("No rule was created");
-  expect(created.parameters).toEqual({ kind: "gloss", subjects: ["terms"] });
+  expect(created.parameters).toEqual({ kind: "gloss", subjects: ["terms"], language: "en" });
   peer.ruleEvent({
     type: "ruleApplied",
     sourceId,
@@ -487,7 +487,7 @@ test("the rule list pauses, restricts, rewords, retries, and deletes a rule, and
     .toEqual([
       {
         versionId,
-        parameters: { kind: "gloss", subjects: ["terms", "people"] },
+        parameters: { kind: "gloss", subjects: ["terms", "people"], language: "en" },
         wording: "Only before the first chapter",
         scope: { kind: "document" },
         readingSession: SESSION,

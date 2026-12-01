@@ -71,8 +71,11 @@ export class Scanner {
     const { library, installation, settings } = this.#options;
     const summary = await library.summary(sourceId);
     if (summary?.trust !== "untrusted") return;
+    if (versionId !== undefined && summary.versionId !== versionId) return;
     const version = versionId ?? summary.versionId;
     await this.#decide(sourceId, version, async () => {
+      const current = await library.summary(sourceId);
+      if (current?.trust !== "untrusted" || current.versionId !== version) return;
       if (await library.scanRecorded(sourceId, version)) return;
       if (!installation.scansImports) {
         await library.recordScan(sourceId, version, {

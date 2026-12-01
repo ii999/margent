@@ -247,3 +247,192 @@ test("Check for updates reports a source that is up to date", async ({ page, con
     .click();
   await expect(page.getByText("“A fixed chapter” is up to date.")).toBeVisible();
 });
+
+test("dismissing the update notice keeps it dismissed after viewing an earlier version", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [kept, lost], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [{ ...kept, anchor: { ...kept.anchor, blockId: "version002.1" } }, lost] },
+    reanchored: 1,
+    detached: 1,
+  });
+  const notice = page.getByRole("status").filter({ hasText: "This document was updated" });
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+
+  await page.goto(`/#/read/${sourceId}/version001`);
+  await expect(page.getByRole("status").filter({ hasText: "· read-only" })).toBeVisible();
+  await page.getByRole("button", { name: "Open the current version" }).click();
+  await expect(page.locator('[data-block="version002.1"]')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("an earlier version omits patch-editing, follow-up, and conversation-mutation controls", async ({
+  page,
+  context,
+}) => {
+  const rewritePatch: Patch = {
+    id: "rw",
+    anchor: { blockId: "version001.1", quote: "steady words" },
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    enabled: true,
+    pinned: false,
+    createdAt: 1,
+    kind: "transform",
+    operation: "rewrite",
+    replacement: [{ type: "text", text: "rewritten words" }],
+  };
+  const threadPatch: Patch = {
+    id: "thread-patch",
+    anchor: { blockId: "version001.2", quote: "vanishing words" },
+    author: "reader",
+    trigger: { kind: "conversation" },
+    enabled: true,
+    pinned: false,
+    createdAt: 2,
+    kind: "annotation",
+    operation: "conversation",
+    conversationId: "conv-1",
+  };
+  const peer = await library(context, [rewritePatch, threadPatch], {
+    chapter: first,
+    conversations: [
+      {
+        id: "conv-1",
+        scope: "passage",
+        patchId: "thread-patch",
+        title: "About vanishing words",
+        createdAt: 2,
+        updatedAt: 2,
+        messages: [
+          { id: "m1", role: "reader", text: "What does this mean?", createdAt: 2 },
+          {
+            id: "m2",
+            role: "agent",
+            text: "It refers to the earlier text.",
+            body: [
+              {
+                type: "paragraph",
+                id: "mb1",
+                content: [{ type: "text", text: "It refers to the earlier text." }],
+              },
+            ],
+            createdAt: 3,
+          },
+        ],
+      },
+    ],
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [threadPatch] },
+    reanchored: 0,
+    detached: 1,
+  });
+  await expect(page.locator('[data-block="version002.1"]')).toBeVisible();
+
+  await page.goto(`/#/read/${sourceId}/version001`);
+  await expect(page.getByRole("status").filter({ hasText: "· read-only" })).toBeVisible();
+  // Rewrite comparison opens without Switch off.
+  await page.locator(".origin-badge").click();
+  const comparison = page.locator(".patch-comparison");
+  await expect(comparison).toBeVisible();
+  await expect(comparison.getByRole("button", { name: "Switch off" })).toHaveCount(0);
+  // Passage conversation opens read-only without Reply or Delete.
+  await page.locator("details.margin-note summary").click();
+  const thread = page.locator("section.conversation");
+  await expect(thread).toContainText("It refers to the earlier text.");
+  await expect(thread.getByRole("textbox")).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Delete" })).toHaveCount(0);
+});
+
+test("detached conversation and transform patches re-anchor cleanly", async ({ page, context }) => {
+  const rewritePatch: Patch = {
+    id: "rw",
+    anchor: { blockId: "version001.2", quote: "vanishing words" },
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    enabled: true,
+    pinned: false,
+    createdAt: 1,
+    kind: "transform",
+    operation: "rewrite",
+    replacement: [{ type: "text", text: "rewritten phrase" }],
+  };
+  const dependent: Patch = {
+    id: "dep",
+    anchor: { blockId: "version001.2", transformId: "rw", quote: "rewritten" },
+    author: "reader",
+    trigger: { kind: "readerAction" },
+    enabled: true,
+    pinned: false,
+    createdAt: 2,
+    kind: "annotation",
+    operation: "highlight",
+  };
+  const threadPatch: Patch = {
+    id: "thread-patch",
+    anchor: { blockId: "version001.2", quote: "leave the page" },
+    author: "reader",
+    trigger: { kind: "conversation" },
+    enabled: true,
+    pinned: false,
+    createdAt: 3,
+    kind: "annotation",
+    operation: "conversation",
+    conversationId: "conv-1",
+  };
+  const peer = await library(context, [rewritePatch, dependent, threadPatch], { chapter: first });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="version001.2"]')).toBeVisible();
+  peer.newVersion({
+    id: "version002",
+    chapters: [second],
+    layer: { patches: [rewritePatch, dependent, threadPatch] },
+    reanchored: 0,
+    detached: 3,
+  });
+  await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "Detached patches (3)" }).click();
+  const list = page.getByRole("dialog", { name: "Detached patches (3)" });
+  const convEntry = list.locator("section").filter({ hasText: "Conversation" });
+  await expect(convEntry.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await convEntry.getByRole("button", { name: "Re-anchor" }).click();
+  await select(page, "version002.2", 2, 12);
+  await page.getByRole("button", { name: "Anchor here" }).click();
+  expect(peer.layer.patches.find((patch) => patch.id === "thread-patch")?.anchor).toMatchObject({
+    blockId: "version002.2",
+    quote: "newly writ",
+  });
+
+  // Re-anchoring a detached transform moves its dependent annotation to the same block.
+  await page.getByRole("button", { name: "Detached patches (2)" }).click();
+  const list2 = page.getByRole("dialog", { name: "Detached patches (2)" });
+  await list2
+    .locator("section")
+    .filter({ hasText: "Rewrite" })
+    .getByRole("button", { name: "Re-anchor" })
+    .click();
+  await select(page, "version002.1", 6, 18);
+  await page.getByRole("button", { name: "Anchor here" }).click();
+  await expect(page.getByRole("button", { name: /Detached patches/u })).toHaveCount(0);
+  expect(peer.layer.patches.find((patch) => patch.id === "rw")?.anchor.blockId).toBe(
+    "version002.1",
+  );
+  expect(peer.layer.patches.find((patch) => patch.id === "dep")?.anchor).toMatchObject({
+    blockId: "version002.1",
+    transformId: "rw",
+  });
+});

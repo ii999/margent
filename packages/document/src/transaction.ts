@@ -135,7 +135,10 @@ function applyOperation(
       (current?.operation === "conversation" || proposed?.operation === "conversation") &&
       (operation.type !== "replace" ||
         current?.operation !== "conversation" ||
-        !deepEqual({ ...current, enabled: operation.patch.enabled }, operation.patch))
+        !deepEqual(
+          { ...current, anchor: operation.patch.anchor, enabled: operation.patch.enabled },
+          operation.patch,
+        ))
     ) {
       return err({ kind: "conversationPatch", patchId });
     }
