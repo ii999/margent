@@ -11,6 +11,7 @@ import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js"
 import { LibraryScreen } from "./library/LibraryScreen.js";
 import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
+import { applyAppearanceToRoot } from "./palette.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
 import { shell, margent, type Preferences } from "./shell.js";
 
@@ -127,7 +128,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.lang = language;
-    document.documentElement.dataset["theme"] = preferences?.theme ?? "light";
+    applyAppearanceToRoot(document.documentElement, preferences);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";

@@ -181,12 +181,18 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         )
     }
 
+    private func preferencesPayload() -> [String: Any] {
+        var payload = DevicePreferences.current()
+        payload["systemAccent"] = AccentColorChoice.resolvedSystemAccentHexes()
+        return payload
+    }
+
     /// Tells the web core that the device's preferences changed, for example in another window
     /// or from the native Appearance popover / Settings window.
     func preferencesChanged() async {
         _ = try? await webView.callAsyncJavaScript(
             "window.margent?.preferencesChanged?.(preferences);",
-            arguments: ["preferences": DevicePreferences.current()],
+            arguments: ["preferences": preferencesPayload()],
             contentWorld: .page
         )
     }
@@ -321,7 +327,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         case "chooseFolder":
             return (await choosePaths(directories: true), nil)
         case "getPreferences":
-            return (DevicePreferences.current(), nil)
+            return (preferencesPayload(), nil)
         case "setPreferences":
             let changes = body["preferences"] as? [String: Any] ?? [:]
             onPreferencesChange?(DevicePreferences.update(changes))

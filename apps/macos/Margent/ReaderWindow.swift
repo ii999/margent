@@ -124,7 +124,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         }
         NSLayoutConstraint.activate(constraints)
 
-        applyTheme(.current)
+        applyAppearance(theme: .current, accent: .current)
 
         if let previous {
             window.setFrame(previous.frame, display: false)
@@ -150,8 +150,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         appearanceModel.onApply = { [weak self] changes in
             guard let self else { return }
             let diff = DevicePreferences.update(changes)
-            if diff.theme {
-                self.applyTheme(.current)
+            if diff.appearance {
+                self.applyAppearance(theme: .current, accent: .current)
             }
             self.onLocalPreferencesChange?(diff)
         }
@@ -164,15 +164,16 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         }
     }
 
-    /// Syncs window appearance, paper backing color, web view under-page color, and prominent
-    /// toolbar tint to the active theme.
-    func applyTheme(_ theme: PaperTheme) {
+    /// Syncs window appearance, paper backing color, web view under-page color, popover tint,
+    /// and prominent toolbar tint to the active paper theme and accent color.
+    func applyAppearance(theme: PaperTheme, accent: AccentColorChoice) {
         window.appearance = NSAppearance(named: theme.appearanceName)
         window.backgroundColor = theme.paperNSColor
         webCore.applyTheme(theme)
         appearanceModel.syncFromPreferences()
+        indexModel.syncAppearance(theme: theme, accent: accent)
         if #available(macOS 26.0, *) {
-            libraryImportItem?.backgroundTintColor = theme.accentNSColor
+            libraryImportItem?.backgroundTintColor = accent.toolbarTintNSColor(for: theme)
         }
     }
 
@@ -353,7 +354,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             item.menu = makeImportMenu()
             if #available(macOS 26.0, *) {
                 item.style = .prominent
-                item.backgroundTintColor = PaperTheme.current.accentNSColor
+                item.backgroundTintColor = AccentColorChoice.current.toolbarTintNSColor(for: .current)
             }
             libraryImportItem = item
             return item

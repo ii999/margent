@@ -140,7 +140,7 @@ export function IndexPopover({
                         type="button"
                         className={cn(
                           "flex w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[13px] leading-snug text-ink2 transition-colors hover:bg-ink/6 hover:text-ink",
-                          isCurrent && "bg-agent-tint/70 font-semibold text-ink",
+                          isCurrent && "bg-accent-tint/70 font-semibold text-ink",
                         )}
                         onClick={() => {
                           onSelect(chapter.id);
@@ -151,7 +151,7 @@ export function IndexPopover({
                           aria-hidden="true"
                           className={cn(
                             "size-1.5 shrink-0 rounded-full",
-                            isCurrent ? "bg-agent" : "bg-transparent",
+                            isCurrent ? "bg-accent" : "bg-transparent",
                           )}
                         />
                         <span className="min-w-0 flex-1 truncate">{title}</span>

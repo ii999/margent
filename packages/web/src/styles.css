@@ -3,14 +3,21 @@
 @import "@vepando/liquid-glass-react/style.css";
 
 /*
- * Two-plane color and material system in three paper themes:
- * - Content plane: warm paper surfaces (`--paper`, `--surface`, `--chrome`) with zero glass over prose.
+ * Two-plane color and material system in four paper themes (light, sepia, dark, oled),
+ * paired with independent interface accent (`--accent-*`) and agent annotation (`--agent-*`)
+ * palettes:
+ * - Content plane: warm paper or true-black OLED surfaces (`--paper`, `--surface`, `--chrome`)
+ *   with zero glass over prose.
  * - Control plane: Liquid Glass surfaces harmonized with macOS 27 native NSGlassEffectView and
  *   @vepando/liquid-glass-react (`--glass-*`, `--lg-*`).
  */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --accent: #1c6e77;
+  --accent-fg: #faf8f3;
+  --accent-line: #38929b;
+  --accent-tint: #e5f2f2;
   --agent: #1c6e77;
   --agent-line: #38929b;
   --agent-tint: #e5f2f2;
@@ -55,11 +62,16 @@
   );
   --grain-opacity: 0.02;
   color-scheme: light;
+  accent-color: var(--accent);
 }
 
 :root[data-theme="sepia"] {
-  --agent: #1e605b;
-  --agent-line: #478880;
+  --accent: #1b615d;
+  --accent-fg: #faf3e5;
+  --accent-line: #42847d;
+  --accent-tint: #dfece6;
+  --agent: #1b615d;
+  --agent-line: #42847d;
   --agent-tint: #dfece6;
   --paper: #f4ecdc;
   --chrome: #eae0cc;
@@ -105,7 +117,11 @@
 }
 
 :root[data-theme="dark"] {
-  --agent: #82cbd2;
+  --accent: #78c6ce;
+  --accent-fg: #121515;
+  --accent-line: #3f9199;
+  --accent-tint: #162e2e;
+  --agent: #78c6ce;
   --agent-line: #3f9199;
   --agent-tint: #162e2e;
   --paper: #181715;
@@ -151,6 +167,290 @@
   color-scheme: dark;
 }
 
+:root[data-theme="oled"] {
+  --accent: #78c6ce;
+  --accent-fg: #090c0c;
+  --accent-line: #3f9199;
+  --accent-tint: #0e2223;
+  --agent: #78c6ce;
+  --agent-line: #3f9199;
+  --agent-tint: #0e2223;
+  --paper: #000000;
+  --chrome: #161614;
+  --surface: #0e0e0d;
+  --ink: #e5e1d8;
+  --ink2: #a39d92;
+  --ink3: #7d776d;
+  --line: rgb(255 255 255 / 13%);
+  --line-strong: rgb(255 255 255 / 26%);
+  --reader: #e6bc66;
+  --reader-line: #ba8b28;
+  --reader-tint: #241c0c;
+  --warn: #ea9663;
+  --warn-tint: #2d1a11;
+  --code-bg: #111110;
+  --link: #8ec1e6;
+  --shadow: 0 18px 44px rgb(0 0 0 / 78%), 0 0 0 1px rgb(255 255 255 / 11%);
+  --glass-bg: rgb(18 18 16 / 78%);
+  --glass-inset: rgb(255 255 255 / 9%);
+  --glass-rim: rgb(255 255 255 / 18%);
+  --glass-rim-bottom: rgb(0 0 0 / 48%);
+  --glass-border: rgb(255 255 255 / 16%);
+  --glass-shadow:
+    0 16px 40px rgb(0 0 0 / 72%), 0 2px 8px rgb(0 0 0 / 50%), inset 0 1px 0 var(--glass-rim),
+    inset 0 -0.5px 0 var(--glass-rim-bottom);
+  --glass-inner-glow: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 10%) 0%,
+    rgb(255 255 255 / 2%) 42%,
+    rgb(255 255 255 / 0%) 100%
+  );
+  --card-shadow: 0 0 0 1px rgb(255 255 255 / 8%);
+  --card-shadow-hover: 0 12px 28px rgb(0 0 0 / 64%), 0 0 0 1px rgb(255 255 255 / 14%);
+  --scrim: rgb(0 0 0 / 70%);
+  --edge-fade: linear-gradient(180deg, #000000 0%, rgb(0 0 0 / 90%) 46%, rgb(0 0 0 / 0%) 100%);
+  --grain-opacity: 0;
+  color-scheme: dark;
+}
+
+/* Curated interface accent palettes (keep in sync with `packages/web/src/palette.ts`). */
+:root[data-accent="cobalt"] {
+  --accent: #1f568a;
+  --accent-fg: #faf8f3;
+  --accent-line: #3d7bb3;
+  --accent-tint: #e5eff9;
+}
+:root[data-theme="sepia"][data-accent="cobalt"] {
+  --accent: #21507e;
+  --accent-fg: #faf3e5;
+  --accent-line: #4676a3;
+  --accent-tint: #e0e9f0;
+}
+:root[data-theme="dark"][data-accent="cobalt"] {
+  --accent: #7bb5eb;
+  --accent-fg: #0e151d;
+  --accent-line: #4582ba;
+  --accent-tint: #152536;
+}
+:root[data-theme="oled"][data-accent="cobalt"] {
+  --accent: #7bb5eb;
+  --accent-fg: #080e14;
+  --accent-line: #4582ba;
+  --accent-tint: #0d1b29;
+}
+
+:root[data-accent="forest"] {
+  --accent: #23684a;
+  --accent-fg: #faf8f3;
+  --accent-line: #438d6d;
+  --accent-tint: #e4f2eb;
+}
+:root[data-theme="sepia"][data-accent="forest"] {
+  --accent: #245f43;
+  --accent-fg: #faf3e5;
+  --accent-line: #4a8267;
+  --accent-tint: #dfeadd;
+}
+:root[data-theme="dark"][data-accent="forest"] {
+  --accent: #75c79f;
+  --accent-fg: #0e1612;
+  --accent-line: #3d9068;
+  --accent-tint: #142c20;
+}
+:root[data-theme="oled"][data-accent="forest"] {
+  --accent: #75c79f;
+  --accent-fg: #080f0b;
+  --accent-line: #3d9068;
+  --accent-tint: #0c2016;
+}
+
+:root[data-accent="indigo"] {
+  --accent: #464998;
+  --accent-fg: #faf8f3;
+  --accent-line: #6c70be;
+  --accent-tint: #ececf9;
+}
+:root[data-theme="sepia"][data-accent="indigo"] {
+  --accent: #43448a;
+  --accent-fg: #faf3e5;
+  --accent-line: #6b6cad;
+  --accent-tint: #e6e3ee;
+}
+:root[data-theme="dark"][data-accent="indigo"] {
+  --accent: #9fa3ef;
+  --accent-fg: #111220;
+  --accent-line: #6a6ec2;
+  --accent-tint: #1e1f38;
+}
+:root[data-theme="oled"][data-accent="indigo"] {
+  --accent: #9fa3ef;
+  --accent-fg: #0b0c17;
+  --accent-line: #6a6ec2;
+  --accent-tint: #15162b;
+}
+
+:root[data-accent="plum"] {
+  --accent: #7d3559;
+  --accent-fg: #faf8f3;
+  --accent-line: #a85a80;
+  --accent-tint: #f7e8ef;
+}
+:root[data-theme="sepia"][data-accent="plum"] {
+  --accent: #733252;
+  --accent-fg: #faf3e5;
+  --accent-line: #9c5677;
+  --accent-tint: #f0dfe5;
+}
+:root[data-theme="dark"][data-accent="plum"] {
+  --accent: #dd90b6;
+  --accent-fg: #1d0f16;
+  --accent-line: #a85c82;
+  --accent-tint: #321926;
+}
+:root[data-theme="oled"][data-accent="plum"] {
+  --accent: #dd90b6;
+  --accent-fg: #14090f;
+  --accent-line: #a85c82;
+  --accent-tint: #26101b;
+}
+
+:root[data-accent="graphite"] {
+  --accent: #3d3a35;
+  --accent-fg: #faf8f3;
+  --accent-line: #6f6a61;
+  --accent-tint: #ece9e2;
+}
+:root[data-theme="sepia"][data-accent="graphite"] {
+  --accent: #463c30;
+  --accent-fg: #faf3e5;
+  --accent-line: #756756;
+  --accent-tint: #e7decb;
+}
+:root[data-theme="dark"][data-accent="graphite"] {
+  --accent: #cdc6bc;
+  --accent-fg: #181715;
+  --accent-line: #8f887e;
+  --accent-tint: #2b2926;
+}
+:root[data-theme="oled"][data-accent="graphite"] {
+  --accent: #d1cbc1;
+  --accent-fg: #0a0a09;
+  --accent-line: #8f887e;
+  --accent-tint: #1c1b19;
+}
+
+/* Independent agent annotation palettes. */
+:root[data-agent-color="match"] {
+  --agent: var(--accent);
+  --agent-line: var(--accent-line);
+  --agent-tint: var(--accent-tint);
+}
+
+:root[data-agent-color="cobalt"] {
+  --agent: #1f568a;
+  --agent-line: #3d7bb3;
+  --agent-tint: #e5eff9;
+}
+:root[data-theme="sepia"][data-agent-color="cobalt"] {
+  --agent: #21507e;
+  --agent-line: #4676a3;
+  --agent-tint: #e0e9f0;
+}
+:root[data-theme="dark"][data-agent-color="cobalt"] {
+  --agent: #7bb5eb;
+  --agent-line: #4582ba;
+  --agent-tint: #152536;
+}
+:root[data-theme="oled"][data-agent-color="cobalt"] {
+  --agent: #7bb5eb;
+  --agent-line: #4582ba;
+  --agent-tint: #0d1b29;
+}
+
+:root[data-agent-color="forest"] {
+  --agent: #23684a;
+  --agent-line: #438d6d;
+  --agent-tint: #e4f2eb;
+}
+:root[data-theme="sepia"][data-agent-color="forest"] {
+  --agent: #245f43;
+  --agent-line: #4a8267;
+  --agent-tint: #dfeadd;
+}
+:root[data-theme="dark"][data-agent-color="forest"] {
+  --agent: #75c79f;
+  --agent-line: #3d9068;
+  --agent-tint: #142c20;
+}
+:root[data-theme="oled"][data-agent-color="forest"] {
+  --agent: #75c79f;
+  --agent-line: #3d9068;
+  --agent-tint: #0c2016;
+}
+
+:root[data-agent-color="indigo"] {
+  --agent: #464998;
+  --agent-line: #6c70be;
+  --agent-tint: #ececf9;
+}
+:root[data-theme="sepia"][data-agent-color="indigo"] {
+  --agent: #43448a;
+  --agent-line: #6b6cad;
+  --agent-tint: #e6e3ee;
+}
+:root[data-theme="dark"][data-agent-color="indigo"] {
+  --agent: #9fa3ef;
+  --agent-line: #6a6ec2;
+  --agent-tint: #1e1f38;
+}
+:root[data-theme="oled"][data-agent-color="indigo"] {
+  --agent: #9fa3ef;
+  --agent-line: #6a6ec2;
+  --agent-tint: #15162b;
+}
+
+:root[data-agent-color="plum"] {
+  --agent: #7d3559;
+  --agent-line: #a85a80;
+  --agent-tint: #f7e8ef;
+}
+:root[data-theme="sepia"][data-agent-color="plum"] {
+  --agent: #733252;
+  --agent-line: #9c5677;
+  --agent-tint: #f0dfe5;
+}
+:root[data-theme="dark"][data-agent-color="plum"] {
+  --agent: #dd90b6;
+  --agent-line: #a85c82;
+  --agent-tint: #321926;
+}
+:root[data-theme="oled"][data-agent-color="plum"] {
+  --agent: #dd90b6;
+  --agent-line: #a85c82;
+  --agent-tint: #26101b;
+}
+
+:root[data-agent-color="graphite"] {
+  --agent: #3d3a35;
+  --agent-line: #6f6a61;
+  --agent-tint: #ece9e2;
+}
+:root[data-theme="sepia"][data-agent-color="graphite"] {
+  --agent: #463c30;
+  --agent-line: #756756;
+  --agent-tint: #e7decb;
+}
+:root[data-theme="dark"][data-agent-color="graphite"] {
+  --agent: #cdc6bc;
+  --agent-line: #8f887e;
+  --agent-tint: #2b2926;
+}
+:root[data-theme="oled"][data-agent-color="graphite"] {
+  --agent: #d1cbc1;
+  --agent-line: #8f887e;
+  --agent-tint: #1c1b19;
+}
+
 @theme inline {
   --color-paper: var(--paper);
   --color-chrome: var(--chrome);
@@ -163,6 +463,10 @@
   --color-reader: var(--reader);
   --color-reader-line: var(--reader-line);
   --color-reader-tint: var(--reader-tint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-line: var(--accent-line);
+  --color-accent-tint: var(--accent-tint);
   --color-agent: var(--agent);
   --color-agent-line: var(--agent-line);
   --color-agent-tint: var(--agent-tint);
@@ -747,8 +1051,8 @@ body {
   transition: border-color 150ms ease;
 }
 .chat-compose textarea:focus-visible {
-  border-color: var(--agent-line);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--agent) 20%, transparent);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 20%, transparent);
 }
 .chat-compose button,
 .conversation > button {
@@ -1184,8 +1488,8 @@ body {
   outline: none;
 }
 .rule-wording:focus-visible {
-  border-color: var(--agent-line);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--agent) 20%, transparent);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 20%, transparent);
 }
 .rule-entry {
   display: grid;
@@ -1288,7 +1592,9 @@ body {
 }
 
 :root[data-theme="dark"] .lg.margent-glass-pill,
-:root[data-theme="dark"] .lg.margent-glass-surface {
+:root[data-theme="dark"] .lg.margent-glass-surface,
+:root[data-theme="oled"] .lg.margent-glass-pill,
+:root[data-theme="oled"] .lg.margent-glass-surface {
   --lg-preset-blur: 20px;
   --lg-preset-saturation: 1.55;
   --lg-preset-brightness: 0.88;
@@ -1443,8 +1749,13 @@ body {
 }
 
 .segmented-item:focus-visible {
-  outline: 2px solid var(--agent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Color picker swatches preserve their actual preview colors in Forced Colors Mode. */
+.color-swatch {
+  forced-color-adjust: none;
 }
 
 /* Tactile macOS 27 Liquid Glass toggle switch. */
@@ -1489,8 +1800,8 @@ body {
 }
 
 .toggle-switch[aria-checked="true"] {
-  background: var(--agent);
-  border-color: var(--agent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .toggle-switch[aria-checked="true"]::after {
@@ -1507,7 +1818,7 @@ body {
 }
 
 .toggle-switch:focus-visible {
-  outline: 2px solid var(--agent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1548,7 +1859,7 @@ body {
 }
 
 .settings-disclosure-summary:focus-visible {
-  outline: 2px solid var(--agent);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -1582,7 +1893,8 @@ body {
 @media (prefers-contrast: more) {
   :root,
   :root[data-theme="sepia"],
-  :root[data-theme="dark"] {
+  :root[data-theme="dark"],
+  :root[data-theme="oled"] {
     --line: var(--line-strong);
     --glass-border: var(--line-strong);
   }

@@ -89,7 +89,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 text-[11px]",
-                      provider.hasCredential ? "bg-agent-tint text-agent" : "bg-chrome text-ink3",
+                      provider.hasCredential ? "bg-accent-tint text-accent" : "bg-chrome text-ink3",
                     )}
                   >
                     {t(
@@ -228,7 +228,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
       <section className="grid gap-2.5">
         <div className="grid gap-0.5">
           <h3 className="m-0 flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
-            <ShieldCheckIcon className="size-3.5 text-agent" aria-hidden="true" />
+            <ShieldCheckIcon className="size-3.5 text-accent" aria-hidden="true" />
             {t("settings.privacy")}
           </h3>
           <p className="m-0 text-xs text-ink2">

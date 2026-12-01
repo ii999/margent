@@ -6,7 +6,9 @@ import Foundation
 /// its user defaults. The web core reads and changes them through `WebCoreView`.
 nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
-    static let themes: Set<String> = ["light", "sepia", "dark"]
+    static let themes: Set<String> = ["light", "sepia", "dark", "oled"]
+    static let accents: Set<String> = ["system", "teal", "cobalt", "forest", "indigo", "plum", "graphite"]
+    static let agentColors: Set<String> = ["match", "teal", "cobalt", "forest", "indigo", "plum", "graphite"]
     static let textSizes: ClosedRange<Int> = 10...48
     static let textSizeSteps: [Int] = [14, 16, 18, 20, 22, 24, 28, 32]
     static let defaultTextSize = 18
@@ -16,6 +18,8 @@ nonisolated enum DevicePreferences {
 
     private static let languageKey = "language"
     private static let themeKey = "theme"
+    private static let accentKey = "accent"
+    private static let agentColorKey = "agentColor"
     private static let textSizeKey = "textSize"
     private static let insertedBlockStyleKey = "insertedBlockStyle"
     private static let marginNoteStyleKey = "marginNoteStyle"
@@ -35,6 +39,20 @@ nonisolated enum DevicePreferences {
     static var theme: String {
         guard let stored = UserDefaults.standard.string(forKey: themeKey), themes.contains(stored) else {
             return "light"
+        }
+        return stored
+    }
+
+    static var accent: String {
+        guard let stored = UserDefaults.standard.string(forKey: accentKey), accents.contains(stored) else {
+            return "teal"
+        }
+        return stored
+    }
+
+    static var agentColor: String {
+        guard let stored = UserDefaults.standard.string(forKey: agentColorKey), agentColors.contains(stored) else {
+            return "teal"
         }
         return stored
     }
@@ -84,6 +102,12 @@ nonisolated enum DevicePreferences {
         if let theme = defaults.string(forKey: themeKey), themes.contains(theme) {
             values[themeKey] = theme
         }
+        if let accent = defaults.string(forKey: accentKey), accents.contains(accent) {
+            values[accentKey] = accent
+        }
+        if let agentColor = defaults.string(forKey: agentColorKey), agentColors.contains(agentColor) {
+            values[agentColorKey] = agentColor
+        }
         let textSize = defaults.integer(forKey: textSizeKey)
         if textSizes.contains(textSize) {
             values[textSizeKey] = textSize
@@ -106,22 +130,34 @@ nonisolated enum DevicePreferences {
     struct Change {
         let language: Bool
         let theme: Bool
+        let accent: Bool
+        let agentColor: Bool
         let updateCheck: Bool
+
+        var appearance: Bool { theme || accent || agentColor }
     }
 
     /// Stores the valid values among `changes` and ignores the rest. Returns whether the
-    /// interface language, the theme, and the update check changed.
+    /// interface language, appearance preferences, and the update check changed.
     @discardableResult
     static func update(_ changes: [String: Any]) -> Change {
         let defaults = UserDefaults.standard
         let previousLanguage = language
         let previousTheme = theme
+        let previousAccent = accent
+        let previousAgentColor = agentColor
         let previousUpdateCheck = updateCheck
         if let language = changes[languageKey] as? String, languages.contains(language) {
             defaults.set(language, forKey: languageKey)
         }
         if let theme = changes[themeKey] as? String, themes.contains(theme) {
             defaults.set(theme, forKey: themeKey)
+        }
+        if let accent = changes[accentKey] as? String, accents.contains(accent) {
+            defaults.set(accent, forKey: accentKey)
+        }
+        if let agentColor = changes[agentColorKey] as? String, agentColors.contains(agentColor) {
+            defaults.set(agentColor, forKey: agentColorKey)
         }
         if let textSize = changes[textSizeKey] as? Int, textSizes.contains(textSize) {
             defaults.set(textSize, forKey: textSizeKey)
@@ -145,6 +181,8 @@ nonisolated enum DevicePreferences {
         return Change(
             language: language != previousLanguage,
             theme: theme != previousTheme,
+            accent: accent != previousAccent,
+            agentColor: agentColor != previousAgentColor,
             updateCheck: updateCheck != previousUpdateCheck
         )
     }

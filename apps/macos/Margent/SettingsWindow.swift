@@ -36,8 +36,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         store.clearService()
     }
 
-    /// Syncs the Settings window appearance to the active paper theme.
-    func applyTheme(_ theme: PaperTheme) {
+    /// Syncs the Settings window appearance and tint to the active paper theme and accent color.
+    func applyAppearance(theme: PaperTheme, accent _: AccentColorChoice) {
         store.syncDevicePreferences()
         window?.appearance = NSAppearance(named: theme.appearanceName)
     }
@@ -186,6 +186,8 @@ final class SettingsStore {
     // Device preferences
     var language: String = DevicePreferences.language ?? "system"
     var theme: PaperTheme = .current
+    var accent: AccentColorChoice = .current
+    var agentColor: AgentColorChoice = .current
     var updateCheck: Bool = DevicePreferences.updateCheck
 
     // Native Keychain credentials & endpoints
@@ -324,6 +326,8 @@ final class SettingsStore {
     func syncDevicePreferences() {
         language = DevicePreferences.language ?? "system"
         theme = .current
+        accent = .current
+        agentColor = .current
         updateCheck = DevicePreferences.updateCheck
     }
 
@@ -831,6 +835,7 @@ private struct SettingsRootView: View {
                 onCancel: { store.editingProfileEntry = nil }
             )
         }
+        .tint(store.accent.swiftUIColor(for: store.theme))
     }
 }
 

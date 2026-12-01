@@ -215,7 +215,7 @@ export function ReaderChrome({
                 {ruleCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-agent px-1 text-[9px] leading-none font-semibold text-white tabular-nums"
+                    className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-accent-fg tabular-nums"
                   >
                     {ruleCount}
                   </span>
@@ -243,7 +243,7 @@ export function ReaderChrome({
                 size="icon"
                 className={cn(
                   "size-8 rounded-full text-ink",
-                  chatOpen && "bg-agent-tint text-agent hover:bg-agent-tint hover:text-agent",
+                  chatOpen && "bg-accent-tint text-accent hover:bg-accent-tint hover:text-accent",
                 )}
                 aria-label={t("chat.panel")}
                 title={`${t("chat.panel")} (⌘J)`}

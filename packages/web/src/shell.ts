@@ -14,7 +14,17 @@
 export type Language = "en" | "zh-Hans";
 /** A chosen interface language, or `system` to follow the languages the system prefers. */
 export type LanguageChoice = Language | "system";
-export type Theme = "light" | "sepia" | "dark";
+export type Theme = "light" | "sepia" | "dark" | "oled";
+export type ColorPreset = "teal" | "cobalt" | "forest" | "indigo" | "plum" | "graphite";
+/** Interface accent color: follow the OS accent color or pick a curated ink palette. */
+export type AccentColor = "system" | ColorPreset;
+/** Agent annotation color: follow the interface accent color or pick an independent palette. */
+export type AgentColor = "match" | ColorPreset;
+/** Resolved sRGB hex strings of the OS accent color for light and dark appearances. */
+export interface SystemAccentColors {
+  readonly light: string;
+  readonly dark: string;
+}
 export type FolioTab = "patches" | "detached" | "rules" | "versions";
 export type SettingsTab = "general" | "models" | "memory" | "safety" | "insights";
 export type LibraryFilter = "all" | "books" | "docs" | "own";
@@ -23,6 +33,12 @@ export type LibraryFilter = "all" | "books" | "docs" | "own";
 export interface Preferences {
   readonly language?: LanguageChoice;
   readonly theme?: Theme;
+  /** Interface accent color for prominent actions, switches, selection rings, and focus indicators. */
+  readonly accent?: AccentColor;
+  /** Independent color for agent annotations, margin notes, glosses, and chat messages. */
+  readonly agentColor?: AgentColor;
+  /** Read-only OS accent colors supplied by the native shell when `accent` is `"system"`. */
+  readonly systemAccent?: SystemAccentColors;
   /** The text size of documents in CSS pixels. */
   readonly textSize?: number;
   readonly insertedBlockStyle?: "rule" | "sheet" | "indented";

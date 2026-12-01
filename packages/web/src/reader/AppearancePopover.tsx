@@ -2,26 +2,17 @@ import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { MAX_TEXT_SIZE, MIN_TEXT_SIZE } from "../App.js";
 import { Button } from "../components/ui/button.js";
+import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import type { Preferences, Theme } from "../shell.js";
-
-const PAPER_SWATCHES: readonly {
-  readonly value: Theme;
-  readonly bg: string;
-  readonly ink: string;
-  readonly border: string;
-}[] = [
-  { value: "light", bg: "#FAF8F3", ink: "#1E1C19", border: "rgb(30 28 25 / 16%)" },
-  { value: "sepia", bg: "#F4ECDC", ink: "#342A1E", border: "rgb(52 42 30 / 20%)" },
-  { value: "dark", bg: "#181715", ink: "#EAE5DC", border: "rgb(234 229 220 / 22%)" },
-];
+import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
+import type { Preferences } from "../shell.js";
 
 /**
- * Floating Liquid Glass `Aa` appearance popover unifying paper theme swatches, text size stepper,
- * reading view mode (scrolling vs. pages), and inline patch visual style selectors.
+ * Floating Liquid Glass `Aa` appearance popover unifying paper theme swatches, accent and agent
+ * annotation color palettes, text size stepper, reading view mode, and inline patch style selectors.
  */
 export function AppearancePopover({
   open,
@@ -68,7 +59,7 @@ export function AppearancePopover({
 
   if (!open) return null;
 
-  const theme = preferences.theme ?? "light";
+  const theme = resolveTheme(preferences.theme);
   const view = preferences.view ?? "scroll";
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
@@ -78,7 +69,7 @@ export function AppearancePopover({
       ref={containerRef}
       role="dialog"
       aria-label={t("reader.theme")}
-      className="fixed top-[56px] left-3.5 z-40 w-[min(312px,calc(100vw-28px))] sm:left-[124px]"
+      className="fixed top-[56px] left-3.5 z-40 w-[min(328px,calc(100vw-28px))] sm:left-[124px]"
     >
       <GlassSurface radius={20} className="block w-full p-3.5">
         <div className="grid w-full gap-3.5">
@@ -89,7 +80,7 @@ export function AppearancePopover({
             <div
               role="radiogroup"
               aria-label={t("reader.theme")}
-              className="grid grid-cols-3 gap-2"
+              className="grid grid-cols-4 gap-1.5"
             >
               {PAPER_SWATCHES.map((swatch) => {
                 const selected = theme === swatch.value;
@@ -100,9 +91,9 @@ export function AppearancePopover({
                     role="radio"
                     aria-checked={selected}
                     className={cn(
-                      "flex cursor-pointer flex-col items-center gap-1.5 rounded-[12px] p-2.5 text-[12px] font-medium transition-transform active:scale-[0.97]",
+                      "color-swatch flex cursor-pointer flex-col items-center gap-1 rounded-[12px] px-1.5 py-2 text-[11.5px] font-medium transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                       selected
-                        ? "ring-2 ring-agent ring-offset-2 ring-offset-transparent"
+                        ? "ring-2 ring-accent ring-offset-2 ring-offset-transparent"
                         : "hover:opacity-90",
                     )}
                     style={{
@@ -114,7 +105,7 @@ export function AppearancePopover({
                       onSetPreferences({ theme: swatch.value });
                     }}
                   >
-                    <span className="flex h-5 items-center justify-center font-serif text-[16px] leading-none">
+                    <span className="flex h-5 items-center justify-center font-serif text-[15px] leading-none">
                       {selected ? <CheckIcon className="size-4" /> : "Aa"}
                     </span>
                     <span>{t(`theme.${swatch.value}`)}</span>
@@ -123,6 +114,22 @@ export function AppearancePopover({
               })}
             </div>
           </div>
+
+          <AccentColorPicker
+            preferences={preferences}
+            compact
+            onChange={(accent) => {
+              onSetPreferences({ accent });
+            }}
+          />
+
+          <AgentColorPicker
+            preferences={preferences}
+            compact
+            onChange={(agentColor) => {
+              onSetPreferences({ agentColor });
+            }}
+          />
 
           <div className="grid gap-1.5">
             <div className="flex items-center justify-between">

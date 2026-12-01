@@ -94,7 +94,7 @@ export function VersionsTab({
               <div key={version.id} className="settings-row">
                 <div className="flex min-w-0 items-center gap-2.5">
                   {version.current ? (
-                    <CheckCircle2Icon className="size-4 shrink-0 text-agent" aria-hidden="true" />
+                    <CheckCircle2Icon className="size-4 shrink-0 text-accent" aria-hidden="true" />
                   ) : (
                     <HistoryIcon className="size-4 shrink-0 text-ink3" aria-hidden="true" />
                   )}

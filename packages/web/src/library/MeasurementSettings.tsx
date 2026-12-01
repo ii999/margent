@@ -135,7 +135,7 @@ export function MeasurementSettings() {
             {exported !== undefined && (
               <span
                 role="status"
-                className={cn("text-xs", exported === "failed" ? "text-warn" : "text-agent")}
+                className={cn("text-xs", exported === "failed" ? "text-warn" : "text-accent")}
               >
                 {t(
                   exported === "saved"
@@ -239,7 +239,7 @@ function Report({ report }: { report: MeasurementReport }) {
                         className="h-full rounded-full"
                         style={{
                           width: `${String(Math.min(100, Math.round(ratio * 100)))}%`,
-                          backgroundColor: met ? "var(--agent-line)" : "var(--reader-line)",
+                          backgroundColor: met ? "var(--accent-line)" : "var(--reader-line)",
                         }}
                       />
                       <span

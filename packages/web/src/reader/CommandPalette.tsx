@@ -14,7 +14,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import { shell, type FolioTab, type Preferences, type Theme } from "../shell.js";
+import {
+  ACCENT_CHOICES,
+  AGENT_COLOR_CHOICES,
+  THEMES,
+  resolveAccent,
+  resolveAgentColor,
+  resolveTheme,
+} from "../palette.js";
+import { shell, type FolioTab, type Preferences } from "../shell.js";
 
 interface PaletteItem {
   readonly id: string;
@@ -128,16 +136,38 @@ export function CommandPalette({
       },
     ];
 
-    const themes: readonly Theme[] = ["light", "sepia", "dark"];
+    const currentTheme = resolveTheme(preferences.theme);
+    const currentAccent = resolveAccent(preferences.accent);
+    const currentAgentColor = resolveAgentColor(preferences.agentColor);
     const appearance: PaletteItem[] = [
-      ...themes.map((theme) => ({
+      ...THEMES.map((theme) => ({
         id: `theme-${theme}`,
         section: "appearance" as const,
         label: `${t("reader.theme")}: ${t(`theme.${theme}`)}`,
-        ...(preferences.theme === theme ? { detail: "●" } : {}),
+        ...(currentTheme === theme ? { detail: "●" } : {}),
         icon: <PaletteIcon className="size-4 text-ink2" />,
         run: () => {
           onSetPreferences({ theme });
+        },
+      })),
+      ...ACCENT_CHOICES.map((accent) => ({
+        id: `accent-${accent}`,
+        section: "appearance" as const,
+        label: `${t("appearance.accent")}: ${t(`appearance.color.${accent}`)}`,
+        ...(currentAccent === accent ? { detail: "●" } : {}),
+        icon: <PaletteIcon className="size-4 text-ink2" />,
+        run: () => {
+          onSetPreferences({ accent });
+        },
+      })),
+      ...AGENT_COLOR_CHOICES.map((agentColor) => ({
+        id: `agent-color-${agentColor}`,
+        section: "appearance" as const,
+        label: `${t("appearance.agentColor")}: ${t(`appearance.color.${agentColor}`)}`,
+        ...(currentAgentColor === agentColor ? { detail: "●" } : {}),
+        icon: <PaletteIcon className="size-4 text-ink2" />,
+        run: () => {
+          onSetPreferences({ agentColor });
         },
       })),
       ...(["scroll", "pages"] as const).map((view) => ({
@@ -185,6 +215,8 @@ export function CommandPalette({
     t,
     readOnly,
     preferences.theme,
+    preferences.accent,
+    preferences.agentColor,
     preferences.view,
     chapters,
     onToggleContents,
@@ -294,7 +326,9 @@ export function CommandPalette({
                             type="button"
                             className={cn(
                               "flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] text-ink",
-                              selected ? "bg-agent-tint/80 font-medium text-ink" : "hover:bg-ink/5",
+                              selected
+                                ? "bg-accent-tint/80 font-medium text-ink"
+                                : "hover:bg-ink/5",
                             )}
                             onMouseEnter={() => {
                               setActiveIndex(globalIndex);
@@ -306,7 +340,7 @@ export function CommandPalette({
                             {item.icon}
                             <span className="min-w-0 flex-1 truncate">{item.label}</span>
                             {item.detail !== undefined && (
-                              <span className="text-[11px] text-agent">{item.detail}</span>
+                              <span className="text-[11px] text-accent">{item.detail}</span>
                             )}
                           </button>
                         );

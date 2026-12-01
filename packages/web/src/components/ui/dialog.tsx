@@ -40,7 +40,7 @@ export function DialogContent({
         {children}
         {!hideDefaultClose && (
           <DialogPrimitive.Close
-            className="absolute top-3.5 right-3.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-ink3 transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] hover:bg-ink/8 hover:text-ink active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-agent"
+            className="absolute top-3.5 right-3.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-ink3 transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] hover:bg-ink/8 hover:text-ink active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             aria-label={closeLabel}
           >
             <XIcon className="size-4" />

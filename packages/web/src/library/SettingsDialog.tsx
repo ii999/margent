@@ -10,13 +10,15 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "r
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
+import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { Switch } from "../components/ui/switch.js";
 import { LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
-import { shell, type Language, type SettingsTab, type Theme } from "../shell.js";
+import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
+import { shell, type Language, type SettingsTab } from "../shell.js";
 import { AgentSettings } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
@@ -25,17 +27,6 @@ const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
   en: "English",
   "zh-Hans": "简体中文",
 };
-
-const THEME_SWATCHES: readonly {
-  readonly value: Theme;
-  readonly bg: string;
-  readonly ink: string;
-  readonly border: string;
-}[] = [
-  { value: "light", bg: "#FAF8F3", ink: "#1E1C19", border: "rgb(30 28 25 / 16%)" },
-  { value: "sepia", bg: "#F4ECDC", ink: "#342A1E", border: "rgb(52 42 30 / 20%)" },
-  { value: "dark", bg: "#181715", ink: "#EAE5DC", border: "rgb(234 229 220 / 22%)" },
-];
 
 function defaultTab(): SettingsTab {
   return window.location.hash.startsWith("#/read/") ? "safety" : "general";
@@ -152,7 +143,7 @@ export function SettingsDialog({
   };
 
   const language = app.preferences.language ?? "system";
-  const theme = app.preferences.theme ?? "light";
+  const theme = resolveTheme(app.preferences.theme);
   const tokenBudget: TokenBudgetTier = settings?.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
 
   return (
@@ -207,16 +198,16 @@ export function SettingsDialog({
                 </div>
               </section>
 
-              <section className="grid gap-2">
+              <section className="grid gap-2.5">
                 <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                   {t("reader.theme")}
                 </h3>
                 <div
                   role="radiogroup"
                   aria-label={t("reader.theme")}
-                  className="grid grid-cols-3 gap-2.5"
+                  className="grid grid-cols-4 gap-2"
                 >
-                  {THEME_SWATCHES.map((swatch) => {
+                  {PAPER_SWATCHES.map((swatch) => {
                     const selected = theme === swatch.value;
                     return (
                       <button
@@ -225,8 +216,8 @@ export function SettingsDialog({
                         role="radio"
                         aria-checked={selected}
                         className={cn(
-                          "flex cursor-pointer items-center justify-center gap-2 rounded-[13px] px-3 py-3 text-[13px] font-medium transition-transform active:scale-[0.98]",
-                          selected && "ring-2 ring-agent ring-offset-2 ring-offset-surface",
+                          "color-swatch flex cursor-pointer items-center justify-center gap-1.5 rounded-[13px] px-2.5 py-3 text-[13px] font-medium transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                          selected && "ring-2 ring-accent ring-offset-2 ring-offset-surface",
                         )}
                         style={{
                           backgroundColor: swatch.bg,
@@ -237,11 +228,29 @@ export function SettingsDialog({
                           app.setPreferences({ theme: swatch.value });
                         }}
                       >
-                        {selected && <CheckIcon className="size-3.5" />}
+                        {selected && <CheckIcon className="size-3.5 shrink-0" />}
                         <span>{t(`theme.${swatch.value}`)}</span>
                       </button>
                     );
                   })}
+                </div>
+                <div className="settings-group">
+                  <div className="p-3.5">
+                    <AccentColorPicker
+                      preferences={app.preferences}
+                      onChange={(accent) => {
+                        app.setPreferences({ accent });
+                      }}
+                    />
+                  </div>
+                  <div className="border-t border-line p-3.5">
+                    <AgentColorPicker
+                      preferences={app.preferences}
+                      onChange={(agentColor) => {
+                        app.setPreferences({ agentColor });
+                      }}
+                    />
+                  </div>
                 </div>
               </section>
 

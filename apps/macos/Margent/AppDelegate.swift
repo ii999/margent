@@ -4,6 +4,7 @@ import os
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: Logging.subsystem, category: "shell")
     private var iconAppearanceObservation: NSKeyValueObservation?
+    private var systemColorsObserver: (any NSObjectProtocol)?
     private var windows: [ReaderWindow] = []
     /// The service run the windows show, once the service is ready.
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
@@ -24,6 +25,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateCheck.onChange = { [weak self] update in
             for window in self?.windows ?? [] {
                 Task { await window.webCore.updateChanged(update) }
+            }
+        }
+        systemColorsObserver = NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleSystemColorsChanged()
             }
         }
         openWindow()
@@ -118,11 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 window.refreshLocalization()
             }
         }
-        if change.theme {
+        if change.appearance {
             let theme = PaperTheme.current
-            settingsWindow.applyTheme(theme)
+            let accent = AccentColorChoice.current
+            settingsWindow.applyAppearance(theme: theme, accent: accent)
             for window in windows {
-                window.applyTheme(theme)
+                window.applyAppearance(theme: theme, accent: accent)
             }
         } else {
             settingsWindow.store.syncDevicePreferences()
@@ -134,6 +145,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateCheck.apply()
         }
         for window in windows where window !== origin {
+            Task { await window.webCore.preferencesChanged() }
+        }
+    }
+
+    private func handleSystemColorsChanged() {
+        let theme = PaperTheme.current
+        let accent = AccentColorChoice.current
+        settingsWindow.applyAppearance(theme: theme, accent: accent)
+        for window in windows {
+            window.applyAppearance(theme: theme, accent: accent)
             Task { await window.webCore.preferencesChanged() }
         }
     }

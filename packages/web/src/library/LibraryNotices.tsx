@@ -47,7 +47,7 @@ export function ReleaseNotice({ app }: { app: AppContext }) {
         role="status"
         className="flex w-full flex-wrap items-center gap-2.5 text-[13px] text-ink"
       >
-        <SparklesIcon className="size-3.5 shrink-0 text-agent" aria-hidden="true" />
+        <SparklesIcon className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
         <p className="m-0 min-w-0 flex-1">
           {t("library.update.notice", { version: update.version, current: update.current })}
         </p>
@@ -205,7 +205,7 @@ function WelcomeStep({
         aria-hidden="true"
         className={
           done
-            ? "grid size-5 shrink-0 place-items-center rounded-full bg-agent text-white"
+            ? "grid size-5 shrink-0 place-items-center rounded-full bg-accent text-accent-fg"
             : "grid size-5 shrink-0 place-items-center rounded-full border border-line-strong text-[11px] font-semibold text-ink2 tabular-nums"
         }
       >

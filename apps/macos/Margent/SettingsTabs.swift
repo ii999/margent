@@ -23,7 +23,8 @@ struct GeneralSettingsTab: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: Localized.string("appearance.paper"))
                         .font(.body)
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        let activeAccent = store.accent.swatchColor(for: store.theme)
                         ForEach(PaperTheme.allCases) { option in
                             let selected = store.theme == option
                             Button {
@@ -33,16 +34,16 @@ struct GeneralSettingsTab: View {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .fill(option.paperColor)
-                                            .frame(width: 92, height: 48)
+                                            .frame(width: 78, height: 46)
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                     .strokeBorder(
-                                                        selected ? Color.accentColor : Color.primary.opacity(0.18),
+                                                        selected ? activeAccent : Color.primary.opacity(0.18),
                                                         lineWidth: selected ? 2 : 1
                                                     )
                                             )
                                         Text(verbatim: "Aa")
-                                            .font(.system(size: 16, weight: .semibold, design: .serif))
+                                            .font(.system(size: 15, weight: .semibold, design: .serif))
                                             .foregroundStyle(option.inkColor)
                                     }
                                     Text(verbatim: option.localizedTitle)
@@ -55,6 +56,23 @@ struct GeneralSettingsTab: View {
                         }
                     }
                     .padding(.vertical, 4)
+                }
+
+                AccentColorSwatchRow(
+                    theme: store.theme,
+                    selected: store.accent,
+                    compact: false
+                ) { next in
+                    store.updateDevicePreferences(["accent": next.rawValue])
+                }
+
+                AgentColorSwatchRow(
+                    theme: store.theme,
+                    accent: store.accent,
+                    selected: store.agentColor,
+                    compact: false
+                ) { next in
+                    store.updateDevicePreferences(["agentColor": next.rawValue])
                 }
             }
 
@@ -178,7 +196,7 @@ struct ModelsSettingsTab: View {
                                     .font(.body.weight(.medium))
                                 Text(verbatim: Localized.string(hasKey ? "credentials.stored" : "credentials.none"))
                                     .font(.caption)
-                                    .foregroundStyle(hasKey ? Color.accentColor : Color.secondary)
+                                    .foregroundStyle(hasKey ? store.accent.swatchColor(for: store.theme) : Color.secondary)
                             }
                             Spacer()
                             if hasKey {
@@ -856,7 +874,7 @@ private struct ThresholdMeterRow: View {
         let targetPercent = Int((share.threshold * 100).rounded())
         let boundPrefix = share.bound == "atMost" ? "≤" : "≥"
         let tint: Color = switch share.isConfirmed {
-        case .some(true): Color.accentColor
+        case .some(true): AccentColorChoice.current.swatchColor(for: .current)
         case .some(false): Color.orange
         case .none: Color.secondary.opacity(0.4)
         }
