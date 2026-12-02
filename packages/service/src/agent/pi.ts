@@ -2,11 +2,12 @@
 //
 // pi would otherwise discover settings, credentials, model definitions, extensions, skills, prompt
 // templates, and instruction files in `~/.pi/agent` and in the working directory, and write
-// sessions and model catalogs there. The adapter supplies every one of those inputs itself: a
-// model runtime whose credentials and model catalogs are held in memory, credentials set
-// explicitly so pi never falls back to environment variables, in-memory settings, a resource
-// loader that discovers nothing, an in-memory session manager, and a working directory that
-// reveals nothing about the reader, because pi appends it to every system prompt.
+// sessions and model catalogs there. The adapter supplies every one of those inputs itself:
+// credentials held in memory and set explicitly so pi never falls back to environment variables,
+// model catalogs kept in memory or cached in Margent's own data folder (and refreshed from pi's
+// remote catalog service once a built-in provider has a credential), in-memory settings, a
+// resource loader that discovers nothing, an in-memory session manager, and a working directory
+// that reveals nothing about the reader, because pi appends it to every system prompt.
 
 import {
   getSupportedThinkingLevels,
@@ -15,6 +16,9 @@ import {
   type Api,
   type AssistantMessage,
   type Model,
+  type ModelsStore,
+  type ModelsStoreEntry,
+  type ModelsStoreOperationOptions,
   type Provider,
   type ThinkingBudgets,
   type ThinkingLevel,
@@ -32,6 +36,8 @@ import {
   type ResourceLoader,
   type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { describeError } from "../diagnostics.js";
+import { readTextIfExists, writeFileAtomic } from "../library/files.js";
 import type { Credentials } from "./credentials.js";
 import type { ReasoningLevel } from "./policy.js";
 import type { Endpoint } from "./providers.js";
@@ -316,41 +322,216 @@ class ReadingResourceLoader implements ResourceLoader {
   }
 }
 
+/** Matches pi's built-in remote catalog freshness interval (4 hours). */
+const DEFAULT_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
+
+export interface RemoteCatalogOptions {
+  /** Base URL of the remote catalog service; defaults to pi's built-in `https://pi.dev`. */
+  readonly baseUrl?: string;
+  /** JSON cache file inside Margent's data folder; stays in memory when omitted. */
+  readonly cachePath?: string;
+  /** Interval in milliseconds between background revalidations; defaults to 4 hours. */
+  readonly refreshIntervalMs?: number;
+  /** Called when a remote catalog refresh changes the models of any configured provider. */
+  readonly onChange?: () => void;
+  /** Diagnostic log for non-fatal catalog refresh or cache failures. */
+  readonly log?: (message: string) => void;
+}
+
 export interface PiRuntimeOptions {
   readonly credentials: Credentials;
   /** Providers to register in addition to pi's built-in ones, such as a scripted one in tests. */
   readonly providers?: readonly Provider[];
+  /**
+   * Enables refreshing built-in providers' model catalogs from pi's remote catalog service once
+   * they have credentials, with optional caching inside Margent's data folder.
+   */
+  readonly remoteCatalog?: RemoteCatalogOptions;
+}
+
+/**
+ * Atomic JSON-backed `ModelsStore` kept inside Margent's data folder so refreshed catalogs survive
+ * restarts and remain available offline without touching `~/.pi/agent`.
+ */
+class FileCatalogStore implements ModelsStore {
+  readonly #path: string;
+  readonly #log: ((message: string) => void) | undefined;
+  #entries: Map<string, ModelsStoreEntry> | undefined;
+  #loading: Promise<Map<string, ModelsStoreEntry>> | undefined;
+  #writes: Promise<void> = Promise.resolve();
+
+  constructor(path: string, log?: (message: string) => void) {
+    this.#path = path;
+    this.#log = log;
+  }
+
+  async read(
+    providerId: string,
+    options?: ModelsStoreOperationOptions,
+  ): Promise<ModelsStoreEntry | undefined> {
+    options?.signal?.throwIfAborted();
+    const entries = await this.#load();
+    options?.signal?.throwIfAborted();
+    const entry = entries.get(providerId);
+    return entry === undefined ? undefined : structuredClone(entry);
+  }
+
+  async write(
+    providerId: string,
+    entry: ModelsStoreEntry,
+    options?: ModelsStoreOperationOptions,
+  ): Promise<void> {
+    options?.signal?.throwIfAborted();
+    const copy = structuredClone(entry);
+    await this.#mutate(async () => {
+      const entries = await this.#load();
+      entries.set(providerId, copy);
+      await this.#persist(entries);
+    });
+  }
+
+  async delete(providerId: string, options?: ModelsStoreOperationOptions): Promise<void> {
+    options?.signal?.throwIfAborted();
+    await this.#mutate(async () => {
+      const entries = await this.#load();
+      if (!entries.delete(providerId)) return;
+      await this.#persist(entries);
+    });
+  }
+
+  #load(): Promise<Map<string, ModelsStoreEntry>> {
+    if (this.#entries !== undefined) return Promise.resolve(this.#entries);
+    if (this.#loading === undefined) {
+      this.#loading = (async () => {
+        const entries = new Map<string, ModelsStoreEntry>();
+        try {
+          const text = await readTextIfExists(this.#path);
+          if (text !== undefined) {
+            const parsed: unknown = JSON.parse(text);
+            if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+              for (const [providerId, value] of Object.entries(parsed as Record<string, unknown>)) {
+                if (isModelsStoreEntry(value)) {
+                  entries.set(providerId, value);
+                }
+              }
+            }
+          }
+        } catch (error: unknown) {
+          this.#log?.(`model catalog cache could not be read: ${describeError(error)}`);
+        }
+        this.#entries = entries;
+        return entries;
+      })();
+    }
+    return this.#loading;
+  }
+
+  async #persist(entries: Map<string, ModelsStoreEntry>): Promise<void> {
+    try {
+      await writeFileAtomic(
+        this.#path,
+        JSON.stringify(Object.fromEntries(entries.entries()), null, 2),
+        "model-catalog-",
+      );
+    } catch (error: unknown) {
+      this.#log?.(`model catalog cache could not be written: ${describeError(error)}`);
+    }
+  }
+
+  #mutate(work: () => Promise<void>): Promise<void> {
+    const next = this.#writes.then(work);
+    this.#writes = next.catch(() => undefined);
+    return next;
+  }
+}
+
+function isModelsStoreEntry(value: unknown): value is ModelsStoreEntry {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (
+    !Array.isArray(record["models"]) ||
+    !record["models"].every(
+      (item) => typeof item === "object" && item !== null && "id" in item && "provider" in item,
+    )
+  ) {
+    return false;
+  }
+  if (record["lastModified"] !== undefined && typeof record["lastModified"] !== "number") {
+    return false;
+  }
+  if (record["checkedAt"] !== undefined && typeof record["checkedAt"] !== "number") {
+    return false;
+  }
+  if (record["etag"] !== undefined && typeof record["etag"] !== "string") {
+    return false;
+  }
+  return true;
 }
 
 export class PiRuntime implements AgentRuntime {
   readonly #runtime: ModelRuntime;
+  readonly #modelsStore: ModelsStore;
   readonly #credentials: Credentials;
+  readonly #remoteCatalog: RemoteCatalogOptions | undefined;
   /** The endpoints registered with pi, with the definition each was registered with. */
   readonly #registered = new Map<string, string>();
   /** The providers whose key is set on pi. */
   readonly #keyed = new Set<string>();
   /** The last change of credentials, which the next model call waits for. */
   #synchronized: Promise<void> = Promise.resolve();
+  /** Active remote catalog refresh, if any, along with the provider set it covers. */
+  #activeRefresh:
+    | {
+        readonly providersKey: string;
+        readonly controller: AbortController;
+        readonly promise: Promise<void>;
+      }
+    | undefined;
+  /** Aborted when the runtime is disposed, stopping any in-flight or future catalog refreshes. */
+  readonly #lifecycle = new AbortController();
+  #refreshTimer: ReturnType<typeof setInterval> | undefined;
 
-  private constructor(runtime: ModelRuntime, options: PiRuntimeOptions) {
+  private constructor(runtime: ModelRuntime, modelsStore: ModelsStore, options: PiRuntimeOptions) {
     this.#runtime = runtime;
+    this.#modelsStore = modelsStore;
     this.#credentials = options.credentials;
+    this.#remoteCatalog = options.remoteCatalog;
     this.#synchronize();
     options.credentials.onChange(() => {
       this.#synchronize();
     });
+    if (options.remoteCatalog !== undefined) {
+      const intervalMs =
+        options.remoteCatalog.refreshIntervalMs ?? DEFAULT_CATALOG_REFRESH_INTERVAL_MS;
+      if (intervalMs > 0) {
+        this.#refreshTimer = setInterval(() => {
+          void this.refreshCatalog();
+        }, intervalMs);
+        this.#refreshTimer.unref();
+      }
+    }
   }
 
   static async create(options: PiRuntimeOptions): Promise<PiRuntime> {
+    const modelsStore: ModelsStore =
+      options.remoteCatalog?.cachePath === undefined
+        ? new InMemoryModelsStore()
+        : new FileCatalogStore(options.remoteCatalog.cachePath, options.remoteCatalog.log);
     const runtime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,
-      modelsStore: new InMemoryModelsStore(),
+      modelsStore,
+      ...(options.remoteCatalog?.baseUrl === undefined
+        ? {}
+        : { catalogBaseUrl: options.remoteCatalog.baseUrl }),
+      // Restore cached remote catalogs from `modelsStore` without blocking startup on network I/O;
+      // network refreshes run in the background once built-in providers have credentials.
+      allowModelNetwork: false,
     });
     for (const provider of options.providers ?? []) {
       runtime.registerNativeProvider(provider);
     }
-    return new PiRuntime(runtime, options);
+    return new PiRuntime(runtime, modelsStore, options);
   }
 
   /**
@@ -359,7 +540,8 @@ export class PiRuntime implements AgentRuntime {
    */
   #synchronize(): void {
     this.#registerEndpoints();
-    this.#synchronized = this.#synchronized.then(async () => {
+    this.#cancelRefresh();
+    const sync = this.#synchronized.then(async () => {
       // Read when this pass runs, after the passes before it have set their keys, so that a
       // provider withdrawn while an earlier pass was setting its key loses that key here.
       const offered = this.#credentials.offered().map((provider) => provider.id);
@@ -379,6 +561,110 @@ export class PiRuntime implements AgentRuntime {
         }
       }
     });
+    this.#synchronized = sync;
+    if (this.#remoteCatalog !== undefined && !this.#lifecycle.signal.aborted) {
+      void sync.then(
+        () => {
+          if (this.#synchronized === sync && !this.#lifecycle.signal.aborted) {
+            void this.refreshCatalog();
+          }
+        },
+        (error: unknown) => {
+          this.#remoteCatalog?.log?.(`credential synchronization failed: ${describeError(error)}`);
+        },
+      );
+    }
+  }
+
+  /**
+   * Refreshes remote model catalogs for all configured built-in providers and notifies `onChange`
+   * when any offered model list changes. Never throws on transient network failures.
+   */
+  async refreshCatalog(options: { readonly force?: boolean } = {}): Promise<void> {
+    const remote = this.#remoteCatalog;
+    if (remote === undefined || this.#isDisposed()) return;
+    await this.#synchronized;
+    if (this.#isDisposed()) return;
+    const providers = this.#builtInKeyedProviders();
+    if (providers.length === 0) return;
+
+    const providersKey = providers.join("\0");
+    if (
+      options.force !== true &&
+      this.#activeRefresh !== undefined &&
+      this.#activeRefresh.providersKey === providersKey
+    ) {
+      return this.#activeRefresh.promise;
+    }
+
+    this.#cancelRefresh();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.#lifecycle.signal, controller.signal]);
+    const before = this.#catalogSignature(providers);
+    const run = (async () => {
+      try {
+        const result = await this.#runtime.refresh({
+          allowNetwork: true,
+          providers,
+          ...(options.force === true ? { force: true } : {}),
+          signal,
+        });
+        if (signal.aborted) return;
+        for (const [providerId, error] of result.errors) {
+          remote.log?.(`model catalog refresh failed for ${providerId}: ${describeError(error)}`);
+        }
+        if (this.#catalogSignature(providers) !== before) {
+          remote.log?.(`model catalog updated for ${providers.join(", ")}`);
+          remote.onChange?.();
+        }
+      } catch (error: unknown) {
+        if (!signal.aborted) {
+          remote.log?.(`model catalog refresh failed: ${describeError(error)}`);
+        }
+      } finally {
+        if (this.#activeRefresh?.controller === controller) {
+          this.#activeRefresh = undefined;
+        }
+      }
+    })();
+    this.#activeRefresh = { providersKey, controller, promise: run };
+    return run;
+  }
+
+  /** Aborts any in-flight catalog refresh and stops periodic revalidation. */
+  dispose(): void {
+    this.#lifecycle.abort();
+    if (this.#refreshTimer !== undefined) {
+      clearInterval(this.#refreshTimer);
+      this.#refreshTimer = undefined;
+    }
+    this.#cancelRefresh();
+  }
+
+  #isDisposed(): boolean {
+    return this.#lifecycle.signal.aborted;
+  }
+
+  #cancelRefresh(): void {
+    if (this.#activeRefresh === undefined) return;
+    this.#activeRefresh.controller.abort();
+    this.#activeRefresh = undefined;
+  }
+
+  #builtInKeyedProviders(): string[] {
+    return this.#credentials
+      .offered()
+      .filter(
+        (provider) =>
+          provider.endpoint === undefined &&
+          this.#credentials.has(provider.id) &&
+          this.#runtime.getRegisteredNativeProvider(provider.id) === undefined,
+      )
+      .map((provider) => provider.id);
+  }
+
+  #catalogSignature(providers: readonly string[]): string {
+    return JSON.stringify(providers.map((id) => this.models(id)));
   }
 
   /** Brings pi's registered endpoints in line with the endpoints the shell handed over. */
@@ -463,12 +749,18 @@ export class PiRuntime implements AgentRuntime {
       };
     };
     let current = snapshot();
-    // Each session owns its credential resolver. Edits affect the next turn, while tools,
-    // retries, and compaction in the current turn keep the original endpoint and key.
+    // Each session owns its credential resolver while sharing `this.#modelsStore`, so
+    // `setRuntimeApiKey` restores any refreshed remote catalog for `provider` without network I/O.
+    // Edits affect the next turn, while tools, retries, and compaction in the current turn keep
+    // the original endpoint and key.
     const runtime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,
-      modelsStore: new InMemoryModelsStore(),
+      modelsStore: this.#modelsStore,
+      ...(this.#remoteCatalog?.baseUrl === undefined
+        ? {}
+        : { catalogBaseUrl: this.#remoteCatalog.baseUrl }),
+      allowModelNetwork: false,
       refreshOnCreate: false,
     });
     const native = this.#runtime.getRegisteredNativeProvider(provider);
@@ -617,6 +909,9 @@ export class PiRuntime implements AgentRuntime {
         }
         if (current.key !== next.key) await runtime.setRuntimeApiKey(provider, next.key);
         if (current.model !== next.model) {
+          if (current.endpoint === undefined) {
+            await runtime.refresh({ allowNetwork: false, providers: [provider] });
+          }
           await session.setModel(next.model);
           session.settingsManager.applyOverrides({
             compaction: {
