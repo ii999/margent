@@ -9,16 +9,16 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Result } from "@margent/document";
-import type { AssetStore } from "../assets.js";
+import { AssetStore } from "../assets.js";
 import { convertDocuments } from "../html/convert.js";
 import type { IdAllocator } from "../ids.js";
 import { namesFiction, type ReaderOutput } from "../reader.js";
-import type { ImportError, InputKind } from "../types.js";
+import type { Asset, ImportError, InputKind } from "../types.js";
 import { MAX_UNCOMPRESSED_BYTES } from "./compression.js";
-import { parseKindleHeaders } from "./headers.js";
+import { parseKindleHeaders, UNSET_INDEX, type KindleHeaders } from "./headers.js";
 import { extractKf8Documents } from "./kf8.js";
-import { extractMobi6Documents } from "./mobi6.js";
-import { parsePalmDb } from "./pdb.js";
+import { extractMobi6Documents, isSentinelRecord } from "./mobi6.js";
+import { parsePalmDb, type PalmDb } from "./pdb.js";
 
 export const KINDLE_EXTENSIONS = [".azw3", ".mobi", ".azw"] as const;
 
@@ -37,6 +37,58 @@ function classifyKind(extension: string, isKf8: boolean, isDualFormat: boolean):
   }
   // `.azw` carries either KF8-only (azw3) or MOBI6 / dual-format (mobi).
   return isKf8 && !isDualFormat ? "azw3" : "mobi";
+}
+
+function extractKindleCover(
+  pdb: PalmDb,
+  headers: KindleHeaders,
+  assets: AssetStore,
+): string | undefined {
+  if (headers.resourceBaseIndex === UNSET_INDEX) {
+    return undefined;
+  }
+  const offsets: number[] = [];
+  if (headers.coverOffset !== undefined) {
+    offsets.push(headers.coverOffset);
+  }
+  if (headers.thumbOffset !== undefined && headers.thumbOffset !== headers.coverOffset) {
+    offsets.push(headers.thumbOffset);
+  }
+  for (const offset of offsets) {
+    const record = pdb.record(headers.resourceBaseIndex + offset);
+    if (record === undefined || isSentinelRecord(record)) {
+      continue;
+    }
+    const stored = assets.add(record);
+    if (stored.ok) {
+      return stored.value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extracts only the cover image from a Kindle (AZW3/MOBI) file without decompressing its text
+ * records, used to serve covers for legacy versions imported before `version.toml` recorded `cover`.
+ */
+export function extractKindleCoverFromBytes(bytes: Uint8Array): Asset | undefined {
+  if (bytes.byteLength > MAX_UNCOMPRESSED_BYTES) {
+    return undefined;
+  }
+  const pdb = parsePalmDb(bytes, "book.mobi");
+  if (!pdb.ok) {
+    return undefined;
+  }
+  const headers = parseKindleHeaders(pdb.value, "book.mobi");
+  if (!headers.ok) {
+    return undefined;
+  }
+  const store = new AssetStore();
+  const coverName = extractKindleCover(pdb.value, headers.value, store);
+  if (coverName === undefined) {
+    return undefined;
+  }
+  return store.list().find((asset) => asset.name === coverName);
 }
 
 export async function importKindle(
@@ -117,6 +169,7 @@ export async function importKindle(
 
   const extension = path.extname(file).toLowerCase();
   const kind = classifyKind(extension, headers.value.isKf8, headers.value.isDualFormat);
+  const cover = extractKindleCover(pdb.value, headers.value, environment.assets);
 
   return {
     ok: true,
@@ -128,6 +181,7 @@ export async function importKindle(
       authors: headers.value.authors,
       ...(headers.value.language === undefined ? {} : { language: headers.value.language }),
       fiction: headers.value.subjects.some(namesFiction),
+      ...(cover === undefined ? {} : { cover }),
       originals: [{ path: path.basename(file), bytes }],
     },
   };

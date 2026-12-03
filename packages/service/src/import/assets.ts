@@ -62,6 +62,14 @@ function sniff(bytes: Uint8Array): ImageFormat | undefined {
   return undefined;
 }
 
+/** Returns the MIME type of a recognized raster image (PNG, JPEG, GIF, WebP, or AVIF). */
+export function sniffRasterMediaType(bytes: Uint8Array): string | undefined {
+  const format = sniff(bytes);
+  return format !== undefined && format.mediaType !== "image/svg+xml"
+    ? format.mediaType
+    : undefined;
+}
+
 const SVG_REMOVED_ELEMENTS = new Set(["script", "foreignobject", "iframe"]);
 
 function isReferenceAttribute(name: string): boolean {

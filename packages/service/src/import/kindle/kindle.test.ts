@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Block, Inline } from "@margent/document";
 import { describe, expect, test } from "vitest";
-import { importSource, type ImportOptions } from "../index.js";
+import { extractCoverFromOriginal, importSource, type ImportOptions } from "../index.js";
 import { HybridClock } from "../../library/clock.js";
 import { FileStorage } from "../../library/file-storage.js";
 import { Installation } from "../../library/installation.js";
@@ -318,6 +318,46 @@ describe("KF8 (AZW3), dual-format MOBI, and AZW import", () => {
     expect(r1.ok && r1.value.metadata.kind).toBe("azw3");
     expect(r2.ok && r2.value.metadata.kind).toBe("mobi");
     expect(r3.ok && r3.value.metadata.kind).toBe("mobi");
+  });
+
+  test("extracts Kindle covers from EXTH 201 and falls back to EXTH 202 thumbnail", async () => {
+    const png = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+      0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60,
+      0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0xa5, 0xf6, 0x45, 0x40, 0x00, 0x00,
+      0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+    const jpg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
+    const withCover = buildKf8Fixture({
+      sections: [{ skeleton: "<html><body><p>Covered</p></body></html>" }],
+      images: [jpg, png],
+      exth: { title: "Covered Book", coverOffset: 0, thumbOffset: 1 },
+    });
+    const imported = await importSource(
+      { kind: "path", path: await writeTempBook("covered.azw3", withCover) },
+      options,
+    );
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    expect(imported.value.metadata.cover).toMatch(/^[0-9a-f]{32}\.jpg$/u);
+    expect(extractCoverFromOriginal("azw3", withCover)?.name).toBe(imported.value.metadata.cover);
+
+    const thumbOnly = buildMobi6Fixture({
+      html: "<html><body><p>Thumbnail only</p></body></html>",
+      images: [new TextEncoder().encode("FLIS"), png],
+      exth: { title: "Thumb Book", coverOffset: 0, thumbOffset: 1 },
+    });
+    const importedThumb = await importSource(
+      { kind: "path", path: await writeTempBook("thumb.mobi", thumbOnly) },
+      options,
+    );
+    expect(importedThumb.ok).toBe(true);
+    if (!importedThumb.ok) return;
+    expect(importedThumb.value.metadata.cover).toMatch(/^[0-9a-f]{32}\.png$/u);
+    expect(extractCoverFromOriginal("mobi", thumbOnly)?.name).toBe(
+      importedThumb.value.metadata.cover,
+    );
   });
 });
 

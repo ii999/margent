@@ -56,6 +56,8 @@ export interface HtmlDocument {
   readonly key: string;
   /** The chapter title from a table of contents, if the input has one. */
   readonly title?: string;
+  /** For a Markdown file set, the file's POSIX path relative to the content root. */
+  readonly path?: string;
   readonly body: HtmlElement;
   readonly resolveLink: (href: string) => LinkResolution;
   /** The outcome of storing an image source that `imageSources` reported for this document. */
@@ -415,6 +417,7 @@ class SourceConverter {
       chapters.push({
         id: this.ids.allocate(),
         title: document.title ?? firstHeadingText(blocks) ?? "",
+        ...(document.path === undefined ? {} : { path: document.path }),
         blocks,
       });
     }

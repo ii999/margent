@@ -7,6 +7,9 @@ import { Type, type Static } from "typebox";
 /** The ID of a source or a source version: ten lowercase letters and digits. */
 export const Id = Type.String({ pattern: "^[a-z0-9]{10}$" });
 
+/** The content-addressed filename of an image asset stored with a source version. */
+export const AssetName = Type.String({ pattern: "^[0-9a-f]{32}\\.(png|jpg|gif|webp|avif|svg)$" });
+
 /**
  * The ID of a window's reading session of a source, which also names the requests the reader
  * makes in it: a lowercase version-4 UUID that the window creates.
@@ -114,6 +117,8 @@ export const SourceSummary = Type.Object({
   /** Whether the reader set `fiction` or it is the importer's suggestion. */
   fictionBasis: Type.Union([Type.Literal("source"), Type.Literal("importer")]),
   scan: ScanStatus,
+  /** Content-addressed asset name of the source's cover image in this version, when available. */
+  cover: Type.Optional(AssetName),
 });
 export type SourceSummary = Static<typeof SourceSummary>;
 

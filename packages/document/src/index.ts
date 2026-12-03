@@ -47,7 +47,7 @@ export {
 
 export type { Result } from "./result.js";
 export type { QuoteSelector, TextRange } from "./quote.js";
-export { CONTEXT_LENGTH } from "./quote.js";
+export { CONTEXT_LENGTH, matchQuote } from "./quote.js";
 
 export type {
   Anchor,

@@ -38,6 +38,8 @@ export interface SourceMetadata {
   readonly language?: string;
   /** The importer's suggestion whether the source is fiction. */
   readonly fiction: boolean;
+  /** Asset name of the source's cover image, when the input carries one. */
+  readonly cover?: string;
   readonly origin: SourceOrigin;
   readonly importedAt: number;
   /** For a Markdown file set, the resolved folder its text came from. */

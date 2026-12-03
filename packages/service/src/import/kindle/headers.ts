@@ -16,6 +16,7 @@ export interface ExthMetadata {
   readonly language?: string;
   readonly kf8Boundary?: number;
   readonly coverOffset?: number;
+  readonly thumbOffset?: number;
 }
 
 export interface MobiHeader {
@@ -65,6 +66,10 @@ export interface KindleHeaders {
   readonly authors: readonly string[];
   readonly subjects: readonly string[];
   readonly language?: string;
+  /** 0-based cover image offset from `resourceBaseIndex` (EXTH 201). */
+  readonly coverOffset?: number;
+  /** 0-based thumbnail image offset from `resourceBaseIndex` (EXTH 202). */
+  readonly thumbOffset?: number;
 }
 
 const PRIMARY_LANGUAGES: Readonly<Record<number, string>> = {
@@ -221,6 +226,7 @@ function parseExth(record: Uint8Array, offset: number, encodingLabel: string): E
   let language: string | undefined;
   let kf8Boundary: number | undefined;
   let coverOffset: number | undefined;
+  let thumbOffset: number | undefined;
 
   for (let index = 0; index < recordCount && cursor + 8 <= end; index += 1) {
     const type = view.getUint32(cursor, false);
@@ -266,6 +272,16 @@ function parseExth(record: Uint8Array, offset: number, encodingLabel: string): E
         }
         break;
       }
+      case 202: {
+        if (payload.byteLength >= 4) {
+          const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+          const value = pv.getUint32(0, false);
+          if (value !== UNSET_INDEX) {
+            thumbOffset = value;
+          }
+        }
+        break;
+      }
       case 503: {
         const updated = decodeKindleString(payload, encodingLabel).trim();
         if (updated !== "") {
@@ -292,6 +308,7 @@ function parseExth(record: Uint8Array, offset: number, encodingLabel: string): E
     ...(language === undefined ? {} : { language }),
     ...(kf8Boundary === undefined ? {} : { kf8Boundary }),
     ...(coverOffset === undefined ? {} : { coverOffset }),
+    ...(thumbOffset === undefined ? {} : { thumbOffset }),
   };
 }
 
@@ -487,6 +504,8 @@ export function parseKindleHeaders(
   const authors = active.exth.authors.length > 0 ? active.exth.authors : primary.exth.authors;
   const subjects = active.exth.subjects.length > 0 ? active.exth.subjects : primary.exth.subjects;
   const language = active.language ?? primary.language;
+  const coverOffset = active.exth.coverOffset ?? primary.exth.coverOffset;
+  const thumbOffset = active.exth.thumbOffset ?? primary.exth.thumbOffset;
 
   return {
     ok: true,
@@ -501,6 +520,8 @@ export function parseKindleHeaders(
       authors,
       subjects,
       ...(language === undefined ? {} : { language }),
+      ...(coverOffset === undefined ? {} : { coverOffset }),
+      ...(thumbOffset === undefined ? {} : { thumbOffset }),
     },
   };
 }

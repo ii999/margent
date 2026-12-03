@@ -255,6 +255,9 @@ describe("import corpus", () => {
 
       // Every figure names a local asset, and nothing refers to a remote resource.
       const assetNames = new Set(source.assets.map((asset) => asset.name));
+      if (source.metadata.cover !== undefined) {
+        expect(assetNames.has(source.metadata.cover), "cover names a stored asset").toBe(true);
+      }
       for (const asset of source.assets) {
         expect(asset.name).toMatch(/^[0-9a-f]{32}\.(png|jpg|gif|webp|avif|svg)$/u);
         if (asset.mediaType === "image/svg+xml") {

@@ -16,8 +16,15 @@ import { unzipSync } from "fflate";
 import { fromHtml } from "hast-util-from-html";
 import type { Element as XastElement, Root as XastRoot } from "xast";
 import { fromXml } from "xast-util-from-xml";
-import { imageLookup, loadImages, type AssetStore, type ImageLocation } from "./assets.js";
-import { decodeDataUri } from "./assets.js";
+import { toXml } from "xast-util-to-xml";
+import {
+  AssetStore,
+  decodeDataUri,
+  imageLookup,
+  loadImages,
+  sniffRasterMediaType,
+  type ImageLocation,
+} from "./assets.js";
 import {
   convertDocuments,
   imageSources,
@@ -45,7 +52,7 @@ import {
   type ReaderOutput,
 } from "./reader.js";
 import { decodeText } from "./text.js";
-import type { ImportError, ImportWarning } from "./types.js";
+import type { Asset, ImportError, ImportWarning } from "./types.js";
 
 interface Environment {
   readonly ids: IdAllocator;
@@ -177,12 +184,31 @@ interface PackageDocument {
   >;
   readonly spine: readonly string[];
   readonly ncxId?: string;
+  readonly coverMeta?: string;
+  readonly guideCoverHref?: string;
+}
+
+function findEntry(
+  entries: Readonly<Record<string, Uint8Array>>,
+  target: string,
+): Uint8Array | undefined {
+  const exact = entries[target];
+  if (exact !== undefined) {
+    return exact;
+  }
+  const lower = target.toLowerCase();
+  for (const [name, value] of Object.entries(entries)) {
+    if (name.toLowerCase() === lower) {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 function readPackage(
   entries: Readonly<Record<string, Uint8Array>>,
 ): Result<PackageDocument, string> {
-  const containerBytes = entries["META-INF/container.xml"];
+  const containerBytes = findEntry(entries, "META-INF/container.xml");
   if (containerBytes === undefined) {
     return { ok: false, error: "META-INF/container.xml is missing" };
   }
@@ -192,7 +218,7 @@ function readPackage(
   if (packagePath === undefined) {
     return { ok: false, error: "the container names no package document" };
   }
-  const packageBytes = entries[packagePath];
+  const packageBytes = findEntry(entries, packagePath);
   const tree = packageBytes === undefined ? undefined : parseXml(packageBytes);
   if (tree === undefined) {
     return { ok: false, error: `the package document ${packagePath} is missing or not valid XML` };
@@ -248,6 +274,34 @@ function readPackage(
           .map((node) => xmlText(node).trim())
           .filter((subject) => subject !== "");
   const ncxId = spineElement === undefined ? undefined : xmlAttribute(spineElement, "toc");
+  let coverMeta: string | undefined;
+  if (metadata !== undefined) {
+    for (const meta of xmlElements(metadata, "meta")) {
+      if (xmlAttribute(meta, "name")?.trim().toLowerCase() === "cover") {
+        const content = xmlAttribute(meta, "content")?.trim();
+        if (content !== undefined && content !== "") {
+          coverMeta = content;
+          break;
+        }
+      }
+    }
+  }
+  let guideCoverHref: string | undefined;
+  const guide = xmlElements(tree, "guide")[0];
+  if (guide !== undefined) {
+    for (const ref of xmlElements(guide, "reference")) {
+      if (xmlAttribute(ref, "type")?.trim().toLowerCase() === "cover") {
+        const href = xmlAttribute(ref, "href")?.trim();
+        if (href !== undefined && href !== "") {
+          const resolved = archivePath(splitFragment(href).path, packagePath);
+          if (resolved !== undefined) {
+            guideCoverHref = resolved;
+            break;
+          }
+        }
+      }
+    }
+  }
   return {
     ok: true,
     value: {
@@ -259,6 +313,8 @@ function readPackage(
       manifest,
       spine,
       ...(ncxId === undefined ? {} : { ncxId }),
+      ...(coverMeta === undefined ? {} : { coverMeta }),
+      ...(guideCoverHref === undefined ? {} : { guideCoverHref }),
     },
   };
 }
@@ -343,6 +399,326 @@ function parseXhtml(bytes: Uint8Array): { body: HtmlElement; error?: string } {
   }
   const body = findElement(root, (node) => node.tag === "body") ?? root;
   return error === undefined ? { body } : { body, error };
+}
+
+interface CoverCandidate {
+  readonly href: string;
+  readonly mediaType?: string;
+}
+
+const COVER_STEMS = new Set(["cover", "cover-image", "cover_image"]);
+
+function coverCandidates(pkg: PackageDocument): CoverCandidate[] {
+  const out: CoverCandidate[] = [];
+  const seen = new Set<string>();
+  const add = (href: string, mediaType?: string): void => {
+    const key = href.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(mediaType === undefined ? { href } : { href, mediaType });
+    }
+  };
+  const byHref = new Map<string, string>();
+  for (const item of pkg.manifest.values()) {
+    byHref.set(item.href.toLowerCase(), item.mediaType);
+  }
+
+  // 1. EPUB 3 cover-image manifest property.
+  for (const item of pkg.manifest.values()) {
+    if (item.properties.includes("cover-image")) {
+      add(item.href, item.mediaType);
+    }
+  }
+
+  // 2. EPUB 2 <meta name="cover" content="..."/> (manifest ID or, occasionally, path).
+  if (pkg.coverMeta !== undefined) {
+    const direct = pkg.manifest.get(pkg.coverMeta);
+    if (direct !== undefined) {
+      add(direct.href, direct.mediaType);
+    } else {
+      const lowerMeta = pkg.coverMeta.toLowerCase();
+      let matched = false;
+      for (const [id, item] of pkg.manifest) {
+        if (id.toLowerCase() === lowerMeta) {
+          add(item.href, item.mediaType);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        const resolved = archivePath(splitFragment(pkg.coverMeta).path, pkg.path);
+        if (resolved !== undefined) {
+          add(resolved, byHref.get(resolved.toLowerCase()));
+        }
+      }
+    }
+  }
+
+  // 3. EPUB 2 <guide><reference type="cover" href="..."/>.
+  if (pkg.guideCoverHref !== undefined) {
+    add(pkg.guideCoverHref, byHref.get(pkg.guideCoverHref.toLowerCase()));
+  }
+
+  // 4. Manifest fallback for an image explicitly named "cover" / "cover-image".
+  for (const [id, item] of pkg.manifest) {
+    if (!item.mediaType.startsWith("image/")) {
+      continue;
+    }
+    const stem = path.posix.basename(item.href, path.posix.extname(item.href)).toLowerCase();
+    if (COVER_STEMS.has(id.toLowerCase()) || COVER_STEMS.has(stem)) {
+      add(item.href, item.mediaType);
+    }
+  }
+
+  return out;
+}
+
+function isHtmlCandidate(candidate: CoverCandidate): boolean {
+  return (
+    candidate.mediaType === "application/xhtml+xml" ||
+    candidate.mediaType === "text/html" ||
+    /\.(?:x?html?)$/iu.test(candidate.href)
+  );
+}
+
+function isSvgBytes(bytes: Uint8Array): boolean {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 4096));
+  return /<svg[\s>]/iu.test(head);
+}
+
+/** Collects local archive image paths referenced by an SVG document via `href` / `xlink:href`. */
+function svgArchiveImageRefs(svgBytes: Uint8Array, svgPath: string): string[] {
+  if (!isSvgBytes(svgBytes)) {
+    return [];
+  }
+  const tree = parseXml(svgBytes);
+  if (tree === undefined) {
+    return [];
+  }
+  const refs: string[] = [];
+  const visit = (node: XastRoot | XastElement): void => {
+    if (node.type === "element") {
+      for (const [name, value] of Object.entries(node.attributes)) {
+        if (typeof value !== "string") continue;
+        const lower = name.toLowerCase();
+        if (lower !== "href" && !lower.endsWith(":href")) continue;
+        const trimmed = value.trim();
+        if (trimmed === "" || trimmed.startsWith("#") || schemeOf(trimmed) !== undefined) continue;
+        const target = archivePath(splitFragment(trimmed).path, svgPath);
+        if (target !== undefined) refs.push(target);
+      }
+    }
+    for (const child of node.children) {
+      if (child.type === "element") visit(child);
+    }
+  };
+  visit(tree);
+  return refs;
+}
+
+/**
+ * Inlines local archive raster images referenced inside an SVG cover as `data:image/...;base64,...`
+ * URIs before `AssetStore` sanitizes the SVG and strips external references.
+ */
+function resolveEpubSvgImages(
+  svgBytes: Uint8Array,
+  svgPath: string,
+  entries: Readonly<Record<string, Uint8Array>>,
+): Uint8Array {
+  if (!isSvgBytes(svgBytes)) {
+    return svgBytes;
+  }
+  const tree = parseXml(svgBytes);
+  if (tree === undefined) {
+    return svgBytes;
+  }
+  const visit = (node: XastRoot | XastElement): boolean => {
+    let updated = false;
+    if (node.type === "element") {
+      for (const [name, value] of Object.entries(node.attributes)) {
+        if (typeof value !== "string") continue;
+        const lower = name.toLowerCase();
+        if (lower !== "href" && !lower.endsWith(":href")) continue;
+        const trimmed = value.trim();
+        if (trimmed === "" || trimmed.startsWith("#") || schemeOf(trimmed) !== undefined) continue;
+        const target = archivePath(splitFragment(trimmed).path, svgPath);
+        const imageBytes = target === undefined ? undefined : findEntry(entries, target);
+        const mediaType = imageBytes === undefined ? undefined : sniffRasterMediaType(imageBytes);
+        if (imageBytes !== undefined && mediaType !== undefined) {
+          node.attributes[name] =
+            `data:${mediaType};base64,${Buffer.from(imageBytes).toString("base64")}`;
+          updated = true;
+        }
+      }
+    }
+    for (const child of node.children) {
+      if (child.type === "element" && visit(child)) {
+        updated = true;
+      }
+    }
+    return updated;
+  };
+  return visit(tree) ? new TextEncoder().encode(toXml(tree)) : svgBytes;
+}
+
+function storeCoverImage(
+  raw: Uint8Array,
+  href: string,
+  entries: Readonly<Record<string, Uint8Array>>,
+  assets: AssetStore,
+): string | undefined {
+  const prepared = resolveEpubSvgImages(raw, href, entries);
+  const stored = assets.add(prepared);
+  return stored.ok ? stored.value : undefined;
+}
+
+function extractEpubCover(
+  entries: Readonly<Record<string, Uint8Array>>,
+  pkg: PackageDocument,
+  assets: AssetStore,
+): string | undefined {
+  for (const candidate of coverCandidates(pkg)) {
+    const raw = findEntry(entries, candidate.href);
+    if (raw === undefined) {
+      continue;
+    }
+    if (isHtmlCandidate(candidate)) {
+      const body = parseXhtml(raw).body;
+      for (const src of imageSources(body)) {
+        const scheme = schemeOf(src);
+        if (scheme === "data") {
+          const decoded = decodeDataUri(src);
+          if (decoded.ok) {
+            const name = storeCoverImage(decoded.value, candidate.href, entries, assets);
+            if (name !== undefined) return name;
+          }
+          continue;
+        }
+        if (scheme !== undefined) {
+          continue;
+        }
+        const target = archivePath(splitFragment(src).path, candidate.href);
+        const targetBytes = target === undefined ? undefined : findEntry(entries, target);
+        if (target !== undefined && targetBytes !== undefined) {
+          const name = storeCoverImage(targetBytes, target, entries, assets);
+          if (name !== undefined) return name;
+        }
+      }
+      continue;
+    }
+    const name = storeCoverImage(raw, candidate.href, entries, assets);
+    if (name !== undefined) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+function selectiveUnzip(
+  bytes: Uint8Array,
+  select: (name: string) => boolean,
+): Record<string, Uint8Array> | undefined {
+  let total = 0;
+  try {
+    return unzipSync(bytes, {
+      filter: (entry) => {
+        total += entry.originalSize;
+        if (total > MAX_UNCOMPRESSED_BYTES) {
+          throw new RangeError("uncompressed size limit exceeded");
+        }
+        return !entry.name.endsWith("/") && select(entry.name);
+      },
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extracts only the cover image from an EPUB archive without unpacking its chapters,
+ * used to serve covers for legacy versions imported before `version.toml` recorded `cover`.
+ */
+export function extractEpubCoverFromBytes(bytes: Uint8Array): Asset | undefined {
+  const metaEntries = selectiveUnzip(bytes, (name) => name.toLowerCase().startsWith("meta-inf/"));
+  if (metaEntries === undefined || drmScheme(metaEntries) !== undefined) {
+    return undefined;
+  }
+  const containerBytes = findEntry(metaEntries, "META-INF/container.xml");
+  const container = containerBytes === undefined ? undefined : parseXml(containerBytes);
+  const rootfile = container === undefined ? undefined : xmlElements(container, "rootfile")[0];
+  const packagePath = rootfile === undefined ? undefined : xmlAttribute(rootfile, "full-path");
+  if (packagePath === undefined) {
+    return undefined;
+  }
+  const packageLower = packagePath.toLowerCase();
+  const pkgEntries = selectiveUnzip(bytes, (name) => name.toLowerCase() === packageLower);
+  if (pkgEntries === undefined) {
+    return undefined;
+  }
+  const pkg = readPackage({ ...metaEntries, ...pkgEntries });
+  if (!pkg.ok) {
+    return undefined;
+  }
+  const candidates = coverCandidates(pkg.value);
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  const wanted = new Set(candidates.map((candidate) => candidate.href.toLowerCase()));
+  const loaded = selectiveUnzip(bytes, (name) => wanted.has(name.toLowerCase()));
+  if (loaded === undefined) {
+    return undefined;
+  }
+  const extra = new Set<string>();
+  for (const candidate of candidates) {
+    const raw = findEntry(loaded, candidate.href);
+    if (raw === undefined) continue;
+    if (isHtmlCandidate(candidate)) {
+      const body = parseXhtml(raw).body;
+      for (const src of imageSources(body)) {
+        if (schemeOf(src) !== undefined) continue;
+        const target = archivePath(splitFragment(src).path, candidate.href);
+        if (target !== undefined && !wanted.has(target.toLowerCase())) {
+          extra.add(target.toLowerCase());
+        }
+      }
+    } else {
+      for (const ref of svgArchiveImageRefs(raw, candidate.href)) {
+        if (!wanted.has(ref.toLowerCase())) {
+          extra.add(ref.toLowerCase());
+        }
+      }
+    }
+  }
+  let allEntries: Record<string, Uint8Array> = loaded;
+  if (extra.size > 0) {
+    const extraEntries = selectiveUnzip(bytes, (name) => extra.has(name.toLowerCase()));
+    if (extraEntries !== undefined) {
+      allEntries = { ...loaded, ...extraEntries };
+      // If an XHTML cover page pointed to an SVG that itself references a local raster image,
+      // unpack that final image hop too.
+      const nested = new Set<string>();
+      for (const [entryPath, entryBytes] of Object.entries(extraEntries)) {
+        for (const ref of svgArchiveImageRefs(entryBytes, entryPath)) {
+          const lower = ref.toLowerCase();
+          if (!wanted.has(lower) && !extra.has(lower)) {
+            nested.add(lower);
+          }
+        }
+      }
+      if (nested.size > 0) {
+        const nestedEntries = selectiveUnzip(bytes, (name) => nested.has(name.toLowerCase()));
+        if (nestedEntries !== undefined) {
+          allEntries = { ...allEntries, ...nestedEntries };
+        }
+      }
+    }
+  }
+  const store = new AssetStore();
+  const coverName = extractEpubCover(allEntries, pkg.value, store);
+  if (coverName === undefined) {
+    return undefined;
+  }
+  return store.list().find((asset) => asset.name === coverName);
 }
 
 export async function importEpub(
@@ -470,6 +846,7 @@ export async function importEpub(
     });
   }
   const conversion = convertDocuments(documents, environment.ids);
+  const cover = extractEpubCover(entries, pkg.value, environment.assets);
   return {
     ok: true,
     value: {
@@ -480,6 +857,7 @@ export async function importEpub(
       authors: pkg.value.authors,
       ...(pkg.value.language === undefined ? {} : { language: pkg.value.language }),
       fiction: pkg.value.subjects.some(namesFiction),
+      ...(cover === undefined ? {} : { cover }),
       originals: [{ path: path.basename(file), bytes }],
     },
   };

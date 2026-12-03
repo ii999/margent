@@ -16,6 +16,7 @@ export interface ExthSpec {
   readonly language?: string;
   readonly kf8Boundary?: number;
   readonly coverOffset?: number;
+  readonly thumbOffset?: number;
 }
 
 export interface NcxItemSpec {
@@ -335,6 +336,11 @@ function buildExth(exth: ExthSpec | undefined, encoding: 65001 | 1252): Uint8Arr
     const buf = new Uint8Array(4);
     new DataView(buf.buffer).setUint32(0, exth.coverOffset, false);
     records.push({ type: 201, payload: buf });
+  }
+  if (exth.thumbOffset !== undefined) {
+    const buf = new Uint8Array(4);
+    new DataView(buf.buffer).setUint32(0, exth.thumbOffset, false);
+    records.push({ type: 202, payload: buf });
   }
   if (exth.title !== undefined) {
     records.push({ type: 503, payload: encodeString(exth.title, encoding) });

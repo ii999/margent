@@ -5,8 +5,16 @@
  * it, so its schema is not checked at the transport; the TypeScript type is the contract.
  */
 
-import type { Chapter, HeadingLevel } from "@margent/document";
+import {
+  blockText,
+  childBlocks,
+  isLeafBlock,
+  type Block,
+  type Chapter,
+  type HeadingLevel,
+} from "@margent/document";
 import { Type, type Static } from "typebox";
+import { CODE_LANGUAGES, CodeLanguageSchema, isRuleCandidate, type CodeLanguage } from "./rules.js";
 import { Id, SourceSummary } from "./library.js";
 
 /** A heading of a chapter, for the table of contents. */
@@ -20,9 +28,58 @@ export type OutlineHeading = Static<typeof OutlineHeading>;
 export const OutlineChapter = Type.Object({
   id: Type.String(),
   title: Type.String(),
+  /** For a Markdown file set, the file's POSIX path relative to the content root. */
+  path: Type.Optional(Type.String()),
   headings: Type.Array(OutlineHeading),
+  /** Navigation and size estimates for chapters whose body the client has not requested. */
+  blockIds: Type.Array(Type.String()),
+  characters: Type.Integer({ minimum: 0 }),
+  substitution: Type.Boolean(),
+  gloss: Type.Boolean(),
+  codeTranslation: Type.Array(CodeLanguageSchema),
 });
 export type OutlineChapter = Static<typeof OutlineChapter>;
+
+/** The outline contains no body text apart from the headings shown in the contents. */
+export function outlineOf(chapter: Chapter): OutlineChapter {
+  const headings: OutlineHeading[] = [];
+  const blockIds: string[] = [];
+  let characters = 0;
+  let substitution = false;
+  let gloss = false;
+  const languages = new Set<CodeLanguage>();
+  const visit = (blocks: readonly Block[], inNote: boolean): void => {
+    for (const block of blocks) {
+      blockIds.push(block.id);
+      if (!isLeafBlock(block)) {
+        visit(childBlocks(block), inNote || block.type === "footnote");
+        continue;
+      }
+      const text = blockText(block);
+      characters += text.length;
+      if (!inNote && block.type === "heading")
+        headings.push({ blockId: block.id, level: block.level, text });
+      substitution ||= isRuleCandidate(block, { kind: "substitution" });
+      gloss ||= isRuleCandidate(block, { kind: "gloss", subjects: ["terms"] });
+      if (block.type === "codeListing")
+        for (const language of Object.keys(CODE_LANGUAGES) as CodeLanguage[])
+          if (isRuleCandidate(block, { kind: "codeTranslation", language }))
+            languages.add(language);
+    }
+  };
+  visit(chapter.blocks, false);
+  return {
+    id: chapter.id,
+    title: chapter.title,
+    ...(chapter.path === undefined ? {} : { path: chapter.path }),
+    headings,
+    blockIds,
+    characters,
+    substitution,
+    gloss,
+    codeTranslation: [...languages],
+  };
+}
 
 /** A location in the source text of a leaf block. */
 export const SourcePosition = Type.Object({
