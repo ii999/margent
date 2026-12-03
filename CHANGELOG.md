@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Find searches original passages, reader notes and pinned AI explanations within a document or across the local library.
+- Reading answers can cite exact words from the source and identify additional background. Quoted text that fails to match its cited passage is marked in the answer.
+- Documents open at the saved chapter while nearby chapters load in the background.
 - The project is licensed under the Apache License 2.0.
 - The service imports DRM-free EPUB, AZW3, MOBI, and `.azw` files, Markdown files, folders of Markdown files, plain-text files, and web pages by address into source versions with local copies of their images, and refuses DRM-protected e-books.
 - The macOS application shows the library, imports files, folders, and web pages, and displays documents in a scrolling view with a table of contents, text sizes, and light, sepia, and dark themes.

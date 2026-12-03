@@ -406,6 +406,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     private func showNativeContextMenu(items: [NativeMenuItem], x: CGFloat, y: CGFloat) -> String? {
         guard webView.window != nil else { return nil }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let receiver = MenuChoiceReceiver()
         for (index, item) in items.enumerated() {
             if item.separatorBefore && index > 0 {
@@ -413,11 +414,13 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             }
             let menuItem = NSMenuItem(
                 title: item.title,
-                action: #selector(MenuChoiceReceiver.choose(_:)),
+                action: item.disabled ? nil : #selector(MenuChoiceReceiver.choose(_:)),
                 keyEquivalent: ""
             )
-            menuItem.target = receiver
+            menuItem.target = item.disabled ? nil : receiver
             menuItem.representedObject = item.id
+            menuItem.isEnabled = !item.disabled
+            menuItem.state = item.checked ? .on : .off
             if let symbol = item.symbol,
                let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             {
@@ -427,7 +430,15 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
                     menuItem.image = image
                 }
             }
-            if item.destructive {
+            if item.disabled {
+                menuItem.attributedTitle = NSAttributedString(
+                    string: item.title,
+                    attributes: [
+                        .foregroundColor: item.destructive ? NSColor.systemRed : NSColor.secondaryLabelColor,
+                        .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+                    ]
+                )
+            } else if item.destructive {
                 menuItem.attributedTitle = NSAttributedString(
                     string: item.title,
                     attributes: [

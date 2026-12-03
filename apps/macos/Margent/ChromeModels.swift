@@ -260,6 +260,49 @@ nonisolated enum AgentColorChoice: String, CaseIterable, Identifiable, Sendable 
     }
 }
 
+/// Curated reading typeface families matching `packages/web/src/typography.ts`.
+nonisolated enum ReaderFontChoice: String, CaseIterable, Identifiable, Sendable {
+    case serif
+    case charter
+    case sans
+    case kai
+    case mono
+
+    var id: String { rawValue }
+
+    static var current: ReaderFontChoice {
+        ReaderFontChoice(rawValue: DevicePreferences.fontFamily) ?? .serif
+    }
+
+    var localizedTitle: String {
+        Localized.string("appearance.font.\(rawValue)")
+    }
+
+    /// Preview font tuned for the active interface script (`Aa` in English, `文` in Chinese).
+    func previewFont(isChinese: Bool, size: CGFloat = 15) -> Font {
+        let candidates: [String] = switch (self, isChinese) {
+        case (.serif, false): ["Iowan Old Style", "Georgia"]
+        case (.serif, true): ["Songti SC", "STSong"]
+        case (.charter, false): ["Charter", "Georgia"]
+        case (.charter, true): ["STFangsong", "Songti SC"]
+        case (.sans, false): ["Avenir Next", "Helvetica Neue"]
+        case (.sans, true): ["PingFang SC", "Hiragino Sans GB"]
+        case (.kai, false): ["Palatino", "Georgia"]
+        case (.kai, true): ["Kaiti SC", "STKaiti", "Songti SC"]
+        case (.mono, _): ["Menlo"]
+        }
+        for name in candidates where NSFont(name: name, size: size) != nil {
+            return .custom(name, size: size)
+        }
+        let design: Font.Design = switch self {
+        case .serif, .charter, .kai: .serif
+        case .sans: .default
+        case .mono: .monospaced
+        }
+        return .system(size: size, design: design)
+    }
+}
+
 nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case general
     case models
@@ -324,6 +367,7 @@ nonisolated struct ChromeHeading: Identifiable, Equatable, Sendable {
 nonisolated struct ChromeChapter: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
+    let path: String?
     let headings: [ChromeHeading]
 }
 
@@ -346,6 +390,7 @@ nonisolated struct ReaderChromeState: Equatable, Sendable {
     let chatOpen: Bool
     let view: String
     let isBook: Bool
+    let isFileSet: Bool
 }
 
 nonisolated enum ChromeState: Equatable, Sendable {
@@ -385,7 +430,13 @@ nonisolated enum ChromeState: Equatable, Sendable {
                     let level = min(6, max(1, hDict["level"] as? Int ?? 2))
                     return ChromeHeading(blockId: blockId, level: level, text: text)
                 }
-                return ChromeChapter(id: id, title: chapterTitle, headings: headings)
+                let chapterPath = Self.cappedString(dict["path"], maxLength: Self.maxStringLength)
+                return ChromeChapter(
+                    id: id,
+                    title: chapterTitle,
+                    path: chapterPath?.isEmpty == true ? nil : chapterPath,
+                    headings: headings
+                )
             }
             let chapterId = Self.cappedString(message["chapterId"], maxLength: 200)
             let rawView = message["view"] as? String
@@ -402,7 +453,8 @@ nonisolated enum ChromeState: Equatable, Sendable {
                 patchCount: max(0, message["patchCount"] as? Int ?? 0),
                 chatOpen: Self.boolValue(message["chatOpen"]),
                 view: view,
-                isBook: Self.boolValue(message["isBook"])
+                isBook: Self.boolValue(message["isBook"]),
+                isFileSet: Self.boolValue(message["isFileSet"])
             ))
 
         default:
@@ -430,6 +482,8 @@ nonisolated struct NativeMenuItem: Sendable {
     let symbol: String?
     let destructive: Bool
     let separatorBefore: Bool
+    let disabled: Bool
+    let checked: Bool
 
     private static let maxItems = 50
     private static let maxLength = 200
@@ -453,12 +507,18 @@ nonisolated struct NativeMenuItem: Sendable {
                 .map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
             let separatorBefore = (dict["separatorBefore"] as? NSNumber)
                 .map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
+            let disabled = (dict["disabled"] as? NSNumber)
+                .map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
+            let checked = (dict["checked"] as? NSNumber)
+                .map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
             items.append(NativeMenuItem(
                 id: id,
                 title: title,
                 symbol: validatedSymbol,
                 destructive: destructive,
-                separatorBefore: separatorBefore
+                separatorBefore: separatorBefore,
+                disabled: disabled,
+                checked: checked
             ))
         }
         return items

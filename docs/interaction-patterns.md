@@ -199,12 +199,20 @@ A rewritten paragraph shown as a word-by-word diff with strikethroughs and inser
 
 Answers, notes on where a concept was introduced, and global chat replies all point to other places in the document. A link that scrolls the viewport to another chapter makes the reader lose their place, so a location link opens a preview card by default.
 
+When an explanation quotes the author, Margent checks the quoted words against the original passage before displaying the finished answer. Click the quotation to read it in context. An unmatched quotation is marked where it appeared. A reader can then judge whether the passage supports the interpretation. Additional background can appear in a separate callout.
+
 - Clicking the link opens a bordered card directly below the current block. The card renders the target block together with its immediate context. A link in a global chat reply opens its card below that reply, inside the chat panel, so the text the reader left stays as it is.
 - An action inside the card jumps the main view to the target. The previous reading position is pushed onto a return stack, and one click brings the reader back.
 
+### Finding a passage
+
+Choose **Edit → Find** or press **⌘F**. From a document, Find searches its original text, the reader's margin notes and pinned agent explanations. From the library, it searches across the current versions of its documents. Results show the matching words in context and identify their source. Choosing an annotation opens its details. After a jump, **Back** restores the previous reading position. Search runs locally and works without a model credential.
+
 ### Scrolling and paginated views
 
-The reader chooses between a scrolling view and a paginated view in the appearance settings, which also hold the theme, the text size, and the styles of inserted blocks and margin notes. Switching keeps the passage at the top of the view in place.
+The reader chooses between a scrolling view and a paginated view in the appearance settings, which also hold the theme, the accent and agent colors, the typeface, the text size, the line, paragraph, and letter spacing, the page width, the paragraph alignment, and the styles of inserted blocks and margin notes. Switching keeps the passage at the top of the view in place.
+
+Opening a document loads the chapter at the saved reading position first. Nearby chapters load in the background. A jump from the contents, a search result or a passage link can request a distant chapter directly. If that chapter fails to load, the reader can retry it while continuing to read the available text.
 
 The paginated view shows one page with the margin beside it. It does not place two pages side by side, because the margin carries the notes and conversations. The reader turns pages from the left and right edges of the view, with the controls at its foot, with the arrow keys, or by swiping on a touch screen. The margin shows the notes anchored on the current page. Where the view is too narrow for a margin, notes fold into marks beside their paragraph in both views, and opening one unfolds it below the paragraph. The foot of the page gives the page number out of an estimated count, for the reason [Pagination](architecture.md#pagination) explains.
 
