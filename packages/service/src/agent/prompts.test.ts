@@ -62,7 +62,8 @@ describe("three-layer output contracts", () => {
       fiction: false,
     });
     expect(inline).not.toContain("Beyond the text:");
-    expect(inline).toContain("signal the distinction naturally in the response language");
+    expect(inline).toContain("#quote:blockId");
+    expect(inline).toContain(":::outside-context");
   });
 
   it("includes non-repetition guidance and optional readerLanguage fallback in conversation prompts", () => {

@@ -48,6 +48,7 @@ import {
   resolveContextSelectionRange,
 } from "./context.js";
 import type { Listings } from "./listings.js";
+import { answerEvidence, type AnswerEvidence } from "./evidence.js";
 import { answerBlocks, historyBody, historyText, insertedAnswer, replacementOf } from "./output.js";
 import { actionInstruction, actionPrompt, readerMemoryPrompt, systemPrompt } from "./prompts.js";
 import {
@@ -75,6 +76,7 @@ interface RunningOperation {
   /** How the gate applies to the result. */
   readonly gate: Omit<GateRun, "signal">;
   readonly versionId: string;
+  readonly evidence: AnswerEvidence;
   readonly hasLocation: (id: string) => boolean;
   readonly transactionId: string;
   readonly action: Action;
@@ -326,6 +328,12 @@ export class Operations {
       },
       versionId: current.versionId,
       hasLocation: (id) => visible.has(id),
+      evidence: answerEvidence(
+        leaves,
+        (id) => visible.has(id),
+        request.readerLanguage,
+        action === "meaning" || action === "background" || action === "character",
+      ),
       transactionId: request.transactionId,
       action,
       form: LANDING_FORMS[action],
@@ -693,10 +701,14 @@ export class Operations {
     let patch: Patch;
     switch (operation.form) {
       case "popover": {
-        let body = await gated(answerBlocks(text, header.id, operation.hasLocation));
+        let body = await gated(
+          answerBlocks(text, header.id, operation.hasLocation, operation.evidence),
+        );
         if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
           untrusted = true;
-          body = await gated(answerBlocks(text, header.id, operation.hasLocation));
+          body = await gated(
+            answerBlocks(text, header.id, operation.hasLocation, operation.evidence),
+          );
         }
         // Check abort synchronously immediately before crossing the non-cancellable boundary.
         signal.throwIfAborted();
@@ -713,10 +725,14 @@ export class Operations {
         return { kind: "popover", body };
       }
       case "insertBlocks": {
-        let blocks = await gated(insertedAnswer(text, header.id, operation.hasLocation));
+        let blocks = await gated(
+          insertedAnswer(text, header.id, operation.hasLocation, operation.evidence),
+        );
         if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
           untrusted = true;
-          blocks = await gated(insertedAnswer(text, header.id, operation.hasLocation));
+          blocks = await gated(
+            insertedAnswer(text, header.id, operation.hasLocation, operation.evidence),
+          );
         }
         patch = {
           ...header,
