@@ -1,3 +1,4 @@
+import { CheckIcon } from "lucide-react";
 import { DropdownMenu as MenuPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.js";
@@ -24,6 +25,18 @@ export function DropdownMenuContent({
   );
 }
 
+export function DropdownMenuLabel({
+  className,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.Label>) {
+  return (
+    <MenuPrimitive.Label
+      className={cn("px-2.5 py-1.5 text-[11.5px] leading-snug text-ink3 select-none", className)}
+      {...props}
+    />
+  );
+}
+
 export function DropdownMenuItem({
   className,
   ...props
@@ -31,11 +44,37 @@ export function DropdownMenuItem({
   return (
     <MenuPrimitive.Item
       className={cn(
-        "flex cursor-default items-center gap-2 rounded-[9px] px-2.5 py-1.5 transition-colors duration-100 outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-ink/8 [&_svg]:size-4 [&_svg]:text-ink2",
+        "flex cursor-default items-center gap-2 rounded-[9px] px-2.5 py-1.5 transition-colors duration-100 outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-ink/8 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink2",
         className,
       )}
       {...props}
     />
+  );
+}
+
+export function DropdownMenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      className={cn(
+        "flex cursor-default items-center gap-2 rounded-[9px] px-2.5 py-1.5 transition-colors duration-100 outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-ink/8",
+        className,
+      )}
+      {...props}
+    >
+      <span
+        className="flex size-4 shrink-0 items-center justify-center text-ink"
+        aria-hidden="true"
+      >
+        <MenuPrimitive.ItemIndicator>
+          <CheckIcon className="size-3.5" />
+        </MenuPrimitive.ItemIndicator>
+      </span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </MenuPrimitive.CheckboxItem>
   );
 }
 

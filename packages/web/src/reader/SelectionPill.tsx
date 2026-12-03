@@ -3,7 +3,7 @@ import type { Action, ConversationSeed } from "@margent/protocol";
 import {
   HighlighterIcon,
   MessageSquarePlusIcon,
-  SparklesIcon,
+  SlidersHorizontalIcon,
   StickyNoteIcon,
   XIcon,
 } from "lucide-react";
@@ -161,6 +161,7 @@ export function SelectionPill({
                 focus
                 closesOnSend
                 label={t(draft.seed ? "chat.follow" : "chat.ask")}
+                placeholder={t(draft.seed ? "chat.followPlaceholder" : "chat.askPlaceholder")}
                 send={onSendAsk}
               />
             </div>
@@ -280,7 +281,7 @@ export function SelectionPill({
                   onOpenRule(selection.anchor.blockId);
                 }}
               >
-                <SparklesIcon className="size-3.5 text-agent" aria-hidden="true" />
+                <SlidersHorizontalIcon className="size-3.5 text-agent" aria-hidden="true" />
                 {t("rules.make")}
               </Button>
             )}

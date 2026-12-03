@@ -588,7 +588,24 @@ test("switching views inside inserted content keeps that passage at the top", as
   page,
   context,
 }) => {
-  await library(context, [inserted("answer", "p3")], { kind: "epub", chapter: bookChapter() });
+  const base = inserted("answer", "p3");
+  const longInserted: Patch = {
+    ...base,
+    blocks: [
+      {
+        type: "callout",
+        id: "answer-callout",
+        blocks: [
+          {
+            type: "paragraph",
+            id: "answer-text",
+            content: [{ type: "text", text: passage.repeat(24) }],
+          },
+        ],
+      },
+    ],
+  };
+  await library(context, [longInserted], { kind: "epub", chapter: bookChapter() });
   await openPages(page, 18);
   /** The leaf and text offset of the first character of the topmost line in view. */
   const atTop = () =>
@@ -1208,4 +1225,100 @@ test("consecutive wheel turns work without moving the pointer and page controls 
   // Keyboard focus inside the page controls reveals them as well.
   await page.getByRole("button", { name: "Next page" }).last().focus();
   await expect.poll(pillOpacity).toBe(1);
+});
+
+test("starting an inserted answer on a passage near the page bottom turns to show it and keeps back navigation", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
+  await openPages(page, 18);
+  await turn(page);
+  const beforePage = await readPage(page);
+  const bottomParagraph = [...beforePage.visible]
+    .reverse()
+    .find((line) => line.leaf.startsWith("p"));
+  if (bottomParagraph === undefined) throw new Error("The page shows no paragraph");
+  const leafId = bottomParagraph.leaf;
+  const text = await page.locator(`[data-block="${leafId}"]`).textContent();
+  const sample = (text ?? "").trim().slice(0, 24);
+  const startOffset = (text ?? "").indexOf(sample);
+  await select(page, leafId, Math.max(0, startOffset), Math.max(0, startOffset) + sample.length);
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+
+  const operation = peer.operation("op-bottom", request);
+  operation.start("insertBlocks", 120);
+
+  const insertedBox = page.locator(".inserted-block.streaming");
+  await expect(insertedBox).toBeVisible();
+  const visibleInBand = await page.evaluate(() => {
+    const doc = document.querySelector<HTMLElement>(".doc");
+    const block = document.querySelector<HTMLElement>(".inserted-block.streaming");
+    if (!doc || !block) return false;
+    const band = doc.getBoundingClientRect();
+    const rect = block.getBoundingClientRect();
+    return rect.height > 0 && rect.top < band.bottom - 8 && rect.bottom > band.top + 8;
+  });
+  expect(visibleInBand).toBe(true);
+
+  operation.output("**Context**\n\nThis passage introduces a recurring observation.");
+  await expect(insertedBox).toContainText("This passage introduces a recurring observation.");
+
+  const committed: Patch = {
+    id: "answer-bottom",
+    anchor: request.selection.anchor,
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    pinned: false,
+    enabled: true,
+    createdAt: 2,
+    kind: "annotation",
+    operation: "insertBlocks",
+    blocks: [
+      {
+        type: "callout",
+        id: "answer-bottom.callout",
+        blocks: [
+          {
+            type: "heading",
+            id: "answer-bottom.h",
+            level: 3,
+            content: [{ type: "text", text: "Context" }],
+          },
+          {
+            type: "paragraph",
+            id: "answer-bottom.p",
+            content: [{ type: "text", text: "This passage introduces a recurring observation." }],
+          },
+        ],
+      },
+    ],
+  };
+  operation.end(
+    { kind: "committed", epoch: "test", sequence: 1 },
+    { operations: [{ type: "add", patch: committed }] },
+  );
+
+  const committedBox = page.locator('[data-block="answer-bottom.callout"]');
+  await expect(committedBox).toBeVisible();
+  const committedInBand = await page.evaluate(() => {
+    const doc = document.querySelector<HTMLElement>(".doc");
+    const block = document.querySelector<HTMLElement>('[data-block="answer-bottom.callout"]');
+    if (!doc || !block) return false;
+    const band = doc.getBoundingClientRect();
+    const rect = block.getBoundingClientRect();
+    return rect.height > 0 && rect.top < band.bottom - 8 && rect.bottom > band.top + 8;
+  });
+  expect(committedInBand).toBe(true);
+
+  // If revealing the block turned forward to the next page, ArrowLeft restores the previous page.
+  const currentNum = await pageNumber(page);
+  if (currentNum > 2) {
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.locator(".page-foot p")).toContainText("Page 2 of about");
+    expect((await readPage(page)).visible[0]).toEqual(beforePage.visible[0]);
+  }
 });

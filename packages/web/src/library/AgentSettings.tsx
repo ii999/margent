@@ -84,12 +84,15 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
           {status?.providers.map((provider) => (
             <li key={provider.id} className="settings-row">
               <span className="min-w-0 flex-1 text-xs">
-                <span className="flex flex-wrap items-center gap-2">
+                <span className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-ink">{provider.name}</span>
+                  <span aria-hidden="true" className="text-ink3">
+                    ·
+                  </span>
                   <span
                     className={cn(
-                      "rounded-full px-2 py-0.5 text-[11px]",
-                      provider.hasCredential ? "bg-accent-tint text-accent" : "bg-chrome text-ink3",
+                      "text-[11.5px]",
+                      provider.hasCredential ? "font-medium text-accent" : "text-ink3",
                     )}
                   >
                     {t(

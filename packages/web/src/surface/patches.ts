@@ -506,12 +506,16 @@ export function decorateChapter(
           element.setAttribute("aria-label", t("patch.author.agent"));
         } else if (element !== null) {
           element.classList.add("inserted-block");
-          addFollow(element, patch);
-          element.append(
+          const actions = document.createElement("div");
+          actions.className = "inserted-block-actions";
+          actions.dataset["len"] = "0";
+          addFollow(actions, patch);
+          actions.append(
             button(t("patch.editDetails"), () => {
               view.inspect(patch);
             }),
           );
+          element.append(actions);
         }
       }
     }

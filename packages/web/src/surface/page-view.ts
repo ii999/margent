@@ -71,6 +71,7 @@ const ATOMS = [
   ".math",
   ".code-language",
   ".rewrite-header",
+  ".inserted-block-actions",
   ".patch-comparison",
   ".blocked-chip",
   "details[open]",

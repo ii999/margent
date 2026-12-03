@@ -68,7 +68,7 @@ export function FolioDialog({
       ...(layer.patches.length > 0
         ? {
             badge: (
-              <span className="rounded-full bg-chrome px-1.5 py-0.5 text-[10.5px] leading-none text-ink2 tabular-nums">
+              <span className="text-[11px] leading-none font-normal text-ink3 tabular-nums">
                 {layer.patches.length}
               </span>
             ),
@@ -130,12 +130,17 @@ export function FolioDialog({
           if (!open) onClose();
         }}
       >
-        <DialogContent size="lg" closeLabel={t("action.close")} className="gap-4">
-          <div className="grid gap-3 pr-8">
-            <div className="grid gap-1">
-              <DialogTitle>{title}</DialogTitle>
-              <DialogDescription>{description}</DialogDescription>
-            </div>
+        <DialogContent
+          size="lg"
+          closeLabel={t("action.close")}
+          className="gap-4"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+          }}
+        >
+          <div className="grid gap-2.5 pr-8">
+            <DialogTitle className="sr-only">{title}</DialogTitle>
             <SegmentedControl
               mode="tabs"
               ariaLabel={t("reader.folioTabs")}
@@ -143,6 +148,9 @@ export function FolioDialog({
               onValueChange={onTabChange}
               options={options}
             />
+            <DialogDescription className={activeTab === "rules" ? undefined : "sr-only"}>
+              {description}
+            </DialogDescription>
           </div>
 
           <div role="tabpanel" className="grid gap-3">
