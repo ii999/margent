@@ -10,6 +10,15 @@ export function isBookKind(kind: InputKind): boolean {
 }
 
 /**
+ * Whether scrolling mode displays one chapter/file at a time instead of concatenating every
+ * chapter sequentially. Markdown folders open one file per view so reading focus, scrubbing,
+ * and navigation stay scoped to the active file.
+ */
+export function isSingleChapterScroll(kind: InputKind): boolean {
+  return kind === "markdownSet";
+}
+
+/**
  * Resolves the active reading view mode for a document:
  * - E-books (`epub`, `azw3`, `mobi`) honor the saved e-book preference (`savedBookView`),
  *   defaulting to `"pages"` when unset.

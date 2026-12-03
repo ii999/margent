@@ -18,14 +18,17 @@ import {
   type ConversationSeed,
   type ConversationSummary,
   type DocumentResponse,
+  type ReadingSearchHit,
   type Rule,
   type RuleParameters,
   type SourcePosition,
 } from "@margent/protocol";
 import {
+  blockText,
   compose,
   createAnchor,
   indexLeafBlocks,
+  isLeafBlock,
   type Anchor,
   type Patch,
   type PatchOperation,
@@ -35,6 +38,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,13 +46,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
-import {
-  DEFAULT_TEXT_SIZE,
-  navigate,
-  TEXT_SIZES,
-  type AppContext,
-  type VersionUpdate,
-} from "../App.js";
+import { navigate, TEXT_SIZES, type AppContext, type VersionUpdate } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
@@ -58,6 +56,7 @@ import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
 import { useReaderMemory } from "../reader-memory.js";
 import { margent, isEditing, shell, type FolioTab } from "../shell.js";
+import { resolveTypography } from "../typography.js";
 import type { TermMarker } from "../surface/explained-terms.js";
 import type { PreviewState, RulePreviews } from "../surface/patches.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
@@ -79,6 +78,8 @@ import {
   type AgentSelection,
 } from "./AgentControls.js";
 import { AppearancePopover } from "./AppearancePopover.js";
+import { ChapterWindow } from "./chapter-window.js";
+import { ReaderFind } from "./ReaderFind.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { Blocks, Conversation, useConversationList, type ChatReader } from "./Conversations.js";
 import { ExplanationCard } from "./ExplanationCard.js";
@@ -87,7 +88,13 @@ import { FolioDialog } from "./FolioDialog.js";
 import { GlossTracker } from "./glosses.js";
 import { IndexPopover } from "./IndexPopover.js";
 import { languageName } from "./languages.js";
-import { historyFor, indexLocations, remember, takeBookmark } from "./locations.js";
+import {
+  bookmarkPosition,
+  forgetBookmark,
+  historyFor,
+  indexLocations,
+  remember,
+} from "./locations.js";
 import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
 import {
   NoteEditorDialog,
@@ -111,7 +118,7 @@ import {
 } from "./rules.js";
 import { currentSelectionBox, SelectionPill, type AnchorBox } from "./SelectionPill.js";
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
-import { isBookKind, resolveViewForm } from "./view-mode.js";
+import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
 /** The outline of the source's latest version, or of an earlier version without a position. */
 function readDocument(sourceId: string, versionId: string | undefined) {
@@ -158,6 +165,7 @@ export function ReaderScreen({
   const [checkNotice, setCheckNotice] = useState<string>();
   const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
   const [tocOpen, setTocOpen] = useState(false);
+  const [tocAnchor, setTocAnchor] = useState<"left" | "center">("left");
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [chromeQuiet, setChromeQuiet] = useState(false);
@@ -206,6 +214,8 @@ export function ReaderScreen({
     origin?: HTMLElement;
     conversationId?: string;
     messageId?: string;
+    match?: ReadingSearchHit;
+    quote?: string;
   }>();
   const [history, setHistory] = useState(() => historyFor(sourceId));
   const [revision, setRevision] = useState(0);
@@ -257,6 +267,12 @@ export function ReaderScreen({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
+  const windowRef = useRef<ChapterWindow | undefined>(undefined);
+  const [loadingChapter, setLoadingChapter] = useState<string>();
+  const [chapterFailures, setChapterFailures] = useState<ReadonlySet<string>>(new Set());
+  const navigation = useRef<
+    { id: string; position?: ViewPosition; flash: boolean; after?: () => void } | undefined
+  >(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>();
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -264,9 +280,23 @@ export function ReaderScreen({
   const pending = useRef<{ position: SourcePosition; timer: number } | undefined>(undefined);
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
-  const textSize = app.preferences.textSize ?? DEFAULT_TEXT_SIZE;
+  const typography = useMemo(
+    () => resolveTypography(app.preferences),
+    [
+      app.preferences.fontFamily,
+      app.preferences.textSize,
+      app.preferences.lineHeight,
+      app.preferences.paragraphSpacing,
+      app.preferences.letterSpacing,
+      app.preferences.contentWidth,
+      app.preferences.textAlign,
+    ],
+  );
+  const textSize = typography.textSize;
   const sourceKind = document_?.source.kind;
   const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
+  const fileSetSource = sourceKind === "markdownSet";
+  const singleChapterScroll = sourceKind !== undefined && isSingleChapterScroll(sourceKind);
   // Session-local override when the reader switches a non-book document out of scrolling mode.
   const [documentViewOverride, setDocumentViewOverride] = useState<ViewForm | undefined>();
   const viewForm: ViewForm =
@@ -296,31 +326,42 @@ export function ReaderScreen({
     () => (source === undefined ? undefined : compose(source, viewLayer)),
     [source, viewLayer],
   );
-  const detached = useMemo(
-    () =>
-      new Set(
-        [...(composed?.patches ?? [])]
-          .filter(([, status]) => status.status === "detached")
-          .map(([id]) => id),
-      ),
-    [composed],
-  );
   const leafIndex = useMemo(
     () => (source === undefined ? undefined : indexLeafBlocks(source)),
     [source],
   );
   const chapterOf = useMemo(
-    () => new Map([...(leafIndex ?? [])].map(([id, entry]) => [id, entry.chapterId])),
-    [leafIndex],
+    () =>
+      new Map(
+        document_?.chapters.flatMap((chapter) =>
+          chapter.blockIds.map((id) => [id, chapter.id] as const),
+        ),
+      ),
+    [document_?.chapters],
   );
-  const documentBlockIds = useMemo(
-    () => (leafIndex === undefined ? [] : [...leafIndex.keys()]),
-    [leafIndex],
-  );
-  const documentOptions = useMemo(
-    () => kindOptions([...(leafIndex?.values() ?? [])].map((entry) => entry.block)),
-    [leafIndex],
-  );
+  const detached = useMemo(() => {
+    const loaded = new Set(source?.chapters.map((chapter) => chapter.id));
+    return new Set(
+      viewLayer.patches
+        .filter((patch) => {
+          if (composed?.patches.get(patch.id)?.status !== "detached") return false;
+          const owner = chapterOf.get(patch.anchor.blockId);
+          return owner === undefined || loaded.has(owner);
+        })
+        .map((patch) => patch.id),
+    );
+  }, [composed, viewLayer, source, chapterOf]);
+  const documentBlockIds = useMemo(() => [...chapterOf.keys()], [chapterOf]);
+  const documentOptions = useMemo((): KindOptions => {
+    const chapters = document_?.chapters ?? [];
+    const gloss = chapters.some((chapter) => chapter.gloss);
+    return {
+      substitution: chapters.some((chapter) => chapter.substitution),
+      gloss,
+      alongside: gloss,
+      codeTranslation: [...new Set(chapters.flatMap((chapter) => chapter.codeTranslation))],
+    };
+  }, [document_?.chapters]);
   const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
   useEffect(() => {
     rules.readingSession = measurement?.id;
@@ -647,6 +688,7 @@ export function ReaderScreen({
       if (chapterRef.current !== current) {
         chapterRef.current = current;
         setChapterId(current);
+        if (!navigation.current) void windowRef.current?.focus(current);
       }
       setReadingBlock(position.blockId);
       if (pending.current !== undefined) {
@@ -661,9 +703,10 @@ export function ReaderScreen({
   );
 
   const renderedViewRef = useRef<typeof patchView>(undefined);
+  const revealedOperationsRef = useRef(new Set<string>());
 
   /** Opens a chapter or scrolls to it in continuous scrolling mode. */
-  const openChapter = useCallback(
+  const showChapter = useCallback(
     (id: string, position?: ViewPosition, flash = false) => {
       const surface = surfaceRef.current;
       if (surface === undefined) {
@@ -673,7 +716,12 @@ export function ReaderScreen({
       if (view === undefined) {
         return;
       }
-      if (surface.form === "scroll" && surface.hasDocument) {
+      if (
+        surface.form === "scroll" &&
+        surface.hasDocument &&
+        renderedViewRef.current === view &&
+        (!surface.singleChapterScroll || chapterRef.current === id)
+      ) {
         chapterRef.current = id;
         setChapterId(id);
         closeMarker();
@@ -700,16 +748,14 @@ export function ReaderScreen({
       closeMarker();
       setChapterId(id);
       renderedViewRef.current = view;
-      surface.show(
-        view.composed.chapters,
-        id,
-        renderContext(sourceId, view.source.id, document_?.source.language, t),
-        surface.fontSize,
-        view,
-      );
+      surface.show(view.composed.chapters, id, context, surface.typography, view);
       if (position !== undefined) {
         surface.scrollTo(position, { flash });
-      } else if (surface.form === "scroll" && id !== view.composed.chapters[0]?.id) {
+      } else if (
+        surface.form === "scroll" &&
+        !surface.singleChapterScroll &&
+        id !== windowRef.current?.outline.chapters[0]?.id
+      ) {
         surface.scrollToChapter(id);
       } else {
         const top = surface.topPosition();
@@ -718,7 +764,24 @@ export function ReaderScreen({
         }
       }
     },
-    [sourceId, document_?.source.language, reportPosition, closeMarker, t],
+    [context, reportPosition, closeMarker],
+  );
+
+  const openChapter = useCallback(
+    (id: string, position?: ViewPosition, flash = false, after?: () => void) => {
+      const view = currentView.current;
+      setLoadingChapter(undefined);
+      if (view?.source.chapters.some((chapter) => chapter.id === id)) {
+        navigation.current = undefined;
+        showChapter(id, position, flash);
+        after?.();
+      } else {
+        setLoadingChapter(id);
+        navigation.current = { id, ...(position && { position }), flash, ...(after && { after }) };
+      }
+      void windowRef.current?.focus(id);
+    },
+    [showChapter],
   );
 
   const followLink = useCallback(
@@ -744,29 +807,47 @@ export function ReaderScreen({
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
 
-  const jump = (blockId: string) => {
-    const chapter = locations.get(blockId)?.chapter;
+  const jump = (blockId: string, offset = 0) => {
+    const chapter = chapterOf.get(blockId);
     if (!chapter || !source) return;
-    const current = position();
-    if (current) {
-      const location = locations.get(current.blockId);
-      setHistory(
-        remember(
-          sourceId,
-          current,
-          surfaceRef.current?.screenOffset(current),
-          source,
-          session.layer,
-          location?.siblings[location.index],
-        ),
-      );
-    }
+    const capture = captureReturn();
     setPreview(undefined);
-    openChapter(chapter.id, { blockId, offset: 0 }, true);
+    openChapter(chapter, { blockId, offset }, true, capture);
+  };
+  const captureReturn = () => {
+    const current = position();
+    if (current && source) {
+      const location = locations.get(current.blockId);
+      const screenOffset = surfaceRef.current?.screenOffset(current);
+      const layer = session.layer;
+      return () => {
+        setHistory(
+          remember(
+            sourceId,
+            current,
+            screenOffset,
+            source,
+            layer,
+            location?.siblings[location.index],
+          ),
+        );
+      };
+    }
+    return undefined;
   };
   const previewLink = (blockId: string, link: HTMLAnchorElement) => {
+    const quote = /^“([\s\S]+)”$/u.exec(link.textContent)?.[1];
     if (link.closest(".location-preview")) {
-      setPreview((current) => current && { ...current, blockId });
+      setPreview(
+        (current) =>
+          current && {
+            blockId,
+            ...(current.origin && { origin: current.origin }),
+            ...(quote && { quote }),
+            ...(current.conversationId && { conversationId: current.conversationId }),
+            ...(current.messageId && { messageId: current.messageId }),
+          },
+      );
       return;
     }
     const host = document.createElement("div");
@@ -781,7 +862,7 @@ export function ReaderScreen({
         ? owner.closest(".patch-row")
         : owner
       )?.after(host);
-    setPreview({ blockId, origin: host });
+    setPreview({ blockId, origin: host, ...(quote && { quote }) });
   };
   const origin = preview?.origin;
   useEffect(
@@ -888,6 +969,9 @@ export function ReaderScreen({
       onPosition: (position) => {
         callbacks.current.reportPosition(position);
       },
+      onChapterNeeded: (id) => {
+        if (!navigation.current) void windowRef.current?.focus(id);
+      },
       onPreview: (id, link) => {
         callbacks.current.previewLink(id, link);
       },
@@ -950,8 +1034,8 @@ export function ReaderScreen({
   }, [closeMarker]);
 
   useEffect(() => {
-    surfaceRef.current?.setFontSize(textSize);
-  }, [textSize]);
+    surfaceRef.current?.setTypography(typography);
+  }, [typography]);
 
   useEffect(() => {
     surfaceRef.current?.setView(viewForm);
@@ -975,14 +1059,14 @@ export function ReaderScreen({
       const number = pageRef.current?.number;
       const result = surface.turn(direction);
       if (result === "moved") return;
-      const chapters = currentView.current?.composed.chapters ?? [];
+      const chapters = windowRef.current?.outline.chapters ?? [];
       const index = chapters.findIndex((chapter) => chapter.id === chapterRef.current);
       const target = chapters[index + direction];
       if (index === -1 || target === undefined) return;
-      openChapter(target.id);
-      if (result === "chapterStart") surface.goToEnd();
-      // The count goes on from the page turned from, rather than from a new estimate.
-      if (number !== undefined) surface.setPageNumber(number + direction);
+      openChapter(target.id, undefined, false, () => {
+        if (result === "chapterStart") surface.goToEnd();
+        if (number !== undefined) surface.setPageNumber(number + direction);
+      });
     },
     [openChapter],
   );
@@ -1136,50 +1220,73 @@ export function ReaderScreen({
       else setState(failure);
     };
     readDocument(sourceId, earlierVersion).then(
-      async (response) => {
-        if (cancelled() || response === null) {
+      (response) => {
+        if (cancelled()) return;
+        if (response === null) {
+          fail(undefined, "notFound");
           return;
         }
         titleRef.current = response.source.title;
-        let failed = false;
-        const requests = response.chapters.map((chapter) =>
-          earlierVersion === undefined
-            ? call("chapter", { sourceId, chapterId: chapter.id }, null)
-            : call(
-                "versionChapter",
-                { sourceId, versionId: earlierVersion, chapterId: chapter.id },
-                null,
-              ),
-        );
-        for (const pending of requests) {
-          void pending.catch((error: unknown) => {
-            if (isSourceRemoved(error)) {
-              fail(error, "failed");
-            } else if (!failed) {
-              failed = true;
-              fail(error, "failed");
-            }
-          });
-        }
-        const answers = await Promise.allSettled(requests);
-        if (cancelled() || answers.some((answer) => answer.status === "rejected")) return;
-        const chapters = answers.flatMap((answer) =>
-          answer.status === "fulfilled" && answer.value !== null ? [answer.value] : [],
-        );
-        const versionId = chapters[0]?.versionId;
-        if (
-          versionId === undefined ||
-          chapters.length !== answers.length ||
-          chapters.some((chapter) => chapter.versionId !== versionId)
-        ) {
+        const first = response.position?.chapterId ?? response.chapters[0]?.id;
+        const target =
+          earlier?.blockId === undefined
+            ? first
+            : (response.chapters.find((chapter) => chapter.blockIds.includes(earlier.blockId ?? ""))
+                ?.id ?? first);
+        if (!target) {
           fail(undefined, "failed");
           return;
         }
-        session.chapters.clear();
-        for (const chapter of chapters) session.chapters.set(chapter.chapter.id, chapter.chapter);
-        setSource({ id: versionId, chapters: [...session.chapters.values()] });
+        surfaceRef.current?.setSingleChapterScroll(isSingleChapterScroll(response.source.kind));
+        surfaceRef.current?.setOutline(response.chapters);
         setDocument(response);
-        setState("ready");
+        setChapterFailures(new Set());
+        const reader = new ChapterWindow(
+          response,
+          earlierVersion !== undefined,
+          (version) => {
+            if (cancelled()) return;
+            setSource(version);
+            setState("ready");
+          },
+          (id, error) => {
+            if (isSourceRemoved(error)) {
+              setRemoved(true);
+              return;
+            }
+            if (cancelled()) return;
+            if (id === target && !chapterRef.current) {
+              if (reconnected()) {
+                setLoadAttempt((attempt) => attempt + 1);
+                return;
+              }
+              setState("failed");
+            }
+            console.warn("Could not load a reading chapter", id, error);
+            setChapterFailures((previous) => new Set([...previous, id]));
+          },
+          (id) => {
+            setChapterFailures((previous) => {
+              if (!previous.has(id)) return previous;
+              const next = new Set(previous);
+              next.delete(id);
+              return next;
+            });
+          },
+        );
+        windowRef.current = reader;
+        const position =
+          earlier?.blockId !== undefined
+            ? { blockId: earlier.blockId, offset: 0 }
+            : response.position;
+        navigation.current = {
+          id: target,
+          ...(position && { position }),
+          flash: earlier?.blockId !== undefined,
+        };
+        setLoadingChapter(target);
+        void reader.focus(target);
+        reader.prefetch(target);
         window.document.title = response.source.title;
         if (reconnected()) refreshDocument();
       },
@@ -1189,8 +1296,10 @@ export function ReaderScreen({
     );
     return () => {
       request.cancelled = true;
+      windowRef.current?.close();
+      windowRef.current = undefined;
     };
-  }, [sourceId, session, loadAttempt, connection, refreshDocument, earlierVersion]);
+  }, [sourceId, loadAttempt, connection, refreshDocument, earlierVersion, earlier?.blockId]);
 
   useEffect(() => {
     let active = true;
@@ -1231,40 +1340,48 @@ export function ReaderScreen({
     };
   }, [connection, sourceId, refreshDocument, earlierVersion]);
 
-  const opened = useRef(false);
-  useEffect(() => {
-    if (document_ === undefined || patchView === undefined || opened.current) {
-      return;
-    }
-    opened.current = true;
-    surfaceRef.current?.setFontSize(textSize);
-    const position = document_.position;
-    const first = document_.chapters[0];
-    const target =
-      earlier?.blockId === undefined || source === undefined
-        ? undefined
-        : indexLeafBlocks(source).get(earlier.blockId);
-    if (target !== undefined && earlier?.blockId !== undefined) {
-      openChapter(target.chapterId, { blockId: earlier.blockId, offset: 0 }, true);
-    } else if (position !== undefined) {
-      openChapter(position.chapterId, { blockId: position.blockId, offset: position.offset });
-    } else if (first !== undefined) {
-      openChapter(first.id);
-    }
-  }, [document_, openChapter, textSize, patchView, earlier?.blockId, source]);
-
-  useEffect(() => {
-    if (
-      composed !== undefined &&
-      patchView !== undefined &&
-      chapterRef.current !== undefined &&
-      renderedViewRef.current !== patchView
-    ) {
+  useLayoutEffect(() => {
+    if (!patchView || !composed) return;
+    const move = navigation.current;
+    if (move && source?.chapters.some((chapter) => chapter.id === move.id)) {
+      navigation.current = undefined;
+      setLoadingChapter(undefined);
+      surfaceRef.current?.setTypography(typography);
+      showChapter(move.id, move.position, move.flash);
+      move.after?.();
+    } else if (chapterRef.current !== undefined && renderedViewRef.current !== patchView) {
+      if (renderedViewRef.current?.layer !== patchView.layer) closeMarker();
       renderedViewRef.current = patchView;
-      closeMarker();
       surfaceRef.current?.update(composed.chapters, context, patchView);
     }
-  }, [composed, context, patchView, closeMarker]);
+    if (!readOnly) {
+      for (const operation of tracker.runningOn(session.versionId)) {
+        if (
+          operation.mine &&
+          operation.form === "insertBlocks" &&
+          !revealedOperationsRef.current.has(operation.id)
+        ) {
+          revealedOperationsRef.current.add(operation.id);
+          surfaceRef.current?.revealBlock(`${PROVISIONAL_PREFIX}${operation.id}`);
+        }
+      }
+    }
+  }, [
+    source,
+    patchView,
+    composed,
+    context,
+    closeMarker,
+    showChapter,
+    typography,
+    readOnly,
+    tracker,
+    session.versionId,
+  ]);
+
+  useEffect(() => {
+    if (chapterId) windowRef.current?.prefetch(chapterId);
+  }, [chapterId, source?.id]);
 
   const stepTextSize = useCallback(
     (direction: 1 | -1): void => {
@@ -1279,6 +1396,19 @@ export function ReaderScreen({
     [textSize, app],
   );
 
+  const toggleToc = useCallback(
+    (anchor: "left" | "center" = "left") => {
+      setAppearanceOpen(false);
+      if (tocOpen && tocAnchor !== anchor) {
+        setTocAnchor(anchor);
+      } else {
+        setTocAnchor(anchor);
+        setTocOpen((open) => !open);
+      }
+    },
+    [tocOpen, tocAnchor],
+  );
+
   const openFolio = useCallback((tab: FolioTab) => {
     setTocOpen(false);
     setAppearanceOpen(false);
@@ -1287,15 +1417,17 @@ export function ReaderScreen({
   }, []);
 
   const goBackHistory = useCallback(() => {
+    surfaceRef.current?.clearMatch();
     const last = history.at(-1);
     if (!last || !source) return;
-    const targetPos = takeBookmark(last, source, session.layer);
+    const targetPos = bookmarkPosition(last, source, session.layer);
     setPreview(undefined);
-    openChapter(targetPos.chapterId, targetPos);
-    if (last.screenOffset !== undefined)
-      surfaceRef.current?.restoreOffset(targetPos, last.screenOffset);
-    setHistory(historyFor(sourceId));
-  }, [history, source, session.layer, openChapter, sourceId]);
+    openChapter(targetPos.chapterId, targetPos, false, () => {
+      if (last.screenOffset !== undefined)
+        surfaceRef.current?.restoreOffset(targetPos, last.screenOffset);
+      setHistory(forgetBookmark(last));
+    });
+  }, [history, source, session.layer, openChapter]);
 
   // Global keyboard shortcuts (undo/redo, Cmd+K palette, Cmd+Shift+O contents, Cmd+J chat).
   useEffect(() => {
@@ -1326,6 +1458,7 @@ export function ReaderScreen({
       } else if (key === "o" && event.shiftKey && !isEditing() && !shell.usesNativeChrome) {
         event.preventDefault();
         setAppearanceOpen(false);
+        setTocAnchor("left");
         setTocOpen((open) => !open);
       } else if (key === "j" && !event.shiftKey && !isEditing() && !readOnly) {
         event.preventDefault();
@@ -1354,6 +1487,7 @@ export function ReaderScreen({
       chapters: chapters.map((chapter, index) => ({
         id: chapter.id,
         title: chapter.title || t("reader.untitledChapter", { number: index + 1 }),
+        ...(chapter.path === undefined ? {} : { path: chapter.path }),
         headings: chapter.headings.filter((heading) => heading.level <= 3),
       })),
       chapterId,
@@ -1365,6 +1499,7 @@ export function ReaderScreen({
       chatOpen,
       view: viewForm,
       isBook: bookSource,
+      isFileSet: fileSetSource,
     });
   }, [
     document_?.source.title,
@@ -1379,6 +1514,7 @@ export function ReaderScreen({
     chatOpen,
     viewForm,
     bookSource,
+    fileSetSource,
     t,
   ]);
 
@@ -1639,7 +1775,7 @@ export function ReaderScreen({
     context,
     position,
     readingSession: measurement?.id,
-    hasLocation: (blockId) => locations.has(blockId),
+    hasLocation: (blockId) => chapterOf.has(blockId),
     onLink: (link) => surfaceRef.current?.followLink(link),
     onBlocked: (chip, conversationId, messageId) => {
       const { left, top, bottom } = chip.element.getBoundingClientRect();
@@ -1652,41 +1788,142 @@ export function ReaderScreen({
     },
   };
 
-  const target = preview && locations.get(preview.blockId);
-  const card = preview && target && (
-    <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
-      <strong className="mb-1 block text-[12.5px] font-semibold text-ink">
-        {target.chapter.title}
-      </strong>
-      <Blocks
-        blocks={target.siblings.slice(Math.max(0, target.index - 1), target.index + 2)}
-        context={context}
-        onLink={chatReader.onLink}
-      />
-      <div className="mt-2.5 flex gap-2">
+  const localTarget = preview && locations.get(preview.blockId);
+  const [previewResult, setPreviewResult] = useState<{
+    blockId: string;
+    location?: NonNullable<typeof localTarget>;
+  }>();
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const previewId = preview?.blockId;
+  useEffect(() => {
+    const reader = windowRef.current;
+    if (!previewId || localTarget || !reader) return;
+    const id = chapterOf.get(previewId);
+    if (!id) {
+      setPreviewResult({ blockId: previewId });
+      return;
+    }
+    let current = true;
+    void reader.read(id).then(
+      (chapter) => {
+        const location = indexLocations({ id: reader.outline.versionId, chapters: [chapter] }).get(
+          previewId,
+        );
+        if (current) setPreviewResult({ blockId: previewId, ...(location && { location }) });
+      },
+      (error: unknown) => {
+        if (!current) return;
+        if (isSourceRemoved(error)) setRemoved(true);
+        else {
+          console.warn("Could not read a passage preview", id, error);
+          setPreviewResult({ blockId: previewId });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [previewId, localTarget, chapterOf, previewAttempt]);
+  const target =
+    localTarget ?? (previewResult?.blockId === previewId ? previewResult?.location : undefined);
+  const originalBlock = target?.siblings[target.index];
+  const originalText =
+    originalBlock && isLeafBlock(originalBlock) ? blockText(originalBlock) : undefined;
+  const quoted = preview?.match?.match ?? preview?.quote;
+  const quoteOffset =
+    preview?.match?.offset ?? (quoted ? originalText?.indexOf(quoted) : undefined);
+  const excerpt =
+    originalText !== undefined &&
+    quoted &&
+    quoteOffset !== undefined &&
+    quoteOffset >= 0 &&
+    originalText.startsWith(quoted, quoteOffset)
+      ? {
+          before: originalText.slice(Math.max(0, quoteOffset - 160), quoteOffset),
+          quote: quoted,
+          after: originalText.slice(quoteOffset + quoted.length, quoteOffset + quoted.length + 160),
+        }
+      : undefined;
+  const card =
+    preview &&
+    (target ? (
+      <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
+        <strong className="mb-1 block text-[12.5px] font-semibold text-ink">
+          {target.chapter.title}
+        </strong>
+        {excerpt ? (
+          <div>
+            <strong>{t("find.kind.source")}</strong>
+            <p>
+              {excerpt.before}
+              <mark>{excerpt.quote}</mark>
+              {excerpt.after}
+            </p>
+          </div>
+        ) : (
+          <Blocks
+            blocks={
+              fiction
+                ? target.siblings.slice(target.index, target.index + 1)
+                : target.siblings.slice(Math.max(0, target.index - 1), target.index + 2)
+            }
+            context={context}
+            onLink={chatReader.onLink}
+          />
+        )}
+        <div className="mt-2.5 flex gap-2">
+          {!preview.match && (
+            <Button
+              size="sm"
+              variant="prominent"
+              className="h-7 rounded-full px-3 text-[12px]"
+              onClick={() => {
+                jump(preview.blockId, excerpt ? quoteOffset : 0);
+              }}
+            >
+              {t("chat.go")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 rounded-full px-2.5 text-[12px]"
+            onClick={() => {
+              setPreview(undefined);
+            }}
+          >
+            {t("action.close")}
+          </Button>
+        </div>
+      </aside>
+    ) : (
+      <aside className="location-preview" role="status" aria-label={t("chat.preview")}>
+        {previewResult?.blockId === preview.blockId ? (
+          <>
+            <span>{t("reader.previewFailed")}</span>
+            <Button
+              size="sm"
+              onClick={() => {
+                setPreviewResult(undefined);
+                setPreviewAttempt((value) => value + 1);
+              }}
+            >
+              {t("reader.retryChapter")}
+            </Button>
+          </>
+        ) : (
+          t("reader.loadingPassage")
+        )}
         <Button
           size="sm"
-          variant="prominent"
-          className="h-7 rounded-full px-3 text-[12px]"
-          onClick={() => {
-            jump(preview.blockId);
-          }}
-        >
-          {t("chat.go")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 rounded-full px-2.5 text-[12px]"
           onClick={() => {
             setPreview(undefined);
           }}
         >
           {t("action.close")}
         </Button>
-      </div>
-    </aside>
-  );
+      </aside>
+    ));
 
   const conversation = (id: string, thread: boolean) => (
     <Conversation
@@ -1714,10 +1951,10 @@ export function ReaderScreen({
             candidate.operation === "conversation" &&
             candidate.conversationId === entry.id,
         );
-    const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
+    const chapter = patch && chapterOf.get(patch.anchor.blockId);
     const status = patch && composed?.patches.get(patch.id)?.status;
     const unavailable =
-      entry.scope === "passage" && (!chapter || status === "collapsed" || status === "detached");
+      entry.scope === "passage" && (!chapter || status === "collapsed" || detached.has(patch.id));
     if (!patch || unavailable) {
       if (entry.patchId !== undefined) measurement?.opened(entry.patchId, "open");
       setActiveChat(entry.id);
@@ -1731,7 +1968,7 @@ export function ReaderScreen({
     ) {
       return;
     }
-    if (chapter) openChapter(chapter.id, { blockId: patch.anchor.blockId, offset: 0 }, true);
+    if (chapter) openChapter(chapter, { blockId: patch.anchor.blockId, offset: 0 }, true);
     setChatOpen(false);
     setThreadToOpen(entry.id);
     measurement?.opened(patch.id, "open");
@@ -1766,6 +2003,7 @@ export function ReaderScreen({
   };
 
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
+  const currentOutlineChapter = index >= 0 ? chapters[index] : undefined;
   const chapterTitle = (id: string): string => {
     const pos = chapters.findIndex((chapter) => chapter.id === id);
     const title = chapters[pos]?.title;
@@ -1777,13 +2015,19 @@ export function ReaderScreen({
   const previous = index > 0 ? chapters[index - 1] : undefined;
   const next = index >= 0 ? chapters[index + 1] : undefined;
 
+  const scrubberBlockIds = useMemo(
+    () => (singleChapterScroll ? (currentOutlineChapter?.blockIds ?? []) : documentBlockIds),
+    [singleChapterScroll, currentOutlineChapter, documentBlockIds],
+  );
   const scrubberChapters = useMemo(
     () =>
-      chapters.map((chapter, idx) => ({
-        id: chapter.id,
-        title: chapter.title || t("reader.untitledChapter", { number: idx + 1 }),
-      })),
-    [chapters, t],
+      singleChapterScroll
+        ? []
+        : chapters.map((chapter, idx) => ({
+            id: chapter.id,
+            title: chapter.title || t("reader.untitledChapter", { number: idx + 1 }),
+          })),
+    [singleChapterScroll, chapters, t],
   );
 
   const inspectedPatch =
@@ -1796,14 +2040,56 @@ export function ReaderScreen({
     update !== undefined ||
     checkNotice !== undefined ||
     app.connectionState !== "connected" ||
-    session.error !== undefined;
+    session.error !== undefined ||
+    chapterFailures.size > 0;
 
   return (
     <div className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+      <ReaderFind
+        app={app}
+        sourceId={sourceId}
+        versionId={earlierVersion}
+        shownVersion={source?.id}
+        ready={state === "ready" && (readOnly || session.ready) && chapterId !== undefined}
+        onVisit={(hit) => {
+          const patchExists = () =>
+            hit.patchId === undefined ||
+            session.layer.patches.some((patch) => patch.id === hit.patchId);
+          if (!patchExists()) {
+            setCheckNotice(t("reader.matchUnavailable"));
+            return;
+          }
+          setPreview(undefined);
+          if (hit.chapterId === null) {
+            if (hit.patchId) setInspected(hit.patchId);
+            return;
+          }
+          const capture = captureReturn();
+          openChapter(
+            hit.chapterId,
+            { blockId: hit.blockId, offset: hit.kind === "source" ? hit.offset : 0 },
+            true,
+            () => {
+              if (!patchExists()) {
+                setCheckNotice(t("reader.matchUnavailable"));
+                return;
+              }
+              capture?.();
+              if (hit.patchId) setInspected(hit.patchId);
+              else if (!surfaceRef.current?.markMatch(hit.blockId, hit.offset, hit.match))
+                setPreview({ blockId: hit.blockId, match: hit });
+            },
+          );
+        }}
+      />
       <ReaderChrome
         title={document_?.source.title}
         authors={document_?.source.authors ?? []}
         chapterTitle={currentChapterTitle}
+        chapterPath={currentOutlineChapter?.path}
+        chapterIndex={index}
+        chapterCount={chapters.length}
+        isFileSet={fileSetSource}
         readOnly={readOnly}
         canGoBack={history.length > 0}
         tocOpen={tocOpen}
@@ -1817,10 +2103,7 @@ export function ReaderScreen({
           navigate({ screen: "library" });
         }}
         onGoBack={goBackHistory}
-        onToggleToc={() => {
-          setAppearanceOpen(false);
-          setTocOpen((open) => !open);
-        }}
+        onToggleToc={toggleToc}
         onToggleAppearance={() => {
           setTocOpen(false);
           setAppearanceOpen((open) => !open);
@@ -1840,6 +2123,8 @@ export function ReaderScreen({
         <>
           <IndexPopover
             open={tocOpen}
+            anchor={tocAnchor}
+            isFileSet={fileSetSource}
             chapters={chapters}
             current={chapterId}
             onSelect={(chapter, blockId) => {
@@ -1900,6 +2185,31 @@ export function ReaderScreen({
               </div>
             </GlassPill>
           )}
+          {[...chapterFailures].map((id) => {
+            const index = chapters.findIndex((chapter) => chapter.id === id);
+            const title = chapterTitle(id);
+            return (
+              <div key={id} className="mx-auto flex items-center gap-3 text-sm" role="alert">
+                <span>{t("reader.chapterFailed", { chapter: title })}</span>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (navigation.current?.id === id || !chapterRef.current)
+                      void windowRef.current?.focus(id);
+                    else if (
+                      Math.abs(
+                        chapters.findIndex((chapter) => chapter.id === chapterRef.current) - index,
+                      ) <= 1
+                    )
+                      windowRef.current?.prefetch(chapterRef.current);
+                    else openChapter(id);
+                  }}
+                >
+                  {t("reader.retryChapter")}
+                </Button>
+              </div>
+            );
+          })}
           <ConnectionNotice state={app.connectionState} />
           {session.error !== undefined && (
             <p
@@ -1912,6 +2222,14 @@ export function ReaderScreen({
         </div>
       )}
 
+      {loadingChapter && !chapterFailures.has(loadingChapter) && (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-x-0 bottom-4 z-30 mx-auto w-max max-w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink2"
+        >
+          {t("reader.loadingChapter", { chapter: chapterTitle(loadingChapter) })}
+        </div>
+      )}
       <div ref={containerRef} className="reader-scroll relative min-h-0 flex-1">
         {state === "notFound" && (
           <p className="mt-28 text-center text-ink2">{t("reader.notFound")}</p>
@@ -1931,6 +2249,71 @@ export function ReaderScreen({
           }
         >
           <div ref={hostRef} />
+          {state === "ready" &&
+            viewForm === "scroll" &&
+            singleChapterScroll &&
+            (previous !== undefined || next !== undefined) && (
+              <nav
+                aria-label={t("reader.fileNavigation")}
+                className="mx-auto mt-14 grid w-full grid-cols-1 gap-3 border-t border-line pt-6 sm:grid-cols-2"
+                style={{ maxWidth: `${String(typography.contentWidthPx)}px` }}
+              >
+                {previous !== undefined ? (
+                  <button
+                    type="button"
+                    className="group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    onClick={() => {
+                      openChapter(previous.id);
+                    }}
+                  >
+                    <ChevronLeftIcon
+                      className="size-4 shrink-0 text-ink3 transition-transform group-hover:-translate-x-0.5 group-hover:text-ink"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-ink3">
+                        {t("reader.previousFile")}
+                      </span>
+                      <span className="block truncate text-[13.5px] font-medium text-ink">
+                        {chapterTitle(previous.id)}
+                      </span>
+                      {previous.path !== undefined && (
+                        <span className="block truncate text-[11.5px] text-ink3">
+                          {previous.path}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="hidden sm:block" aria-hidden="true" />
+                )}
+                {next !== undefined && (
+                  <button
+                    type="button"
+                    className="group flex min-w-0 cursor-pointer items-center justify-end gap-2.5 rounded-[12px] px-3 py-2.5 text-right transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    onClick={() => {
+                      openChapter(next.id);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-ink3">
+                        {t("reader.nextFile")}
+                      </span>
+                      <span className="block truncate text-[13.5px] font-medium text-ink">
+                        {chapterTitle(next.id)}
+                      </span>
+                      {next.path !== undefined && (
+                        <span className="block truncate text-[11.5px] text-ink3">{next.path}</span>
+                      )}
+                    </span>
+                    <ChevronRightIcon
+                      className="size-4 shrink-0 text-ink3 transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
+                      aria-hidden="true"
+                    />
+                  </button>
+                )}
+              </nav>
+            )}
         </div>
         {state === "ready" && viewForm === "pages" && (
           <PageControls
@@ -1944,7 +2327,7 @@ export function ReaderScreen({
 
       <ReadingScrubber
         containerRef={containerRef}
-        blockIds={documentBlockIds}
+        blockIds={scrubberBlockIds}
         chapters={scrubberChapters}
         patches={session.layer.patches}
         visible={state === "ready" && viewForm === "scroll"}
@@ -2135,7 +2518,8 @@ export function ReaderScreen({
         error={chats.error}
         layer={session.layer}
         composed={composed}
-        locations={locations}
+        chapterOf={chapterOf}
+        detached={detached}
         renderConversation={(id) => conversation(id, false)}
         onNewChat={() => {
           setNewChat(true);
@@ -2155,6 +2539,9 @@ export function ReaderScreen({
       <CommandPalette
         open={commandsOpen}
         chapters={chapters}
+        onOpenFind={() => {
+          app.openFind();
+        }}
         readOnly={readOnly}
         view={viewForm}
         preferences={app.preferences}
@@ -2175,7 +2562,7 @@ export function ReaderScreen({
           if (!readOnly) setChatOpen((open) => !open);
         }}
         onToggleContents={() => {
-          setTocOpen((open) => !open);
+          toggleToc("left");
         }}
         onBackToLibrary={() => {
           navigate({ screen: "library" });
@@ -2183,6 +2570,11 @@ export function ReaderScreen({
       />
 
       {preview?.origin && createPortal(card, preview.origin)}
+      {preview?.match && (
+        <div className="fixed bottom-5 right-5 z-40 max-h-[50vh] max-w-[min(34rem,90vw)] overflow-auto">
+          {card}
+        </div>
+      )}
       {openMarker && openTerm && memoryVersion && (
         <ExplanationCard
           entry={openTerm}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InputKind } from "@margent/protocol";
-import { isBookKind, resolveViewForm } from "./view-mode.js";
+import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
 describe("view mode resolution", () => {
   it("classifies EPUB, AZW3, and MOBI as e-books and other inputs as documents", () => {
@@ -25,6 +25,13 @@ describe("view mode resolution", () => {
       expect(resolveViewForm(kind, "scroll")).toBe("scroll");
       expect(resolveViewForm(kind, "pages", "pages")).toBe("pages");
       expect(resolveViewForm(kind, "pages", "scroll")).toBe("scroll");
+    }
+  });
+
+  it("enables single-chapter scrolling only for multi-file Markdown folders", () => {
+    expect(isSingleChapterScroll("markdownSet")).toBe(true);
+    for (const kind of ["epub", "azw3", "mobi", "markdown", "plainText", "webPage"] as const) {
+      expect(isSingleChapterScroll(kind)).toBe(false);
     }
   });
 });

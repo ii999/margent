@@ -16,7 +16,7 @@ import {
   type Transaction,
 } from "@margent/document";
 import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
-import { termKey } from "@margent/protocol";
+import { outlineOf, termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
   AgentStatus,
@@ -26,6 +26,7 @@ import type {
   MeasurementExport,
   MeasurementReport,
   MeasurementsRequest,
+  SourcePosition,
   Period,
   ReadingWindow,
   Rule,
@@ -353,8 +354,11 @@ export async function library(
   patches: readonly Patch[] = [],
   options: {
     readonly kind?: InputKind;
+    readonly cover?: string;
+    readonly coverStatus?: number;
     readonly chapter?: Chapter;
     readonly otherChapters?: readonly Chapter[];
+    readonly position?: SourcePosition;
     readonly flagged?: readonly FlaggedPassage[];
     readonly scan?: ScanStatus;
     readonly profile?: readonly ProfileEntry[];
@@ -423,6 +427,7 @@ export async function library(
     fiction: false,
     fictionBasis: "importer",
     scan: options.scan ?? { state: "complete", flagged: flagged.length },
+    ...(options.cover === undefined ? {} : { cover: options.cover }),
   };
   let settings: Settings = {
     library: "/library",
@@ -665,7 +670,7 @@ export async function library(
           json: {
             source: sourceSummary,
             versionId: version.id,
-            chapters: version.chapters.map((ch) => ({ id: ch.id, title: ch.title, headings: [] })),
+            chapters: version.chapters.map(outlineOf),
             flagged: [],
           },
         });
@@ -686,6 +691,34 @@ export async function library(
       );
     } else if (path === `/api/sources/${sourceId}/update` && method === "POST") {
       await route.fulfill({ json: updateAnswer });
+    } else if (path === `/api/sources/${sourceId}/trust` && method === "PUT") {
+      const body = route.request().postDataJSON() as { trust: "ownWriting" | "untrusted" | null };
+      sourceSummary = {
+        ...sourceSummary,
+        trust: body.trust ?? "untrusted",
+        trustBasis: body.trust === null ? "default" : "source",
+      };
+      broadcast({ type: "libraryChanged" });
+      await route.fulfill({ json: { source: sourceSummary } });
+    } else if (path === `/api/sources/${sourceId}/fiction` && method === "PUT") {
+      const body = route.request().postDataJSON() as { fiction: boolean | null };
+      sourceSummary = {
+        ...sourceSummary,
+        fiction: body.fiction ?? false,
+        fictionBasis: body.fiction === null ? "importer" : "source",
+      };
+      broadcast({ type: "libraryChanged" });
+      await route.fulfill({ json: { source: sourceSummary } });
+    } else if (path.includes("/assets/") && method === "GET") {
+      if (options.coverStatus !== undefined && options.coverStatus !== 200) {
+        await route.fulfill({ status: options.coverStatus, json: { error: "notFound" } });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="#2c5f5a"/><rect x="24" y="36" width="152" height="228" fill="none" stroke="#f4ecdc" stroke-width="4"/></svg>',
+        });
+      }
     } else if (
       path === `/api/sources/${sourceId}` &&
       method === "GET" &&
@@ -1139,7 +1172,8 @@ export async function library(
         json: {
           source: sourceSummary,
           versionId: current,
-          chapters: chapters.map((ch) => ({ id: ch.id, title: ch.title, headings: [] })),
+          chapters: chapters.map(outlineOf),
+          ...(options.position && { position: options.position }),
           flagged,
         },
       });

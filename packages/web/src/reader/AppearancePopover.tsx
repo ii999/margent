@@ -1,4 +1,4 @@
-import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { MAX_TEXT_SIZE, MIN_TEXT_SIZE } from "../App.js";
 import { Button } from "../components/ui/button.js";
@@ -10,10 +10,23 @@ import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import type { Preferences } from "../shell.js";
 import type { ViewForm } from "../surface/surface.js";
+import {
+  CONTENT_WIDTH_PRESETS,
+  DEFAULT_TYPOGRAPHY_PREFERENCES,
+  FONT_FAMILIES,
+  FONT_STACKS,
+  isDefaultTypography,
+  LETTER_SPACING_PRESETS,
+  LINE_HEIGHT_PRESETS,
+  PARAGRAPH_SPACING_PRESETS,
+  resolveTypography,
+  TEXT_ALIGN_PRESETS,
+} from "../typography.js";
 
 /**
  * Floating Liquid Glass `Aa` appearance popover unifying paper theme swatches, accent and agent
- * annotation color palettes, text size stepper, reading view mode, and inline patch style selectors.
+ * annotation color palettes, reading typeface and spacing controls, reading view mode, and inline
+ * patch style selectors.
  */
 export function AppearancePopover({
   open,
@@ -65,6 +78,8 @@ export function AppearancePopover({
   if (!open) return null;
 
   const theme = resolveTheme(preferences.theme);
+  const typography = resolveTypography(preferences);
+  const typographyDefault = isDefaultTypography(preferences);
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
 
@@ -73,10 +88,10 @@ export function AppearancePopover({
       ref={containerRef}
       role="dialog"
       aria-label={t("reader.theme")}
-      className="fixed top-[56px] left-3.5 z-40 w-[min(328px,calc(100vw-28px))] sm:left-[124px]"
+      className="fixed top-[56px] left-3.5 z-40 w-[min(340px,calc(100vw-28px))] sm:left-[124px]"
     >
       <GlassSurface radius={20} className="block w-full p-3.5">
-        <div className="grid w-full gap-3.5">
+        <div className="grid max-h-[calc(100vh-84px)] w-full gap-3.5 overflow-y-auto overscroll-contain pr-0.5">
           <div className="grid gap-1.5">
             <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
               {t("reader.theme")}
@@ -135,102 +150,250 @@ export function AppearancePopover({
             }}
           />
 
-          <div className="grid gap-1.5">
+          <div className="grid gap-3 border-t border-line pt-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-                {t("reader.textSize")}
+                {t("appearance.typography")}
               </span>
-              <span className="text-[12px] font-medium text-ink2 tabular-nums">
-                {String(textSize)} px
-              </span>
+              {!typographyDefault && (
+                <button
+                  type="button"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-ink2 transition-colors hover:bg-ink/6 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  onClick={() => {
+                    onSetPreferences(DEFAULT_TYPOGRAPHY_PREFERENCES);
+                  }}
+                >
+                  <RotateCcwIcon className="size-3" aria-hidden="true" />
+                  <span>{t("appearance.resetTypography")}</span>
+                </button>
+              )}
             </div>
-            <GlassInset className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-full p-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 rounded-full text-ink"
-                aria-label={t("reader.smallerText")}
-                title={t("reader.smallerText")}
-                disabled={textSize <= MIN_TEXT_SIZE}
-                onClick={() => {
-                  onStepTextSize(-1);
-                }}
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">{t("appearance.font")}</span>
+              <div
+                role="radiogroup"
+                aria-label={t("appearance.font")}
+                className="grid grid-cols-5 gap-1"
               >
-                <MinusIcon className="size-3.5" />
-                <span className="font-serif text-[12px]">A</span>
-              </Button>
-              <span className="h-4 w-px bg-line" aria-hidden="true" />
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 rounded-full text-ink"
-                aria-label={t("reader.largerText")}
-                title={t("reader.largerText")}
-                disabled={textSize >= MAX_TEXT_SIZE}
-                onClick={() => {
-                  onStepTextSize(1);
+                {FONT_FAMILIES.map((family) => {
+                  const selected = typography.fontFamily === family;
+                  return (
+                    <button
+                      key={family}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={cn(
+                        "flex cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-1 py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+                        selected
+                          ? "border-accent bg-accent-tint/70 text-ink"
+                          : "border-line bg-surface/65 text-ink2 hover:border-line-strong hover:text-ink",
+                      )}
+                      onClick={() => {
+                        onSetPreferences({ fontFamily: family });
+                      }}
+                    >
+                      <span
+                        className="text-[15px] leading-tight"
+                        style={{ fontFamily: FONT_STACKS[family] }}
+                      >
+                        {t("appearance.fontPreview")}
+                      </span>
+                      <span className="max-w-full truncate text-[10.5px] font-medium">
+                        {t(`appearance.font.${family}`)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-ink2">{t("reader.textSize")}</span>
+                <span className="text-[12px] font-medium text-ink2 tabular-nums">
+                  {String(textSize)} px
+                </span>
+              </div>
+              <GlassInset className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-full p-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 rounded-full text-ink"
+                  aria-label={t("reader.smallerText")}
+                  title={t("reader.smallerText")}
+                  disabled={textSize <= MIN_TEXT_SIZE}
+                  onClick={() => {
+                    onStepTextSize(-1);
+                  }}
+                >
+                  <MinusIcon className="size-3.5" />
+                  <span className="font-serif text-[12px]">A</span>
+                </Button>
+                <span className="h-4 w-px bg-line" aria-hidden="true" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 rounded-full text-ink"
+                  aria-label={t("reader.largerText")}
+                  title={t("reader.largerText")}
+                  disabled={textSize >= MAX_TEXT_SIZE}
+                  onClick={() => {
+                    onStepTextSize(1);
+                  }}
+                >
+                  <span className="font-serif text-[15px]">A</span>
+                  <PlusIcon className="size-3.5" />
+                </Button>
+              </GlassInset>
+            </div>
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">
+                {t("appearance.lineHeight")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("appearance.lineHeight")}
+                fullWidth
+                value={typography.lineHeight}
+                onValueChange={(lineHeight) => {
+                  onSetPreferences({ lineHeight });
                 }}
-              >
-                <span className="font-serif text-[15px]">A</span>
-                <PlusIcon className="size-3.5" />
-              </Button>
-            </GlassInset>
+                options={LINE_HEIGHT_PRESETS.map((preset) => ({
+                  value: preset,
+                  label: t(`appearance.lineHeight.${preset}`),
+                }))}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">
+                {t("appearance.paragraphSpacing")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("appearance.paragraphSpacing")}
+                fullWidth
+                value={typography.paragraphSpacing}
+                onValueChange={(paragraphSpacing) => {
+                  onSetPreferences({ paragraphSpacing });
+                }}
+                options={PARAGRAPH_SPACING_PRESETS.map((preset) => ({
+                  value: preset,
+                  label: t(`appearance.paragraphSpacing.${preset}`),
+                }))}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">
+                {t("appearance.letterSpacing")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("appearance.letterSpacing")}
+                fullWidth
+                value={typography.letterSpacing}
+                onValueChange={(letterSpacing) => {
+                  onSetPreferences({ letterSpacing });
+                }}
+                options={LETTER_SPACING_PRESETS.map((preset) => ({
+                  value: preset,
+                  label: t(`appearance.letterSpacing.${preset}`),
+                }))}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">
+                {t("appearance.contentWidth")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("appearance.contentWidth")}
+                fullWidth
+                value={typography.contentWidth}
+                onValueChange={(contentWidth) => {
+                  onSetPreferences({ contentWidth });
+                }}
+                options={CONTENT_WIDTH_PRESETS.map((preset) => ({
+                  value: preset,
+                  label: t(`appearance.contentWidth.${preset}`),
+                }))}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-ink2">{t("appearance.textAlign")}</span>
+              <SegmentedControl
+                ariaLabel={t("appearance.textAlign")}
+                fullWidth
+                value={typography.textAlign}
+                onValueChange={(textAlign) => {
+                  onSetPreferences({ textAlign });
+                }}
+                options={TEXT_ALIGN_PRESETS.map((preset) => ({
+                  value: preset,
+                  label: t(`appearance.textAlign.${preset}`),
+                }))}
+              />
+            </div>
           </div>
 
-          <div className="grid gap-1.5">
-            <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-              {t("reader.view")}
-            </span>
-            <SegmentedControl
-              ariaLabel={t("reader.view")}
-              fullWidth
-              value={view}
-              onValueChange={(next) => {
-                onSetView(next);
-              }}
-              options={[
-                { value: "scroll", label: t("reader.view.scroll") },
-                { value: "pages", label: t("reader.view.pages") },
-              ]}
-            />
-          </div>
+          <div className="grid gap-3 border-t border-line pt-3">
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+                {t("reader.view")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("reader.view")}
+                fullWidth
+                value={view}
+                onValueChange={(next) => {
+                  onSetView(next);
+                }}
+                options={[
+                  { value: "scroll", label: t("reader.view.scroll") },
+                  { value: "pages", label: t("reader.view.pages") },
+                ]}
+              />
+            </div>
 
-          <div className="grid gap-1.5">
-            <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-              {t("patch.insertedStyle")}
-            </span>
-            <SegmentedControl
-              ariaLabel={t("patch.insertedStyle")}
-              fullWidth
-              value={insertedStyle}
-              onValueChange={(next) => {
-                onSetPreferences({ insertedBlockStyle: next });
-              }}
-              options={[
-                { value: "rule", label: t("patch.style.rule") },
-                { value: "sheet", label: t("patch.style.sheet") },
-                { value: "indented", label: t("patch.style.indented") },
-              ]}
-            />
-          </div>
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+                {t("patch.insertedStyle")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("patch.insertedStyle")}
+                fullWidth
+                value={insertedStyle}
+                onValueChange={(next) => {
+                  onSetPreferences({ insertedBlockStyle: next });
+                }}
+                options={[
+                  { value: "rule", label: t("patch.style.rule") },
+                  { value: "sheet", label: t("patch.style.sheet") },
+                  { value: "indented", label: t("patch.style.indented") },
+                ]}
+              />
+            </div>
 
-          <div className="grid gap-1.5">
-            <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-              {t("patch.noteStyle")}
-            </span>
-            <SegmentedControl
-              ariaLabel={t("patch.noteStyle")}
-              fullWidth
-              value={noteStyle}
-              onValueChange={(next) => {
-                onSetPreferences({ marginNoteStyle: next });
-              }}
-              options={[
-                { value: "rule", label: t("patch.style.rule") },
-                { value: "card", label: t("patch.style.card") },
-                { value: "plain", label: t("patch.style.plain") },
-              ]}
-            />
+            <div className="grid gap-1.5">
+              <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+                {t("patch.noteStyle")}
+              </span>
+              <SegmentedControl
+                ariaLabel={t("patch.noteStyle")}
+                fullWidth
+                value={noteStyle}
+                onValueChange={(next) => {
+                  onSetPreferences({ marginNoteStyle: next });
+                }}
+                options={[
+                  { value: "rule", label: t("patch.style.rule") },
+                  { value: "card", label: t("patch.style.card") },
+                  { value: "plain", label: t("patch.style.plain") },
+                ]}
+              />
+            </div>
           </div>
         </div>
       </GlassSurface>

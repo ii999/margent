@@ -1,10 +1,4 @@
-import {
-  applyTransaction,
-  emptyLayer,
-  type Chapter,
-  type PatchLayer,
-  type Transaction,
-} from "@margent/document";
+import { applyTransaction, emptyLayer, type PatchLayer, type Transaction } from "@margent/document";
 import type {
   ClientMessage,
   LayerMessage,
@@ -22,9 +16,8 @@ interface Transport {
   submit(body: SubmitTransactionRequest): Promise<unknown>;
 }
 
-/** A window's authoritative layer copy, chapter cache, and transaction history. */
+/** A window's authoritative layer copy and transaction history. */
 export class LayerSession {
-  readonly chapters = new Map<string, Chapter>();
   readonly #listeners = new Set<() => void>();
   readonly #transport: Transport;
   readonly #sourceId: string;
@@ -84,7 +77,6 @@ export class LayerSession {
     if (message.type === "layerSnapshot") {
       if (message.snapshot.sourceId !== this.#sourceId) return;
       if (this.#snapshot !== undefined && this.#snapshot.versionId !== message.snapshot.versionId) {
-        this.chapters.clear();
         this.#undo = [];
         this.#redo = [];
       }

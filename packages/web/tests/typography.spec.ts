@@ -1,0 +1,199 @@
+import { expect, test } from "@playwright/test";
+import type { Chapter } from "@margent/document";
+import type { InputKind } from "@margent/protocol";
+import { header, library, sourceId } from "./library.js";
+
+function sampleChapter(): Chapter {
+  return {
+    id: "ch-1",
+    title: "Typography Sample",
+    blocks: [
+      {
+        id: "h1",
+        type: "heading",
+        level: 2,
+        content: [{ type: "text", text: "Section One" }],
+      },
+      {
+        id: "p0",
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "The reader follows a passage as font choice, line height, paragraph spacing, letter tracking, and measure adjust across supported reading formats. ",
+          },
+        ],
+      },
+      {
+        id: "code1",
+        type: "codeListing",
+        language: "typescript",
+        code: "const ratio = 1.6;\nconsole.log(ratio);",
+      },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `p${String(index + 1)}`,
+        type: "paragraph" as const,
+        content: [
+          {
+            type: "text" as const,
+            text: `${String(index + 1)}. The reader follows a passage in paragraph ${String(index + 2)} across supported formats in scrolling and paginated views. ${"Typography stays readable in both views. ".repeat(3)}`,
+          },
+        ],
+      })),
+    ],
+  };
+}
+
+for (const kind of ["epub", "markdown", "webPage"] as const satisfies readonly InputKind[]) {
+  test(`applies font, spacing, width, alignment, and reset cleanly for ${kind}`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await library(
+      context,
+      [
+        {
+          ...header("note", "p0", "reader"),
+          kind: "annotation",
+          operation: "marginNote",
+          note: [{ id: "note-p", type: "paragraph", content: [{ type: "text", text: "A note." }] }],
+        },
+        {
+          ...header("ins", "p1", "agent"),
+          kind: "annotation",
+          operation: "insertBlocks",
+          blocks: [
+            {
+              id: "ins-callout",
+              type: "callout",
+              blocks: [
+                {
+                  id: "ins-p",
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Agent commentary stays distinct." }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      { kind, chapter: sampleChapter() },
+    );
+
+    await page.goto(`/#/read/${sourceId}`);
+    await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+    // Open the Aa appearance popover.
+    await page.getByRole("button", { name: "Theme" }).click();
+    const popover = page.getByRole("dialog", { name: "Theme" });
+    await expect(popover).toBeVisible();
+
+    // Select a sans font, loose line spacing, wide paragraph spacing, relaxed letter spacing, wide page width, and justified text.
+    await popover.getByRole("radio", { name: /Avenir/u }).click();
+    await popover
+      .getByRole("radiogroup", { name: "Line spacing" })
+      .getByRole("radio", { name: "2.0" })
+      .click();
+    await popover
+      .getByRole("radiogroup", { name: "Paragraph spacing" })
+      .getByRole("radio", { name: "Wide" })
+      .click();
+    await popover
+      .getByRole("radiogroup", { name: "Letter spacing" })
+      .getByRole("radio", { name: "Wide" })
+      .click();
+    await popover
+      .getByRole("radiogroup", { name: "Page width" })
+      .getByRole("radio", { name: "Wide" })
+      .click();
+    await popover
+      .getByRole("radiogroup", { name: "Alignment" })
+      .getByRole("radio", { name: "Justify" })
+      .click();
+
+    const styles = await page.evaluate(() => {
+      const doc = document.querySelector(".doc");
+      const para = document.querySelector('[data-block="p2"]');
+      const code = document.querySelector('[data-block="code1"] pre, pre[data-block="code1"]');
+      const agent = document.querySelector('.inserted-block[data-author="agent"] p');
+      const reader = document.querySelector('.margin-note[data-author="reader"]');
+      if (!doc || !para || !code || !agent || !reader) {
+        throw new Error(
+          `Missing rendered elements: doc=${String(Boolean(doc))} para=${String(Boolean(para))} code=${String(Boolean(code))} agent=${String(Boolean(agent))} reader=${String(Boolean(reader))}`,
+        );
+      }
+      const docStyle = getComputedStyle(doc);
+      const paraStyle = getComputedStyle(para);
+      const codeStyle = getComputedStyle(code);
+      const agentStyle = getComputedStyle(agent);
+      return {
+        fontFamily: docStyle.fontFamily,
+        maxWidth: docStyle.maxWidth,
+        paraFontSize: Number.parseFloat(paraStyle.fontSize),
+        agentFontSize: Number.parseFloat(agentStyle.fontSize),
+        lineHeight: Number.parseFloat(paraStyle.lineHeight),
+        marginBottom: Number.parseFloat(paraStyle.marginBottom),
+        letterSpacing: Number.parseFloat(paraStyle.letterSpacing),
+        textAlign: paraStyle.textAlign,
+        codeLetterSpacing: codeStyle.letterSpacing,
+        agentTextAlign: agentStyle.textAlign,
+        distinctAuthorFonts: new Set([
+          paraStyle.fontFamily,
+          agentStyle.fontFamily,
+          getComputedStyle(reader).fontFamily,
+        ]).size,
+      };
+    });
+
+    expect(styles.fontFamily).toContain("Avenir Next");
+    expect(styles.maxWidth).toBe("800px");
+    expect(styles.agentFontSize).toBeCloseTo(styles.paraFontSize - 2, 1);
+    expect(styles.lineHeight).toBeCloseTo(36, 0);
+    expect(styles.marginBottom).toBeCloseTo(18 * 1.35, 0);
+    expect(styles.letterSpacing).toBeGreaterThan(0.5);
+    expect(styles.textAlign).toBe("justify");
+    expect(styles.codeLetterSpacing).toBe("normal");
+    expect(styles.agentTextAlign).toBe("start");
+    expect(styles.distinctAuthorFonts).toBe(3);
+
+    // Reset restores every typography property to defaults.
+    await popover.getByRole("button", { name: "Reset" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-font-family", "serif");
+    await expect(page.locator("html")).toHaveAttribute("data-line-height", "standard");
+    await expect(page.locator("html")).toHaveAttribute("data-paragraph-spacing", "standard");
+    await expect(page.locator("html")).toHaveAttribute("data-letter-spacing", "normal");
+    await expect(page.locator("html")).toHaveAttribute("data-content-width", "standard");
+    await expect(page.locator("html")).toHaveAttribute("data-text-align", "start");
+  });
+}
+
+test("changing typography in paginated mode repaginates cleanly without clipping", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await library(context, [], { kind: "epub", chapter: sampleChapter() });
+
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
+  await expect(page.locator(".page-foot")).toContainText("Page 1 of about");
+
+  const initialFoot = await page.locator(".page-foot p").textContent();
+
+  await page.evaluate(() => {
+    window.margent?.preferencesChanged({
+      fontFamily: "mono",
+      lineHeight: "loose",
+      paragraphSpacing: "wide",
+      contentWidth: "narrow",
+    });
+  });
+
+  await expect(page.locator("html")).toHaveAttribute("data-font-family", "mono");
+  await expect(page.locator(".page-foot p")).not.toHaveText(initialFoot ?? "");
+
+  // Advancing a page still lands cleanly inside the chapter.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".page-foot")).toContainText("Page 2 of about");
+});
