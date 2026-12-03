@@ -12,12 +12,10 @@ import {
   type Transaction,
   type Patch,
   anchorPosition,
-  blockText,
   childBlocks,
   isLeafBlock,
   resolvePosition,
   type Block,
-  type Chapter,
   type SourceVersion,
 } from "@margent/document";
 import {
@@ -28,8 +26,8 @@ import {
   type FlaggedPassage,
   type ImportInput,
   type ImportResponse,
-  type OutlineChapter,
-  type OutlineHeading,
+  type InputKind,
+  outlineOf,
   type ScanStatus,
   type SourcePosition,
   type SourceSummary,
@@ -42,7 +40,12 @@ import {
 import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
 import { assetDigest } from "../import/assets.js";
-import { importSource, trustOfPath } from "../import/index.js";
+import {
+  extractCoverFromOriginal,
+  importSource,
+  trustOfPath,
+  type Asset,
+} from "../import/index.js";
 import {
   compareTimestamps,
   compareStamped,
@@ -102,6 +105,7 @@ import type { CallUsage } from "../agent/runtime.js";
 /** The number of block trees kept in memory for the documents that are being read. */
 const OPEN_VERSIONS = 4;
 const DELETED_FETCHED_BYTES = 256 * 1024 * 1024;
+const LEGACY_COVER_CACHE_BYTES = 32 * 1024 * 1024;
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -173,6 +177,13 @@ export class Library {
   /** Images deleted from disk whose bytes may still be needed by undo or redo, most recent last. */
   readonly #deletedFetched = new Map<string, Uint8Array>();
   #deletedFetchedBytes = 0;
+  /** Cover asset names extracted from originals of legacy e-book versions, by `source/version`. */
+  readonly #legacyCoverNames = new Map<string, string | null>();
+  /** Extracted cover assets of legacy e-book versions, most recent last, capped in memory. */
+  readonly #legacyCoverBytes = new Map<string, Asset>();
+  #legacyCoverCacheBytes = 0;
+  /** In-flight legacy cover extractions, by `source/version`. */
+  readonly #legacyCoverLoads = new Map<string, Promise<Asset | undefined>>();
   /** Newly fetched files that have yet to appear in a committed patch. */
   readonly #provisionalFetched = new Set<string>();
   /** Committed stages and removed references whose files may still be staged, by source. */
@@ -351,6 +362,17 @@ export class Library {
       if (!key.startsWith(prefix)) continue;
       this.#deletedFetched.delete(key);
       this.#deletedFetchedBytes -= bytes.byteLength;
+    }
+    for (const key of this.#legacyCoverNames.keys()) {
+      if (key.startsWith(prefix)) this.#legacyCoverNames.delete(key);
+    }
+    for (const [key, asset] of this.#legacyCoverBytes) {
+      if (!key.startsWith(prefix)) continue;
+      this.#legacyCoverBytes.delete(key);
+      this.#legacyCoverCacheBytes -= asset.bytes.byteLength;
+    }
+    for (const key of this.#legacyCoverLoads.keys()) {
+      if (key.startsWith(prefix)) this.#legacyCoverLoads.delete(key);
     }
     for (const key of this.#provisionalFetched)
       if (key.startsWith(prefix)) this.#provisionalFetched.delete(key);
@@ -917,6 +939,7 @@ export class Library {
         authors: metadata.authors,
         ...(metadata.language === undefined ? {} : { language: metadata.language }),
         fiction: metadata.fiction,
+        ...(metadata.cover === undefined ? {} : { cover: metadata.cover }),
         origin: metadata.origin,
         importedAt: metadata.importedAt,
         ...(metadata.folder === undefined ? {} : { folder: metadata.folder }),
@@ -1125,6 +1148,7 @@ export class Library {
           isDeepStrictEqual(metadata.authors, latest.metadata.authors) &&
           metadata.language === latest.metadata.language &&
           metadata.kind === latest.metadata.kind &&
+          metadata.cover === latest.metadata.cover &&
           isDeepStrictEqual([...storedAssets].sort(), assets.map((asset) => asset.name).sort())
         )
           return { outcome: "unchanged" };
@@ -1141,6 +1165,7 @@ export class Library {
                 authors: metadata.authors,
                 ...(metadata.language === undefined ? {} : { language: metadata.language }),
                 fiction: metadata.fiction,
+                ...(metadata.cover === undefined ? {} : { cover: metadata.cover }),
                 origin: metadata.origin,
                 importedAt: metadata.importedAt,
                 previous: latest.id,
@@ -1383,6 +1408,48 @@ export class Library {
     return (await this.#storage.listSources())
       .filter(({ id }) => !this.#gone(id))
       .map((source) => ({ sourceId: source.id, versionId: latestVersion(source).id }));
+  }
+
+  /**
+   * Visits each version in the search scope in stable source order. Annotation records are read
+   * afresh, so editing or removing a note takes effect on the next search. The document body is
+   * loaded only when the searcher needs to index this immutable version.
+   */
+  async *searchableVersions(sourceId?: string, versionId?: string) {
+    await this.#observeRemovals();
+    const sources =
+      sourceId === undefined
+        ? await this.#storage.listSources()
+        : [await this.#storage.readSource(sourceId)];
+    for (const source of sources
+      .filter((value) => value !== undefined)
+      .sort((a, b) => a.id.localeCompare(b.id))) {
+      if (this.#gone(source.id)) continue;
+      const version =
+        versionId === undefined
+          ? latestVersion(source)
+          : source.versions.find((entry) => entry.id === versionId);
+      if (version === undefined) continue;
+      const readRecords = () => this.#observeRecords(source.id, { maintain: false });
+      let records = await readRecords();
+      if (
+        version.metadata.previous !== undefined &&
+        !records.some((record) => record.kind === "versionMoved" && record.versionId === version.id)
+      ) {
+        // A source version can arrive before its patch records after an interrupted update.
+        await this.settleVersion(source.id, version.id);
+        records = await readRecords();
+      }
+      if (this.#gone(source.id)) continue;
+      yield {
+        sourceId: source.id,
+        versionId: version.id,
+        title: version.metadata.title,
+        layer: layerOf(records, version.id, this.#deletedConversations.get(source.id)),
+        document: () =>
+          this.#liveRead(source.id, () => this.#version(source.id, version.id), undefined),
+      };
+    }
   }
 
   /** Stores an image fetched for agent output in a source; `name` is derived from its content. */
@@ -1753,7 +1820,10 @@ export class Library {
       () => this.#storage.readAsset(sourceId, versionId, name),
       undefined,
     );
-    return bytes === undefined ? undefined : { bytes, mediaType };
+    if (bytes !== undefined) {
+      return { bytes, mediaType };
+    }
+    return this.#legacyCoverAsset(sourceId, versionId, name);
   }
 
   async #summarize(
@@ -1768,6 +1838,7 @@ export class Library {
       .filter((record) => record.kind === "fiction")
       .sort(compareStamped)
       .at(-1)?.fiction;
+    const cover = metadata.cover ?? (await this.#legacyCoverName(source.id, version));
     return {
       id: source.id,
       versionId: version.id,
@@ -1785,7 +1856,114 @@ export class Library {
       fiction: fictionMark ?? metadata.fiction ?? false,
       fictionBasis: fictionMark == null ? "importer" : "source",
       scan: this.#scanStatus(source.id, version.id, trust, records),
+      ...(cover === undefined ? {} : { cover }),
     };
+  }
+
+  async #legacyCoverName(sourceId: string, version: StoredVersion): Promise<string | undefined> {
+    if (!hasBookCoverFormat(version.metadata.kind)) {
+      return undefined;
+    }
+    const key = `${sourceId}/${version.id}`;
+    const known = this.#legacyCoverNames.get(key);
+    if (known !== undefined) {
+      return known ?? undefined;
+    }
+    const loaded = await this.#loadLegacyCover(sourceId, version);
+    return loaded?.name;
+  }
+
+  async #legacyCoverAsset(
+    sourceId: string,
+    versionId: string,
+    name: string,
+  ): Promise<{ bytes: Uint8Array; mediaType: string } | undefined> {
+    const key = `${sourceId}/${versionId}`;
+    const cached = this.#legacyCoverBytes.get(key);
+    if (cached !== undefined) {
+      if (cached.name !== name) return undefined;
+      this.#legacyCoverBytes.delete(key);
+      this.#legacyCoverBytes.set(key, cached);
+      return this.#live(sourceId, { bytes: cached.bytes, mediaType: cached.mediaType }, undefined);
+    }
+    const knownName = this.#legacyCoverNames.get(key);
+    if (knownName !== undefined && knownName !== name) {
+      return undefined;
+    }
+    const source = await this.#readSource(sourceId);
+    const version = source?.versions.find((candidate) => candidate.id === versionId);
+    if (
+      version === undefined ||
+      version.metadata.cover !== undefined ||
+      !hasBookCoverFormat(version.metadata.kind)
+    ) {
+      return undefined;
+    }
+    const loaded = await this.#loadLegacyCover(sourceId, version);
+    if (loaded?.name !== name) {
+      return undefined;
+    }
+    return this.#live(sourceId, { bytes: loaded.bytes, mediaType: loaded.mediaType }, undefined);
+  }
+
+  #loadLegacyCover(sourceId: string, version: StoredVersion): Promise<Asset | undefined> {
+    const key = `${sourceId}/${version.id}`;
+    const running = this.#legacyCoverLoads.get(key);
+    if (running !== undefined) {
+      return running;
+    }
+    const task = (async (): Promise<Asset | undefined> => {
+      let originals: StoredFile[] | undefined;
+      try {
+        originals = await this.#liveRead(
+          sourceId,
+          () => this.#storage.readOriginals(sourceId, version.id),
+          undefined,
+        );
+      } catch {
+        return undefined;
+      }
+      if (originals === undefined || this.#gone(sourceId)) {
+        return undefined;
+      }
+      const primary = originals[0];
+      const extracted =
+        primary === undefined
+          ? undefined
+          : extractCoverFromOriginal(version.metadata.kind, primary.bytes);
+      if (this.#gone(sourceId)) {
+        return undefined;
+      }
+      this.#legacyCoverNames.set(key, extracted?.name ?? null);
+      if (extracted !== undefined) {
+        this.#keepLegacyCover(key, extracted);
+      }
+      return extracted;
+    })().finally(() => {
+      if (this.#legacyCoverLoads.get(key) === task) {
+        this.#legacyCoverLoads.delete(key);
+      }
+    });
+    this.#legacyCoverLoads.set(key, task);
+    return task;
+  }
+
+  #keepLegacyCover(key: string, asset: Asset): void {
+    const previous = this.#legacyCoverBytes.get(key);
+    if (previous !== undefined) {
+      this.#legacyCoverBytes.delete(key);
+      this.#legacyCoverCacheBytes -= previous.bytes.byteLength;
+    }
+    if (asset.bytes.byteLength > LEGACY_COVER_CACHE_BYTES) {
+      return;
+    }
+    this.#legacyCoverBytes.set(key, asset);
+    this.#legacyCoverCacheBytes += asset.bytes.byteLength;
+    for (const [oldest, entry] of this.#legacyCoverBytes) {
+      if (this.#legacyCoverCacheBytes <= LEGACY_COVER_CACHE_BYTES) break;
+      this.#legacyCoverBytes.delete(oldest);
+      this.#legacyCoverCacheBytes -= entry.bytes.byteLength;
+    }
   }
 
   #scanStatus(
@@ -1948,6 +2126,11 @@ export function fetchedAssets(value: unknown): string[] {
   return assets;
 }
 
+/** Whether a source kind can carry an embedded book cover in its original file. */
+function hasBookCoverFormat(kind: InputKind): boolean {
+  return kind === "epub" || kind === "azw3" || kind === "mobi";
+}
+
 /** Whether the service follows a version's origin for changes. */
 export function isObserved(metadata: VersionMetadata): boolean {
   return (
@@ -2061,21 +2244,6 @@ function latestVersion(source: StoredSource): StoredVersion {
     throw new Error(`Source ${source.id} has no version.`);
   }
   return latest;
-}
-
-function outlineOf(chapter: Chapter): OutlineChapter {
-  const headings: OutlineHeading[] = [];
-  const visit = (blocks: readonly Block[]): void => {
-    for (const block of blocks) {
-      if (block.type === "heading") {
-        headings.push({ blockId: block.id, level: block.level, text: blockText(block) });
-      } else if (!isLeafBlock(block) && block.type !== "footnote") {
-        visit(childBlocks(block));
-      }
-    }
-  };
-  visit(chapter.blocks);
-  return { id: chapter.id, title: chapter.title, headings };
 }
 
 function containsBlock(blocks: readonly Block[], blockId: string): boolean {

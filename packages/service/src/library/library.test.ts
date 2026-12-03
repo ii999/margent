@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyTransaction, type Patch } from "@margent/document";
@@ -264,6 +264,37 @@ describe("library", () => {
     const { library } = await openLibrary();
     await importFile(library, join(documents, "other.md"));
     expect(await readFile(join(documents, "other.md"), "utf8")).toBe(NOTE);
+  });
+
+  it("extracts and serves covers for legacy e-book versions imported before version.toml recorded cover", async () => {
+    const { library, root } = await openLibrary();
+    const epub = join(import.meta.dirname, "../../corpus/epub/mill-on-liberty.epub");
+    const imported = await library.import({ kind: "path", path: epub });
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    const { id, versionId, cover } = imported.source;
+    expect(cover).toMatch(/^[0-9a-f]{32}\.svg$/u);
+    if (cover === undefined) return;
+
+    // Simulate a legacy version written before `cover` existed in `version.toml` or `assets/`.
+    const versionDir = join(root, "sources", id, "versions", versionId);
+    const versionToml = await readFile(join(versionDir, "version.toml"), "utf8");
+    const strippedToml = versionToml
+      .split("\n")
+      .filter((line) => !line.startsWith("cover ="))
+      .join("\n");
+    await writeFile(join(versionDir, "version.toml"), strippedToml);
+    await rm(join(versionDir, "assets", cover), { force: true });
+
+    const reopened = (await openLibrary()).library;
+    const listed = (await reopened.list()).find((source) => source.id === id);
+    expect(listed?.cover).toBe(cover);
+    const served = await reopened.asset(id, versionId, cover);
+    expect(served?.mediaType).toBe("image/svg+xml");
+    expect(served?.bytes.byteLength).toBeGreaterThan(0);
+
+    await reopened.removeSource(id);
+    expect(await reopened.asset(id, versionId, cover)).toBeUndefined();
   });
 });
 

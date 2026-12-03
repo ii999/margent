@@ -34,10 +34,11 @@ import {
 import { dirname, join } from "node:path";
 import type { SourceVersion } from "@margent/document";
 import {
+  Action,
+  AssetName,
   ConversationId,
   ConversationRecord,
   HistoryRecord,
-  Action,
   InputKind,
   ListingState,
   PatchOperation,
@@ -109,6 +110,7 @@ const VersionFile = Compile(
     authors: Type.Array(Type.String()),
     language: Type.Optional(Type.String()),
     fiction: Type.Optional(Type.Boolean()),
+    cover: Type.Optional(AssetName),
     origin: SourceOrigin,
     importedAt: Type.Number(),
     previous: Type.Optional(Type.String({ pattern: ID_PATTERN.source })),
@@ -1643,6 +1645,7 @@ function versionToml(metadata: VersionMetadata): string {
     authors: [...metadata.authors],
     ...(metadata.language === undefined ? {} : { language: metadata.language }),
     ...(metadata.fiction === undefined ? {} : { fiction: metadata.fiction }),
+    ...(metadata.cover === undefined ? {} : { cover: metadata.cover }),
     importedAt: new TomlDate(new Date(metadata.importedAt)),
     origin: { ...metadata.origin },
     ...(metadata.previous === undefined ? {} : { previous: metadata.previous }),
