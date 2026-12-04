@@ -2331,6 +2331,7 @@ export function ReaderScreen({
         chapters={scrubberChapters}
         patches={session.layer.patches}
         visible={state === "ready" && viewForm === "scroll"}
+        onJumpToBlock={jump}
       />
 
       <SelectionPill

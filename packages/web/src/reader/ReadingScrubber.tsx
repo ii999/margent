@@ -1,12 +1,27 @@
-import type { Patch } from "@margent/document";
+import {
+  blockText,
+  childBlocks,
+  inlineText,
+  isLeafBlock,
+  type Block,
+  type Patch,
+} from "@margent/document";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useT } from "../i18n/i18n.js";
+import { useT, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
+
+const BUCKET_STEPS = 40;
+const MARKER_HIT_PX = 10;
+const DRAG_THRESHOLD_PX = 4;
+const MAX_PREVIEW_MARKERS = 2;
 
 export interface ScrubberMarker {
   readonly id: string;
   readonly ratio: number;
   readonly author: "reader" | "agent";
+  readonly blockId: string;
+  readonly primaryPatch: Patch;
+  readonly patches: readonly Patch[];
 }
 
 export interface ScrubberChapter {
@@ -14,10 +29,134 @@ export interface ScrubberChapter {
   readonly title: string;
 }
 
+function blocksPlainText(blocks: readonly Block[]): string {
+  return blocks
+    .map((block) => (isLeafBlock(block) ? blockText(block) : blocksPlainText(childBlocks(block))))
+    .join(" ");
+}
+
+function normalizeExcerpt(text: string): string {
+  return text.replace(/\s+/gu, " ").trim();
+}
+
+export function patchExcerpt(patch: Patch): string {
+  switch (patch.operation) {
+    case "highlight":
+    case "conversation":
+      return normalizeExcerpt(patch.anchor.quote);
+    case "marginNote":
+      return normalizeExcerpt(blocksPlainText(patch.note)) || normalizeExcerpt(patch.anchor.quote);
+    case "gloss": {
+      const term = normalizeExcerpt(patch.term);
+      const short = normalizeExcerpt(patch.short);
+      if (term !== "" && short !== "") return `${term} — ${short}`;
+      return term || short || normalizeExcerpt(patch.anchor.quote);
+    }
+    case "rewrite":
+      return (
+        normalizeExcerpt(patch.anchor.quote) || normalizeExcerpt(inlineText(patch.replacement))
+      );
+    case "insertBlocks":
+      return (
+        normalizeExcerpt(patch.anchor.quote) || normalizeExcerpt(blocksPlainText(patch.blocks))
+      );
+    case "popover":
+      return normalizeExcerpt(patch.anchor.quote) || normalizeExcerpt(blocksPlainText(patch.body));
+    default: {
+      const exhaustive: never = patch;
+      return exhaustive;
+    }
+  }
+}
+
+export function buildScrubberMarkers(
+  blockIds: readonly string[],
+  patches: readonly Patch[],
+): readonly ScrubberMarker[] {
+  if (blockIds.length === 0) return [];
+  const indexById = new Map(blockIds.map((id, index) => [id, index]));
+  const denom = Math.max(1, blockIds.length - 1);
+
+  const positioned: { readonly patch: Patch; readonly index: number; readonly ratio: number }[] =
+    [];
+  for (const patch of patches) {
+    if (!patch.enabled) continue;
+    const index = indexById.get(patch.anchor.blockId);
+    if (index === undefined) continue;
+    positioned.push({ patch, index, ratio: index / denom });
+  }
+  positioned.sort((a, b) => a.index - b.index);
+
+  const buckets = new Map<string, { readonly patch: Patch; readonly ratio: number }[]>();
+  for (const entry of positioned) {
+    const key = `${entry.patch.author}:${String(Math.round(entry.ratio * BUCKET_STEPS))}`;
+    const existing = buckets.get(key);
+    if (existing !== undefined) {
+      existing.push(entry);
+    } else {
+      buckets.set(key, [entry]);
+    }
+  }
+
+  const list: ScrubberMarker[] = [];
+  for (const group of buckets.values()) {
+    const first = group[0];
+    if (first === undefined) continue;
+    const preferred = group.find((entry) => entry.patch.operation !== "highlight") ?? first;
+    list.push({
+      id: preferred.patch.id,
+      ratio: preferred.ratio,
+      author: preferred.patch.author,
+      blockId: preferred.patch.anchor.blockId,
+      primaryPatch: preferred.patch,
+      patches: group.map((entry) => entry.patch),
+    });
+  }
+  return list;
+}
+
+export function findNearbyMarkers(
+  markers: readonly ScrubberMarker[],
+  ratio: number,
+  trackHeight: number,
+): readonly ScrubberMarker[] {
+  if (trackHeight <= 0 || markers.length === 0) return [];
+  const hits: { readonly marker: ScrubberMarker; readonly distance: number }[] = [];
+  for (const marker of markers) {
+    const distance = Math.abs(marker.ratio - ratio) * trackHeight;
+    if (distance <= MARKER_HIT_PX) {
+      hits.push({ marker, distance });
+    }
+  }
+  hits.sort((a, b) => a.distance - b.distance);
+  return hits.map((entry) => entry.marker);
+}
+
+export function formatMarkerTitle(marker: ScrubberMarker, t: Translator): string {
+  const operations: Patch["operation"][] = [marker.primaryPatch.operation];
+  for (const patch of marker.patches) {
+    if (!operations.includes(patch.operation)) {
+      operations.push(patch.operation);
+    }
+  }
+  const kind = operations
+    .map((operation) => t(`patch.${operation}`))
+    .join(t("reader.scrubberListSeparator"));
+  const author = t(`patch.author.${marker.author}`);
+  return marker.patches.length === 1
+    ? t("reader.scrubberMarkerLabel", { author, kind })
+    : t("reader.scrubberMarkerLabelCount", { author, kind, count: marker.patches.length });
+}
+
+interface PendingJump {
+  readonly blockId: string;
+  readonly startY: number;
+}
+
 /**
  * Interactive right-edge reading progress scrubber replacing the native scrollbar in scrolling
  * mode. Rests as a quiet 3px bar with reader/agent patch markers; widens on hover, focus, or drag
- * with a draggable thumb handle and live position preview, and supports direct click-to-jump,
+ * with a draggable thumb handle, live position and marker previews, click-to-jump on markers,
  * 1:1 pointer dragging, and keyboard scrubbing.
  */
 export function ReadingScrubber({
@@ -26,17 +165,21 @@ export function ReadingScrubber({
   chapters = [],
   patches,
   visible,
+  onJumpToBlock,
 }: {
   readonly containerRef: RefObject<HTMLDivElement | null>;
   readonly blockIds: readonly string[];
   readonly chapters?: readonly ScrubberChapter[];
   readonly patches: readonly Patch[];
   readonly visible: boolean;
+  readonly onJumpToBlock?: (blockId: string) => void;
 }) {
   const t = useT();
   const trackRef = useRef<HTMLDivElement>(null);
+  const pendingJumpRef = useRef<PendingJump | undefined>(undefined);
   const [progress, setProgress] = useState(0);
   const [overflows, setOverflows] = useState(false);
+  const [trackHeight, setTrackHeight] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [hoverRatio, setHoverRatio] = useState<number | undefined>();
   const [dragging, setDragging] = useState(false);
@@ -48,24 +191,7 @@ export function ReadingScrubber({
     [chapters],
   );
 
-  const markers = useMemo((): readonly ScrubberMarker[] => {
-    if (blockIds.length === 0) return [];
-    const indexById = new Map(blockIds.map((id, index) => [id, index]));
-    const denom = Math.max(1, blockIds.length - 1);
-    const seen = new Set<string>();
-    const list: ScrubberMarker[] = [];
-    for (const patch of patches) {
-      if (!patch.enabled) continue;
-      const index = indexById.get(patch.anchor.blockId);
-      if (index === undefined) continue;
-      const ratio = index / denom;
-      const bucket = `${patch.author}:${String(Math.round(ratio * 40))}`;
-      if (seen.has(bucket)) continue;
-      seen.add(bucket);
-      list.push({ id: patch.id, ratio, author: patch.author });
-    }
-    return list;
-  }, [blockIds, patches]);
+  const markers = useMemo(() => buildScrubberMarkers(blockIds, patches), [blockIds, patches]);
 
   const chapterAtRatio = useCallback(
     (ratio: number): string | undefined => {
@@ -115,11 +241,33 @@ export function ReadingScrubber({
     };
   }, [containerRef, visible, blockIds]);
 
-  const ratioForClientY = (clientY: number): number => {
+  const shown = visible && overflows;
+
+  useEffect(() => {
+    if (!shown) return;
     const track = trackRef.current;
-    if (track === null) return 0;
+    if (track === null) return;
+    const syncHeight = (): void => {
+      setTrackHeight(track.getBoundingClientRect().height);
+    };
+    syncHeight();
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(track);
+    return () => {
+      observer.disconnect();
+    };
+  }, [shown]);
+
+  const ratioForClientY = (
+    clientY: number,
+  ): { readonly ratio: number; readonly height: number } => {
+    const track = trackRef.current;
+    if (track === null) return { ratio: 0, height: 0 };
     const rect = track.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height)));
+    return {
+      ratio: Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height))),
+      height: rect.height,
+    };
   };
 
   const scrollToRatio = (ratio: number): void => {
@@ -132,12 +280,32 @@ export function ReadingScrubber({
     setPreviewChapter(chapterAtRatio(clamped));
   };
 
-  if (!visible || !overflows) return null;
+  const indicatorRatio = dragging ? progress : (hoverRatio ?? progress);
+  const activeMarkers = useMemo(() => {
+    if (dragging) return [];
+    if (!hovered && !focused) return [];
+    return findNearbyMarkers(markers, indicatorRatio, trackHeight);
+  }, [dragging, focused, hovered, indicatorRatio, markers, trackHeight]);
+
+  const activeMarkerIds = useMemo(
+    () => new Set(activeMarkers.map((marker) => marker.id)),
+    [activeMarkers],
+  );
+
+  if (!shown) return null;
 
   const active = hovered || dragging || focused;
-  const indicatorRatio = dragging ? progress : (hoverRatio ?? progress);
-  const showTooltip = (hovered && hoverRatio !== undefined) || dragging;
+  const showTooltip = (hovered && hoverRatio !== undefined) || dragging || focused;
   const percent = Math.round(indicatorRatio * 100);
+  const hasMarkerPreview = activeMarkers.length > 0;
+  const visibleMarkers = activeMarkers.slice(0, MAX_PREVIEW_MARKERS);
+  const hiddenMarkerCount = activeMarkers.length - visibleMarkers.length;
+  const tooltipInset = hasMarkerPreview ? "68px" : "14px";
+  const valueText = hasMarkerPreview
+    ? `${String(Math.round(progress * 100))}% — ${visibleMarkers
+        .map((marker) => formatMarkerTitle(marker, t))
+        .join(t("reader.scrubberListSeparator"))}`
+    : `${String(Math.round(progress * 100))}%`;
 
   return (
     <div
@@ -148,7 +316,7 @@ export function ReadingScrubber({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(progress * 100)}
-      aria-valuetext={`${String(Math.round(progress * 100))}%`}
+      aria-valuetext={valueText}
       tabIndex={0}
       className={cn(
         "fixed top-[74px] right-1.5 bottom-7 z-20 flex w-5 touch-none justify-end pr-1 select-none focus-visible:outline-none",
@@ -156,13 +324,14 @@ export function ReadingScrubber({
       )}
       onPointerEnter={(event) => {
         setHovered(true);
-        const ratio = ratioForClientY(event.clientY);
+        const { ratio, height } = ratioForClientY(event.clientY);
+        if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setHoverRatio(ratio);
         setPreviewChapter(chapterAtRatio(ratio));
       }}
       onPointerLeave={() => {
         setHovered(false);
-        if (!dragging) {
+        if (!dragging && pendingJumpRef.current === undefined) {
           setHoverRatio(undefined);
           setPreviewChapter(undefined);
         }
@@ -171,14 +340,31 @@ export function ReadingScrubber({
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        const ratio = ratioForClientY(event.clientY);
-        setDragging(true);
+        const { ratio, height } = ratioForClientY(event.clientY);
+        if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setHoverRatio(ratio);
+        const hitMarker = findNearbyMarkers(markers, ratio, height)[0];
+        if (hitMarker !== undefined && onJumpToBlock !== undefined) {
+          pendingJumpRef.current = { blockId: hitMarker.blockId, startY: event.clientY };
+          return;
+        }
+        pendingJumpRef.current = undefined;
+        setDragging(true);
         scrollToRatio(ratio);
       }}
       onPointerMove={(event) => {
-        const ratio = ratioForClientY(event.clientY);
+        const { ratio, height } = ratioForClientY(event.clientY);
+        if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setHoverRatio(ratio);
+        const pending = pendingJumpRef.current;
+        if (pending !== undefined) {
+          if (Math.abs(event.clientY - pending.startY) > DRAG_THRESHOLD_PX) {
+            pendingJumpRef.current = undefined;
+            setDragging(true);
+            scrollToRatio(ratio);
+          }
+          return;
+        }
         if (dragging) {
           scrollToRatio(ratio);
         } else if (hovered) {
@@ -189,21 +375,49 @@ export function ReadingScrubber({
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        const pending = pendingJumpRef.current;
+        pendingJumpRef.current = undefined;
         setDragging(false);
+        if (pending !== undefined) {
+          onJumpToBlock?.(pending.blockId);
+        }
       }}
       onPointerCancel={() => {
+        pendingJumpRef.current = undefined;
         setDragging(false);
       }}
       onLostPointerCapture={() => {
+        pendingJumpRef.current = undefined;
         setDragging(false);
       }}
-      onFocus={() => {
+      onFocus={(event) => {
+        if (!event.currentTarget.matches(":focus-visible")) return;
+        const height = event.currentTarget.getBoundingClientRect().height;
+        if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setFocused(true);
+        setPreviewChapter(chapterAtRatio(progress));
       }}
       onBlur={() => {
         setFocused(false);
+        if (!hovered && !dragging) {
+          setPreviewChapter(undefined);
+        }
       }}
       onKeyDown={(event) => {
+        if (
+          event.key === "Enter" &&
+          activeMarkers[0] !== undefined &&
+          onJumpToBlock !== undefined
+        ) {
+          event.preventDefault();
+          onJumpToBlock(activeMarkers[0].blockId);
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.currentTarget.blur();
+          return;
+        }
         const step =
           event.key === "ArrowDown"
             ? 0.05
@@ -241,7 +455,7 @@ export function ReadingScrubber({
           style={{ height: `${String(progress * 100)}%` }}
         />
 
-        {hovered && !dragging && hoverRatio !== undefined && (
+        {hovered && !dragging && !hasMarkerPreview && hoverRatio !== undefined && (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-[-1px] h-[2px] -translate-y-1/2 rounded-full bg-ink/45"
@@ -249,21 +463,30 @@ export function ReadingScrubber({
           />
         )}
 
-        {markers.map((marker) => (
-          <span
-            key={marker.id}
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform duration-150",
-              active ? "size-[6px]" : "size-[5px]",
-            )}
-            style={{
-              top: `${String(marker.ratio * 100)}%`,
-              backgroundColor:
-                marker.author === "reader" ? "var(--reader-line)" : "var(--agent-line)",
-            }}
-          />
-        ))}
+        {markers.map((marker) => {
+          const highlighted = activeMarkerIds.has(marker.id);
+          return (
+            <span
+              key={marker.id}
+              aria-hidden="true"
+              data-scrubber-marker={marker.author}
+              data-active={highlighted ? "true" : undefined}
+              className={cn(
+                "pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform duration-150",
+                highlighted
+                  ? "z-10 size-[8px] scale-110 ring-2 ring-paper shadow-[0_1px_3px_rgb(0_0_0/24%)]"
+                  : active
+                    ? "size-[6px]"
+                    : "size-[5px]",
+              )}
+              style={{
+                top: `${String(marker.ratio * 100)}%`,
+                backgroundColor:
+                  marker.author === "reader" ? "var(--reader-line)" : "var(--agent-line)",
+              }}
+            />
+          );
+        })}
 
         <span
           aria-hidden="true"
@@ -284,12 +507,70 @@ export function ReadingScrubber({
         <div
           aria-hidden="true"
           data-scrubber-tooltip=""
-          className="pointer-events-none absolute right-full mr-2 flex -translate-y-1/2 items-center gap-1.5 rounded-full border border-line bg-surface/95 px-2.5 py-1 text-[11.5px] leading-none font-medium whitespace-nowrap text-ink shadow-[var(--card-shadow)] backdrop-blur-md tabular-nums"
-          style={{ top: `${String(Math.min(97, Math.max(3, indicatorRatio * 100)))}%` }}
+          className={cn(
+            "pointer-events-none absolute right-full mr-2 -translate-y-1/2 border border-line bg-surface/95 text-[11.5px] text-ink shadow-[var(--card-shadow)] backdrop-blur-md",
+            hasMarkerPreview
+              ? "w-56 rounded-[12px] px-3 py-2 leading-snug"
+              : "flex items-center gap-1.5 rounded-full px-2.5 py-1 leading-none font-medium whitespace-nowrap tabular-nums",
+          )}
+          style={{
+            top: `clamp(${tooltipInset}, ${String(indicatorRatio * 100)}%, calc(100% - ${tooltipInset}))`,
+          }}
         >
-          <span>{percent}%</span>
-          {previewChapter !== undefined && previewChapter !== "" && (
-            <span className="max-w-44 truncate text-ink2">{previewChapter}</span>
+          {hasMarkerPreview ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums">
+                <span>{percent}%</span>
+                {previewChapter !== undefined && previewChapter !== "" && (
+                  <span className="truncate text-ink2">{previewChapter}</span>
+                )}
+              </div>
+              <div
+                data-scrubber-marker-preview=""
+                className="mt-1.5 grid gap-1.5 border-t border-line/70 pt-1.5"
+              >
+                {visibleMarkers.map((marker) => {
+                  const excerpt = patchExcerpt(marker.primaryPatch);
+                  return (
+                    <div key={marker.id} className="grid gap-0.5">
+                      <div className="flex items-center gap-1.5 font-medium text-ink">
+                        <span
+                          aria-hidden="true"
+                          className="size-[7px] shrink-0 rounded-full"
+                          style={{
+                            backgroundColor:
+                              marker.author === "reader"
+                                ? "var(--reader-line)"
+                                : "var(--agent-line)",
+                          }}
+                        />
+                        <span className="truncate">{formatMarkerTitle(marker, t)}</span>
+                      </div>
+                      {excerpt !== "" && (
+                        <p className="m-0 line-clamp-2 pl-[13px] text-[11px] leading-[1.35] font-normal text-ink2">
+                          {excerpt}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+                {hiddenMarkerCount > 0 && (
+                  <div className="pl-[13px] text-[10.5px] text-ink3">
+                    {t.plural("reader.scrubberMoreMarkers", hiddenMarkerCount)}
+                  </div>
+                )}
+                {onJumpToBlock !== undefined && (
+                  <div className="text-[10.5px] text-ink3">{t("reader.scrubberJumpHint")}</div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <span>{percent}%</span>
+              {previewChapter !== undefined && previewChapter !== "" && (
+                <span className="max-w-44 truncate text-ink2">{previewChapter}</span>
+              )}
+            </>
           )}
         </div>
       )}

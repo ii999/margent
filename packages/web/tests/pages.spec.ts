@@ -1165,6 +1165,96 @@ test("scrolling mode hides the native scrollbar and makes the progress bar click
   expect(Math.abs(ratioAfterDrag - 0.8)).toBeLessThan(0.05);
 });
 
+test("hovering a scrubber marker dot previews its annotation and clicking jumps to the passage", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const patches: Patch[] = [
+    {
+      id: "reader-note-1",
+      kind: "annotation",
+      operation: "marginNote",
+      author: "reader",
+      trigger: { kind: "readerAction" },
+      pinned: false,
+      enabled: true,
+      createdAt: 1,
+      anchor: {
+        blockId: "s14",
+        quote: "14. word0",
+        prefix: "",
+        suffix: "",
+      },
+      note: [
+        {
+          type: "paragraph",
+          id: "reader-note-body-1",
+          content: [{ type: "text", text: "Remember to revisit this argument later." }],
+        },
+      ],
+    },
+    rewritten("agent-rewrite-1", "p4"),
+  ];
+  await library(context, patches, {
+    kind: "markdown",
+    chapter: bookChapter("first"),
+    otherChapters: [
+      {
+        id: "second",
+        title: "Second chapter",
+        blocks: Array.from({ length: 20 }, (_, index) => ({
+          type: "paragraph" as const,
+          id: `s${String(index)}`,
+          content: [{ type: "text" as const, text: `${String(index)}. ${words(80, index)}` }],
+        })),
+      },
+    ],
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="h0"]')).toBeVisible();
+
+  const readerDot = page.locator('[data-scrubber-marker="reader"]');
+  const agentDot = page.locator('[data-scrubber-marker="agent"]');
+  await expect(readerDot).toHaveCount(1);
+  await expect(agentDot).toHaveCount(1);
+
+  const dotBox = await readerDot.boundingBox();
+  const sliderBox = await page.getByRole("slider", { name: "Reading progress" }).boundingBox();
+  if (dotBox === null || sliderBox === null) {
+    throw new Error("Missing scrubber or reader marker dot");
+  }
+
+  // Hovering the reader marker dot highlights it and explains what it is.
+  const dotX = dotBox.x + dotBox.width / 2;
+  const dotY = dotBox.y + dotBox.height / 2;
+  await page.mouse.move(dotX, dotY);
+  await expect(readerDot).toHaveAttribute("data-active", "true");
+  const preview = page.locator("[data-scrubber-marker-preview]");
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText("You · Margin note");
+  await expect(preview).toContainText("Remember to revisit this argument later.");
+  await expect(preview).toContainText("Click to jump");
+
+  // Moving away from markers returns the tooltip to the plain percentage pill.
+  await page.mouse.move(dotX, sliderBox.y + sliderBox.height * 0.5);
+  await expect(page.locator("[data-scrubber-tooltip]")).toBeVisible();
+  await expect(preview).toHaveCount(0);
+
+  // Clicking the reader marker dot jumps directly to the annotated block.
+  await page.mouse.move(dotX, dotY);
+  await expect(preview).toBeVisible();
+  await page.mouse.click(dotX, dotY);
+  await expect
+    .poll(async () => {
+      const target = await page.locator('[data-block="s14"]').boundingBox();
+      const scrollBox = await page.locator(".reader-scroll").boundingBox();
+      if (target === null || scrollBox === null) return false;
+      return target.y >= scrollBox.y && target.y < scrollBox.y + scrollBox.height * 0.6;
+    })
+    .toBe(true);
+});
+
 test("consecutive wheel turns work without moving the pointer and page controls auto-hide", async ({
   page,
   context,
