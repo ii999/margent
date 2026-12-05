@@ -405,12 +405,14 @@ export function NoteEditorDialog({
 
 /** Floating Liquid Glass status pills for re-anchoring and deleted-patch Undo. */
 export function PatchStatusToasts({
+  abovePageFoot = false,
   reanchoring,
   deleted,
   onCancelReanchor,
   onUndoDelete,
   onDismissDeleted,
 }: {
+  readonly abovePageFoot?: boolean;
   readonly reanchoring: Patch | undefined;
   readonly deleted: Patch | undefined;
   readonly onCancelReanchor: () => void;
@@ -438,7 +440,12 @@ export function PatchStatusToasts({
         </div>
       )}
       {deleted !== undefined && (
-        <div className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2">
+        <div
+          className={cn(
+            "fixed left-1/2 z-40 -translate-x-1/2",
+            abovePageFoot ? "bottom-16" : "bottom-4",
+          )}
+        >
           <GlassPill className="px-3.5 py-1.5">
             <div role="status" className="flex items-center gap-2.5 text-[13px] text-ink">
               <span>{t("patch.deleted")}</span>

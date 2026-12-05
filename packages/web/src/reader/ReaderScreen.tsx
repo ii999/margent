@@ -42,6 +42,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -51,6 +52,7 @@ import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
+import { cn } from "../lib/utils.js";
 import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
@@ -2222,14 +2224,6 @@ export function ReaderScreen({
         </div>
       )}
 
-      {loadingChapter && !chapterFailures.has(loadingChapter) && (
-        <div
-          role="status"
-          className="pointer-events-none absolute inset-x-0 bottom-4 z-30 mx-auto w-max max-w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink2"
-        >
-          {t("reader.loadingChapter", { chapter: chapterTitle(loadingChapter) })}
-        </div>
-      )}
       <div ref={containerRef} className="reader-scroll relative min-h-0 flex-1">
         {state === "notFound" && (
           <p className="mt-28 text-center text-ink2">{t("reader.notFound")}</p>
@@ -2241,12 +2235,13 @@ export function ReaderScreen({
           className={
             viewForm === "pages"
               ? hasTopBanner
-                ? "reader-page px-11 pt-5"
-                : "reader-page px-11 pt-[88px]"
+                ? "reader-page pt-5"
+                : "reader-page pt-[88px]"
               : hasTopBanner
-                ? "reader-page px-11 pt-5 pb-40"
-                : "reader-page px-11 pt-[88px] pb-40"
+                ? "reader-page pt-5 pb-40"
+                : "reader-page pt-[88px] pb-40"
           }
+          style={{ "--doc-width": `${String(typography.contentWidthPx)}px` } as CSSProperties}
         >
           <div ref={hostRef} />
           {state === "ready" &&
@@ -2480,6 +2475,7 @@ export function ReaderScreen({
       />
 
       <PatchStatusToasts
+        abovePageFoot={viewForm === "pages"}
         reanchoring={reanchoring}
         deleted={
           session.layer.patches.some((entry) => entry.id === deletedPatch?.id)
@@ -2590,12 +2586,26 @@ export function ReaderScreen({
       {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
 
       {/* Over the document rather than above it, so that it never moves the text. */}
-      <div className="fixed bottom-4 left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 gap-2">
+      <div
+        data-reader-status-stack=""
+        className={cn(
+          "pointer-events-none fixed left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 justify-items-center gap-2",
+          viewForm === "pages" ? "bottom-16" : "bottom-4",
+        )}
+      >
+        {loadingChapter && !chapterFailures.has(loadingChapter) && (
+          <div
+            role="status"
+            className="w-max max-w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink2"
+          >
+            {t("reader.loadingChapter", { chapter: chapterTitle(loadingChapter) })}
+          </div>
+        )}
         {!readOnly && <RunningOperations tracker={tracker} />}
         {ruleNotice !== undefined && (
           <div
             role="alert"
-            className="flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-[var(--shadow)]"
+            className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-[var(--shadow)]"
           >
             <span className="min-w-0 flex-1">{ruleNotice}</span>
             <Button

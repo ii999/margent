@@ -1412,3 +1412,60 @@ test("starting an inserted answer on a passage near the page bottom turns to sho
     expect((await readPage(page)).visible[0]).toEqual(beforePage.visible[0]);
   }
 });
+
+test("running operations and reports sit above the paginated page controls without blocking hover or clicks", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 780 });
+  const peer = await library(context, [], { kind: "epub", chapter: bookChapter() });
+  await openPages(page, 18);
+
+  const firstParagraph = page.locator('[data-block="p0"]');
+  const text = (await firstParagraph.textContent()) ?? "";
+  await select(page, "p0", 3, Math.min(28, text.length));
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (request === undefined) throw new Error("No operation was requested");
+
+  const operation = peer.operation("op-foot", request);
+  operation.start("insertBlocks", 80);
+
+  const running = page.getByRole("status").filter({ hasText: "Background" });
+  await expect(running).toBeVisible();
+
+  const foot = page.locator(".page-foot");
+  const pill = page.locator("[data-page-foot-pill]");
+  const footBox = await foot.boundingBox();
+  const runningBox = await running.boundingBox();
+  if (footBox === null || runningBox === null) {
+    throw new Error("Missing page foot or running operation banner");
+  }
+  expect(runningBox.y + runningBox.height).toBeLessThanOrEqual(footBox.y);
+
+  // Hovering the bottom center reveals the page-turn pill and clicking Next turns cleanly.
+  await page.mouse.move(footBox.x + footBox.width / 2, footBox.y + footBox.height / 2);
+  await expect.poll(() => pill.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  const pillBox = await pill.boundingBox();
+  if (pillBox === null) throw new Error("Missing page foot pill");
+  expect(runningBox.y + runningBox.height).toBeLessThan(pillBox.y);
+
+  await foot.getByRole("button", { name: "Next page" }).click();
+  await expect(page.locator(".page-foot p")).toContainText("Page 2 of about");
+
+  // Failure reports also stay clear of the page-turn strip.
+  operation.end({
+    kind: "failed",
+    reason: "provider",
+    message: "Service temporarily unavailable.",
+  });
+  const report = page.getByRole("alert").filter({ hasText: "Background" });
+  await expect(report).toBeVisible();
+  const reportBox = await report.boundingBox();
+  if (reportBox === null) throw new Error("Missing operation report");
+  expect(reportBox.y + reportBox.height).toBeLessThanOrEqual(footBox.y);
+
+  await foot.getByRole("button", { name: "Previous page" }).click();
+  await expect(page.locator(".page-foot p")).toContainText("Page 1 of about");
+});

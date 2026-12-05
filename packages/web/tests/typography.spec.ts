@@ -246,3 +246,118 @@ test("appearance popover scrollbar hides at rest, reveals on scroll, and drags i
   await page.mouse.click(railBox.x + railBox.width / 2, railBox.y + 12);
   await expect.poll(scrollTop).toBeLessThan(30);
 });
+
+test("centers reading prose symmetrically and shifts only the minimum needed for margin notes", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { kind: "epub", chapter: sampleChapter() });
+
+  const measure = () =>
+    page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>(".reader-scroll");
+      const doc = document.querySelector<HTMLElement>(".doc");
+      const margin = document.querySelector<HTMLElement>(".patch-margin");
+      if (container === null || doc === null) throw new Error("Missing reader layout elements");
+      const c = container.getBoundingClientRect();
+      const d = doc.getBoundingClientRect();
+      const m = margin?.getBoundingClientRect();
+      return {
+        containerWidth: c.width,
+        scrollWidth: container.scrollWidth,
+        clientWidth: container.clientWidth,
+        docWidth: d.width,
+        leftGap: d.left - c.left,
+        rightGap: c.right - d.right,
+        marginRightClearance: m === undefined ? undefined : c.right - m.right,
+      };
+    });
+
+  await page.setViewportSize({ width: 1120, height: 780 });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  // Without margin notes, paginated prose is centered at the default desktop width.
+  const paged1120 = await measure();
+  expect(paged1120.docWidth).toBeCloseTo(680, 0);
+  expect(Math.abs(paged1120.leftGap - paged1120.rightGap)).toBeLessThanOrEqual(1);
+  expect(paged1120.scrollWidth).toBeLessThanOrEqual(paged1120.clientWidth);
+
+  // Switch to scrolling mode: still centered with no right-hand void.
+  await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  const centered1120 = await measure();
+  expect(centered1120.docWidth).toBeCloseTo(680, 0);
+  expect(Math.abs(centered1120.leftGap - centered1120.rightGap)).toBeLessThanOrEqual(1);
+  expect(centered1120.scrollWidth).toBeLessThanOrEqual(centered1120.clientWidth);
+
+  // Wide measure reaches its full 800px width and stays centered when no margin notes exist.
+  await page.evaluate(() => window.margent?.preferencesChanged({ contentWidth: "wide" }));
+  await expect(page.locator("html")).toHaveAttribute("data-content-width", "wide");
+  const wide1120 = await measure();
+  expect(wide1120.docWidth).toBeCloseTo(800, 0);
+  expect(Math.abs(wide1120.leftGap - wide1120.rightGap)).toBeLessThanOrEqual(1);
+
+  // Return to standard width and add a margin note.
+  await page.evaluate(() => window.margent?.preferencesChanged({ contentWidth: "standard" }));
+  await expect(page.locator("html")).toHaveAttribute("data-content-width", "standard");
+  expect(
+    peer.apply({
+      operations: [
+        {
+          type: "add",
+          patch: {
+            ...header("note-layout", "p0", "reader"),
+            kind: "annotation",
+            operation: "marginNote",
+            note: [
+              {
+                id: "note-layout-p",
+                type: "paragraph",
+                content: [{ type: "text", text: "Note." }],
+              },
+            ],
+          },
+        },
+      ],
+    }).ok,
+  ).toBe(true);
+  await expect(page.locator('.margin-note[data-patch="note-layout"]')).toBeVisible();
+
+  // At 1120px with a margin note, prose shifts only enough to keep 44px clearance past the note.
+  const noted1120 = await measure();
+  expect(noted1120.docWidth).toBeCloseTo(680, 0);
+  expect(noted1120.leftGap).toBeCloseTo(156, 0);
+  expect(noted1120.marginRightClearance).toBeCloseTo(44, 0);
+  expect(noted1120.scrollWidth).toBeLessThanOrEqual(noted1120.clientWidth);
+
+  // Wide measure with a margin note at 1120px still fits cleanly without horizontal overflow.
+  await page.evaluate(() => window.margent?.preferencesChanged({ contentWidth: "wide" }));
+  await expect(page.locator("html")).toHaveAttribute("data-content-width", "wide");
+  const wideNoted1120 = await measure();
+  expect(wideNoted1120.marginRightClearance).toBeCloseTo(44, 0);
+  expect(wideNoted1120.scrollWidth).toBeLessThanOrEqual(wideNoted1120.clientWidth);
+
+  // On a wide viewport (1440px), standard prose remains dead center even with a margin note.
+  await page.evaluate(() => window.margent?.preferencesChanged({ contentWidth: "standard" }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const noted1440 = await measure();
+  expect(noted1440.docWidth).toBeCloseTo(680, 0);
+  expect(Math.abs(noted1440.leftGap - noted1440.rightGap)).toBeLessThanOrEqual(1);
+  expect(noted1440.marginRightClearance).toBeGreaterThanOrEqual(44);
+  expect(noted1440.scrollWidth).toBeLessThanOrEqual(noted1440.clientWidth);
+
+  // Disabling the last margin note restores symmetric centering at 1120px.
+  await page.setViewportSize({ width: 1120, height: 780 });
+  expect(
+    peer.apply({ operations: [{ type: "setEnabled", patchId: "note-layout", enabled: false }] }).ok,
+  ).toBe(true);
+  await expect(page.locator('.margin-note[data-patch="note-layout"]')).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const m = await measure();
+      return Math.abs(m.leftGap - m.rightGap);
+    })
+    .toBeLessThanOrEqual(1);
+});

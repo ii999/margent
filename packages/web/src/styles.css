@@ -806,10 +806,15 @@ body {
   text-align: start;
 }
 .reader-scroll {
-  container-type: inline-size;
+  container: reader / inline-size;
   overflow-anchor: none;
   overflow-y: auto;
   scrollbar-width: none;
+}
+.reader-page {
+  --reader-pad: 44px;
+  --margin-track: 240px;
+  padding-inline: var(--reader-pad);
 }
 .scrollbar-hidden {
   scrollbar-width: none;
@@ -1492,22 +1497,33 @@ body {
     background: var(--surface);
   }
 }
-@container (min-width: 980px) {
-  .reader-page {
-    padding-right: 284px;
+/*
+ * Keep the reading column centered whenever no margin items exist or the centered layout already
+ * leaves enough room on the right for the 220px margin column (plus 20px gap and 44px edge
+ * clearance). On mid-width windows with margin items, add only the extra end padding needed to
+ * keep the margin column clear of the viewport edge and right-edge controls.
+ */
+@container reader (min-width: 980px) {
+  .reader-page:has(.patch-row:not(.patch-ghost) > .patch-margin) {
+    --margin-right: calc(var(--reader-pad) + var(--margin-track));
+    padding-inline-end: clamp(
+      var(--reader-pad),
+      calc(2 * var(--margin-right) + var(--reader-pad) + var(--doc-width, 680px) - 100cqi),
+      var(--margin-right)
+    );
   }
   .patch-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 220px;
     gap: 20px;
-    width: calc(100% + 240px);
+    width: calc(100% + var(--margin-track));
     align-items: start;
   }
   .patch-row > .patch-margin {
     grid-column: 2;
   }
 }
-@container (max-width: 600px) {
+@container reader (max-width: 600px) {
   .reader-page {
     padding-inline: 32px 20px;
   }

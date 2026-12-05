@@ -115,7 +115,7 @@ export function RunningOperations({ tracker }: { tracker: OperationTracker }) {
   const mine = tracker.running.filter((operation) => operation.mine);
   if (mine.length === 0) return null;
   return (
-    <GlassPill className="px-3.5 py-1.5">
+    <GlassPill className="pointer-events-auto px-3.5 py-1.5">
       <div
         role="status"
         className="flex flex-wrap items-center gap-3 text-[13px] font-medium text-agent"
@@ -154,7 +154,7 @@ export function OperationReport({ report, onDismiss }: { report: Report; onDismi
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2.5 text-[13px] text-warn shadow-[var(--shadow)]"
+      className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2.5 text-[13px] text-warn shadow-[var(--shadow)]"
     >
       <span className="min-w-0 flex-1">{text}</span>
       {report.kind === "noCredential" && shell.canOpenCredentials && (
