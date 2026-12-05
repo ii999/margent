@@ -72,7 +72,9 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
-        popover.contentViewController = NSHostingController(rootView: AppearancePopoverView(model: appearanceModel))
+        let controller = NSHostingController(rootView: AppearancePopoverView(model: appearanceModel))
+        controller.sizingOptions = .preferredContentSize
+        popover.contentViewController = controller
         return popover
     }()
     private lazy var libraryDisplayPopover: NSPopover = {
@@ -746,7 +748,9 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             return
         }
         appearancePopover.performClose(nil)
-        let availableListHeight = max(280, window.frame.height - 200)
+        let availableListHeight = ReaderPopoverLayout.availableIndexListHeight(
+            forWindowHeight: window.frame.height
+        )
         indexModel.prepareToShow(availableListHeight: availableListHeight)
         indexPopover.contentViewController?.view.layoutSubtreeIfNeeded()
         if let item {
@@ -767,7 +771,14 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             return
         }
         indexPopover.performClose(nil)
-        appearanceModel.syncFromPreferences(view: currentReaderView)
+        let availablePopoverHeight = ReaderPopoverLayout.appearanceHeight(
+            forWindowHeight: window.frame.height
+        )
+        appearanceModel.prepareToShow(
+            view: currentReaderView,
+            availablePopoverHeight: availablePopoverHeight
+        )
+        appearancePopover.contentViewController?.view.layoutSubtreeIfNeeded()
         if let item = readerAppearanceItem {
             appearancePopover.show(relativeTo: item)
         } else if let view = window.contentView {

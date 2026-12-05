@@ -197,3 +197,52 @@ test("changing typography in paginated mode repaginates cleanly without clipping
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".page-foot")).toContainText("Page 2 of about");
 });
+
+test("appearance popover scrollbar hides at rest, reveals on scroll, and drags interactively", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await library(context, [], { kind: "markdown", chapter: sampleChapter() });
+
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "Theme" }).click();
+  const popover = page.getByRole("dialog", { name: "Theme" });
+  await expect(popover).toBeVisible();
+
+  const rail = popover.locator("[data-popover-scrollbar-rail]");
+  const thumb = popover.locator("[data-popover-scrollbar-thumb]");
+  const viewport = popover.locator(".scrollbar-hidden");
+  const railOpacity = () => rail.evaluate((el) => Number(getComputedStyle(el).opacity));
+  const scrollTop = () => viewport.evaluate((el) => el.scrollTop);
+
+  // Hidden by default at rest.
+  await expect.poll(railOpacity).toBe(0);
+
+  // Wait past the initial open settle window, then scroll to reveal the slim indicator.
+  await page.waitForTimeout(220);
+  await viewport.evaluate((el) => {
+    el.scrollTop = 40;
+  });
+  await expect.poll(railOpacity).toBe(1);
+
+  // Dragging the thumb down scrolls smoothly in the same direction.
+  const thumbBox = await thumb.boundingBox();
+  if (thumbBox === null) throw new Error("Missing popover scrollbar thumb");
+  const startX = thumbBox.x + thumbBox.width / 2;
+  const startY = thumbBox.y + thumbBox.height / 2;
+  const beforeDrag = await scrollTop();
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY + 140, { steps: 6 });
+  await page.mouse.up();
+  expect(await scrollTop()).toBeGreaterThan(beforeDrag + 100);
+
+  // Clicking near the top of the track jumps back toward the top.
+  const railBox = await rail.boundingBox();
+  if (railBox === null) throw new Error("Missing popover scrollbar rail");
+  await page.mouse.click(railBox.x + railBox.width / 2, railBox.y + 12);
+  await expect.poll(scrollTop).toBeLessThan(30);
+});

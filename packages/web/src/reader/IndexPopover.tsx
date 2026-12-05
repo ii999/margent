@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
+import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import {
@@ -322,13 +323,16 @@ export function IndexPopover({
             )}
           </GlassInset>
 
-          <div className="max-h-[min(74dvh,calc(100dvh-176px),620px)] overflow-y-auto overscroll-contain rounded-[12px] bg-surface/92 p-1.5 shadow-[inset_0_0_0_1px_var(--line)]">
+          <PopoverScrollArea
+            className="rounded-[12px] bg-surface/92 shadow-[inset_0_0_0_1px_var(--line)]"
+            viewportClassName="max-h-[min(74dvh,calc(100dvh-176px),620px)] p-1.5"
+          >
             {tree.nodes.length === 0 ? (
               <p className="m-0 px-2.5 py-4 text-center text-[12.5px] text-ink3">{emptyText}</p>
             ) : (
               <ol className="m-0 list-none p-0">{tree.nodes.map((node) => renderNode(node, 0))}</ol>
             )}
-          </div>
+          </PopoverScrollArea>
         </nav>
       </GlassSurface>
     </div>

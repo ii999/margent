@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// Shared popover dimensions keeping reader popovers visually balanced across window sizes.
+enum ReaderPopoverLayout {
+    static let chapterWidth: CGFloat = 412
+    static let fileSetWidth: CGFloat = 460
+    static let chapterMaxListHeight: CGFloat = 540
+    static let fileSetMaxListHeight: CGFloat = 600
+    /// Combined header, filter field, spacing, and outer padding around the Index scroll list.
+    static let indexChromeHeight: CGFloat = 90
+    static let appearanceMaxHeight: CGFloat = chapterMaxListHeight + indexChromeHeight
+
+    static func availableIndexListHeight(forWindowHeight windowHeight: CGFloat) -> CGFloat {
+        max(280, windowHeight - 200)
+    }
+
+    static func appearanceHeight(forWindowHeight windowHeight: CGFloat) -> CGFloat {
+        min(
+            appearanceMaxHeight,
+            availableIndexListHeight(forWindowHeight: windowHeight) + indexChromeHeight
+        )
+    }
+}
+
 /// Observable state backing the native Index (table of contents / file tree) `NSPopover`.
 @Observable
 final class IndexPopoverModel {
@@ -335,7 +357,10 @@ struct IndexPopoverView: View {
             )
             : fullRows
         let fileMode = model.isFileSet || fullTree.hasPaths
-        let maxListHeight = min(fileMode ? 600 : 540, model.availableListHeight)
+        let maxListHeight = min(
+            fileMode ? ReaderPopoverLayout.fileSetMaxListHeight : ReaderPopoverLayout.chapterMaxListHeight,
+            model.availableListHeight
+        )
         let listHeight = preferredListHeight(
             fullTree: fullTree,
             fullRows: fullRows,
@@ -429,6 +454,12 @@ struct IndexPopoverView: View {
                         }
                         .padding(.vertical, 2)
                     }
+                    .scrollIndicators(.never)
+                    .slimAutoHideScrollbar(
+                        resetTrigger: model.openRevision,
+                        trailingInset: 2,
+                        verticalInset: 4
+                    )
                     .frame(height: listHeight)
                     .onAppear {
                         scrollToCurrent(proxy: proxy)
@@ -440,7 +471,7 @@ struct IndexPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: fileMode ? 460 : 412)
+        .frame(width: fileMode ? ReaderPopoverLayout.fileSetWidth : ReaderPopoverLayout.chapterWidth)
         .tint(model.accent.swiftUIColor(for: model.theme))
     }
 
@@ -625,6 +656,8 @@ final class AppearancePopoverModel {
     var view: String = DevicePreferences.view
     var insertedBlockStyle: String = DevicePreferences.insertedBlockStyle
     var marginNoteStyle: String = DevicePreferences.marginNoteStyle
+    var availablePopoverHeight: CGFloat = ReaderPopoverLayout.appearanceMaxHeight
+    var openRevision: Int = 0
     var languageRevision: Int = 0
 
     var onApply: (([String: Any]) -> Void)?
@@ -638,6 +671,14 @@ final class AppearancePopoverModel {
             && letterSpacing == "normal"
             && contentWidth == "standard"
             && textAlign == "start"
+    }
+
+    func prepareToShow(view activeView: String? = nil, availablePopoverHeight: CGFloat? = nil) {
+        if let availablePopoverHeight {
+            self.availablePopoverHeight = availablePopoverHeight
+        }
+        syncFromPreferences(view: activeView)
+        openRevision += 1
     }
 
     func syncFromPreferences(view activeView: String? = nil) {
@@ -667,6 +708,7 @@ struct AppearancePopoverView: View {
         let minSize = DevicePreferences.textSizeSteps.first ?? 14
         let maxSize = DevicePreferences.textSizeSteps.last ?? 32
         let activeAccent = model.accent.swatchColor(for: model.theme)
+        let popoverHeight = min(ReaderPopoverLayout.appearanceMaxHeight, model.availablePopoverHeight)
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
@@ -825,6 +867,7 @@ struct AppearancePopoverView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -844,6 +887,7 @@ struct AppearancePopoverView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -863,6 +907,7 @@ struct AppearancePopoverView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -882,6 +927,7 @@ struct AppearancePopoverView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -900,6 +946,7 @@ struct AppearancePopoverView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
                 }
 
@@ -925,6 +972,7 @@ struct AppearancePopoverView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .frame(maxWidth: .infinity)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -944,6 +992,7 @@ struct AppearancePopoverView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .frame(maxWidth: .infinity)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -963,12 +1012,19 @@ struct AppearancePopoverView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .frame(maxWidth: .infinity)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
         }
-        .frame(width: 320)
-        .frame(maxHeight: 620)
+        .scrollIndicators(.never)
+        .slimAutoHideScrollbar(
+            resetTrigger: model.openRevision,
+            trailingInset: 3,
+            verticalInset: 10
+        )
+        .frame(width: ReaderPopoverLayout.chapterWidth, height: popoverHeight)
         .tint(model.accent.swiftUIColor(for: model.theme))
     }
 }
@@ -1250,5 +1306,256 @@ private struct ColorSwatchDot: View {
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct PopoverScrollMetrics: Equatable, Sendable {
+    var offset: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+
+    var maxScroll: CGFloat {
+        max(0, contentHeight - viewportHeight)
+    }
+
+    var isScrollable: Bool {
+        viewportHeight > 0 && maxScroll > 1
+    }
+}
+
+/// Replaces the system scrollbar inside popover `ScrollView`s with a slim overlay scrollbar that
+/// stays hidden at rest, appears while scrolling or when hovering the scrollbar rail, and supports
+/// standard thumb dragging and track click-to-jump interaction.
+private struct SlimAutoHideScrollbarModifier: ViewModifier {
+    let resetTrigger: Int
+    let trailingInset: CGFloat
+    let verticalInset: CGFloat
+
+    @State private var scrollPosition = ScrollPosition()
+    @State private var metrics = PopoverScrollMetrics()
+    @State private var isScrollVisible = false
+    @State private var isScrollingPhase = false
+    @State private var isHoveringTrack = false
+    @State private var isDragging = false
+    @State private var dragGrabOffset: CGFloat?
+    @State private var suppressRevealUntil = ContinuousClock.now
+    @State private var hideTask: Task<Void, Never>?
+
+    private let restingThumbWidth: CGFloat = 3
+    private let activeThumbWidth: CGFloat = 5
+    private let hitStripWidth: CGFloat = 12
+    private let minThumbHeight: CGFloat = 24
+    private let hideDelay: Duration = .milliseconds(750)
+
+    private var isShown: Bool {
+        metrics.isScrollable && (isScrollVisible || isHoveringTrack || isDragging)
+    }
+
+    private var isExpanded: Bool {
+        isHoveringTrack || isDragging
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: PopoverScrollMetrics.self) { geometry in
+                PopoverScrollMetrics(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    contentHeight: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom,
+                    viewportHeight: geometry.containerSize.height
+                )
+            } action: { oldValue, newValue in
+                metrics = newValue
+                guard newValue.isScrollable else {
+                    hideImmediately()
+                    return
+                }
+                let offsetChanged = abs(newValue.offset - oldValue.offset) > 0.5
+                let layoutStable = oldValue.contentHeight > 0
+                    && abs(newValue.contentHeight - oldValue.contentHeight) < 1
+                    && abs(newValue.viewportHeight - oldValue.viewportHeight) < 1
+                if offsetChanged && layoutStable && ContinuousClock.now >= suppressRevealUntil {
+                    revealFromScroll()
+                }
+            }
+            .onScrollPhaseChange { _, newPhase in
+                let active = newPhase.isScrolling
+                isScrollingPhase = active
+                if active {
+                    if newPhase == .tracking || newPhase == .interacting {
+                        revealFromScroll()
+                    }
+                } else if isScrollVisible && !isHoveringTrack && !isDragging {
+                    scheduleHide()
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if metrics.isScrollable {
+                    scrollbarRail
+                }
+            }
+            .onAppear {
+                resetVisibility()
+            }
+            .onChange(of: resetTrigger) {
+                resetVisibility()
+            }
+            .onDisappear {
+                hideTask?.cancel()
+                hideTask = nil
+                isScrollVisible = false
+                isScrollingPhase = false
+                isHoveringTrack = false
+                isDragging = false
+                dragGrabOffset = nil
+            }
+    }
+
+    private var scrollbarRail: some View {
+        let trackHeight = max(0, metrics.viewportHeight - verticalInset * 2)
+        let ratio = min(1, metrics.viewportHeight / max(1, metrics.contentHeight))
+        let thumbHeight = max(minThumbHeight, min(trackHeight, trackHeight * ratio))
+        let maxThumbTravel = max(0, trackHeight - thumbHeight)
+        let progress = min(1, max(0, metrics.offset / max(1, metrics.maxScroll)))
+        let thumbTop = verticalInset + progress * maxThumbTravel
+        let thumbWidth = isExpanded ? activeThumbWidth : restingThumbWidth
+        let thumbOpacity = isDragging ? 0.58 : (isHoveringTrack ? 0.46 : 0.32)
+
+        return ZStack(alignment: .topTrailing) {
+            Color.clear
+
+            if isExpanded {
+                Capsule()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: activeThumbWidth + 4, height: trackHeight)
+                    .offset(y: verticalInset)
+                    .padding(.trailing, max(0, trailingInset - 2))
+            }
+
+            Capsule()
+                .fill(Color.primary.opacity(thumbOpacity))
+                .frame(width: thumbWidth, height: thumbHeight)
+                .offset(y: thumbTop)
+                .padding(.trailing, trailingInset)
+        }
+        .frame(width: hitStripWidth, height: metrics.viewportHeight)
+        .opacity(isShown ? 1 : 0)
+        .animation(
+            isShown ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.25),
+            value: isShown
+        )
+        .animation(.easeOut(duration: 0.12), value: isExpanded)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringTrack = hovering
+            if hovering {
+                hideTask?.cancel()
+                hideTask = nil
+            } else if !isDragging && !isScrollingPhase {
+                if isScrollVisible {
+                    scheduleHide()
+                }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    hideTask?.cancel()
+                    hideTask = nil
+                    isScrollVisible = true
+
+                    if !isDragging {
+                        isDragging = true
+                        let startY = value.startLocation.y
+                        let insideThumb = startY >= thumbTop - 4 && startY <= thumbTop + thumbHeight + 4
+                        if insideThumb {
+                            let grabOffset = startY - thumbTop
+                            dragGrabOffset = grabOffset
+                            if abs(value.location.y - startY) > 0.5 {
+                                scrollTo(
+                                    thumbTop: value.location.y - grabOffset,
+                                    maxThumbTravel: maxThumbTravel
+                                )
+                            }
+                        } else {
+                            let grabOffset = thumbHeight / 2
+                            dragGrabOffset = grabOffset
+                            scrollTo(
+                                thumbTop: value.location.y - grabOffset,
+                                maxThumbTravel: maxThumbTravel
+                            )
+                        }
+                    } else if let grabOffset = dragGrabOffset {
+                        scrollTo(
+                            thumbTop: value.location.y - grabOffset,
+                            maxThumbTravel: maxThumbTravel
+                        )
+                    }
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    dragGrabOffset = nil
+                    if !isHoveringTrack && !isScrollingPhase {
+                        scheduleHide()
+                    }
+                }
+        )
+    }
+
+    private func scrollTo(thumbTop: CGFloat, maxThumbTravel: CGFloat) {
+        guard metrics.maxScroll > 0, maxThumbTravel > 0 else { return }
+        let clampedProgress = min(1, max(0, (thumbTop - verticalInset) / maxThumbTravel))
+        scrollPosition.scrollTo(y: clampedProgress * metrics.maxScroll)
+    }
+
+    private func resetVisibility() {
+        hideTask?.cancel()
+        hideTask = nil
+        isScrollVisible = false
+        isScrollingPhase = false
+        isHoveringTrack = false
+        isDragging = false
+        dragGrabOffset = nil
+        suppressRevealUntil = ContinuousClock.now.advanced(by: .milliseconds(200))
+    }
+
+    private func hideImmediately() {
+        hideTask?.cancel()
+        hideTask = nil
+        isScrollVisible = false
+    }
+
+    private func revealFromScroll() {
+        guard metrics.isScrollable else { return }
+        hideTask?.cancel()
+        hideTask = nil
+        isScrollVisible = true
+        if !isScrollingPhase && !isHoveringTrack && !isDragging {
+            scheduleHide()
+        }
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: hideDelay)
+            guard !Task.isCancelled, !isScrollingPhase, !isHoveringTrack, !isDragging else { return }
+            isScrollVisible = false
+            hideTask = nil
+        }
+    }
+}
+
+private extension View {
+    func slimAutoHideScrollbar(
+        resetTrigger: Int,
+        trailingInset: CGFloat,
+        verticalInset: CGFloat
+    ) -> some View {
+        modifier(SlimAutoHideScrollbarModifier(
+            resetTrigger: resetTrigger,
+            trailingInset: trailingInset,
+            verticalInset: verticalInset
+        ))
     }
 }
