@@ -71,7 +71,17 @@ export class TermMarkers {
       );
   }
 
-  selected(leaf: HTMLElement, start: number, end: number): TermMarker | undefined {
-    return this.#byLeaf.get(leaf)?.find((marker) => marker.start === start && marker.end === end);
+  selected(
+    leaf: HTMLElement,
+    { start, end }: { start: number; end: number },
+    text: string | undefined,
+  ): TermMarker | undefined {
+    const markers = this.#byLeaf.get(leaf);
+    if (markers === undefined) return undefined;
+    // A native word selection can include the spaces next to the word.
+    const selected = text?.slice(start, end) ?? "";
+    const first = start + selected.length - selected.trimStart().length;
+    const last = end - (selected.length - selected.trimEnd().length);
+    return markers.find((marker) => marker.start === first && marker.end === last);
   }
 }

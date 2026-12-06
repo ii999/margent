@@ -1,0 +1,4 @@
+# The import corpus records the byte lengths and hashes of its source files.
+/packages/service/corpus/** text=auto eol=lf
+# Preserve the original CRLF bytes of the Gutenberg plain-text editions.
+/packages/service/corpus/text/*.txt -text

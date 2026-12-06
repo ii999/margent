@@ -1,5 +1,4 @@
-// The removal of a verification workspace when the lookup of the workspace folder fails, under
-// real sandbox-exec with Node.js as the JavaScript toolchain.
+// Startup workspace cleanup and retrying a failed workspace lookup under sandbox-exec.
 
 import { existsSync } from "node:fs";
 import type * as FileSystem from "node:fs/promises";
@@ -49,45 +48,62 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-it("keeps a workspace pending when its folder cannot be looked up, and removes it later", async () => {
-  const logged: string[] = [];
-  const verifier = new Verifier({
-    log: (message) => logged.push(message),
-    sandboxSweep: await testSandboxSweep(),
-  });
-  const events: string[] = [];
-  fault.armed = true;
+it.runIf(process.platform === "win32")(
+  "skips workspace lookup during startup on Windows",
+  async () => {
+    const verifier = new Verifier({ log: () => undefined, sandboxSweep: undefined });
+    fault.temporaryMissing = true;
+    try {
+      await expect(verifier.removeAbandonedWorkspaces()).resolves.toBeUndefined();
+    } finally {
+      fault.temporaryMissing = false;
+    }
+  },
+);
 
-  const result = await verifier.verify({
-    language: "js",
-    code: "console.log(1);\n",
-    runnable: false,
-    onWorkspaceKept: () => events.push("kept"),
-    onKeptWorkspaceRemoved: () => events.push("removed"),
-  });
+it.runIf(process.platform === "darwin")(
+  "retries a failed workspace lookup",
+  async () => {
+    const logged: string[] = [];
+    const verifier = new Verifier({
+      log: (message) => logged.push(message),
+      sandboxSweep: await testSandboxSweep(),
+    });
+    const events: string[] = [];
+    fault.armed = true;
 
-  expect(result.verification).toMatchObject({ state: "verified" });
-  const workspace = fault.workspace;
-  if (workspace === undefined) throw new Error("Expected the listing to be written.");
-  expect(existsSync(`${workspace}${sep}work${sep}main.js`)).toBe(true);
-  expect(events).toEqual(["kept"]);
-  expect(logged.some((message) => message.includes(`${workspace} could not be removed`))).toBe(
-    true,
-  );
+    const result = await verifier.verify({
+      language: "js",
+      code: "console.log(1);\n",
+      runnable: false,
+      onWorkspaceKept: () => events.push("kept"),
+      onKeptWorkspaceRemoved: () => events.push("removed"),
+    });
 
-  // The temporary directory cannot be resolved during the next attempt, which proves nothing
-  // about the workspace's own path, so it stays pending.
-  fault.failing = false;
-  fault.temporaryMissing = true;
-  await expect(
-    verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false }),
-  ).rejects.toThrow("ENOENT");
-  expect(existsSync(workspace)).toBe(true);
-  expect(events).toEqual(["kept"]);
+    expect(result.verification).toMatchObject({ state: "verified" });
+    const workspace = fault.workspace;
+    if (workspace === undefined) throw new Error("Expected the listing to be written.");
+    expect(existsSync(`${workspace}${sep}work${sep}main.js`)).toBe(true);
+    expect(events).toEqual(["kept"]);
+    expect(logged.some((message) => message.includes(`${workspace} could not be removed`))).toBe(
+      true,
+    );
 
-  // The lookup works again, and the next verification removes the pending workspace.
-  fault.temporaryMissing = false;
-  await verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false });
-  expect(existsSync(workspace)).toBe(false);
-  expect(events).toEqual(["kept", "removed"]);
-}, 30_000);
+    // The temporary directory cannot be resolved during the next attempt, which proves nothing
+    // about the workspace's own path, so it stays pending.
+    fault.failing = false;
+    fault.temporaryMissing = true;
+    await expect(
+      verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false }),
+    ).rejects.toThrow("ENOENT");
+    expect(existsSync(workspace)).toBe(true);
+    expect(events).toEqual(["kept"]);
+
+    // The lookup works again, and the next verification removes the pending workspace.
+    fault.temporaryMissing = false;
+    await verifier.verify({ language: "js", code: "console.log(2);\n", runnable: false });
+    expect(existsSync(workspace)).toBe(false);
+    expect(events).toEqual(["kept", "removed"]);
+  },
+  30_000,
+);

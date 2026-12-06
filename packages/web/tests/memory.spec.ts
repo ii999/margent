@@ -221,6 +221,9 @@ test("explained terms mark displayed occurrences and open the earlier answers an
   await preview.getByRole("button", { name: "Close" }).click();
   await card.getByRole("button", { name: "Close" }).click();
   await page.mouse.dblclick(point.x, point.y);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe("reader");
   const first = page.getByRole("toolbar").getByRole("button").first();
   await expect(first).toHaveText("Explained before");
   await expect(card).toHaveCount(0);

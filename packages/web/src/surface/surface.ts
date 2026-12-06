@@ -1307,7 +1307,7 @@ export class DocumentSurface {
       return;
     }
     const offsets = selectionOffsets(start, range);
-    const marker = this.#markers.selected(start, offsets.start, offsets.end);
+    const marker = this.#markers.selected(start, offsets, this.#leafText.get(blockId));
     if (!this.#patchView?.composed.mappings.has(blockId)) {
       this.#options.onSelection?.(undefined, marker);
       return;

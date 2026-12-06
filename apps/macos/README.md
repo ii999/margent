@@ -53,12 +53,12 @@ log stream --style compact --predicate 'subsystem == "app.margent.Margent"'
 
 The Xcode project has one target, `Margent`. Its Swift sources are the files in `Margent/`, which the project includes as a synchronized folder, and its build settings are in `BuildSupport/Margent.xcconfig`. After compiling the sources, the target runs `BuildSupport/bundle-service.sh`, which:
 
-1. Builds the service and the web core with `pnpm --filter @margent/service --filter @margent/web build`. esbuild bundles the service into `packages/service/dist/service.mjs`, and Vite builds the web core into `packages/web/dist`.
+1. Builds the service and the web core with `pnpm --filter @margent/service --filter @margent/web build`. esbuild bundles the service into `packages/service/dist/service.mjs`, Vite builds the web core into `packages/web/dist`, and the service build runs `build:sweep` to compile the macOS sandbox helper.
 2. Copies the service program to `Contents/Resources/service/service.mjs` and the web core to `Contents/Resources/web`.
-3. Copies the Node.js binary to `Contents/Helpers/node`.
-4. Signs `Contents/Helpers/node` with the target's signing identity, the hardened runtime, and the entitlements in `BuildSupport/node.entitlements`.
+3. Copies the Node.js binary and sandbox sweep helper to `Contents/Helpers`.
+4. Signs both executables with the target's signing identity and the hardened runtime. Node.js also receives the entitlements in `BuildSupport/node.entitlements`.
 
-Xcode then signs the application around the already signed runtime.
+Xcode then signs the application around the already signed executables.
 
 ### Signing
 

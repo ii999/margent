@@ -97,7 +97,8 @@ export async function replaceFileHolding(
 
 /** Makes the entries of a folder, such as a file just created in it, durable on disk. */
 export async function syncFolder(folder: string): Promise<void> {
-  const handle = await open(folder, "r");
+  // Windows FlushFileBuffers requires a handle opened with write access.
+  const handle = await open(folder, process.platform === "win32" ? "r+" : "r");
   try {
     await handle.sync();
   } finally {

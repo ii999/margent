@@ -519,17 +519,21 @@ test("a drag below the page's last line selects no line the page hides", async (
   await page.mouse.down();
   await page.mouse.move(band.left + 200, band.bottom + 30, { steps: 8 });
   await page.mouse.up();
-  const focus = await page.evaluate(() => {
-    const selection = window.getSelection();
-    const node = selection?.focusNode;
-    if (selection === null || node === null || node === undefined) return undefined;
-    const point = document.createRange();
-    point.setStart(node, selection.focusOffset);
-    const rect = point.getClientRects()[0] ?? point.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, collapsed: selection.isCollapsed };
-  });
-  expect(focus?.collapsed).toBe(false);
-  expect(focus?.bottom ?? Infinity).toBeLessThanOrEqual(band.bottom + 0.5);
+  // The browser dispatches selectionchange after the mouse event that updates the selection.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const selection = window.getSelection();
+        if (selection === null || selection.isCollapsed || selection.rangeCount === 0)
+          return Infinity;
+        // The selected text has geometry even when WebKit gives its collapsed endpoint no box.
+        const lines = [...selection.getRangeAt(0).getClientRects()].filter(
+          (rect) => rect.width > 0 && rect.height > 0,
+        );
+        return lines.length === 0 ? Infinity : Math.max(...lines.map((line) => line.bottom));
+      }),
+    )
+    .toBeLessThanOrEqual(band.bottom + 0.5);
 });
 
 /** The page number the foot shows. */
@@ -580,7 +584,9 @@ test("switching views inside inserted content keeps that passage at the top", as
   page,
   context,
 }) => {
-  await library(context, [inserted("answer", "p3")], { chapter: bookChapter() });
+  await library(context, [inserted("answer", "p3", passage.repeat(40))], {
+    chapter: bookChapter(),
+  });
   await openPages(page, 18);
   /** The leaf and text offset of the first character of the topmost line in view. */
   const atTop = () =>
@@ -628,6 +634,7 @@ test("switching views inside inserted content keeps that passage at the top", as
     await turn(page);
   }
   expect(start?.leaf).toBe("answer-text");
+  expect(start?.offset ?? 0).toBeGreaterThan(0);
   await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   // The scroll view settles once the blocks around the passage are laid out.

@@ -19,7 +19,9 @@ const typeScriptCompiler = dirname(
 const home = realpathSync(homedir());
 const searchPath = defaultSearchPath(process.env["PATH"], home);
 const logged: string[] = [];
-const sandboxSweep = await testSandboxSweep();
+const isMacOS = process.platform === "darwin";
+const sandboxTest = it.runIf(isMacOS);
+const sandboxSweep = isMacOS ? await testSandboxSweep() : undefined;
 const verifier = new Verifier({
   log: (message) => logged.push(message),
   sandboxSweep,
@@ -40,7 +42,7 @@ for (const kind of [
   "swift",
   "shell",
 ] as const) {
-  present.set(kind, (await catalog.detect(kind)).found);
+  present.set(kind, isMacOS && (await catalog.detect(kind)).found);
 }
 
 const COMMANDS: Readonly<Record<ToolchainKind, string>> = {
@@ -57,7 +59,9 @@ const COMMANDS: Readonly<Record<ToolchainKind, string>> = {
 
 /** Defines the tests of a language, or one skipped test that names the missing toolchain. */
 function describeLanguage(kind: ToolchainKind, title: string, tests: () => void): void {
-  if (present.get(kind) === true) {
+  if (!isMacOS) {
+    describe.skip(title, tests);
+  } else if (present.get(kind) === true) {
     describe(title, tests);
   } else {
     describe(title, () => {
@@ -123,7 +127,7 @@ describe("language names", () => {
   });
 });
 
-describe("missing toolchains", () => {
+describe.runIf(isMacOS)("missing toolchains", () => {
   it("answers noToolchain for TypeScript without a compiler directory", async () => {
     const without = new Verifier({ log: () => undefined, searchPath, sandboxSweep });
     expect(
@@ -184,7 +188,7 @@ describe("an unavailable sandbox", () => {
     ]);
   });
 
-  it("answers noToolchain and logs why without the sandbox sweep helper", async () => {
+  sandboxTest("answers noToolchain and logs why without the sandbox sweep helper", async () => {
     const messages: string[] = [];
     const missing = join(dir, "missing-sandbox-sweep");
     for (const sweep of [undefined, missing]) {
@@ -206,68 +210,77 @@ describe("an unavailable sandbox", () => {
     }
   });
 
-  it("answers noToolchain and logs why when sandbox-exec refuses the profile", async () => {
-    // Stands in for a sandbox-exec that cannot apply profiles; it runs nothing.
-    const refusing = join(dir, "refusing-sandbox-exec");
-    await writeFile(
-      refusing,
-      '#!/bin/sh\necho "sandbox-exec: sandbox_apply: Operation not permitted" >&2\nexit 71\n',
-    );
-    await chmod(refusing, 0o755);
-    const messages: string[] = [];
-    const refused = new Verifier({
-      log: (message) => messages.push(message),
-      sandboxSweep,
-      sandboxExec: refusing,
-    });
-    expect(
-      (await refused.verify({ language: "js", code: "console.log(1);", runnable: true }))
-        .verification,
-    ).toEqual({ state: "unverified", reason: "noToolchain" });
-    expect(messages).toEqual([
-      "verification sandbox unavailable, listings stay unverified: sandbox-exec: sandbox_apply: Operation not permitted",
-    ]);
-  });
+  sandboxTest(
+    "answers noToolchain and logs why when sandbox-exec refuses the profile",
+    async () => {
+      // Stands in for a sandbox-exec that cannot apply profiles; it runs nothing.
+      const refusing = join(dir, "refusing-sandbox-exec");
+      await writeFile(
+        refusing,
+        '#!/bin/sh\necho "sandbox-exec: sandbox_apply: Operation not permitted" >&2\nexit 71\n',
+      );
+      await chmod(refusing, 0o755);
+      const messages: string[] = [];
+      const refused = new Verifier({
+        log: (message) => messages.push(message),
+        sandboxSweep,
+        sandboxExec: refusing,
+      });
+      expect(
+        (await refused.verify({ language: "js", code: "console.log(1);", runnable: true }))
+          .verification,
+      ).toEqual({ state: "unverified", reason: "noToolchain" });
+      expect(messages).toEqual([
+        "verification sandbox unavailable, listings stay unverified: sandbox-exec: sandbox_apply: Operation not permitted",
+      ]);
+    },
+  );
 
-  it("answers noToolchain and logs why when sandbox-exec refuses a step's profile", async () => {
-    // Lets the real sandbox-exec run the probe, and refuses every other step.
-    const refusingSteps = join(dir, "refusing-steps-sandbox-exec");
-    await writeFile(
-      refusingSteps,
-      '#!/bin/sh\nif [ "$3" = /bin/sh ]; then exec /usr/bin/sandbox-exec "$@"; fi\necho "sandbox-exec: unbound variable: x at $2" >&2\nexit 65\n',
-    );
-    await chmod(refusingSteps, 0o755);
-    const messages: string[] = [];
-    const refused = new Verifier({
-      log: (message) => messages.push(message),
-      sandboxSweep,
-      sandboxExec: refusingSteps,
-    });
-    expect(
-      (await refused.verify({ language: "js", code: "console.log(1);", runnable: true }))
-        .verification,
-    ).toEqual({ state: "unverified", reason: "noToolchain" });
-    expect(messages).toContainEqual(
-      "verification sandbox refused the profile for javascript (sandbox-exec exited with status 65)",
-    );
-    expect(messages.join("\n")).not.toContain("unbound variable");
-  });
+  sandboxTest(
+    "answers noToolchain and logs why when sandbox-exec refuses a step's profile",
+    async () => {
+      // Lets the real sandbox-exec run the probe, and refuses every other step.
+      const refusingSteps = join(dir, "refusing-steps-sandbox-exec");
+      await writeFile(
+        refusingSteps,
+        '#!/bin/sh\nif [ "$3" = /bin/sh ]; then exec /usr/bin/sandbox-exec "$@"; fi\necho "sandbox-exec: unbound variable: x at $2" >&2\nexit 65\n',
+      );
+      await chmod(refusingSteps, 0o755);
+      const messages: string[] = [];
+      const refused = new Verifier({
+        log: (message) => messages.push(message),
+        sandboxSweep,
+        sandboxExec: refusingSteps,
+      });
+      expect(
+        (await refused.verify({ language: "js", code: "console.log(1);", runnable: true }))
+          .verification,
+      ).toEqual({ state: "unverified", reason: "noToolchain" });
+      expect(messages).toContainEqual(
+        "verification sandbox refused the profile for javascript (sandbox-exec exited with status 65)",
+      );
+      expect(messages.join("\n")).not.toContain("unbound variable");
+    },
+  );
 
-  it("does not take a run that imitates a refusal for one, and logs nothing it printed", async () => {
-    const messages: string[] = [];
-    const logging = new Verifier({ log: (message) => messages.push(message), sandboxSweep });
-    const { verification } = await logging.verify({
-      language: "js",
-      code: 'process.stderr.write("sandbox-exec: printed-token-3\\n");\nprocess.exit(65);\n',
-      runnable: true,
-    });
-    expect(verification).toMatchObject({
-      state: "failed",
-      level: "run",
-      diagnostic: "The program exited with a nonzero status.",
-    });
-    expect(messages.join("\n")).not.toContain("printed-token-3");
-  });
+  sandboxTest(
+    "does not take a run that imitates a refusal for one, and logs nothing it printed",
+    async () => {
+      const messages: string[] = [];
+      const logging = new Verifier({ log: (message) => messages.push(message), sandboxSweep });
+      const { verification } = await logging.verify({
+        language: "js",
+        code: 'process.stderr.write("sandbox-exec: printed-token-3\\n");\nprocess.exit(65);\n',
+        runnable: true,
+      });
+      expect(verification).toMatchObject({
+        state: "failed",
+        level: "run",
+        diagnostic: "The program exited with a nonzero status.",
+      });
+      expect(messages.join("\n")).not.toContain("printed-token-3");
+    },
+  );
 });
 
 describeLanguage("javascript", "JavaScript", () => {
@@ -737,7 +750,7 @@ describeLanguage("javascript", "the queue", () => {
   );
 });
 
-it("logs each toolchain once", () => {
+sandboxTest("logs each toolchain once", () => {
   const javascript = logged.filter((line) =>
     line.startsWith("verification toolchain for javascript"),
   );
@@ -745,23 +758,26 @@ it("logs each toolchain once", () => {
 });
 
 describe("toolchain roots", () => {
-  it("does not use a toolchain whose installation directory holds a protected folder", async () => {
-    const messages: string[] = [];
-    const guarded = new Verifier({
-      log: (message) => messages.push(message),
-      sandboxSweep,
-      protectedFolders: [join(dirname(process.execPath), "library")],
-    });
-    const { verification } = await guarded.verify({
-      language: "js",
-      code: "1;\n",
-      runnable: false,
-    });
-    expect(verification).toEqual({ state: "unverified", reason: "noToolchain" });
-    expect(messages).toContainEqual(
-      expect.stringContaining("verification toolchain for javascript not used"),
-    );
-  });
+  sandboxTest(
+    "does not use a toolchain whose installation directory holds a protected folder",
+    async () => {
+      const messages: string[] = [];
+      const guarded = new Verifier({
+        log: (message) => messages.push(message),
+        sandboxSweep,
+        protectedFolders: [join(dirname(process.execPath), "library")],
+      });
+      const { verification } = await guarded.verify({
+        language: "js",
+        code: "1;\n",
+        runnable: false,
+      });
+      expect(verification).toEqual({ state: "unverified", reason: "noToolchain" });
+      expect(messages).toContainEqual(
+        expect.stringContaining("verification toolchain for javascript not used"),
+      );
+    },
+  );
 
   it("counts a root that is the home directory or one of its ancestors as covering it", async () => {
     const { covers } = await import("./verifier.js");

@@ -260,7 +260,7 @@ it("runs the prepared-layer command and refuses the installation's active lock",
   } finally {
     await locked.lock.release();
   }
-  const { stdout } = await promisify(execFile)("pnpm", [
+  const { stdout } = await promisify(execFile)(process.env["npm_execpath"] ?? "pnpm", [
     "--filter",
     "@margent/service",
     "prepare-layer",

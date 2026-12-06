@@ -152,7 +152,7 @@ export function header(id: string, block = "p2", author: "agent" | "reader" = "a
     createdAt: 1,
   };
 }
-export function inserted(id: string, block = "p2"): InsertBlocksPatch {
+export function inserted(id: string, block = "p2", text = passage.repeat(7)): InsertBlocksPatch {
   return {
     ...header(id, block),
     kind: "annotation",
@@ -165,7 +165,7 @@ export function inserted(id: string, block = "p2"): InsertBlocksPatch {
           {
             type: "paragraph",
             id: `${id}-text`,
-            content: [{ type: "text", text: passage.repeat(7) }],
+            content: [{ type: "text", text }],
           },
         ],
       },

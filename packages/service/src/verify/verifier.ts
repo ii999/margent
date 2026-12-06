@@ -345,6 +345,8 @@ export class Verifier {
    * sweep goes on.
    */
   async removeAbandonedWorkspaces(): Promise<void> {
+    // The macOS sandbox does not create verification workspaces on Windows.
+    if (process.platform === "win32") return;
     const folder = await workspaceFolder({ create: false });
     if (folder === undefined) return;
     for (const entry of await readdir(folder, { withFileTypes: true })) {
