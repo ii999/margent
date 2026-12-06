@@ -260,7 +260,8 @@ it("runs the prepared-layer command and refuses the installation's active lock",
   } finally {
     await locked.lock.release();
   }
-  const { stdout } = await promisify(execFile)(process.env["npm_execpath"] ?? "pnpm", [
+  const npmExecPath = process.env["npm_execpath"];
+  const pnpmArgs = [
     "--filter",
     "@margent/service",
     "prepare-layer",
@@ -270,7 +271,12 @@ it("runs the prepared-layer command and refuses the installation's active lock",
     sourceId,
     "--data-folder",
     folder,
-  ]);
+  ];
+  const [command, args] =
+    npmExecPath !== undefined && /\.[cm]?js$/iu.test(npmExecPath)
+      ? [process.execPath, [npmExecPath, ...pnpmArgs]]
+      : [npmExecPath ?? "pnpm", pnpmArgs];
+  const { stdout } = await promisify(execFile)(command, args);
   expect(stdout).toContain("Prepared demonstration layer.");
   expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(13);
 });

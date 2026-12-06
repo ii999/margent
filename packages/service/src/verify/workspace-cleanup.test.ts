@@ -48,8 +48,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-it.runIf(process.platform === "win32")(
-  "skips workspace lookup during startup on Windows",
+it.runIf(process.platform !== "darwin")(
+  "skips workspace lookup during startup outside macOS",
   async () => {
     const verifier = new Verifier({ log: () => undefined, sandboxSweep: undefined });
     fault.temporaryMissing = true;

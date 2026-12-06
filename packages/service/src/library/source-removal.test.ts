@@ -824,39 +824,42 @@ it("waits for a verification of the source to end before the removal completes",
   expect(listings.signal(sourceId).aborted).toBe(true);
 });
 
-it.skipIf(process.platform === "win32")("removes only abandoned workspaces", async () => {
-  const parent = await realpath(tmpdir());
-  const workspaces = join(parent, WORKSPACE_FOLDER);
-  await mkdir(workspaces, { recursive: true, mode: 0o700 });
-  const ended = String(spawnSync(process.execPath, ["-e", ""]).pid);
-  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6);
-  const abandoned = join(workspaces, `${ended}-${suffix}`);
-  // A name that a workspace never has, a live service's workspace, and a folder outside the
-  // workspace folder named as workspaces were named earlier.
-  const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
-  const running = join(workspaces, `${String(process.pid)}-${suffix}`);
-  const outside = join(parent, `margent-verify-${ended}-${suffix}`);
-  const target = join(folder, "target");
-  const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
-  const created = [abandoned, lookalike, running, outside];
-  try {
-    for (const directory of [...created, target]) {
-      await mkdir(join(directory, "work"), { recursive: true });
-      await writeFile(join(directory, "work", "listing.py"), "print(1)");
+it.runIf(process.platform === "darwin")(
+  "removes abandoned verification workspaces at startup and keeps everything else",
+  async () => {
+    const parent = await realpath(tmpdir());
+    const workspaces = join(parent, WORKSPACE_FOLDER);
+    await mkdir(workspaces, { recursive: true, mode: 0o700 });
+    const ended = String(spawnSync(process.execPath, ["-e", ""]).pid);
+    const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6);
+    const abandoned = join(workspaces, `${ended}-${suffix}`);
+    // A name that a workspace never has, a live service's workspace, and a folder outside the
+    // workspace folder named as workspaces were named earlier.
+    const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
+    const running = join(workspaces, `${String(process.pid)}-${suffix}`);
+    const outside = join(parent, `margent-verify-${ended}-${suffix}`);
+    const target = join(folder, "target");
+    const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
+    const created = [abandoned, lookalike, running, outside];
+    try {
+      for (const directory of [...created, target]) {
+        await mkdir(join(directory, "work"), { recursive: true });
+        await writeFile(join(directory, "work", "listing.py"), "print(1)");
+      }
+      await symlink(target, link, "junction");
+      await new Verifier({
+        log: () => undefined,
+        sandboxSweep: undefined,
+      }).removeAbandonedWorkspaces();
+      expect(existsSync(abandoned)).toBe(false);
+      expect(existsSync(lookalike)).toBe(true);
+      expect(existsSync(running)).toBe(true);
+      expect(existsSync(outside)).toBe(true);
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(await readFile(join(target, "work", "listing.py"), "utf8")).toBe("print(1)");
+    } finally {
+      for (const directory of created) await rm(directory, { recursive: true, force: true });
+      await rm(link, { force: true });
     }
-    await symlink(target, link, "junction");
-    await new Verifier({
-      log: () => undefined,
-      sandboxSweep: undefined,
-    }).removeAbandonedWorkspaces();
-    expect(existsSync(abandoned)).toBe(false);
-    expect(existsSync(lookalike)).toBe(true);
-    expect(existsSync(running)).toBe(true);
-    expect(existsSync(outside)).toBe(true);
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await readFile(join(target, "work", "listing.py"), "utf8")).toBe("print(1)");
-  } finally {
-    for (const directory of created) await rm(directory, { recursive: true, force: true });
-    await rm(link, { force: true });
-  }
-});
+  },
+);

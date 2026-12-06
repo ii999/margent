@@ -1,3 +1,6 @@
+// Smoke-tests the built service against a disposable installation: loopback authorization,
+// Markdown import, reading-position persistence across restarts, source removal, and clean shutdown.
+
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -37,7 +40,10 @@ async function withService(drive) {
         log += chunk;
         process.stderr.write(chunk);
     });
+    child.stdin.on("error", () => undefined);
     const lines = createInterface({ input: child.stdout });
+    let result;
+    let exitCode;
     try {
         const config = JSON.stringify({ secret, webRoot, dataFolder });
         const credentials = JSON.stringify({
@@ -51,9 +57,11 @@ async function withService(drive) {
                 error ? reject(error) : resolve(),
             );
         });
+        let announced = false;
         for await (const line of lines) {
             const message = JSON.parse(line);
             if (message.event !== "listening") continue;
+            announced = true;
             assert.ok(Number.isInteger(message.port) && child.exitCode === null);
             const origin = `http://127.0.0.1:${message.port}`;
             const request = async (path, status, { auth = true, method = "GET", body } = {}) => {
@@ -71,17 +79,21 @@ async function withService(drive) {
                     ? JSON.parse(payload)
                     : payload;
             };
-            return await drive(request);
+            result = await drive(request);
+            break;
         }
-        throw new Error("The service exited without announcing its listener.");
+        if (!announced) {
+            throw new Error("The service exited without announcing its listener.");
+        }
     } finally {
         lines.close();
         child.stdin.end();
-        const [code] = await closed;
+        [exitCode] = await closed;
         clearTimeout(watchdog);
-        assert.equal(code, 0, "The service should exit cleanly when stdin closes.");
-        assert.doesNotMatch(log, /abandoned verification workspaces were not removed/u);
     }
+    assert.equal(exitCode, 0, "The service should exit cleanly when stdin closes.");
+    assert.doesNotMatch(log, /abandoned verification workspaces were not removed/u);
+    return result;
 }
 
 try {
