@@ -3,13 +3,13 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { bundleService } from "../build-service.mjs";
 
 const SECRET = "0123456789abcdef".repeat(4);
 let program: string;
@@ -20,18 +20,7 @@ beforeAll(async () => {
   const folder = await mkdtemp(join(tmpdir(), "margent-service-"));
   program = join(folder, "service.mjs");
   webRoot = folder;
-  await build({
-    entryPoints: [fileURLToPath(new URL("main.ts", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node22.19",
-    outfile: program,
-    banner: {
-      js: "import { createRequire as __margentCreateRequire } from 'node:module'; const require = __margentCreateRequire(import.meta.url);",
-    },
-    logLevel: "silent",
-  });
+  await bundleService({ outfile: program, logLevel: "silent" });
 }, 60_000);
 
 afterEach(() => {
@@ -46,7 +35,10 @@ interface Started {
 }
 
 async function start(dataFolder: string): Promise<Started> {
-  const child = spawn(process.execPath, [program], { stdio: "pipe" });
+  const child = spawn(process.execPath, [program], {
+    stdio: "pipe",
+    env: { ...process.env, PI_OFFLINE: "1" },
+  });
   running.push(child);
   child.stdin.write(`${JSON.stringify({ secret: SECRET, webRoot, dataFolder })}\n`);
   const lines = createInterface({ input: child.stdout });
@@ -129,6 +121,13 @@ describe("service program", () => {
     expect(log).toContain("ignored a message from the shell");
     expect(log).not.toContain(key);
     expect(log).not.toContain(notAgreed);
+  });
+
+  it("embeds the installed pi-coding-agent version into the bundle", async () => {
+    const bundled = await readFile(program, "utf8");
+    expect(PI_VERSION).not.toBe("0.0.0");
+    expect(bundled).toContain(`VERSION = ${JSON.stringify(PI_VERSION)}`);
+    expect(bundled).not.toContain('VERSION = pkg.version || "0.0.0"');
   });
 
   it("releases the lock when the shell closes standard input", async () => {

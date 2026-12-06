@@ -5,7 +5,15 @@ import {
   type Settings,
   type TokenBudgetTier,
 } from "@margent/protocol";
-import { CheckIcon, ChevronRightIcon, FolderPlusIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  FolderPlusIcon,
+  MinusIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  XIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
@@ -19,6 +27,21 @@ import { LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import { shell, type Language, type SettingsTab } from "../shell.js";
+import {
+  CONTENT_WIDTH_PRESETS,
+  DEFAULT_TYPOGRAPHY_PREFERENCES,
+  FONT_FAMILIES,
+  FONT_STACKS,
+  isDefaultTypography,
+  LETTER_SPACING_PRESETS,
+  LINE_HEIGHT_PRESETS,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  PARAGRAPH_SPACING_PRESETS,
+  resolveTypography,
+  TEXT_ALIGN_PRESETS,
+  TEXT_SIZES,
+} from "../typography.js";
 import { AgentSettings } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
 import { MemorySettings } from "./MemorySettings.js";
@@ -144,6 +167,22 @@ export function SettingsDialog({
 
   const language = app.preferences.language ?? "system";
   const theme = resolveTheme(app.preferences.theme);
+  const typography = resolveTypography(app.preferences);
+  const typographyDefault = isDefaultTypography(app.preferences);
+  const stepTextSize = (direction: 1 | -1): void => {
+    const sizes: readonly number[] = TEXT_SIZES;
+    const current = sizes.indexOf(typography.textSize);
+    const next =
+      current === -1
+        ? direction > 0
+          ? (sizes.find((size) => size > typography.textSize) ?? MAX_TEXT_SIZE)
+          : ([...sizes].reverse().find((size) => size < typography.textSize) ?? MIN_TEXT_SIZE)
+        : (sizes[Math.min(sizes.length - 1, Math.max(0, current + direction))] ??
+          typography.textSize);
+    if (next !== typography.textSize) {
+      app.setPreferences({ textSize: next });
+    }
+  };
   const tokenBudget: TokenBudgetTier = settings?.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
 
   return (
@@ -172,9 +211,6 @@ export function SettingsDialog({
           {tab === "general" && (
             <>
               <section className="grid gap-2">
-                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
-                  {t("settings.language")}
-                </h3>
                 <div className="settings-group">
                   <div className="settings-row">
                     <span className="text-[13px] font-medium text-ink">
@@ -254,6 +290,179 @@ export function SettingsDialog({
                 </div>
               </section>
 
+              <section className="grid gap-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                    {t("appearance.typography")}
+                  </h3>
+                  {!typographyDefault && (
+                    <button
+                      type="button"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-ink2 transition-colors hover:bg-ink/6 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                      onClick={() => {
+                        app.setPreferences(DEFAULT_TYPOGRAPHY_PREFERENCES);
+                      }}
+                    >
+                      <RotateCcwIcon className="size-3" aria-hidden="true" />
+                      <span>{t("appearance.resetTypography")}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="settings-group">
+                  <div className="settings-row flex-wrap">
+                    <span className="text-[13px] font-medium text-ink">{t("appearance.font")}</span>
+                    <div
+                      role="radiogroup"
+                      aria-label={t("appearance.font")}
+                      className="grid grid-cols-5 gap-1.5"
+                    >
+                      {FONT_FAMILIES.map((family) => {
+                        const selected = typography.fontFamily === family;
+                        return (
+                          <button
+                            key={family}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            className={cn(
+                              "flex min-w-[60px] cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-2 py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+                              selected
+                                ? "border-accent bg-accent-tint/70 text-ink"
+                                : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
+                            )}
+                            onClick={() => {
+                              app.setPreferences({ fontFamily: family });
+                            }}
+                          >
+                            <span
+                              className="text-[15px] leading-tight"
+                              style={{ fontFamily: FONT_STACKS[family] }}
+                            >
+                              {t("appearance.fontPreview")}
+                            </span>
+                            <span className="text-[11px] font-medium">
+                              {t(`appearance.font.${family}`)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">{t("reader.textSize")}</span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-full px-3"
+                        aria-label={t("reader.smallerText")}
+                        disabled={typography.textSize <= MIN_TEXT_SIZE}
+                        onClick={() => {
+                          stepTextSize(-1);
+                        }}
+                      >
+                        <MinusIcon className="size-3.5" />
+                      </Button>
+                      <span className="min-w-[48px] text-center text-[13px] font-medium text-ink tabular-nums">
+                        {String(typography.textSize)} px
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 rounded-full px-3"
+                        aria-label={t("reader.largerText")}
+                        disabled={typography.textSize >= MAX_TEXT_SIZE}
+                        onClick={() => {
+                          stepTextSize(1);
+                        }}
+                      >
+                        <PlusIcon className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("appearance.lineHeight")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("appearance.lineHeight")}
+                      value={typography.lineHeight}
+                      onValueChange={(lineHeight) => {
+                        app.setPreferences({ lineHeight });
+                      }}
+                      options={LINE_HEIGHT_PRESETS.map((preset) => ({
+                        value: preset,
+                        label: t(`appearance.lineHeight.${preset}`),
+                      }))}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("appearance.paragraphSpacing")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("appearance.paragraphSpacing")}
+                      value={typography.paragraphSpacing}
+                      onValueChange={(paragraphSpacing) => {
+                        app.setPreferences({ paragraphSpacing });
+                      }}
+                      options={PARAGRAPH_SPACING_PRESETS.map((preset) => ({
+                        value: preset,
+                        label: t(`appearance.paragraphSpacing.${preset}`),
+                      }))}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("appearance.letterSpacing")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("appearance.letterSpacing")}
+                      value={typography.letterSpacing}
+                      onValueChange={(letterSpacing) => {
+                        app.setPreferences({ letterSpacing });
+                      }}
+                      options={LETTER_SPACING_PRESETS.map((preset) => ({
+                        value: preset,
+                        label: t(`appearance.letterSpacing.${preset}`),
+                      }))}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("appearance.contentWidth")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("appearance.contentWidth")}
+                      value={typography.contentWidth}
+                      onValueChange={(contentWidth) => {
+                        app.setPreferences({ contentWidth });
+                      }}
+                      options={CONTENT_WIDTH_PRESETS.map((preset) => ({
+                        value: preset,
+                        label: t(`appearance.contentWidth.${preset}`),
+                      }))}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("appearance.textAlign")}
+                    </span>
+                    <SegmentedControl
+                      ariaLabel={t("appearance.textAlign")}
+                      value={typography.textAlign}
+                      onValueChange={(textAlign) => {
+                        app.setPreferences({ textAlign });
+                      }}
+                      options={TEXT_ALIGN_PRESETS.map((preset) => ({
+                        value: preset,
+                        label: t(`appearance.textAlign.${preset}`),
+                      }))}
+                    />
+                  </div>
+                </div>
+              </section>
+
               <UpdateSettings app={app} />
 
               <section className="grid gap-2">
@@ -261,6 +470,50 @@ export function SettingsDialog({
                   {t("settings.library")}
                 </h3>
                 <div className="settings-group">
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">{t("library.layout")}</span>
+                    <SegmentedControl
+                      ariaLabel={t("library.layout")}
+                      value={app.preferences.libraryLayout ?? "grid"}
+                      onValueChange={(libraryLayout) => {
+                        app.setPreferences({ libraryLayout });
+                      }}
+                      options={[
+                        { value: "grid", label: t("library.layout.grid") },
+                        { value: "list", label: t("library.layout.list") },
+                      ]}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">{t("library.size")}</span>
+                    <SegmentedControl
+                      ariaLabel={t("library.size")}
+                      value={app.preferences.librarySize ?? "medium"}
+                      onValueChange={(librarySize) => {
+                        app.setPreferences({ librarySize });
+                      }}
+                      options={[
+                        { value: "small", label: t("library.size.small") },
+                        { value: "medium", label: t("library.size.medium") },
+                        { value: "large", label: t("library.size.large") },
+                      ]}
+                    />
+                  </div>
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">{t("library.sort")}</span>
+                    <SegmentedControl
+                      ariaLabel={t("library.sort")}
+                      value={app.preferences.librarySort ?? "recent"}
+                      onValueChange={(librarySort) => {
+                        app.setPreferences({ librarySort });
+                      }}
+                      options={[
+                        { value: "recent", label: t("library.sort.recent") },
+                        { value: "title", label: t("library.sort.title") },
+                        { value: "author", label: t("library.sort.author") },
+                      ]}
+                    />
+                  </div>
                   <div className="settings-row">
                     <p className="m-0 font-mono text-xs break-all text-ink2">{settings?.library}</p>
                   </div>
@@ -284,8 +537,8 @@ export function SettingsDialog({
                 </div>
                 <div className="settings-group">
                   <div className="settings-row">
-                    <span className="text-[13px] font-medium text-ink">{t("settings.budget")}</span>
                     <SegmentedControl
+                      fullWidth
                       ariaLabel={t("settings.budget")}
                       value={settings?.budget.mode}
                       disabled={settings === undefined}

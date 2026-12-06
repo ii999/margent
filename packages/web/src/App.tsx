@@ -5,7 +5,8 @@
  * document.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReadingSearchHit } from "@margent/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
@@ -13,12 +14,17 @@ import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
 import { applyAppearanceToRoot } from "./palette.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
+import { ReadingFindDialog } from "./reader/ReadingFindDialog.js";
 import { shell, margent, type Preferences } from "./shell.js";
+import {
+  applyTypographyToRoot,
+  DEFAULT_TEXT_SIZE,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  TEXT_SIZES,
+} from "./typography.js";
 
-export const DEFAULT_TEXT_SIZE = 18;
-export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
-export const MIN_TEXT_SIZE = 14;
-export const MAX_TEXT_SIZE = 32;
+export { DEFAULT_TEXT_SIZE, MAX_TEXT_SIZE, MIN_TEXT_SIZE, TEXT_SIZES };
 
 type Route =
   | { readonly screen: "library" }
@@ -62,6 +68,9 @@ export interface VersionUpdate {
 }
 
 export interface AppContext {
+  readonly openFind: (query?: string) => void;
+  readonly findTarget: ReadingSearchHit | undefined;
+  readonly clearFindTarget: () => void;
   readonly connection: Connection;
   readonly connectionState: ConnectionState;
   readonly preferences: Preferences;
@@ -77,6 +86,45 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [initialFindQuery, setInitialFindQuery] = useState<string>();
+  const lastFindQuery = useRef("");
+  const findInput = useRef<HTMLInputElement>(null);
+  const [findTarget, setFindTarget] = useState<ReadingSearchHit>();
+  const clearFindTarget = useCallback(() => {
+    setFindTarget(undefined);
+  }, []);
+  const openFind = useCallback((query?: string) => {
+    findInput.current?.focus();
+    findInput.current?.select();
+    setInitialFindQuery(query ?? lastFindQuery.current);
+  }, []);
+
+  useEffect(() => {
+    const keyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        if (document.querySelector('[aria-modal="true"], dialog:modal')) return;
+        event.preventDefault();
+        openFind();
+      }
+    };
+    window.addEventListener("keydown", keyDown);
+    const unsubscribe = shell.onAction((action) => {
+      if (
+        action.type === "openFind" &&
+        !document.querySelector('[aria-modal="true"], dialog:modal')
+      )
+        openFind();
+    });
+    return () => {
+      window.removeEventListener("keydown", keyDown);
+      unsubscribe();
+    };
+  }, [openFind]);
   /** Each new version of the open source mounts the reader again, with its notice. */
   const [update, setUpdate] = useState<{ generation: number; update?: VersionUpdate }>({
     generation: 0,
@@ -110,7 +158,12 @@ export function App() {
 
   useEffect(() => {
     const update = (): void => {
-      setRoute(routeOf(window.location.hash));
+      const next = routeOf(window.location.hash);
+      setInitialFindQuery(undefined);
+      setFindTarget((current) =>
+        next.screen === "reader" && next.sourceId === current?.sourceId ? current : undefined,
+      );
+      setRoute(next);
     };
     window.addEventListener("hashchange", update);
     return () => {
@@ -123,9 +176,14 @@ export function App() {
     margent.preferencesChanged = (changed) => {
       setPreferenceState((current) => ({ ...current, ...changed }));
     };
-    shell.preferences().then(setPreferenceState, () => {
-      setPreferenceState({});
-    });
+    shell.preferences().then(
+      (loaded) => {
+        setPreferenceState((current) => ({ ...loaded, ...current }));
+      },
+      () => {
+        setPreferenceState((current) => current ?? {});
+      },
+    );
   }, []);
 
   const setPreferences = useCallback((changed: Preferences) => {
@@ -140,6 +198,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language;
     applyAppearanceToRoot(document.documentElement, preferences);
+    applyTypographyToRoot(document.documentElement, preferences);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";
@@ -149,6 +208,9 @@ export function App() {
     return null;
   }
   const context: AppContext = {
+    openFind,
+    findTarget,
+    clearFindTarget,
     connection,
     connectionState,
     preferences,
@@ -174,6 +236,32 @@ export function App() {
           }}
           onDismissUpdate={() => {
             setUpdate(({ generation }) => ({ generation }));
+          }}
+        />
+      )}
+      {initialFindQuery !== undefined && (
+        <ReadingFindDialog
+          connection={connection}
+          scope={
+            route.screen === "reader"
+              ? {
+                  sourceId: route.sourceId,
+                  ...(route.versionId === undefined ? {} : { versionId: route.versionId }),
+                }
+              : {}
+          }
+          input={findInput}
+          initialQuery={initialFindQuery}
+          onQuery={(value) => {
+            lastFindQuery.current = value;
+          }}
+          onClose={() => {
+            setInitialFindQuery(undefined);
+          }}
+          onChoose={(hit) => {
+            setInitialFindQuery(undefined);
+            setFindTarget(hit);
+            if (route.screen === "library") navigate({ screen: "reader", sourceId: hit.sourceId });
           }}
         />
       )}

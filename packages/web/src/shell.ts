@@ -28,6 +28,23 @@ export interface SystemAccentColors {
 export type FolioTab = "patches" | "detached" | "rules" | "versions";
 export type SettingsTab = "general" | "models" | "memory" | "safety" | "insights";
 export type LibraryFilter = "all" | "books" | "docs" | "own";
+export type LibraryLayout = "grid" | "list";
+export type LibrarySize = "small" | "medium" | "large";
+export type LibrarySort = "recent" | "title" | "author";
+/** Curated reading typeface families (named fonts for accurate Pretext and WebKit layout). */
+export type FontFamily = "serif" | "charter" | "sans" | "kai" | "mono";
+/** Line-height presets for document body text. */
+export type LineHeightPreset = "compact" | "standard" | "relaxed" | "loose";
+/** Vertical spacing between blocks and paragraphs. */
+export type ParagraphSpacingPreset = "tight" | "standard" | "wide";
+/** Character tracking presets for document body text. */
+export type LetterSpacingPreset = "normal" | "relaxed" | "wide";
+/** Maximum reading column width presets. */
+export type ContentWidthPreset = "narrow" | "standard" | "wide";
+/** Paragraph alignment for source prose. */
+export type TextAlignPreset = "start" | "justify";
+/** Optional transition animation played when turning pages in paginated mode. */
+export type PageTurnAnimation = "none" | "fade" | "slide" | "cover";
 
 /** Preferences of this device. An absent value follows the default. */
 export interface Preferences {
@@ -39,12 +56,32 @@ export interface Preferences {
   readonly agentColor?: AgentColor;
   /** Read-only OS accent colors supplied by the native shell when `accent` is `"system"`. */
   readonly systemAccent?: SystemAccentColors;
+  /** Reading typeface family for normalized documents. */
+  readonly fontFamily?: FontFamily;
   /** The text size of documents in CSS pixels. */
   readonly textSize?: number;
+  /** Line-height preset for document prose. */
+  readonly lineHeight?: LineHeightPreset;
+  /** Paragraph and block spacing preset. */
+  readonly paragraphSpacing?: ParagraphSpacingPreset;
+  /** Character spacing preset for document prose. */
+  readonly letterSpacing?: LetterSpacingPreset;
+  /** Reading column width preset. */
+  readonly contentWidth?: ContentWidthPreset;
+  /** Body paragraph alignment for source prose. */
+  readonly textAlign?: TextAlignPreset;
   readonly insertedBlockStyle?: "rule" | "sheet" | "indented";
   readonly marginNoteStyle?: "rule" | "card" | "plain";
   /** The form in which documents are read: scrolling, or one page at a time. */
   readonly view?: "scroll" | "pages";
+  /** Transition style when turning pages in paginated view. */
+  readonly pageTurnAnimation?: PageTurnAnimation;
+  /** How items in the library are arranged: cover grid or list rows. */
+  readonly libraryLayout?: LibraryLayout;
+  /** Visual size of each item in the library grid or list. */
+  readonly librarySize?: LibrarySize;
+  /** Ordering of items in the library. */
+  readonly librarySort?: LibrarySort;
   /** Whether the application checks for a newer release; on unless the reader switched it off. */
   readonly updateCheck?: boolean;
   /** Whether the reader closed the welcome panel of the library. */
@@ -68,6 +105,7 @@ export interface ChromeHeading {
 export interface ChromeChapter {
   readonly id: string;
   readonly title: string;
+  readonly path?: string;
   readonly headings: readonly ChromeHeading[];
 }
 
@@ -91,6 +129,9 @@ export type ChromeState =
       readonly ruleCount: number;
       readonly patchCount: number;
       readonly chatOpen: boolean;
+      readonly view: "scroll" | "pages";
+      readonly isBook: boolean;
+      readonly isFileSet: boolean;
     };
 
 /** Commands sent from the native macOS toolbar, popovers, or menus to the web core. */
@@ -101,7 +142,25 @@ export type ShellAction =
   | { readonly type: "openFolio"; readonly tab: FolioTab }
   | { readonly type: "toggleChat" }
   | { readonly type: "openCommandPalette" }
+  | { readonly type: "openFind" }
   | { readonly type: "stepTextSize"; readonly direction: 1 | -1 }
+  | { readonly type: "setView"; readonly view: "scroll" | "pages" }
+  | {
+      readonly type: "turnPage";
+      readonly direction: 1 | -1;
+      readonly x?: number;
+      readonly y?: number;
+      readonly axis?: "x" | "y";
+    }
+  | {
+      readonly type: "pageTurnGesture";
+      readonly phase: "began" | "changed" | "ended" | "cancelled";
+      readonly dx: number;
+      readonly dy: number;
+      readonly x: number;
+      readonly y: number;
+      readonly timestamp: number;
+    }
   | { readonly type: "checkForUpdates" }
   | { readonly type: "setLibraryFilter"; readonly filter: LibraryFilter }
   | { readonly type: "setLibrarySearch"; readonly query: string }
@@ -113,6 +172,8 @@ export interface NativeMenuItem {
   readonly symbol?: string;
   readonly destructive?: boolean;
   readonly separatorBefore?: boolean;
+  readonly disabled?: boolean;
+  readonly checked?: boolean;
 }
 
 type Command =
@@ -151,6 +212,8 @@ declare global {
     webkit?: { messageHandlers?: { margent?: MessageHandler } };
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
     __margentNativeChrome?: boolean;
+    /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
+    __margentNativeWheel?: boolean;
     /** Called by the shell before the application quits or the service stops. */
     margent?: typeof margent;
   }
@@ -205,6 +268,11 @@ export const shell = {
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
     return handler() !== undefined && window.__margentNativeChrome === true;
+  },
+
+  /** Whether the host translates native macOS trackpad/wheel gestures into `turnPage` actions. */
+  get usesNativeWheel(): boolean {
+    return handler() !== undefined && window.__margentNativeWheel === true;
   },
 
   /** Whether the shell can select files and folders for import. */
@@ -396,6 +464,7 @@ function parseAction(value: unknown): ShellAction | null {
     case "goBack":
     case "toggleChat":
     case "openCommandPalette":
+    case "openFind":
     case "checkForUpdates":
       return { type };
     case "openChapter": {
@@ -414,6 +483,50 @@ function parseAction(value: unknown): ShellAction | null {
     case "stepTextSize": {
       const direction = record["direction"];
       return direction === 1 || direction === -1 ? { type, direction } : null;
+    }
+    case "setView": {
+      const view = record["view"];
+      return view === "scroll" || view === "pages" ? { type, view } : null;
+    }
+    case "turnPage": {
+      const direction = record["direction"];
+      if (direction !== 1 && direction !== -1) return null;
+      const x = record["x"];
+      const y = record["y"];
+      const axis = record["axis"];
+      return {
+        type,
+        direction,
+        ...(typeof x === "number" && Number.isFinite(x) ? { x } : {}),
+        ...(typeof y === "number" && Number.isFinite(y) ? { y } : {}),
+        ...(axis === "x" || axis === "y" ? { axis } : {}),
+      };
+    }
+    case "pageTurnGesture": {
+      const phase = record["phase"];
+      if (phase !== "began" && phase !== "changed" && phase !== "ended" && phase !== "cancelled") {
+        return null;
+      }
+      const dx = record["dx"];
+      const dy = record["dy"];
+      const x = record["x"];
+      const y = record["y"];
+      const timestamp = record["timestamp"];
+      if (
+        typeof dx !== "number" ||
+        !Number.isFinite(dx) ||
+        typeof dy !== "number" ||
+        !Number.isFinite(dy) ||
+        typeof x !== "number" ||
+        !Number.isFinite(x) ||
+        typeof y !== "number" ||
+        !Number.isFinite(y) ||
+        typeof timestamp !== "number" ||
+        !Number.isFinite(timestamp)
+      ) {
+        return null;
+      }
+      return { type, phase, dx, dy, x, y, timestamp };
     }
     case "setLibraryFilter": {
       const filter = record["filter"];

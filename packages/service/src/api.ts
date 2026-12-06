@@ -22,6 +22,7 @@ import type { Scanner } from "./gate/scan.js";
 import type { Installation } from "./library/installation.js";
 import type { Library } from "./library/library.js";
 import { Measurement } from "./measurement/measurement.js";
+import { ReadingSearch, ReadingSearchCleanupError } from "./reading-search.js";
 import { SourceRemovedError } from "./library/storage.js";
 import type { Rules } from "./rules/rules.js";
 import { Versions } from "./versions.js";
@@ -123,6 +124,7 @@ export function createHandlers(parts: Parts): Handlers {
       exclusive: (sourceId, work) => rules.exclusive(sourceId, work),
     });
   const memory = library.readerMemory;
+  const readingSearch = new ReadingSearch(library, installation, parts.log);
   memory.onChanged = (part) => {
     broadcast({ type: "readerMemoryChanged", part });
   };
@@ -162,6 +164,12 @@ export function createHandlers(parts: Parts): Handlers {
       return result;
     },
     library: async () => ({ status: 200, body: { sources: await library.list() } }),
+    searchReading: async (_params, body) => {
+      const result = await readingSearch.find(body);
+      if (body.sourceId !== undefined && library.isSourceRemoved(body.sourceId))
+        return SOURCE_REMOVED;
+      return result === undefined ? NOT_FOUND : { status: 200, body: result };
+    },
 
     importSource: async (_params, body) => {
       const response = await library.import(body.input);
@@ -184,8 +192,11 @@ export function createHandlers(parts: Parts): Handlers {
       return { status: 200, body: { source } };
     },
 
-    removeSource: async ({ sourceId }) =>
-      (await library.removeSource(sourceId)) ? { status: 200, body: null } : NOT_FOUND,
+    removeSource: async ({ sourceId }) => {
+      if (!(await library.removeSource(sourceId))) return NOT_FOUND;
+      readingSearch.finishRemoval();
+      return { status: 200, body: null };
+    },
 
     setSourceFiction: async (params, body) => {
       const source = await library.setFiction(params.sourceId, body.fiction);
@@ -442,6 +453,7 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
         // A request whose reads failed because the source's files were erased meanwhile, or whose
         // write storage refused for the removal of this source, which it knows before the library
         // does. The removal of another source that the request read fails it as any error does.
+        if (error instanceof ReadingSearchCleanupError) throw error;
         if (
           library.isSourceRemoved(sourceId) ||
           (error instanceof SourceRemovedError && error.sourceId === sourceId)

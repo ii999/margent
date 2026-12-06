@@ -53,10 +53,9 @@ export function VersionsTab({
 
   return (
     <div className="grid gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-line bg-paper p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-paper p-3.5">
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[13px] font-medium text-ink">{source.title}</p>
-          <p className="m-0 mt-0.5 text-[12px] text-ink2">{t("versions.description")}</p>
         </div>
         <Button
           variant="prominent"

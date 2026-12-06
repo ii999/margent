@@ -1,11 +1,17 @@
-import type { ImportInput, ImportResponse, SourceSummary } from "@margent/protocol";
+import {
+  assetPath,
+  type ImportInput,
+  type ImportResponse,
+  type SourceSummary,
+} from "@margent/protocol";
 import {
   BookOpenIcon,
   FileIcon,
   FolderIcon,
   GlobeIcon,
+  LayoutGridIcon,
+  ListIcon,
   MoreHorizontalIcon,
-  PenLineIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -13,7 +19,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
 import { navigate, type AppContext } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
@@ -21,15 +27,27 @@ import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
-import { shell, type LibraryFilter, type NativeMenuItem } from "../shell.js";
+import { cn } from "../lib/utils.js";
+import { isBookKind } from "../reader/view-mode.js";
+import {
+  shell,
+  type Language,
+  type LibraryFilter,
+  type LibraryLayout,
+  type LibrarySize,
+  type LibrarySort,
+  type NativeMenuItem,
+} from "../shell.js";
 import {
   checkForUpdate,
   describeImportError,
@@ -52,6 +70,12 @@ interface ImportOutcome {
   readonly failure?: string;
 }
 
+/** Transient feedback shown after a secondary-menu action (update check or scan error). */
+interface CardFeedback {
+  readonly kind: "status" | "error";
+  readonly text: string;
+}
+
 let nextOutcomeId = 1;
 
 function matchesFilter(source: SourceSummary, filter: LibraryFilter): boolean {
@@ -59,13 +83,51 @@ function matchesFilter(source: SourceSummary, filter: LibraryFilter): boolean {
     case "all":
       return true;
     case "books":
-      return source.kind === "epub";
+      return isBookKind(source.kind);
     case "docs":
-      return source.kind !== "epub";
+      return !isBookKind(source.kind);
     case "own":
       return source.trust === "ownWriting";
   }
 }
+
+function sortSources(
+  sources: readonly SourceSummary[],
+  sort: LibrarySort,
+  language: Language,
+): SourceSummary[] {
+  const collator = new Intl.Collator(language, { sensitivity: "base", numeric: true });
+  return [...sources].sort((a, b) => {
+    if (sort === "recent") {
+      const timeDiff = b.importedAt - a.importedAt;
+      return timeDiff !== 0 ? timeDiff : collator.compare(a.title, b.title);
+    }
+    if (sort === "title") {
+      const titleDiff = collator.compare(a.title, b.title);
+      return titleDiff !== 0 ? titleDiff : b.importedAt - a.importedAt;
+    }
+    const authorA = a.authors[0]?.trim() ?? "";
+    const authorB = b.authors[0]?.trim() ?? "";
+    if (authorA === "" && authorB !== "") return 1;
+    if (authorA !== "" && authorB === "") return -1;
+    const authorDiff = collator.compare(authorA, authorB);
+    return authorDiff !== 0 ? authorDiff : collator.compare(a.title, b.title);
+  });
+}
+
+const GRID_LIST_CLASS: Readonly<Record<LibrarySize, string>> = {
+  small:
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(124px,1fr))] gap-x-4 gap-y-5 p-0 sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))] sm:gap-x-5 sm:gap-y-6",
+  medium:
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-5 gap-y-7 p-0 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))] sm:gap-x-6 sm:gap-y-8",
+  large:
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-x-6 gap-y-8 p-0 sm:grid-cols-[repeat(auto-fill,minmax(236px,1fr))] sm:gap-x-7 sm:gap-y-9",
+};
+
+const EAGER_COVER_COUNT: Readonly<Record<LibraryLayout, Readonly<Record<LibrarySize, number>>>> = {
+  grid: { small: 10, medium: 6, large: 4 },
+  list: { small: 12, medium: 8, large: 6 },
+};
 
 export function LibraryScreen({ app }: { app: AppContext }) {
   const t = useT();
@@ -73,9 +135,14 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
+  const [displayOpen, setDisplayOpen] = useState(false);
   const [removing, setRemoving] = useState<SourceSummary | undefined>();
+  const [feedback, setFeedback] = useState<CardFeedback | undefined>();
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [search, setSearch] = useState("");
+  const layout: LibraryLayout = app.preferences.libraryLayout ?? "grid";
+  const size: LibrarySize = app.preferences.librarySize ?? "medium";
+  const sort: LibrarySort = app.preferences.librarySort ?? "recent";
 
   const load = useCallback(() => {
     call("library", {}, null).then(
@@ -205,7 +272,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const visibleSources = useMemo(() => {
     if (sources === undefined) return undefined;
     const query = search.trim().toLowerCase();
-    return sources.filter((source) => {
+    const filtered = sources.filter((source) => {
       if (!matchesFilter(source, filter)) return false;
       if (query === "") return true;
       return (
@@ -214,7 +281,8 @@ export function LibraryScreen({ app }: { app: AppContext }) {
         originLabel(source).toLowerCase().includes(query)
       );
     });
-  }, [sources, filter, search]);
+    return sortSources(filtered, sort, t.language);
+  }, [sources, filter, search, sort, t.language]);
 
   const usesNative = shell.usesNativeChrome;
   const hasTopBanner =
@@ -270,6 +338,30 @@ export function LibraryScreen({ app }: { app: AppContext }) {
               )}
             </GlassPill>
 
+            <GlassPill className="p-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  "size-7 rounded-full text-ink",
+                  displayOpen && "bg-ink/10 text-accent",
+                )}
+                aria-label={t("library.display")}
+                aria-expanded={displayOpen}
+                aria-haspopup="dialog"
+                title={t("library.display")}
+                onClick={() => {
+                  setDisplayOpen((open) => !open);
+                }}
+              >
+                {layout === "list" ? (
+                  <ListIcon className="size-4" />
+                ) : (
+                  <LayoutGridIcon className="size-4" />
+                )}
+              </Button>
+            </GlassPill>
+
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="prominent" size="sm" className="h-9 rounded-full px-3.5 shadow-sm">
@@ -305,6 +397,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
                 aria-label={t("settings.title")}
                 title={`${t("settings.title")} (⌘,)`}
                 onClick={() => {
+                  setDisplayOpen(false);
                   if (!shell.openSettings("general")) {
                     setDialog("settings");
                   }
@@ -315,6 +408,21 @@ export function LibraryScreen({ app }: { app: AppContext }) {
             </GlassPill>
           </div>
         </header>
+      )}
+
+      {!usesNative && (
+        <LibraryDisplayPopover
+          open={displayOpen}
+          layout={layout}
+          size={size}
+          sort={sort}
+          onChange={(changed) => {
+            app.setPreferences(changed);
+          }}
+          onClose={() => {
+            setDisplayOpen(false);
+          }}
+        />
       )}
 
       <main className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[74px] pb-14 sm:px-9">
@@ -377,16 +485,44 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           </div>
         )}
 
+        {(search.trim() !== "" || (!usesNative && sources && sources.length > 0)) && (
+          <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                app.openFind(search || undefined);
+              }}
+            >
+              <SearchIcon aria-hidden="true" />
+              {t("find.library")}
+            </Button>
+          </div>
+        )}
         {sources !== undefined && sources.length > 0 && visibleSources?.length === 0 && (
           <p className="mt-16 text-center text-[13.5px] text-ink3">{t("library.noMatches")}</p>
         )}
 
         {visibleSources !== undefined && visibleSources.length > 0 && (
-          <ul className="mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-4 p-0">
-            {visibleSources.map((source) => (
+          <ul
+            data-layout={layout}
+            data-size={size}
+            data-sort={sort}
+            className={
+              layout === "list"
+                ? "mx-auto max-w-[920px] list-none divide-y divide-line p-0"
+                : GRID_LIST_CLASS[size]
+            }
+          >
+            {visibleSources.map((source, index) => (
               <SourceCard
                 key={source.id}
                 source={source}
+                index={index}
+                eagerCount={EAGER_COVER_COUNT[layout][size]}
+                layout={layout}
+                size={size}
+                onFeedback={setFeedback}
                 onRemove={(entry) => {
                   void requestRemove(entry);
                 }}
@@ -395,6 +531,33 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           </ul>
         )}
       </main>
+
+      {feedback !== undefined && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+          <GlassPill className="pointer-events-auto max-w-[min(560px,100%)] px-4 py-1.5">
+            <div
+              role={feedback.kind === "error" ? "alert" : "status"}
+              className={
+                feedback.kind === "error"
+                  ? "flex w-full items-center gap-2.5 text-[13px] text-warn"
+                  : "flex w-full items-center gap-2.5 text-[13px] text-ink"
+              }
+            >
+              <p className="m-0 min-w-0 flex-1">{feedback.text}</p>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 rounded-full px-2.5 text-[12px]"
+                onClick={() => {
+                  setFeedback(undefined);
+                }}
+              >
+                {t("action.dismiss")}
+              </Button>
+            </div>
+          </GlassPill>
+        </div>
+      )}
 
       <AddressDialog
         open={dialog === "address"}
@@ -503,20 +666,235 @@ function RemoveSourceDialog({
   );
 }
 
+function LibraryDisplayPopover({
+  open,
+  layout,
+  size,
+  sort,
+  onChange,
+  onClose,
+}: {
+  readonly open: boolean;
+  readonly layout: LibraryLayout;
+  readonly size: LibrarySize;
+  readonly sort: LibrarySort;
+  readonly onChange: (changed: {
+    readonly libraryLayout?: LibraryLayout;
+    readonly librarySize?: LibrarySize;
+    readonly librarySort?: LibrarySort;
+  }) => void;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (containerRef.current?.contains(target)) return;
+      if (target.closest(`button[aria-label="${CSS.escape(t("library.display"))}"]`) !== null) {
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open, onClose, t]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={containerRef}
+      role="dialog"
+      aria-label={t("library.display")}
+      className="fixed top-[56px] right-5 z-40 w-[min(336px,calc(100vw-28px))]"
+    >
+      <div className="margent-menu-content grid gap-3.5 rounded-[18px] border border-[var(--glass-border)] p-3.5 text-ink shadow-[var(--glass-shadow)]">
+        <div className="grid gap-1.5">
+          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+            {t("library.layout")}
+          </span>
+          <SegmentedControl
+            ariaLabel={t("library.layout")}
+            fullWidth
+            value={layout}
+            onValueChange={(libraryLayout) => {
+              onChange({ libraryLayout });
+            }}
+            options={[
+              { value: "grid", label: t("library.layout.grid") },
+              { value: "list", label: t("library.layout.list") },
+            ]}
+          />
+        </div>
+
+        <div className="grid gap-1.5">
+          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+            {t("library.size")}
+          </span>
+          <SegmentedControl
+            ariaLabel={t("library.size")}
+            fullWidth
+            value={size}
+            onValueChange={(librarySize) => {
+              onChange({ librarySize });
+            }}
+            options={[
+              { value: "small", label: t("library.size.small") },
+              { value: "medium", label: t("library.size.medium") },
+              { value: "large", label: t("library.size.large") },
+            ]}
+          />
+        </div>
+
+        <div className="grid gap-1.5">
+          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
+            {t("library.sort")}
+          </span>
+          <SegmentedControl
+            ariaLabel={t("library.sort")}
+            fullWidth
+            value={sort}
+            onValueChange={(librarySort) => {
+              onChange({ librarySort });
+            }}
+            options={[
+              { value: "recent", label: t("library.sort.recent") },
+              { value: "title", label: t("library.sort.title") },
+              { value: "author", label: t("library.sort.author") },
+            ]}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const GRID_CARD_STYLE: Readonly<
+  Record<
+    LibrarySize,
+    {
+      readonly fallbackPadding: string;
+      readonly fallbackTitle: string;
+      readonly fallbackRule: string;
+      readonly fallbackAuthor: string;
+      readonly title: string;
+      readonly author: string;
+    }
+  >
+> = {
+  small: {
+    fallbackPadding: "p-3",
+    fallbackTitle: "line-clamp-4 text-[13px] leading-[1.3] font-semibold tracking-[-0.01em]",
+    fallbackRule: "mt-2 block h-px w-5 bg-white/35",
+    fallbackAuthor: "line-clamp-2 font-sans text-[10.5px] leading-snug text-white/75",
+    title: "m-0 font-serif text-[13px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[11.5px] leading-snug text-ink2",
+  },
+  medium: {
+    fallbackPadding: "p-4",
+    fallbackTitle: "line-clamp-5 text-[15px] leading-[1.3] font-semibold tracking-[-0.01em]",
+    fallbackRule: "mt-3 block h-px w-7 bg-white/35",
+    fallbackAuthor: "line-clamp-2 font-sans text-[11.5px] leading-snug text-white/75",
+    title: "m-0 font-serif text-[14px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[12px] leading-snug text-ink2",
+  },
+  large: {
+    fallbackPadding: "p-5",
+    fallbackTitle: "line-clamp-5 text-[17px] leading-[1.3] font-semibold tracking-[-0.01em]",
+    fallbackRule: "mt-3.5 block h-px w-8 bg-white/35",
+    fallbackAuthor: "line-clamp-2 font-sans text-[12.5px] leading-snug text-white/75",
+    title: "m-0 font-serif text-[15px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[12.5px] leading-snug text-ink2",
+  },
+};
+
+const LIST_ROW_STYLE: Readonly<
+  Record<
+    LibrarySize,
+    {
+      readonly row: string;
+      readonly cover: string;
+      readonly title: string;
+      readonly author: string;
+    }
+  >
+> = {
+  small: {
+    row: "gap-3 px-2.5 py-2",
+    cover: "w-8",
+    title: "m-0 font-serif text-[13.5px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[12px] leading-snug text-ink2",
+  },
+  medium: {
+    row: "gap-3.5 px-3 py-2.5",
+    cover: "w-11",
+    title: "m-0 font-serif text-[14.5px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[12.5px] leading-snug text-ink2",
+  },
+  large: {
+    row: "gap-4 px-3.5 py-3",
+    cover: "w-14",
+    title: "m-0 font-serif text-[15.5px] leading-[1.35] font-semibold tracking-[-0.01em] text-ink",
+    author: "mt-0.5 mb-0 truncate text-[13px] leading-snug text-ink2",
+  },
+};
+
+function truncateMenuLabel(text: string): string {
+  const chars = Array.from(text);
+  return chars.length > 120 ? `${chars.slice(0, 119).join("")}…` : text;
+}
+
 function SourceCard({
   source,
+  index,
+  eagerCount,
+  layout,
+  size,
+  onFeedback,
   onRemove,
 }: {
   source: SourceSummary;
+  index: number;
+  eagerCount: number;
+  layout: LibraryLayout;
+  size: LibrarySize;
+  onFeedback: (feedback: CardFeedback | undefined) => void;
   onRemove: (source: SourceSummary) => void;
 }) {
   const t = useT();
-  const [scanError, setScanError] = useState<string | undefined>();
   const [scanning, setScanning] = useState(false);
-  const [updateNotice, setUpdateNotice] = useState<string | undefined>();
+  const [failedCoverSrc, setFailedCoverSrc] = useState<string | undefined>();
   const own = source.trust === "ownWriting";
   const scanLabel = own ? undefined : describeScanStatus(t, source.scan);
   const canScan = !own && (source.scan.state === "notScanned" || source.scan.state === "failed");
+  const scanNeedsAttention =
+    !own &&
+    (source.scan.state === "failed" ||
+      (source.scan.state === "complete" && source.scan.flagged > 0));
+  const origin = originLabel(source);
+  const kindAndOrigin = `${kindLabel(t, source.kind)} · ${origin}`;
+  const dateLine =
+    source.updatedAt === undefined
+      ? t("library.importedDate", { date: t.date(source.importedAt) })
+      : t("library.updatedDate", { date: t.date(source.updatedAt) });
+  const coverSrc =
+    source.cover === undefined ? undefined : assetPath(source.id, source.versionId, source.cover);
+  const showCoverImage = coverSrc !== undefined && failedCoverSrc !== coverSrc;
+
   const setTrust = (trust: "ownWriting" | "untrusted"): void => {
     void call("setSourceTrust", { sourceId: source.id }, { trust });
   };
@@ -525,11 +903,11 @@ function SourceCard({
   };
   const runScan = async (): Promise<void> => {
     setScanning(true);
-    setScanError(undefined);
+    onFeedback(undefined);
     try {
       await call("scanSource", { sourceId: source.id }, null);
     } catch (error) {
-      setScanError(describeScanError(t, error));
+      onFeedback({ kind: "error", text: describeScanError(t, error) });
     } finally {
       setScanning(false);
     }
@@ -537,19 +915,40 @@ function SourceCard({
 
   const openNativeMenu = async (x: number, y: number): Promise<void> => {
     const items: NativeMenuItem[] = [
-      { id: "open", title: t("library.open"), symbol: "book" },
-      ...(canScan ? [{ id: "scan", title: t("scan.action"), symbol: "magnifyingglass" }] : []),
+      { id: "info-origin", title: truncateMenuLabel(kindAndOrigin), disabled: true },
+      { id: "info-date", title: truncateMenuLabel(dateLine), disabled: true },
+      ...(scanLabel === undefined
+        ? []
+        : [
+            {
+              id: "info-scan",
+              title: truncateMenuLabel(scanLabel),
+              disabled: true,
+              ...(scanNeedsAttention ? { destructive: true } : {}),
+            },
+          ]),
+      { id: "open", title: t("library.open"), symbol: "book", separatorBefore: true },
+      ...(canScan
+        ? [
+            {
+              id: "scan",
+              title: t("scan.action"),
+              symbol: "magnifyingglass",
+              ...(scanning ? { disabled: true } : {}),
+            },
+          ]
+        : []),
       { id: "update", title: t("update.check"), symbol: "arrow.clockwise" },
       {
         id: "trust",
-        title: t(own ? "trust.unmarkSource" : "trust.markSource"),
-        symbol: "pencil.line",
+        title: t("trust.ownWriting"),
+        checked: own,
         separatorBefore: true,
       },
       {
         id: "fiction",
-        title: t(source.fiction ? "fiction.unmark" : "fiction.mark"),
-        symbol: "book.closed",
+        title: t("fiction.label"),
+        checked: source.fiction,
       },
       {
         id: "remove",
@@ -568,7 +967,9 @@ function SourceCard({
         void runScan();
         break;
       case "update":
-        void checkForUpdate(t, source).then(setUpdateNotice);
+        void checkForUpdate(t, source).then((text) => {
+          onFeedback({ kind: "status", text });
+        });
         break;
       case "trust":
         setTrust(own ? "untrusted" : "ownWriting");
@@ -584,207 +985,234 @@ function SourceCard({
     }
   };
 
-  return (
-    <li
-      className="group relative rounded-[14px] border border-line bg-surface p-4 text-left text-ink shadow-[var(--card-shadow)] transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-[var(--card-shadow-hover)]"
-      onContextMenu={(event) => {
-        if (!shell.usesNativeChrome) return;
-        event.preventDefault();
-        void openNativeMenu(event.clientX, event.clientY);
+  const gridStyle = GRID_CARD_STYLE[size];
+  const listStyle = LIST_ROW_STYLE[size];
+  const isList = layout === "list";
+
+  const coverArt = showCoverImage ? (
+    <div
+      className={cn(
+        "source-cover relative aspect-[2/3] overflow-hidden bg-chrome",
+        isList
+          ? `${listStyle.cover} shrink-0 rounded-[3px_6px_6px_3px]`
+          : "w-full rounded-[4px_9px_9px_4px]",
+      )}
+    >
+      <img
+        src={coverSrc}
+        alt=""
+        loading={index >= eagerCount ? "lazy" : undefined}
+        fetchPriority={index === 0 ? "high" : undefined}
+        decoding="async"
+        onError={() => {
+          setFailedCoverSrc(coverSrc);
+        }}
+        className="block h-full w-full object-cover"
+      />
+      <span
+        className="source-cover-sheen pointer-events-none absolute inset-0"
+        aria-hidden="true"
+      />
+    </div>
+  ) : isList ? (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "source-cover relative flex aspect-[2/3] shrink-0 flex-col justify-between overflow-hidden rounded-[3px_6px_6px_3px] p-1.5",
+        listStyle.cover,
+      )}
+      style={{
+        background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
       }}
     >
-      <button
-        type="button"
-        className="grid w-full cursor-pointer grid-cols-[58px_1fr] gap-4 pr-7 text-left text-ink"
-        onClick={() => {
-          navigate({ screen: "reader", sourceId: source.id });
-        }}
-      >
-        <span
-          aria-hidden
-          className="relative flex h-[80px] w-[58px] flex-col justify-between overflow-hidden rounded-[3px_7px_7px_3px] p-2 font-serif text-[10px] leading-[1.2] font-semibold text-white/95 shadow-[inset_4px_0_0_rgb(0_0_0/22%),inset_6px_0_0_rgb(255_255_255/14%),0_3px_8px_rgb(0_0_0/14%)]"
-          style={{
-            background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
-          }}
-        >
-          <span className="line-clamp-4">{source.title}</span>
-          <span className="h-[1px] w-5 bg-white/35" />
-        </span>
-        <span className="min-w-0">
-          <span className="block font-serif text-[15.5px] leading-snug font-semibold text-ink">
-            {source.title}
-          </span>
-          {source.authors.length > 0 && (
-            <span className="mt-0.5 block truncate text-[12.5px] text-ink2">
-              {source.authors.join(", ")}
-            </span>
-          )}
-          <span className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] text-ink2">
-            <span className="rounded-full border border-line bg-paper px-2 py-0.5">
-              {kindLabel(t, source.kind)}
-            </span>
-            {own && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-reader-line/50 bg-reader-tint px-2 py-0.5 text-reader">
-                <PenLineIcon className="size-3" />
-                {t("trust.ownWriting")}
-              </span>
-            )}
-            {source.fiction && (
-              <span className="rounded-full border border-line bg-paper px-2 py-0.5">
-                {t("fiction.label")}
-              </span>
-            )}
-          </span>
-          <span className="mt-2 block truncate text-[11.5px] text-ink3">
-            {source.updatedAt === undefined
-              ? t("library.importedFrom", {
-                  origin: originLabel(source),
-                  date: t.date(source.importedAt),
-                })
-              : t("library.updated", {
-                  origin: originLabel(source),
-                  date: t.date(source.updatedAt),
-                })}
-          </span>
-          {scanLabel !== undefined && (
-            <span className="mt-1 block text-[11.5px] text-ink2">{scanLabel}</span>
-          )}
-        </span>
-      </button>
-
-      {updateNotice !== undefined && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5 pl-[74px]">
-          <p role="status" className="m-0 min-w-0 flex-1 text-xs text-ink2">
-            {updateNotice}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 rounded-full"
-            onClick={() => {
-              setUpdateNotice(undefined);
-            }}
-          >
-            {t("action.dismiss")}
-          </Button>
-        </div>
+      <span className="mt-1 block h-px w-3/4 bg-white/45" />
+      <span className="mb-1 block h-px w-1/2 bg-white/30" />
+      <span
+        className="source-cover-sheen pointer-events-none absolute inset-0"
+        aria-hidden="true"
+      />
+    </div>
+  ) : (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "source-cover relative flex aspect-[2/3] w-full flex-col justify-between overflow-hidden rounded-[4px_9px_9px_4px] font-serif text-white/95",
+        gridStyle.fallbackPadding,
       )}
-
-      {(canScan || scanError !== undefined) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 pl-[74px]">
-          {canScan && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 rounded-full px-3 text-[12px]"
-              disabled={scanning}
-              onClick={() => {
-                void runScan();
-              }}
-            >
-              {t("scan.action")}
-            </Button>
-          )}
-          {scanError !== undefined && (
-            <p role="alert" className="m-0 min-w-0 flex-1 text-xs text-warn">
-              {scanError}
-            </p>
-          )}
-        </div>
+      style={{
+        background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
+      }}
+    >
+      <div className="min-w-0">
+        <span className={gridStyle.fallbackTitle}>{source.title}</span>
+        <span className={gridStyle.fallbackRule} />
+      </div>
+      {source.authors.length > 0 && (
+        <span className={gridStyle.fallbackAuthor}>{source.authors.join(", ")}</span>
       )}
+      <span
+        className="source-cover-sheen pointer-events-none absolute inset-0"
+        aria-hidden="true"
+      />
+    </div>
+  );
 
-      {shell.usesNativeChrome ? (
+  const menuControl = shell.usesNativeChrome ? (
+    <Button
+      variant="ghost"
+      size="icon"
+      className={cn(
+        "source-card-menu-trigger size-7 shrink-0 rounded-full text-ink2",
+        !isList && "-mt-0.5 -mr-1",
+      )}
+      aria-label={t("library.sourceMenu", { title: source.title })}
+      onClick={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        void openNativeMenu(rect.right, rect.bottom + 4);
+      }}
+    >
+      <MoreHorizontalIcon className="size-4" />
+    </Button>
+  ) : (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
-          className="absolute top-2.5 right-2.5 size-7 rounded-full text-ink2 opacity-75 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          className={cn(
+            "source-card-menu-trigger size-7 shrink-0 rounded-full text-ink2",
+            !isList && "-mt-0.5 -mr-1",
+          )}
           aria-label={t("library.sourceMenu", { title: source.title })}
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            void openNativeMenu(rect.right, rect.bottom + 4);
-          }}
         >
           <MoreHorizontalIcon className="size-4" />
         </Button>
-      ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute top-2.5 right-2.5 size-7 rounded-full text-ink2 opacity-75 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t("library.sourceMenu", { title: source.title })}
-            >
-              <MoreHorizontalIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onSelect={() => {
-                navigate({ screen: "reader", sourceId: source.id });
-              }}
-            >
-              <BookOpenIcon />
-              {t("library.open")}
-            </DropdownMenuItem>
-            {canScan && (
-              <DropdownMenuItem
-                onSelect={() => {
-                  void runScan();
-                }}
-              >
-                {t("scan.action")}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              onSelect={() => {
-                void checkForUpdate(t, source).then(setUpdateNotice);
-              }}
-            >
-              <RefreshCwIcon />
-              {t("update.check")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {own ? (
-              <DropdownMenuItem
-                onSelect={() => {
-                  setTrust("untrusted");
-                }}
-              >
-                <PenLineIcon />
-                {t("trust.unmarkSource")}
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem
-                onSelect={() => {
-                  setTrust("ownWriting");
-                }}
-              >
-                <PenLineIcon />
-                {t("trust.markSource")}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              onSelect={() => {
-                setFiction(!source.fiction);
-              }}
-            >
-              <BookOpenIcon />
-              {t(source.fiction ? "fiction.unmark" : "fiction.mark")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-warn [&_svg]:text-warn"
-              onSelect={() => {
-                onRemove(source);
-              }}
-            >
-              <Trash2Icon />
-              {t("library.remove")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel className="grid gap-0.5">
+          <span className="truncate font-medium text-ink2" title={origin}>
+            {kindAndOrigin}
+          </span>
+          <span className="truncate">{dateLine}</span>
+          {scanLabel !== undefined && (
+            <span className={scanNeedsAttention ? "truncate text-warn" : "truncate"}>
+              {scanLabel}
+            </span>
+          )}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={() => {
+            navigate({ screen: "reader", sourceId: source.id });
+          }}
+        >
+          <BookOpenIcon />
+          {t("library.open")}
+        </DropdownMenuItem>
+        {canScan && (
+          <DropdownMenuItem
+            disabled={scanning}
+            onSelect={() => {
+              void runScan();
+            }}
+          >
+            <SearchIcon />
+            {t("scan.action")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          onSelect={() => {
+            void checkForUpdate(t, source).then((text) => {
+              onFeedback({ kind: "status", text });
+            });
+          }}
+        >
+          <RefreshCwIcon />
+          {t("update.check")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={own}
+          onCheckedChange={() => {
+            setTrust(own ? "untrusted" : "ownWriting");
+          }}
+        >
+          {t("trust.ownWriting")}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={source.fiction}
+          onCheckedChange={() => {
+            setFiction(!source.fiction);
+          }}
+        >
+          {t("fiction.label")}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="text-warn [&_svg]:text-warn"
+          onSelect={() => {
+            onRemove(source);
+          }}
+        >
+          <Trash2Icon />
+          {t("library.remove")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  return (
+    <li className="min-w-0">
+      <article
+        className={
+          isList
+            ? cn("source-card source-row group flex items-center", listStyle.row)
+            : "source-card group flex flex-col"
+        }
+        onContextMenu={(event) => {
+          if (!shell.usesNativeChrome) return;
+          event.preventDefault();
+          void openNativeMenu(event.clientX, event.clientY);
+        }}
+      >
+        {coverArt}
+
+        {isList ? (
+          <>
+            <div className="min-w-0 flex-1">
+              <h2 className={listStyle.title}>
+                <a
+                  href={`#/read/${source.id}`}
+                  className="source-card-link block truncate text-inherit no-underline"
+                >
+                  {source.title}
+                </a>
+              </h2>
+              {source.authors.length > 0 && (
+                <p className={listStyle.author}>{source.authors.join(", ")}</p>
+              )}
+            </div>
+            {menuControl}
+          </>
+        ) : (
+          <div className="mt-2.5 flex items-start gap-1 px-0.5">
+            <div className="min-w-0 flex-1">
+              <h2 className={gridStyle.title}>
+                <a
+                  href={`#/read/${source.id}`}
+                  className="source-card-link line-clamp-2 text-inherit no-underline"
+                >
+                  {source.title}
+                </a>
+              </h2>
+              {source.authors.length > 0 && (
+                <p className={gridStyle.author}>{source.authors.join(", ")}</p>
+              )}
+            </div>
+            {menuControl}
+          </div>
+        )}
+      </article>
     </li>
   );
 }

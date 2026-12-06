@@ -184,13 +184,16 @@ function expectSameLines(actual: string, expected: string, file: string): void {
 }
 
 describe("import corpus", () => {
-  test("holds at least five documents of each kind of input", () => {
+  test("holds regression documents for every kind of input", () => {
     const counts = new Map<string, number>();
     for (const entry of entries) {
       counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
     }
     for (const kind of ["epub", "markdown", "markdownSet", "plainText", "webPage"]) {
       expect(counts.get(kind) ?? 0, kind).toBeGreaterThanOrEqual(5);
+    }
+    for (const kind of ["azw3", "mobi"]) {
+      expect(counts.get(kind) ?? 0, kind).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -252,6 +255,9 @@ describe("import corpus", () => {
 
       // Every figure names a local asset, and nothing refers to a remote resource.
       const assetNames = new Set(source.assets.map((asset) => asset.name));
+      if (source.metadata.cover !== undefined) {
+        expect(assetNames.has(source.metadata.cover), "cover names a stored asset").toBe(true);
+      }
       for (const asset of source.assets) {
         expect(asset.name).toMatch(/^[0-9a-f]{32}\.(png|jpg|gif|webp|avif|svg)$/u);
         if (asset.mediaType === "image/svg+xml") {
@@ -272,6 +278,9 @@ describe("import corpus", () => {
         }
       }
       let crossChapterLinks = 0;
+      let footnoteRefs = 0;
+      let firstFootnoteId: string | undefined;
+      let hasIndexLocationLink = false;
       for (const chapter of source.version.chapters) {
         for (const block of blocksOf(chapter.blocks)) {
           if (block.type === "figure") {
@@ -288,18 +297,52 @@ describe("import corpus", () => {
               expect(blockIds.has(node.target.blockId), `link target ${node.target.blockId}`).toBe(
                 true,
               );
+              if (
+                node.children.some(
+                  (child) => child.type === "text" && child.text.trim() === "Index",
+                )
+              ) {
+                hasIndexLocationLink = true;
+              }
               if (chapterOf.get(node.target.blockId) !== chapter.id) {
                 crossChapterLinks += 1;
               }
             }
             if (node.type === "footnoteReference") {
+              footnoteRefs += 1;
+              firstFootnoteId ??= node.footnoteId;
               const target = allBlocks.find((candidate) => candidate.id === node.footnoteId);
               expect(target?.type, `footnote ${node.footnoteId}`).toBe("footnote");
             }
           }
         }
       }
-      if (entry.kind === "epub" || entry.kind === "webPage") {
+      if (entry.name === "hume-enquiry-mobi") {
+        expect(footnoteRefs, "Hume MOBI6 footnotes converted").toBe(34);
+        const firstFootnote = allBlocks.find((block) => block.id === firstFootnoteId);
+        expect(firstFootnote?.type).toBe("footnote");
+        const firstFootnoteJson = JSON.stringify(firstFootnote);
+        expect(firstFootnoteJson).toContain("It is probable");
+        expect(firstFootnoteJson).toContain("But admitting");
+        expect(firstFootnoteJson).toContain("To be ingenuous");
+        expect(hasIndexLocationLink, "Hume front-matter Index link preserved").toBe(true);
+        expect(
+          source.version.chapters[1]?.blocks[0]?.type,
+          "Hume Section I opening stays a paragraph",
+        ).toBe("paragraph");
+      }
+      if (entry.name === "ricardo-principles-mobi") {
+        expect(
+          allBlocks.some((block) => block.type === "footnote"),
+          "Ricardo MOBI6 has no false-positive footnotes",
+        ).toBe(false);
+      }
+      if (
+        entry.kind === "epub" ||
+        entry.kind === "azw3" ||
+        entry.kind === "mobi" ||
+        entry.kind === "webPage"
+      ) {
         expect(
           source.warnings.filter(
             (warning) => warning.kind === "imageUnavailable" || warning.kind === "imageInTable",

@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
-import type { indexLocations } from "./locations.js";
 import { Composer } from "./Conversations.js";
 
 /**
@@ -21,7 +20,8 @@ export function FloatingChat({
   error,
   layer,
   composed,
-  locations,
+  chapterOf,
+  detached,
   renderConversation,
   onNewChat,
   onShowList,
@@ -36,7 +36,8 @@ export function FloatingChat({
   readonly error: boolean;
   readonly layer: PatchLayer;
   readonly composed: ComposedDocument | undefined;
-  readonly locations: ReturnType<typeof indexLocations>;
+  readonly chapterOf: ReadonlyMap<string, string>;
+  readonly detached: ReadonlySet<string>;
   readonly renderConversation: (id: string) => ReactNode;
   readonly onNewChat: () => void;
   readonly onShowList: () => void;
@@ -92,7 +93,13 @@ export function FloatingChat({
 
           <div className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
             {newChat ? (
-              <Composer focus closesOnSend label={t("chat.question")} send={onStartGlobalChat} />
+              <Composer
+                focus
+                closesOnSend
+                label={t("chat.question")}
+                placeholder={t("chat.questionPlaceholder")}
+                send={onStartGlobalChat}
+              />
             ) : activeChat !== undefined ? (
               renderConversation(activeChat)
             ) : (
@@ -119,11 +126,11 @@ export function FloatingChat({
                           candidate.operation === "conversation" &&
                           candidate.conversationId === entry.id,
                       );
-                  const chapter = patch && locations.get(patch.anchor.blockId)?.chapter;
+                  const chapter = patch && chapterOf.get(patch.anchor.blockId);
                   const status = patch && composed?.patches.get(patch.id)?.status;
                   const unavailable =
                     entry.scope === "passage" &&
-                    (!chapter || status === "collapsed" || status === "detached");
+                    (!chapter || status === "collapsed" || detached.has(patch.id));
                   return (
                     <button
                       type="button"

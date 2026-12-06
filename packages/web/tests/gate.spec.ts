@@ -161,7 +161,7 @@ test("a flagged passage is marked and opening its warning mark explains it", asy
   await expect(dialog).toHaveCount(0);
 });
 
-test("gate and budget settings call setGate and setBudget, and library shows scan status and runs Scan now", async ({
+test("gate and budget settings call setGate and setBudget, and library shows scan status and runs Scan now from the card menu", async ({
   page,
   context,
 }) => {
@@ -169,21 +169,33 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
     scan: { state: "notScanned", reason: "budget" },
   });
 
-  // Library scan status and Scan now.
+  // Library hides scan status and Scan now off the card face and exposes them in the card menu.
   await page.goto("/#/");
+  const card = page.getByRole("listitem").filter({ hasText: "A fixed chapter" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Not scanned · off in low-budget mode")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Scan now", exact: true })).toHaveCount(0);
+
+  const menuButton = page.getByRole("button", { name: "Actions for “A fixed chapter”" });
+  await menuButton.click();
   await expect(page.getByText("Not scanned · off in low-budget mode")).toBeVisible();
 
   peer.setScanRejection({ error: "noCredential" });
-  await page.getByRole("button", { name: "Scan now", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Scan now", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("no model provider has an API key yet");
 
   peer.setScanRejection(undefined);
-  await page.getByRole("button", { name: "Scan now", exact: true }).click();
+  await menuButton.click();
+  await page.getByRole("menuitem", { name: "Scan now", exact: true }).click();
   expect(peer.scanRequests).toHaveLength(2);
+  await menuButton.click();
   await expect(page.getByText("Scanning for instructions…")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   peer.setScan({ state: "complete", flagged: 2 });
+  await menuButton.click();
   await expect(page.getByText("2 flagged passages")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   // Open settings from the blocked card link in the reader and switch gate and budget controls.
   await openReader(page);

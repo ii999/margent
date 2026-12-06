@@ -1,7 +1,9 @@
 import {
   AlertTriangleIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   CommandIcon,
+  FolderTreeIcon,
   HistoryIcon,
   LayersIcon,
   ListIcon,
@@ -19,6 +21,10 @@ export interface ReaderChromeProps {
   readonly title: string | undefined;
   readonly authors: readonly string[];
   readonly chapterTitle: string | undefined;
+  readonly chapterPath?: string | undefined;
+  readonly chapterIndex?: number;
+  readonly chapterCount?: number;
+  readonly isFileSet?: boolean;
   readonly readOnly: boolean;
   readonly canGoBack: boolean;
   readonly tocOpen: boolean;
@@ -30,7 +36,7 @@ export interface ReaderChromeProps {
   readonly ruleCount: number;
   readonly onBackToLibrary: () => void;
   readonly onGoBack: () => void;
-  readonly onToggleToc: () => void;
+  readonly onToggleToc: (anchor?: "left" | "center") => void;
   readonly onToggleAppearance: () => void;
   readonly onOpenFolio: (tab: FolioTab) => void;
   readonly onToggleChat: () => void;
@@ -48,6 +54,10 @@ export function ReaderChrome({
   title,
   authors,
   chapterTitle,
+  chapterPath,
+  chapterIndex = -1,
+  chapterCount = 0,
+  isFileSet = false,
   readOnly,
   canGoBack,
   tocOpen,
@@ -70,6 +80,15 @@ export function ReaderChrome({
   if (shell.usesNativeChrome) {
     return <div className="top-edge-fade" aria-hidden="true" />;
   }
+
+  const showFilePicker = isFileSet && chapterCount > 1;
+  const filePrimaryTitle = chapterTitle !== undefined && chapterTitle !== "" ? chapterTitle : title;
+  const fileSecondaryParts = [
+    title,
+    chapterPath ??
+      (chapterIndex >= 0 ? `${String(chapterIndex + 1)} / ${String(chapterCount)}` : undefined),
+  ].filter((part): part is string => part !== undefined && part !== "");
+  const fileSecondaryTitle = fileSecondaryParts.join(" · ");
 
   const subtitle =
     chapterTitle !== undefined && chapterTitle !== "" && chapterTitle !== title
@@ -113,17 +132,20 @@ export function ReaderChrome({
             <Button
               variant="ghost"
               size="icon"
+              data-toc-trigger=""
               className={cn(
                 "size-8 rounded-full text-ink",
                 tocOpen && "bg-[var(--glass-inset)] text-ink",
               )}
               aria-label={t("reader.contents")}
-              title={`${t("reader.contents")} (⌘⇧O)`}
+              title={`${isFileSet ? t("reader.files") : t("reader.contents")} (⌘⇧O)`}
               aria-expanded={tocOpen}
               aria-haspopup="dialog"
-              onClick={onToggleToc}
+              onClick={() => {
+                onToggleToc("left");
+              }}
             >
-              <ListIcon className="size-4" />
+              {isFileSet ? <FolderTreeIcon className="size-4" /> : <ListIcon className="size-4" />}
             </Button>
             <Button
               variant="ghost"
@@ -145,21 +167,58 @@ export function ReaderChrome({
           </GlassPill>
         </div>
 
-        <div
-          className={cn(
-            "pointer-events-none hidden min-w-0 flex-1 flex-col items-center text-center sm:flex",
-            quiet ? "opacity-35" : "opacity-90",
-          )}
-        >
-          <p className="m-0 max-w-[36vw] truncate text-[12.5px] leading-tight font-medium text-ink">
-            {title}
-          </p>
-          {subtitle !== undefined && (
-            <p className="m-0 max-w-[32vw] truncate text-[11px] leading-tight text-ink3">
-              {subtitle}
+        {showFilePicker ? (
+          <div className="pointer-events-auto flex min-w-0 flex-1 justify-center">
+            <button
+              type="button"
+              data-toc-trigger=""
+              aria-label={t("reader.switchFile")}
+              aria-expanded={tocOpen}
+              aria-haspopup="dialog"
+              title={chapterPath ?? filePrimaryTitle}
+              className={cn(
+                "group flex max-w-[min(42vw,420px)] cursor-pointer flex-col items-center rounded-[14px] px-3 py-1 text-center transition-colors hover:bg-ink/6",
+                tocOpen && "bg-ink/8",
+                quiet && !tocOpen ? "opacity-55 hover:opacity-100" : "opacity-95",
+              )}
+              onClick={() => {
+                onToggleToc("center");
+              }}
+            >
+              <span className="flex max-w-full items-center gap-1 text-[12.5px] leading-tight font-medium text-ink">
+                <span className="truncate">{filePrimaryTitle}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "size-3.5 shrink-0 text-ink3 transition-transform",
+                    tocOpen && "rotate-180 text-ink",
+                  )}
+                  aria-hidden="true"
+                />
+              </span>
+              {fileSecondaryTitle !== "" && (
+                <span className="max-w-full truncate text-[11px] leading-tight text-ink3">
+                  {fileSecondaryTitle}
+                </span>
+              )}
+            </button>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "pointer-events-none hidden min-w-0 flex-1 flex-col items-center text-center sm:flex",
+              quiet ? "opacity-35" : "opacity-90",
+            )}
+          >
+            <p className="m-0 max-w-[36vw] truncate text-[12.5px] leading-tight font-medium text-ink">
+              {title}
             </p>
-          )}
-        </div>
+            {subtitle !== undefined && (
+              <p className="m-0 max-w-[32vw] truncate text-[11px] leading-tight text-ink3">
+                {subtitle}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="pointer-events-auto flex items-center gap-2">
           {detachedCount > 0 && (

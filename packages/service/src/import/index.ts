@@ -12,16 +12,19 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Result } from "@margent/document";
 import { AssetStore } from "./assets.js";
-import { importEpub } from "./epub.js";
+import { extractEpubCoverFromBytes, importEpub } from "./epub.js";
 import { IdAllocator } from "./ids.js";
+import { extractKindleCoverFromBytes, importKindle, KINDLE_EXTENSIONS } from "./kindle/index.js";
 import { importMarkdownFile, importMarkdownSet, MARKDOWN_EXTENSIONS } from "./markdown-files.js";
 import type { ReaderOutput } from "./reader.js";
 import { decodeText, plainTextBlocks, plainTextMetadata } from "./text.js";
 import type {
+  Asset,
   ImportedSource,
   ImportError,
   ImportInput,
   ImportOptions,
+  InputKind,
   SourceOrigin,
   TrustLevel,
 } from "./types.js";
@@ -30,9 +33,23 @@ import { importWebPage } from "./web.js";
 export type * from "./types.js";
 export { describeImportError } from "./types.js";
 
+/** Extracts the cover image from an already-stored original e-book file, when present. */
+export function extractCoverFromOriginal(kind: InputKind, bytes: Uint8Array): Asset | undefined {
+  switch (kind) {
+    case "epub":
+      return extractEpubCoverFromBytes(bytes);
+    case "azw3":
+    case "mobi":
+      return extractKindleCoverFromBytes(bytes);
+    default:
+      return undefined;
+  }
+}
+
 const PLAIN_TEXT_EXTENSIONS = [".txt", ".text"];
 const SUPPORTED = [
   ".epub",
+  ...KINDLE_EXTENSIONS,
   ...MARKDOWN_EXTENSIONS,
   ...PLAIN_TEXT_EXTENSIONS,
   "a folder of Markdown files",
@@ -91,6 +108,9 @@ async function readPath(
   const extension = path.extname(file).toLowerCase();
   if (extension === ".epub") {
     return importEpub(file, environment);
+  }
+  if ((KINDLE_EXTENSIONS as readonly string[]).includes(extension)) {
+    return importKindle(file, environment);
   }
   if (MARKDOWN_EXTENSIONS.includes(extension)) {
     return importMarkdownFile(file, environment);
@@ -162,6 +182,7 @@ export async function importSource(
         authors: output.authors,
         ...(output.language === undefined ? {} : { language: output.language }),
         fiction: output.fiction ?? false,
+        ...(output.cover === undefined ? {} : { cover: output.cover }),
         origin,
         importedAt: options.importedAt,
         ...(output.folder === undefined ? {} : { folder: output.folder }),

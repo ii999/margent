@@ -41,11 +41,13 @@ export async function call<Name extends RouteName>(
   name: Name,
   params: RouteParams<Name>,
   body: RouteBody<Name>,
+  signal?: AbortSignal,
 ): Promise<RouteResponse<Name>> {
   const route = routes[name];
   const response = await fetch(pathOf(route.path, params as Record<string, string>), {
     method: route.method,
     credentials: "same-origin",
+    ...(signal === undefined ? {} : { signal }),
     ...(body === null
       ? {}
       : {

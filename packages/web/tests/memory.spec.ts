@@ -272,7 +272,7 @@ test("a pause requires a continuous focused, visible minute and is reported once
   expect(peer.pauses).toHaveLength(1);
 
   await page.getByRole("button", { name: "Library", exact: true }).click();
-  await page.getByRole("button", { name: /^A fixed chapter/ }).click();
+  await page.getByRole("link", { name: "A fixed chapter" }).click();
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
   await page.clock.fastForward(60_000);
   await expect.poll(() => peer.pauses).toEqual([pauseAtStart, pauseAtStart]);

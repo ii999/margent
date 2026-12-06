@@ -1,10 +1,12 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { outlineOf } from "@margent/protocol";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import { tryFileSymlink } from "../testing/symlink.js";
-import { importSource, type ImportOptions } from "./index.js";
+import { extractCoverFromOriginal, importSource, type ImportOptions } from "./index.js";
+import { buildKf8Fixture, buildMobi6Fixture } from "./testing/kindle-fixture.js";
 
 const options: ImportOptions = {
   versionId: "v",
@@ -360,6 +362,206 @@ describe("plain text", () => {
         type: "paragraph",
         content: [{ type: "text", text: "/# A marker without its closing line stays prose." }],
       },
+    ]);
+  });
+});
+
+describe("Kindle protection and malformed inputs", () => {
+  test("refuses DRM-protected AZW3 and MOBI files, naming the scheme", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-kindle-drm-"));
+    const mobi = path.join(folder, "locked.mobi");
+    const azw3 = path.join(folder, "locked.azw3");
+    await writeFile(mobi, buildMobi6Fixture({ html: "<p>Locked</p>", encryptionType: 1 }));
+    await writeFile(
+      azw3,
+      buildKf8Fixture({
+        sections: [{ skeleton: "<html><body><p>Locked</p></body></html>" }],
+        encryptionType: 2,
+      }),
+    );
+
+    expect(await importSource({ kind: "path", path: mobi }, options)).toEqual({
+      ok: false,
+      error: { kind: "drmProtected", path: mobi, scheme: "Mobipocket DRM" },
+    });
+    expect(await importSource({ kind: "path", path: azw3 }, options)).toEqual({
+      ok: false,
+      error: { kind: "drmProtected", path: azw3, scheme: "Amazon Kindle DRM" },
+    });
+  });
+
+  test("refuses KFX and truncated Kindle files with malformedKindle", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-kindle-bad-"));
+    const kfx = path.join(folder, "book.azw3");
+    const bad = path.join(folder, "broken.azw");
+    await writeFile(kfx, new TextEncoder().encode("CONT\x00\x00\x00\x00"));
+    await writeFile(bad, new Uint8Array([1, 2, 3, 4]));
+
+    expect(await importSource({ kind: "path", path: kfx }, options)).toEqual({
+      ok: false,
+      error: { kind: "malformedKindle", path: kfx, reason: "KFX format is not supported" },
+    });
+    expect(await importSource({ kind: "path", path: bad }, options)).toEqual({
+      ok: false,
+      error: { kind: "malformedKindle", path: bad, reason: "the file is truncated" },
+    });
+  });
+});
+
+const TINY_PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x60,
+  0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0xa5, 0xf6, 0x45, 0x40, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+  0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+async function writeRawEpub(entries: Record<string, Uint8Array | string>): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), "margent-epub-cover-"));
+  const file = path.join(folder, "book.epub");
+  const packed: Record<string, Uint8Array> = {
+    mimetype: strToU8("application/epub+zip"),
+    "META-INF/container.xml": strToU8(CONTAINER),
+    "OEBPS/chapter.xhtml": strToU8(CHAPTER),
+  };
+  for (const [name, content] of Object.entries(entries)) {
+    packed[name] = typeof content === "string" ? strToU8(content) : content;
+  }
+  await writeFile(file, zipSync(packed));
+  return file;
+}
+
+describe("EPUB cover extraction", () => {
+  test("extracts EPUB 3 cover-image, EPUB 2 meta cover, and guide XHTML cover", async () => {
+    const epub3 = await writeRawEpub({
+      "OEBPS/content.opf": `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">1</dc:identifier><dc:title>EPUB3</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cov" href="images/front.png" media-type="image/png" properties="cover-image"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`,
+      "OEBPS/images/front.png": TINY_PNG,
+    });
+    const r3 = await importSource({ kind: "path", path: epub3 }, options);
+    expect(r3.ok).toBe(true);
+    if (!r3.ok) return;
+    expect(r3.value.metadata.cover).toMatch(/^[0-9a-f]{32}\.png$/u);
+    expect(r3.value.assets.some((asset) => asset.name === r3.value.metadata.cover)).toBe(true);
+
+    const epub2 = await writeRawEpub({
+      "OEBPS/content.opf": `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">2</dc:identifier><dc:title>EPUB2</dc:title>
+    <meta name="cover" content="cover-item"/>
+  </metadata>
+  <manifest>
+    <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cover-item" href="art/cover.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`,
+      "OEBPS/art/cover.png": TINY_PNG,
+    });
+    const r2 = await importSource({ kind: "path", path: epub2 }, options);
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(r2.value.metadata.cover).toBe(r3.value.metadata.cover);
+
+    const guideEpub = await writeRawEpub({
+      "OEBPS/content.opf": `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">3</dc:identifier><dc:title>Guide</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="wrap" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="front.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+  <guide><reference type="cover" title="Cover" href="titlepage.xhtml"/></guide>
+</package>`,
+      "OEBPS/titlepage.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="front.png"/></svg></body></html>`,
+      "OEBPS/front.png": TINY_PNG,
+    });
+    const rg = await importSource({ kind: "path", path: guideEpub }, options);
+    expect(rg.ok).toBe(true);
+    if (!rg.ok) return;
+    expect(rg.value.metadata.cover).toBe(r3.value.metadata.cover);
+    const guideOriginal = rg.value.originals[0];
+    expect(guideOriginal).toBeDefined();
+    if (guideOriginal !== undefined) {
+      const extracted = extractCoverFromOriginal("epub", guideOriginal.bytes);
+      expect(extracted?.name).toBe(rg.value.metadata.cover);
+    }
+  });
+
+  test("inlines local archive raster references inside SVG covers before sanitization", async () => {
+    const svgCover = `<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 150">
+  <image width="100" height="150" xlink:href="jacket.png"/>
+</svg>`;
+    const epub = await writeRawEpub({
+      "OEBPS/content.opf": `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">4</dc:identifier><dc:title>SVG Cover</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cov" href="images/cover.svg" media-type="image/svg+xml" properties="cover-image"/>
+    <item id="img" href="images/jacket.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`,
+      "OEBPS/images/cover.svg": svgCover,
+      "OEBPS/images/jacket.png": TINY_PNG,
+    });
+    const result = await importSource({ kind: "path", path: epub }, options);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const coverName = result.value.metadata.cover;
+    expect(coverName).toMatch(/^[0-9a-f]{32}\.svg$/u);
+    const stored = result.value.assets.find((asset) => asset.name === coverName);
+    expect(stored).toBeDefined();
+    expect(new TextDecoder().decode(stored?.bytes)).toContain("data:image/png;base64,");
+    const svgOriginal = result.value.originals[0];
+    expect(svgOriginal).toBeDefined();
+    if (svgOriginal !== undefined) {
+      const legacy = extractCoverFromOriginal("epub", svgOriginal.bytes);
+      expect(legacy?.name).toBe(coverName);
+    }
+  });
+});
+
+describe("Markdown folder chapter paths", () => {
+  test("preserves relative POSIX paths on chapters and outlines for nested Markdown folders", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "margent-mdset-paths-"));
+    await mkdir(path.join(folder, "guide", "api"), { recursive: true });
+    await mkdir(path.join(folder, "config"), { recursive: true });
+    await writeFile(path.join(folder, "README.md"), "# Welcome\n\nOverview text.\n");
+    await writeFile(
+      path.join(folder, "guide", "getting-started.md"),
+      "# Getting Started\n\nStart here.\n",
+    );
+    await writeFile(path.join(folder, "guide", "api", "hmr.md"), "# HMR API\n\nHot updates.\n");
+    await writeFile(path.join(folder, "config", "index.md"), "# Configuration\n\nSettings.\n");
+
+    const result = await importSource({ kind: "path", path: folder }, options);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata.kind).toBe("markdownSet");
+    expect(result.value.version.chapters.map((chapter) => chapter.path)).toEqual([
+      "README.md",
+      "config/index.md",
+      "guide/getting-started.md",
+      "guide/api/hmr.md",
+    ]);
+    expect(result.value.version.chapters.map((chapter) => outlineOf(chapter).path)).toEqual([
+      "README.md",
+      "config/index.md",
+      "guide/getting-started.md",
+      "guide/api/hmr.md",
     ]);
   });
 });

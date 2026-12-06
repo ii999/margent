@@ -17,6 +17,7 @@ import { GlassPill } from "../components/ui/glass.js";
 import { call } from "../api.js";
 import { navigate } from "../App.js";
 import { useT } from "../i18n/i18n.js";
+import { cn } from "../lib/utils.js";
 import {
   readBlockedChip,
   renderChapter,
@@ -99,11 +100,14 @@ export function PatchListTab({
       {entries.map((entry) => (
         <section
           key={entry.id}
-          className="patch-list-entry rounded-[12px] border border-line bg-paper p-3.5"
+          className={cn(
+            "patch-list-entry rounded-[14px] border border-line bg-paper p-4 transition-[border-color,opacity]",
+            !entry.enabled && "patch-list-entry-paused",
+          )}
           data-author={entry.author}
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
+            <h3 className="m-0 flex items-center gap-2 text-[12.5px] font-semibold tracking-[-0.005em]">
               <span
                 aria-hidden="true"
                 className="size-2 shrink-0 rounded-full"
@@ -114,12 +118,12 @@ export function PatchListTab({
               </span>
             </h3>
             {!entry.enabled && (
-              <span className="rounded-full bg-chrome px-2 py-0.5 text-[11px] font-medium text-ink3">
+              <span className="rounded-full border border-line bg-chrome/80 px-2 py-0.5 text-[11px] font-medium text-ink3">
                 {t("rules.paused")}
               </span>
             )}
           </div>
-          <blockquote>{entry.anchor.quote}</blockquote>
+          {entry.anchor.quote.trim() !== "" && <blockquote>{entry.anchor.quote}</blockquote>}
           {detached.has(entry.id) && (
             <FormerPassage sourceId={sourceId} anchor={entry.anchor} onOpen={onCloseFolio} />
           )}
@@ -132,13 +136,13 @@ export function PatchListTab({
               onBlocked?.(blocked);
             }}
           />
-          <div className="mt-2.5 flex flex-wrap gap-2">
+          <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-line/70 pt-3">
             {!readOnly && detached.has(entry.id) && (
               <>
                 <Button
                   size="sm"
                   variant="prominent"
-                  className="rounded-full"
+                  className="h-7 rounded-full px-3 text-[12px]"
                   onClick={() => {
                     onStartReanchor(entry);
                   }}
@@ -149,7 +153,7 @@ export function PatchListTab({
                   <Button
                     size="sm"
                     variant="outline"
-                    className="rounded-full"
+                    className="h-7 rounded-full px-3 text-[12px]"
                     onClick={() => {
                       void submit({
                         operations: [{ type: "remove", patchId: entry.id, expected: entry }],
@@ -167,7 +171,7 @@ export function PatchListTab({
               <Button
                 size="sm"
                 variant="outline"
-                className="rounded-full"
+                className="h-7 rounded-full px-3 text-[12px]"
                 onClick={() => {
                   onInspect(entry.id);
                 }}
@@ -179,7 +183,7 @@ export function PatchListTab({
               <Button
                 size="sm"
                 variant="outline"
-                className="rounded-full"
+                className="h-7 rounded-full px-3 text-[12px]"
                 onClick={() => {
                   void submit({
                     operations: [
@@ -401,12 +405,14 @@ export function NoteEditorDialog({
 
 /** Floating Liquid Glass status pills for re-anchoring and deleted-patch Undo. */
 export function PatchStatusToasts({
+  abovePageFoot = false,
   reanchoring,
   deleted,
   onCancelReanchor,
   onUndoDelete,
   onDismissDeleted,
 }: {
+  readonly abovePageFoot?: boolean;
   readonly reanchoring: Patch | undefined;
   readonly deleted: Patch | undefined;
   readonly onCancelReanchor: () => void;
@@ -434,7 +440,12 @@ export function PatchStatusToasts({
         </div>
       )}
       {deleted !== undefined && (
-        <div className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2">
+        <div
+          className={cn(
+            "fixed left-1/2 z-40 -translate-x-1/2",
+            abovePageFoot ? "bottom-16" : "bottom-4",
+          )}
+        >
           <GlassPill className="px-3.5 py-1.5">
             <div role="status" className="flex items-center gap-2.5 text-[13px] text-ink">
               <span>{t("patch.deleted")}</span>
