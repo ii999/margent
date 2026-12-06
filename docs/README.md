@@ -41,6 +41,7 @@ The documents are listed in a suggested reading order.
 | [Reading scenarios](scenarios.md) | Four reading scenarios and the way the patterns combine in each: task-driven documentation, deep study, cross-language reading, and analytical reading. |
 | [Scope and open decisions](directions.md) | The product decisions already made, the target users, the priority scenarios, the staged scope, the assumptions to validate, the decisions that are still open, and the topics the concept leaves undefined. |
 | [Implementation plan](implementation-plan.md) | The repository layout, the modules and what each owns, the structural choices left to implementation, the decisions each milestone depends on, the milestones of stage 1 with their completion conditions, the work after stage 1, the verification approach, and the risks. |
+| [Windows desktop implementation plan](windows-implementation-plan.md) | Windows 11 x64 support, the division between WinUI 3 and the Fluent web reader, theme synchronization, and acceptance criteria from the first installed window to the signed EXE release. |
 
 ## Terms
 
