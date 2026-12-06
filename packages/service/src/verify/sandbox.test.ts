@@ -16,7 +16,8 @@ import { Verifier, WORKSPACE_FOLDER } from "./verifier.js";
 const execFileAsync = promisify(execFile);
 
 const home = realpathSync(homedir());
-const sandboxSweep = await testSandboxSweep();
+const isMacOS = process.platform === "darwin";
+const sandboxSweep = isMacOS ? await testSandboxSweep() : undefined;
 const verifier = new Verifier({ log: () => undefined, sandboxSweep });
 
 /** Runs a JavaScript program outside the sandbox, as the controls do, and answers its stdout. */
@@ -102,10 +103,10 @@ try {
 
 const OUTSIDE_HOST = "1.1.1.1";
 const OUTSIDE_NAME = "example.com";
-const online = (await runOutside(connectProgram(OUTSIDE_HOST, 443))) === "connected";
+const online = isMacOS && (await runOutside(connectProgram(OUTSIDE_HOST, 443))) === "connected";
 const offline = online ? "" : " (control skipped: this computer is offline)";
 
-describe("the verification sandbox denies the network", () => {
+describe.runIf(isMacOS)("the verification sandbox denies the network", () => {
   let server: Server;
   let port: number;
 
@@ -153,7 +154,7 @@ describe("the verification sandbox denies the network", () => {
   }, 30_000);
 });
 
-describe("the verification sandbox confines files", () => {
+describe.runIf(isMacOS)("the verification sandbox confines files", () => {
   // Stand-ins for the library folder and for the reader's other files under the home directory.
   let library: string;
   let libraryFile: string;
@@ -241,7 +242,7 @@ async function escapedAlive(marker: string): Promise<boolean> {
   }
 }
 
-describe("the verification sandbox limits a program", () => {
+describe.runIf(isMacOS)("the verification sandbox limits a program", () => {
   it("ends a program at its time limit, with a descendant that left the process group", async () => {
     const marker = newMarker();
     const started = Date.now();
@@ -419,7 +420,7 @@ for (let depth = 0; depth < 40; depth += 1) {
   }, 30_000);
 });
 
-describe("the verification sandbox limits processor time", () => {
+describe.runIf(isMacOS)("the verification sandbox limits processor time", () => {
   it("limits the processor time of every process, which a descendant that leaves the group keeps", async () => {
     const { verification } = await verifier.verify({
       language: "js",

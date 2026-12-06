@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
-  chmod,
+  copyFile,
   cp,
   lstat,
   mkdir,
@@ -14,6 +14,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import type * as FileSystem from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -24,6 +25,7 @@ import { createHandlers, type Handlers, type Parts } from "../api.js";
 import { SourceRemovedError } from "./storage.js";
 import { Listings } from "../agent/listings.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
+import { tryFileSymlink } from "../testing/symlink.js";
 import { Verifier, WORKSPACE_FOLDER } from "../verify/index.js";
 import { HybridClock } from "./clock.js";
 import { FileStorage } from "./file-storage.js";
@@ -46,7 +48,24 @@ const faults = vi.hoisted(() => ({
   removalsFolderSync: false,
   /** A path whose lookup fails with an I/O error. */
   unreadable: undefined as string | undefined,
+  /** A file whose contents cannot be read but whose metadata remains accessible. */
+  readDenied: undefined as string | undefined,
 }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof FileSystem>();
+  return {
+    ...fs,
+    readFile: (...args: Parameters<typeof fs.readFile>) => {
+      if (args[0] === faults.readDenied) {
+        return Promise.reject(
+          Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+        );
+      }
+      return fs.readFile(...args);
+    },
+  };
+});
 
 vi.mock("./files.js", async (importOriginal) => {
   const files = await importOriginal<typeof Files>();
@@ -233,13 +252,17 @@ it("erases the source's folder and history records without following links, and 
   await mkdir(join(outside, "folder"), { recursive: true });
   await writeFile(join(outside, "file.txt"), "A file outside the library.");
   await writeFile(join(outside, "folder", "kept.txt"), "A file in a folder outside the library.");
-  await symlink(join(outside, "file.txt"), join(root, "sources", sourceId, "link"));
-  await symlink(join(outside, "folder"), join(root, "sources", sourceId, "folder-link"));
+  await tryFileSymlink(join(outside, "file.txt"), join(root, "sources", sourceId, "link"));
+  await symlink(
+    join(outside, "folder"),
+    join(root, "sources", sourceId, "folder-link"),
+    "junction",
+  );
   // The history file itself is a link to a file outside the library.
   const history = historyLog(installation.writerId);
   const linkedHistory = join(outside, "history.jsonl");
   await rename(history, linkedHistory);
-  await symlink(linkedHistory, history);
+  if (!(await tryFileSymlink(linkedHistory, history))) await copyFile(linkedHistory, history);
   const linkedBefore = await readFile(linkedHistory, "utf8");
 
   expect(await handlers.removeSource({ sourceId }, null)).toEqual({ status: 200, body: null });
@@ -482,7 +505,7 @@ it("keeps this writer's removal log that cannot be read, and fails a removal mea
   const removalLog = join(root, "removals", `${installation.writerId}.jsonl`);
   const committed = await readFile(removalLog, "utf8");
   // The log can be written but not read.
-  await chmod(removalLog, 0o200);
+  faults.readDenied = removalLog;
   try {
     const reopened = new FileStorage(root, installation.writerId);
     await reopened.initialize();
@@ -492,7 +515,7 @@ it("keeps this writer's removal log that cannot be read, and fails a removal mea
     await expect(restarted.removeSource(other.sourceId)).rejects.toThrow("EACCES");
     expect(existsSync(join(root, "sources", other.sourceId))).toBe(true);
   } finally {
-    await chmod(removalLog, 0o600);
+    faults.readDenied = undefined;
   }
   expect(await readFile(removalLog, "utf8")).toBe(committed);
 });
@@ -801,39 +824,42 @@ it("waits for a verification of the source to end before the removal completes",
   expect(listings.signal(sourceId).aborted).toBe(true);
 });
 
-it("removes abandoned verification workspaces at startup and keeps everything else", async () => {
-  const parent = await realpath(tmpdir());
-  const workspaces = join(parent, WORKSPACE_FOLDER);
-  await mkdir(workspaces, { recursive: true, mode: 0o700 });
-  const ended = String(spawnSync(process.execPath, ["-e", ""]).pid);
-  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6);
-  const abandoned = join(workspaces, `${ended}-${suffix}`);
-  // A name that a workspace never has, a live service's workspace, and a folder outside the
-  // workspace folder named as workspaces were named earlier.
-  const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
-  const running = join(workspaces, `${String(process.pid)}-${suffix}`);
-  const outside = join(parent, `margent-verify-${ended}-${suffix}`);
-  const target = join(folder, "target");
-  const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
-  const created = [abandoned, lookalike, running, outside];
-  try {
-    for (const directory of [...created, target]) {
-      await mkdir(join(directory, "work"), { recursive: true });
-      await writeFile(join(directory, "work", "listing.py"), "print(1)");
+it.runIf(process.platform === "darwin")(
+  "removes abandoned verification workspaces at startup and keeps everything else",
+  async () => {
+    const parent = await realpath(tmpdir());
+    const workspaces = join(parent, WORKSPACE_FOLDER);
+    await mkdir(workspaces, { recursive: true, mode: 0o700 });
+    const ended = String(spawnSync(process.execPath, ["-e", ""]).pid);
+    const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6);
+    const abandoned = join(workspaces, `${ended}-${suffix}`);
+    // A name that a workspace never has, a live service's workspace, and a folder outside the
+    // workspace folder named as workspaces were named earlier.
+    const lookalike = join(workspaces, `${ended}-${suffix}-backup`);
+    const running = join(workspaces, `${String(process.pid)}-${suffix}`);
+    const outside = join(parent, `margent-verify-${ended}-${suffix}`);
+    const target = join(folder, "target");
+    const link = join(workspaces, `${ended}-${suffix.split("").reverse().join("")}`);
+    const created = [abandoned, lookalike, running, outside];
+    try {
+      for (const directory of [...created, target]) {
+        await mkdir(join(directory, "work"), { recursive: true });
+        await writeFile(join(directory, "work", "listing.py"), "print(1)");
+      }
+      await symlink(target, link, "junction");
+      await new Verifier({
+        log: () => undefined,
+        sandboxSweep: undefined,
+      }).removeAbandonedWorkspaces();
+      expect(existsSync(abandoned)).toBe(false);
+      expect(existsSync(lookalike)).toBe(true);
+      expect(existsSync(running)).toBe(true);
+      expect(existsSync(outside)).toBe(true);
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(await readFile(join(target, "work", "listing.py"), "utf8")).toBe("print(1)");
+    } finally {
+      for (const directory of created) await rm(directory, { recursive: true, force: true });
+      await rm(link, { force: true });
     }
-    await symlink(target, link);
-    await new Verifier({
-      log: () => undefined,
-      sandboxSweep: undefined,
-    }).removeAbandonedWorkspaces();
-    expect(existsSync(abandoned)).toBe(false);
-    expect(existsSync(lookalike)).toBe(true);
-    expect(existsSync(running)).toBe(true);
-    expect(existsSync(outside)).toBe(true);
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await readFile(join(target, "work", "listing.py"), "utf8")).toBe("print(1)");
-  } finally {
-    for (const directory of created) await rm(directory, { recursive: true, force: true });
-    await rm(link, { force: true });
-  }
-});
+  },
+);

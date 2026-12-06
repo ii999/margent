@@ -31,7 +31,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { SourceVersion } from "@margent/document";
 import {
   Action,
@@ -524,7 +524,8 @@ export class FileStorage implements LibraryStorage {
     // A recursive `rm` removes a symbolic link itself and never what the link points to.
     await rm(folder, { recursive: true, force: true });
     for (const pending of this.#pendingConversationFolderRemovals) {
-      if (pending.startsWith(`${folder}/`)) this.#pendingConversationFolderRemovals.delete(pending);
+      if (pending.startsWith(`${folder}${sep}`))
+        this.#pendingConversationFolderRemovals.delete(pending);
     }
   }
 

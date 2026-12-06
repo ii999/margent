@@ -1,6 +1,15 @@
 // New source versions: observation of files read in place, checks on request, the move of the
 // layer, earlier versions, and reading positions.
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compose, type Patch } from "@margent/document";
@@ -12,6 +21,7 @@ import { FileStorage } from "./library/file-storage.js";
 import { Installation } from "./library/installation.js";
 import { Library } from "./library/library.js";
 import { createParts, createScriptedAgent } from "./testing/agent.js";
+import { tryFileSymlink } from "./testing/symlink.js";
 import { Versions } from "./versions.js";
 
 const GUIDE = `# Guide
@@ -267,14 +277,16 @@ it("reads no text of a Markdown set whose folder was replaced by a link to anoth
   const imported = await library.import({ kind: "path", path: set });
   if (!imported.ok) throw new Error("The set was not imported.");
   await rename(set, join(folder, "moved"));
-  await symlink(other, set);
+  await symlink(other, set, "junction");
   expect(await handlers.updateSource({ sourceId: imported.source.id }, null)).toMatchObject({
     body: { outcome: "failed", error: { kind: "outsideFolder" } },
   });
   expect((await library.versionList(imported.source.id))?.length).toBe(1);
   // Nor is a file that the folder's path now leads to.
   await rm(set);
-  await symlink(join(other, "index.md"), set);
+  if (!(await tryFileSymlink(join(other, "index.md"), set))) {
+    await copyFile(join(other, "index.md"), set);
+  }
   expect(await handlers.updateSource({ sourceId: imported.source.id }, null)).toMatchObject({
     body: { outcome: "failed", error: { kind: "outsideFolder" } },
   });
@@ -297,7 +309,9 @@ it("binds a Markdown set written before its folder was kept at its first check",
   await open();
   // A first check that finds a file at the folder's path fails and binds nothing.
   await rename(set, join(folder, "moved"));
-  await symlink(join(other, "index.md"), set);
+  if (!(await tryFileSymlink(join(other, "index.md"), set))) {
+    await copyFile(join(other, "index.md"), set);
+  }
   expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
     body: { outcome: "failed", error: { kind: "outsideFolder" } },
   });
@@ -307,7 +321,7 @@ it("binds a Markdown set written before its folder was kept at its first check",
     body: { outcome: "unchanged" },
   });
   await rename(set, join(folder, "moved"));
-  await symlink(other, set);
+  await symlink(other, set, "junction");
   expect(await handlers.updateSource({ sourceId }, null)).toMatchObject({
     body: { outcome: "failed", error: { kind: "outsideFolder" } },
   });

@@ -171,13 +171,18 @@ function heldLock(path: string, token: string): LibraryLock {
  * The holder named in a lock or guard file, or undefined when the file is gone. A file that
  * cannot be read as a lock is identified by a digest of its bytes and names no process.
  */
-async function readHolder(path: string): Promise<Holder | undefined> {
+async function readHolder(path: string, attempt = 0): Promise<Holder | undefined> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
   } catch (error) {
     if (isNotFound(error)) {
       return undefined;
+    }
+    // A competing starter can leave a Windows lock file briefly pending deletion.
+    if (process.platform === "win32" && errorCode(error) === "EPERM" && attempt < ATTEMPTS) {
+      await sleep(RETRY_DELAY_MS);
+      return readHolder(path, attempt + 1);
     }
     throw error;
   }

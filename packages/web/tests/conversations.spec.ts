@@ -530,11 +530,18 @@ test("a passage thread keeps the messages it shows when the reader replies", asy
       page.locator('[data-block="p2"]').evaluate((element) => element.getBoundingClientRect().top),
     )
     .toBeLessThan(0);
-  const top = () => answer.evaluate((element) => element.getBoundingClientRect().top);
+  const top = () =>
+    answer.evaluate((element) =>
+      element.isConnected ? element.getBoundingClientRect().top : undefined,
+    );
   const before = await top();
+  if (before === undefined) throw new Error("The existing answer is not in the thread.");
   await reply.fill("And the next one?");
   await thread.getByRole("button", { name: "Send", exact: true }).click();
   await expect(thread.getByText("And the next one?")).toBeVisible();
   await expect(thread.getByText("Which observation?")).toBeVisible();
-  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  // A conversation refresh can replace the paragraph between locating it and measuring it.
+  await expect
+    .poll(async () => Math.abs(((await top()) ?? Infinity) - before))
+    .toBeLessThanOrEqual(1);
 });
