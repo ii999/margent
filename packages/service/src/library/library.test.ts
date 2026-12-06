@@ -296,6 +296,68 @@ describe("library", () => {
     await reopened.removeSource(id);
     expect(await reopened.asset(id, versionId, cover)).toBeUndefined();
   });
+
+  it("reads the originals of legacy e-books one at a time and does not retry a failed read", async () => {
+    const { library, root } = await openLibrary();
+    const ids: string[] = [];
+    for (const name of ["mill-on-liberty", "hume-enquiry", "machiavelli-the-prince"]) {
+      const imported = await library.import({
+        kind: "path",
+        path: join(import.meta.dirname, `../../corpus/epub/${name}.epub`),
+      });
+      if (!imported.ok) throw new Error(`could not import ${name}`);
+      const { id, versionId } = imported.source;
+      ids.push(id);
+      const versionFile = join(root, "sources", id, "versions", versionId, "version.toml");
+      const toml = await readFile(versionFile, "utf8");
+      await writeFile(
+        versionFile,
+        toml
+          .split("\n")
+          .filter((line) => !line.startsWith("cover ="))
+          .join("\n"),
+      );
+    }
+    const unreadable = ids[1];
+
+    let active = 0;
+    let mostActive = 0;
+    const reads: string[] = [];
+    class CountingStorage extends FileStorage {
+      override async readOriginals(sourceId: string, versionId: string) {
+        reads.push(sourceId);
+        active++;
+        mostActive = Math.max(mostActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (sourceId === unreadable) throw new Error("EACCES: permission denied");
+          return await super.readOriginals(sourceId, versionId);
+        } finally {
+          active--;
+        }
+      }
+    }
+    const installation = await Installation.open(data);
+    const storage = new CountingStorage(installation.settings.library, installation.writerId);
+    await storage.initialize();
+    const logged: string[] = [];
+    const reopened = new Library({
+      storage,
+      installation,
+      clock: new HybridClock(),
+      log: (message) => logged.push(message),
+    });
+
+    await reopened.list();
+    expect(mostActive).toBe(1);
+    expect(reads.filter((id) => id === unreadable)).toHaveLength(1);
+    expect(logged.some((message) => message.includes(`the cover of ${unreadable ?? ""}/`))).toBe(
+      true,
+    );
+
+    await reopened.list();
+    expect(reads.filter((id) => id === unreadable)).toHaveLength(1);
+  });
 });
 
 describe("records dated beyond the clock's drift bound", () => {

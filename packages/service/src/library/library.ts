@@ -184,6 +184,8 @@ export class Library {
   #legacyCoverCacheBytes = 0;
   /** In-flight legacy cover extractions, by `source/version`. */
   readonly #legacyCoverLoads = new Map<string, Promise<Asset | undefined>>();
+  /** The end of the queue that runs legacy cover extractions one at a time. */
+  #legacyCoverQueue: Promise<void> = Promise.resolve();
   /** Newly fetched files that have yet to appear in a committed patch. */
   readonly #provisionalFetched = new Set<string>();
   /** Committed stages and removed references whose files may still be staged, by source. */
@@ -1912,38 +1914,57 @@ export class Library {
     if (running !== undefined) {
       return running;
     }
-    const task = (async (): Promise<Asset | undefined> => {
-      let originals: StoredFile[] | undefined;
-      try {
-        originals = await this.#liveRead(
-          sourceId,
-          () => this.#storage.readOriginals(sourceId, version.id),
-          undefined,
-        );
-      } catch {
-        return undefined;
-      }
-      if (originals === undefined || this.#gone(sourceId)) {
-        return undefined;
-      }
-      const primary = originals[0];
-      const extracted =
-        primary === undefined
-          ? undefined
-          : extractCoverFromOriginal(version.metadata.kind, primary.bytes);
-      if (this.#gone(sourceId)) {
-        return undefined;
-      }
-      this.#legacyCoverNames.set(key, extracted?.name ?? null);
-      if (extracted !== undefined) {
-        this.#keepLegacyCover(key, extracted);
-      }
-      return extracted;
-    })().finally(() => {
-      if (this.#legacyCoverLoads.get(key) === task) {
-        this.#legacyCoverLoads.delete(key);
-      }
-    });
+    // Extractions run one at a time: a library listing summarizes every source at once, and each
+    // extraction holds a whole original e-book in memory while it parses it synchronously.
+    const task = this.#legacyCoverQueue
+      .then(async (): Promise<Asset | undefined> => {
+        if (this.#gone(sourceId)) {
+          return undefined;
+        }
+        let originals: StoredFile[] | undefined;
+        try {
+          originals = await this.#liveRead(
+            sourceId,
+            () => this.#storage.readOriginals(sourceId, version.id),
+            undefined,
+          );
+        } catch (error) {
+          if (this.#gone(sourceId)) {
+            return undefined;
+          }
+          // The miss is remembered so that later listings do not read the file again.
+          this.#log(
+            `the cover of ${sourceId}/${version.id} could not be read from its original file: ${describeError(error)}`,
+          );
+          this.#legacyCoverNames.set(key, null);
+          return undefined;
+        }
+        if (originals === undefined || this.#gone(sourceId)) {
+          return undefined;
+        }
+        const primary = originals[0];
+        const extracted =
+          primary === undefined
+            ? undefined
+            : extractCoverFromOriginal(version.metadata.kind, primary.bytes);
+        if (this.#gone(sourceId)) {
+          return undefined;
+        }
+        this.#legacyCoverNames.set(key, extracted?.name ?? null);
+        if (extracted !== undefined) {
+          this.#keepLegacyCover(key, extracted);
+        }
+        return extracted;
+      })
+      .finally(() => {
+        if (this.#legacyCoverLoads.get(key) === task) {
+          this.#legacyCoverLoads.delete(key);
+        }
+      });
+    this.#legacyCoverQueue = task.then(
+      () => undefined,
+      () => undefined,
+    );
     this.#legacyCoverLoads.set(key, task);
     return task;
   }
