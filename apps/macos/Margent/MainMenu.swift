@@ -98,6 +98,12 @@ enum MainMenu {
         )
         redo.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.find"),
+            action: #selector(ReaderWindow.openFind(_:)),
+            keyEquivalent: "f"
+        )
+        menu.addItem(.separator())
         menu.addItem(withTitle: Localized.string("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         menu.addItem(withTitle: Localized.string("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         menu.addItem(withTitle: Localized.string("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -111,6 +117,12 @@ enum MainMenu {
 
     private static func viewMenu() -> NSMenu {
         let menu = NSMenu(title: Localized.string("menu.view"))
+        menu.addItem(
+            withTitle: Localized.string("menu.libraryDisplay"),
+            action: #selector(ReaderWindow.toggleLibraryDisplay(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(.separator())
         let contents = menu.addItem(
             withTitle: Localized.string("menu.contents"),
             action: #selector(ReaderWindow.toggleContents(_:)),

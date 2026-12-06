@@ -15,6 +15,7 @@ import type {
   ConversationSummary,
   SourcePosition,
 } from "@margent/protocol";
+import { ArrowUpIcon } from "lucide-react";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
 import { renderMath } from "../surface/surface.js";
@@ -116,12 +117,14 @@ export function useConversationList(sourceId: string, connection: Connection) {
 
 export function Composer({
   label,
+  placeholder,
   send,
   focus = false,
   closesOnSend = false,
   disabled = false,
 }: {
   label: string;
+  placeholder?: string;
   send: (text: string) => Promise<void>;
   focus?: boolean;
   closesOnSend?: boolean;
@@ -156,23 +159,34 @@ export function Composer({
           });
       }}
     >
-      <label htmlFor={id}>{label}</label>
-      <textarea
-        id={id}
-        name="message"
-        autoFocus={focus}
-        maxLength={8000}
-        value={text}
-        disabled={disabled}
-        readOnly={busy && closesOnSend}
-        onChange={(event) => {
-          edits.current++;
-          setText(event.target.value);
-        }}
-      />
-      <Button type="submit" size="sm" disabled={disabled || busy || !text.trim()}>
-        {t("chat.send")}
-      </Button>
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <div className="chat-compose-box">
+        <textarea
+          id={id}
+          name="message"
+          placeholder={placeholder ?? label}
+          autoFocus={focus}
+          maxLength={8000}
+          value={text}
+          disabled={disabled}
+          readOnly={busy && closesOnSend}
+          onChange={(event) => {
+            edits.current++;
+            setText(event.target.value);
+          }}
+        />
+        <button
+          type="submit"
+          className="chat-send-button"
+          aria-label={t("chat.send")}
+          title={t("chat.send")}
+          disabled={disabled || busy || !text.trim()}
+        >
+          <ArrowUpIcon className="size-4" strokeWidth={2.25} aria-hidden="true" />
+        </button>
+      </div>
       {error && <p role="alert">{error}</p>}
     </form>
   );
@@ -410,6 +424,7 @@ export function Conversation({
       {!readOnly && (
         <Composer
           label={t("chat.reply")}
+          placeholder={t("chat.replyPlaceholder")}
           disabled={replyDisabled}
           send={async (message) => {
             const position = reader.position();

@@ -83,6 +83,8 @@ export interface BlockMapping {
 export interface ComposedChapter {
   readonly id: string;
   readonly title: string;
+  /** For a Markdown file set, the file's POSIX path relative to the content root. */
+  readonly path?: string;
   readonly origin: Origin;
   readonly blocks: readonly Block<Composed>[];
 }

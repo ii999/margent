@@ -7,6 +7,9 @@ import { Type, type Static } from "typebox";
 /** The ID of a source or a source version: ten lowercase letters and digits. */
 export const Id = Type.String({ pattern: "^[a-z0-9]{10}$" });
 
+/** The content-addressed filename of an image asset stored with a source version. */
+export const AssetName = Type.String({ pattern: "^[0-9a-f]{32}\\.(png|jpg|gif|webp|avif|svg)$" });
+
 /**
  * The ID of a window's reading session of a source, which also names the requests the reader
  * makes in it: a lowercase version-4 UUID that the window creates.
@@ -20,9 +23,11 @@ export const ConversationId = Type.String({
   pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
 });
 
-/** The kinds of input that stage 1 imports. */
+/** The kinds of input that the service imports. */
 export const InputKind = Type.Union([
   Type.Literal("epub"),
+  Type.Literal("azw3"),
+  Type.Literal("mobi"),
   Type.Literal("markdown"),
   Type.Literal("markdownSet"),
   Type.Literal("plainText"),
@@ -112,6 +117,8 @@ export const SourceSummary = Type.Object({
   /** Whether the reader set `fiction` or it is the importer's suggestion. */
   fictionBasis: Type.Union([Type.Literal("source"), Type.Literal("importer")]),
   scan: ScanStatus,
+  /** Content-addressed asset name of the source's cover image in this version, when available. */
+  cover: Type.Optional(AssetName),
 });
 export type SourceSummary = Static<typeof SourceSummary>;
 
@@ -164,6 +171,11 @@ export const ImportError = Type.Union([
   Type.Object({ kind: Type.Literal("invalidAddress"), url: Type.String() }),
   Type.Object({ kind: Type.Literal("drmProtected"), path: Type.String(), scheme: Type.String() }),
   Type.Object({ kind: Type.Literal("malformedEpub"), path: Type.String(), reason: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("malformedKindle"),
+    path: Type.String(),
+    reason: Type.String(),
+  }),
   Type.Object({ kind: Type.Literal("emptyFolder"), path: Type.String() }),
   /** A file that a Markdown set's settings or index name resolves outside the imported folder. */
   Type.Object({ kind: Type.Literal("outsideFolder"), path: Type.String(), folder: Type.String() }),

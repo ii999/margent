@@ -7,7 +7,7 @@ The corpus holds real documents of every kind of input that the importer reads, 
 | Path | Contents |
 | --- | --- |
 | `corpus.json` | Every document with its name, kind of input, path or address, source, and license. |
-| `epub/`, `text/`, `markdown/`, `markdown-sets/` | The documents, by kind of input. |
+| `epub/`, `azw3/`, `mobi/`, `text/`, `markdown/`, `markdown-sets/` | The documents, by kind of input. |
 | `<kind folder>/<name>.expected.jsonl` | The expected result: a header with the metadata, trust level, originals, and assets, then one line per warning, then each chapter followed by one line per top-level block. |
 | `<kind folder>/<name>.responses/` | The network responses that the import of the document needs: the web pages and every remote image. `responses.json` lists them by address. |
 | `licenses/` | The license texts of the sources whose licenses require them. |

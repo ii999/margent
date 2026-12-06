@@ -2,6 +2,7 @@ import type { OutlineChapter } from "@margent/protocol";
 import {
   BookOpenIcon,
   ChevronLeftIcon,
+  FileTextIcon,
   HistoryIcon,
   LayersIcon,
   ListIcon,
@@ -9,6 +10,7 @@ import {
   PaletteIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  TypeIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
@@ -23,6 +25,9 @@ import {
   resolveTheme,
 } from "../palette.js";
 import { shell, type FolioTab, type Preferences } from "../shell.js";
+import { PAGE_TURN_ANIMATIONS, resolvePageTurnAnimation } from "../surface/page-transition.js";
+import type { ViewForm } from "../surface/surface.js";
+import { FONT_FAMILIES, resolveFontFamily } from "../typography.js";
 
 interface PaletteItem {
   readonly id: string;
@@ -41,11 +46,14 @@ export function CommandPalette({
   open,
   chapters,
   readOnly,
+  view,
   preferences,
   onClose,
   onSelectChapter,
+  onSetView,
   onSetPreferences,
   onOpenFolio,
+  onOpenFind,
   onToggleChat,
   onToggleContents,
   onBackToLibrary,
@@ -53,11 +61,14 @@ export function CommandPalette({
   readonly open: boolean;
   readonly chapters: readonly OutlineChapter[];
   readonly readOnly: boolean;
+  readonly view: ViewForm;
   readonly preferences: Preferences;
   readonly onClose: () => void;
   readonly onSelectChapter: (chapterId: string, blockId?: string) => void;
+  readonly onSetView: (view: ViewForm) => void;
   readonly onSetPreferences: (changed: Preferences) => void;
   readonly onOpenFolio: (tab: FolioTab) => void;
+  readonly onOpenFind: () => void;
   readonly onToggleChat: () => void;
   readonly onToggleContents: () => void;
   readonly onBackToLibrary: () => void;
@@ -78,6 +89,13 @@ export function CommandPalette({
 
   const items = useMemo((): readonly PaletteItem[] => {
     const tools: PaletteItem[] = [
+      {
+        id: "tool-find",
+        section: "tools",
+        label: t("find.book"),
+        icon: <SearchIcon className="size-4 text-ink2" />,
+        run: onOpenFind,
+      },
       ...(!shell.usesNativeChrome
         ? [
             {
@@ -139,7 +157,19 @@ export function CommandPalette({
     const currentTheme = resolveTheme(preferences.theme);
     const currentAccent = resolveAccent(preferences.accent);
     const currentAgentColor = resolveAgentColor(preferences.agentColor);
+    const currentFont = resolveFontFamily(preferences.fontFamily);
+    const currentPageTurnAnimation = resolvePageTurnAnimation(preferences.pageTurnAnimation);
     const appearance: PaletteItem[] = [
+      ...FONT_FAMILIES.map((fontFamily) => ({
+        id: `font-${fontFamily}`,
+        section: "appearance" as const,
+        label: `${t("appearance.font")}: ${t(`appearance.font.${fontFamily}`)}`,
+        ...(currentFont === fontFamily ? { detail: "●" } : {}),
+        icon: <TypeIcon className="size-4 text-ink2" />,
+        run: () => {
+          onSetPreferences({ fontFamily });
+        },
+      })),
       ...THEMES.map((theme) => ({
         id: `theme-${theme}`,
         section: "appearance" as const,
@@ -170,16 +200,28 @@ export function CommandPalette({
           onSetPreferences({ agentColor });
         },
       })),
-      ...(["scroll", "pages"] as const).map((view) => ({
-        id: `view-${view}`,
+      ...(["scroll", "pages"] as const).map((option) => ({
+        id: `view-${option}`,
         section: "appearance" as const,
-        label: `${t("reader.view")}: ${t(`reader.view.${view}`)}`,
-        ...((preferences.view ?? "scroll") === view ? { detail: "●" } : {}),
+        label: `${t("reader.view")}: ${t(`reader.view.${option}`)}`,
+        ...(view === option ? { detail: "●" } : {}),
         icon: <BookOpenIcon className="size-4 text-ink2" />,
         run: () => {
-          onSetPreferences({ view });
+          onSetView(option);
         },
       })),
+      ...(view === "pages"
+        ? PAGE_TURN_ANIMATIONS.map((option) => ({
+            id: `page-turn-${option}`,
+            section: "appearance" as const,
+            label: `${t("reader.pageTurnAnimation")}: ${t(`reader.pageTurnAnimation.${option}`)}`,
+            ...(currentPageTurnAnimation === option ? { detail: "●" } : {}),
+            icon: <BookOpenIcon className="size-4 text-ink2" />,
+            run: () => {
+              onSetPreferences({ pageTurnAnimation: option });
+            },
+          }))
+        : []),
     ];
 
     const chapterItems: PaletteItem[] = [];
@@ -189,7 +231,13 @@ export function CommandPalette({
         id: `chapter-${chapter.id}`,
         section: "chapters",
         label: chapterLabel,
-        icon: <BookOpenIcon className="size-4 text-ink3" />,
+        ...(chapter.path === undefined ? {} : { detail: chapter.path }),
+        icon:
+          chapter.path !== undefined ? (
+            <FileTextIcon className="size-4 text-ink3" />
+          ) : (
+            <BookOpenIcon className="size-4 text-ink3" />
+          ),
         run: () => {
           onSelectChapter(chapter.id);
         },
@@ -201,7 +249,7 @@ export function CommandPalette({
           id: `heading-${chapter.id}-${heading.blockId}`,
           section: "chapters",
           label: heading.text,
-          ...(chapters.length > 1 ? { detail: chapterLabel } : {}),
+          ...(chapters.length > 1 ? { detail: chapter.path ?? chapterLabel } : {}),
           icon: <ListIcon className="size-3.5 text-ink3" />,
           run: () => {
             onSelectChapter(chapter.id, heading.blockId);
@@ -217,12 +265,16 @@ export function CommandPalette({
     preferences.theme,
     preferences.accent,
     preferences.agentColor,
-    preferences.view,
+    preferences.fontFamily,
+    preferences.pageTurnAnimation,
+    view,
     chapters,
     onToggleContents,
     onOpenFolio,
+    onOpenFind,
     onToggleChat,
     onBackToLibrary,
+    onSetView,
     onSetPreferences,
     onSelectChapter,
   ]);
@@ -230,7 +282,13 @@ export function CommandPalette({
   const trimmed = query.trim().toLowerCase();
   const filtered = useMemo(
     () =>
-      trimmed === "" ? items : items.filter((item) => item.label.toLowerCase().includes(trimmed)),
+      trimmed === ""
+        ? items
+        : items.filter(
+            (item) =>
+              item.label.toLowerCase().includes(trimmed) ||
+              (item.detail?.toLowerCase().includes(trimmed) ?? false),
+          ),
     [items, trimmed],
   );
 

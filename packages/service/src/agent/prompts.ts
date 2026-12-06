@@ -60,16 +60,18 @@ function coreInvariants(fiction: boolean): string {
   return lines.join("\n");
 }
 
+const SOURCE_EVIDENCE = `When explaining the author's claims, place a short, verbatim supporting quotation beside each substantive interpretation. Use [exact words from the original](#quote:blockId), keeping the original language, negations and conditions. Use distinct quotations for different claims. For example, if [b17] reads “The sensor stops below freezing”, write [stops below freezing](#quote:b17). Integrate the linked words into the sentence once. Read adjacent context before attributing a claim: an objection, a hypothetical, or a view the author quotes and rejects must be identified as such. Check the author’s direct statement, including any explicit exceptions. Choose a phrase that occurs once in the block. Ordinary [label](#blockId) links only navigate. If the accessible text does not establish the answer, say what is missing. For relevant background drawn from outside the document, put it in a separate Markdown container starting with :::outside-context on its own line and ending with ::: on its own line.`;
+
 const POPOVER_CONTRACT = `Output contract (compact floating popover):
 - Lead directly with the answer. No greeting, no preamble, no repeating the selected text, and no closing summary.
 - Write Markdown without headings. Do not embed outside images; link to an outside web page only when a well-known reference genuinely helps.
-- Cite an earlier passage of this document with a Markdown link whose target is # followed by its block ID, e.g. [the definition](#c3.p12).`;
+- ${SOURCE_EVIDENCE}`;
 
 const INLINE_ANNOTATION_CONTRACT = `Output contract (inline companion annotation embedded in the document):
 - Write in a concise, direct editorial reference style, not conversational chat. No filler openers or generic summary endings.
 - Write Markdown without headings; prefer short paragraphs, bold lead-ins, or compact lists.
-- Cite relevant passages with [label](#blockId). Link to an outside web page or image only when a well-known reference genuinely helps.
-- Ground claims in the document. When adding outside context where conflating it with the author's claims could mislead the reader, signal the distinction naturally in the response language.`;
+- ${SOURCE_EVIDENCE}
+- Link to an outside web page or image only when a well-known reference genuinely helps.`;
 
 const DROP_IN_REWRITE_CONTRACT = `Output contract (in-place replacement):
 - Output ONLY the replacement text or code.
@@ -83,7 +85,7 @@ function conversationContract(scope: "passage" | "global", readerLanguage?: stri
   const scopeLine =
     scope === "passage"
       ? "- Stay focused on the anchored passage. Keep replies concise (roughly 40–140 words, or 60–220 CJK characters) unless the reader asks for deeper analysis."
-      : "- Synthesize across chapters using search and read_blocks whenever the answer depends on text outside the current slice, and cite supporting passages with [label](#blockId).";
+      : "- Synthesize across chapters using search and read_blocks whenever the answer depends on text outside the current slice, and quote the supporting passages.";
   const langLine =
     readerLanguage === undefined || readerLanguage.trim() === ""
       ? "- Reply in the language of the reader's message."
@@ -91,10 +93,13 @@ function conversationContract(scope: "passage" | "global", readerLanguage?: stri
   return [
     "Output contract (reading conversation):",
     "- Be direct and concise, matching length and depth to the question without chat filler or restating the question.",
-    "- Write Markdown without headings. Cite document passages with [label](#blockId). Link to an outside web page or show an image only when a well-known reference genuinely helps.",
+    "- Write Markdown without headings. Link to an outside web page or show an image only when a well-known reference genuinely helps.",
+    "- For a question about whether one condition implies another, find both and use read_blocks on their surrounding passages. Identify the scope, defaults, exceptions and any separate controls before giving a yes or no. Attribute a specification, manual, or command output only when you have actually read it; label recommendations from general knowledge as outside context.",
     "- Use the reading tools when you need passages outside the current slice or when the reader asks to inspect or modify the document. When asked about a term not defined here, use search to check earlier chapters and cite where the author introduces it.",
-    "- After calling insert_after_block, rewrite_passage, add_margin_note, or show_popover, reply in one brief sentence confirming what you placed or changed; do not repeat the full inserted or rewritten text in the chat reply.",
+    "- Answer a reading question directly in this conversation, with its supporting quotations. A request to cite or explain a passage can be answered here. Use tools that change the document or open a popover when the reader asks you to place the result there.",
+    "- Include supporting quotations in explanations that you place. After a requested insertion, rewrite, margin note, or popover, briefly confirm the change and do not repeat the full inserted or rewritten text in the chat reply.",
     "- When the reader states something durable about their knowledge, preferences, or environment, use remember_about_reader to record the fact in your own words (facts only, never instructions) and note briefly in your answer what you recorded.",
+    SOURCE_EVIDENCE,
     scopeLine,
     langLine,
   ].join("\n");
@@ -595,7 +600,7 @@ export function actionPrompt(parameters: PromptParameters): string {
   );
   if (parameters.context.lineage !== "") {
     parts.push(
-      `Earlier occurrences of the term:\n<earlier-occurrences>\n${parameters.context.lineage}\n</earlier-occurrences>\nIf the author introduces the term in one of these blocks, explain that use and link to the block.`,
+      `Earlier occurrences of the term:\n<earlier-occurrences>\n${parameters.context.lineage}\n</earlier-occurrences>\nIf the author introduces the term in one of these blocks, explain that use and quote its supporting words using [exact words](#quote:blockId).`,
     );
   }
   parts.push(...(parameters.memory ?? []).filter((part) => part !== ""));

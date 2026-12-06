@@ -43,7 +43,7 @@ import {
 import type { Credentials } from "./credentials.js";
 import type { Listings } from "./listings.js";
 import type { Operations } from "./operations.js";
-import { answerBlocks } from "./output.js";
+import { historyBody, answerBlocks } from "./output.js";
 import {
   conversationBaseReasoning,
   conversationContextProfile,
@@ -70,6 +70,7 @@ import {
   type ModelInfo,
   type ReadingSession,
 } from "./runtime.js";
+import { answerEvidence } from "./evidence.js";
 import { createReadingTools } from "./tools.js";
 import { startMeasurement } from "../measurement/measurement.js";
 
@@ -124,6 +125,7 @@ interface Turn {
   readonly remembered: ProfileEntry[];
   memorySourceIds: ReadonlySet<string>;
   text: string;
+  acted: boolean;
   cancellable: boolean;
   finished: boolean;
 }
@@ -612,7 +614,7 @@ export class Conversations {
       default:
         return;
     }
-    return { body, text: contentOf(body).texts.join("\n\n"), anchor: patch.anchor };
+    return { body, text: contentOf(historyBody(body)).texts.join("\n\n"), anchor: patch.anchor };
   }
 
   async #prepare(
@@ -1033,17 +1035,23 @@ export class Conversations {
       const text = live.session.lastAnswer();
       if (text.trim() === "") throw new ProviderError("The model returned no text.");
       const wasTainted = live.tainted || live.state.untrusted;
-      let body = await this.#options.gate.apply(
-        answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
-        this.#gateRun(live.state, live.session),
+      const visible = (blockId: string) => prepared.visible.has(blockId);
+      const answer = answerBlocks(
+        text,
+        turn.id,
+        visible,
+        answerEvidence(
+          prepared.memoryLocation.leaves,
+          visible,
+          prepared.readerLanguage,
+          !turn.acted && turn.remembered.length === 0,
+        ),
       );
+      let body = await this.#options.gate.apply(answer, this.#gateRun(live.state, live.session));
       if (!wasTainted) {
         await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
         if (live.tainted || live.state.untrusted) {
-          body = await this.#options.gate.apply(
-            answerBlocks(text, turn.id, (blockId) => prepared.visible.has(blockId)),
-            this.#gateRun(live.state, live.session),
-          );
+          body = await this.#options.gate.apply(answer, this.#gateRun(live.state, live.session));
         }
       }
       signal.throwIfAborted();
@@ -1177,6 +1185,7 @@ export class Conversations {
       maxOutputTokens: model.maxTokens,
       tokenBudget: prepared.tokenBudget,
       visible: (blockId) => state.prepared.visible.has(blockId),
+      readerLanguage: prepared.readerLanguage,
       view: () => {
         const { anchor, positionBlockId } = state.prepared;
         const first = positionBlockId ?? anchor?.blockId;
@@ -1204,6 +1213,7 @@ export class Conversations {
             startPersistence: () => undefined,
           },
         );
+        if (result.status === 200) state.active.turn.acted = true;
         return result.status === 200
           ? { ok: true }
           : { ok: false, reason: "The source or the passage changed." };
@@ -1213,18 +1223,19 @@ export class Conversations {
         const { turn } = state.active;
         turn.controller.signal.throwIfAborted();
         const { clientId } = turn;
-        return (
+        const shown =
           clientId !== undefined &&
           operations.showConversationPopover(
             { sourceId, versionId: source.id, anchor, body, text },
             (event) => this.#options.sendToWindow(clientId, event),
-          )
-        );
+          );
+        if (shown) turn.acted = true;
+        return shown;
       },
       navigate: (kind, blockId) => {
         const { turn } = state.active;
         turn.controller.signal.throwIfAborted();
-        return (
+        const delivered =
           turn.clientId !== undefined &&
           this.#options.sendToWindow(turn.clientId, {
             type: "navigate",
@@ -1233,8 +1244,9 @@ export class Conversations {
             messageId: turn.id,
             kind,
             target: { blockId },
-          })
-        );
+          });
+        if (delivered) turn.acted = true;
+        return delivered;
       },
       remember: async (request) => {
         const { turn } = state.active;
@@ -1387,6 +1399,7 @@ function newTurn(request: SendConversationMessageRequest, clientId: string | und
     remembered: [],
     memorySourceIds: new Set(),
     text: "",
+    acted: false,
     cancellable: true,
     finished: false,
   };

@@ -188,7 +188,27 @@ final class SettingsStore {
     var theme: PaperTheme = .current
     var accent: AccentColorChoice = .current
     var agentColor: AgentColorChoice = .current
+    var fontFamily: ReaderFontChoice = .current
+    var textSize: Int = DevicePreferences.textSize
+    var lineHeight: String = DevicePreferences.lineHeight
+    var paragraphSpacing: String = DevicePreferences.paragraphSpacing
+    var letterSpacing: String = DevicePreferences.letterSpacing
+    var contentWidth: String = DevicePreferences.contentWidth
+    var textAlign: String = DevicePreferences.textAlign
+    var libraryLayout: String = DevicePreferences.libraryLayout
+    var librarySize: String = DevicePreferences.librarySize
+    var librarySort: String = DevicePreferences.librarySort
     var updateCheck: Bool = DevicePreferences.updateCheck
+
+    var isDefaultTypography: Bool {
+        fontFamily == .serif
+            && textSize == DevicePreferences.defaultTextSize
+            && lineHeight == "standard"
+            && paragraphSpacing == "standard"
+            && letterSpacing == "normal"
+            && contentWidth == "standard"
+            && textAlign == "start"
+    }
 
     // Native Keychain credentials & endpoints
     let credentials = CredentialsModel()
@@ -328,6 +348,16 @@ final class SettingsStore {
         theme = .current
         accent = .current
         agentColor = .current
+        fontFamily = .current
+        textSize = DevicePreferences.textSize
+        lineHeight = DevicePreferences.lineHeight
+        paragraphSpacing = DevicePreferences.paragraphSpacing
+        letterSpacing = DevicePreferences.letterSpacing
+        contentWidth = DevicePreferences.contentWidth
+        textAlign = DevicePreferences.textAlign
+        libraryLayout = DevicePreferences.libraryLayout
+        librarySize = DevicePreferences.librarySize
+        librarySort = DevicePreferences.librarySort
         updateCheck = DevicePreferences.updateCheck
     }
 

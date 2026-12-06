@@ -183,7 +183,20 @@ describe("operations on a selection", () => {
       popovers: [
         {
           operationId,
-          body: [{ type: "paragraph", content: [{ type: "text", text: "Recorded in balance." }] }],
+          body: [
+            { type: "paragraph", content: [{ type: "text", text: "Recorded in balance." }] },
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "emphasis",
+                  children: [
+                    { type: "text", text: "This answer includes no source quotation to check." },
+                  ],
+                },
+              ],
+            },
+          ],
         },
       ],
     });

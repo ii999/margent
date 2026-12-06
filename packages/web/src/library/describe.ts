@@ -17,6 +17,10 @@ export function kindLabel(t: Translator, kind: InputKind): string {
   switch (kind) {
     case "epub":
       return t("kind.epub");
+    case "azw3":
+      return t("kind.azw3");
+    case "mobi":
+      return t("kind.mobi");
     case "markdown":
       return t("kind.markdown");
     case "markdownSet":
@@ -54,6 +58,8 @@ export function describeImportError(t: Translator, error: ImportError): string {
       return t("importError.drmProtected", { path: error.path, scheme: error.scheme });
     case "malformedEpub":
       return t("importError.malformedEpub", { path: error.path, reason: error.reason });
+    case "malformedKindle":
+      return t("importError.malformedKindle", { path: error.path, reason: error.reason });
     case "emptyFolder":
       return t("importError.emptyFolder", { path: error.path });
     case "outsideFolder":

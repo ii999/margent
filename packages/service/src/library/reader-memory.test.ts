@@ -474,20 +474,11 @@ it("protects profile text erased while the model call that received it is in fli
     proceed.resolve();
   }
   await operation;
-  expect(events.findLast(({ type }) => type === "operationEnded")).toMatchObject({
-    outcome: {
-      kind: "popover",
-      body: [
-        {
-          content: [
-            {
-              type: "link",
-              target: { blocked: { reason: { by: "policy", material: "memory" } } },
-            },
-          ],
-        },
-      ],
-    },
+  const ended = events.findLast((event) => event.type === "operationEnded");
+  expect(ended?.outcome.kind === "popover" && ended.outcome.body[0]).toMatchObject({
+    content: [
+      { type: "link", target: { blocked: { reason: { by: "policy", material: "memory" } } } },
+    ],
   });
   expect(agent.calls()).toBe(1);
 });

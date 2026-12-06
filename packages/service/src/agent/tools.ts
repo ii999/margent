@@ -21,6 +21,7 @@ import {
 import { ProfileEntryRequest } from "@margent/protocol";
 import { Type, type Static, type TSchema } from "typebox";
 import { estimateTokens, renderLeaf, truncateToTokens } from "./context.js";
+import { answerEvidence } from "./evidence.js";
 import { answerBlocks, insertedAnswer, replacementOf } from "./output.js";
 import { readToolLimits, searchToolLimits, type TokenBudgetTier } from "./policy.js";
 import type { ReadingTool, ToolResult } from "./runtime.js";
@@ -31,6 +32,7 @@ export const REMEMBER_ABOUT_READER = "remember_about_reader";
 /** What the tools of one session work on. */
 export interface ToolContext {
   readonly source: SourceVersion;
+  readonly readerLanguage?: string | undefined;
   /** Optional model context window used to size `read_blocks` and `search` fallback ceilings. */
   readonly contextWindow?: number;
   /** Optional model output limit used when reserving output space under `"max"` and tight windows. */
@@ -111,6 +113,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
   const leaves = indexLeafBlocks(context.source);
   const order = () => [...leaves.keys()].filter((id) => context.visible(id));
   const hasLocation = (id: string) => context.visible(id);
+  const evidence = answerEvidence(leaves, hasLocation, context.readerLanguage, false);
   const remember = context.remember;
   const verify = context.verify;
   const navigation = (name: string, label: string, description: string, kind: "preview" | "jump") =>
@@ -256,7 +259,7 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "search",
       "Search",
-      "Find blocks whose text contains a phrase, ignoring case. Long blocks are shown as focused excerpts around the match; call read_blocks for full text.",
+      "Find blocks whose text contains a phrase, ignoring case. Long blocks are shown as focused excerpts around the match; call read_blocks for full text. Cite the returned words with [exact words](#quote:blockId). Check the surrounding argument and distinguish the author’s view from an objection.",
       Type.Object({ phrase: Type.String({ minLength: 1 }) }),
       ({ phrase }) => {
         const needle = phrase.toLocaleLowerCase();
@@ -331,7 +334,9 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "insertBlocks",
-            blocks: await context.gate(insertedAnswer(parameters.markdown, base.id, hasLocation)),
+            blocks: await context.gate(
+              insertedAnswer(parameters.markdown, base.id, hasLocation, evidence),
+            ),
           },
           "Inserted.",
         );
@@ -378,7 +383,9 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
             ...base,
             kind: "annotation",
             operation: "marginNote",
-            note: await context.gate(answerBlocks(parameters.markdown, base.id, hasLocation)),
+            note: await context.gate(
+              answerBlocks(parameters.markdown, base.id, hasLocation, evidence),
+            ),
           },
           "Noted.",
         );
@@ -408,7 +415,9 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         if (!located.ok) return located.result;
         const shown = context.showPopover(
           located.anchor,
-          await context.gate(answerBlocks(parameters.markdown, randomUUID(), hasLocation)),
+          await context.gate(
+            answerBlocks(parameters.markdown, randomUUID(), hasLocation, evidence),
+          ),
           parameters.markdown,
         );
         return shown

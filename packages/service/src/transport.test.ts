@@ -23,6 +23,7 @@ const handlers: Handlers = {
   releaseLayer: () => undefined,
   readingWindow: () => undefined,
   library: () => Promise.resolve({ status: 200, body: { sources: [] } }),
+  searchReading: notFound,
   importSource: (_params, body) => {
     imports.push(body);
     return Promise.resolve({

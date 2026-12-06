@@ -1525,7 +1525,7 @@ it("uses the actual selection kind and cites an earlier compatible whole-word oc
     (context) => {
       prompts.push(JSON.stringify(context.messages));
       return fauxAssistantMessage(
-        "See [the introduction](#definition) and [the missing passage](#missing).",
+        "See [liquid at room temperature](#quote:definition) and [the missing passage](#missing).",
       );
     },
   ]);
@@ -1542,7 +1542,11 @@ it("uses the actual selection kind and cites an earlier compatible whole-word oc
           type: "paragraph",
           content: [
             { type: "text", text: "See " },
-            { type: "link", target: { kind: "location", blockId: "definition" } },
+            {
+              type: "link",
+              target: { kind: "location", blockId: "definition" },
+              children: [{ type: "text", text: "“liquid at room temperature”" }],
+            },
             { type: "text", text: " and the missing passage." },
           ],
         },

@@ -30,6 +30,8 @@ export interface VersionMetadata {
   readonly language?: string;
   /** The importer's suggestion whether the source is fiction. Absent in versions imported before. */
   readonly fiction?: boolean;
+  /** Asset name of the cover image stored with this version. Absent when none or imported before. */
+  readonly cover?: string;
   readonly origin: SourceOrigin;
   /** Milliseconds since the Unix epoch. */
   readonly importedAt: number;

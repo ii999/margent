@@ -29,7 +29,7 @@ docs/          Design documents
 | Checks | Prettier formats, ESLint with typescript-eslint lints with type-aware rules, `tsc` typechecks, and Vitest runs tests. Playwright runs the layout tests in its WebKit build. |
 | Schemas | TypeBox defines the schemas of the service interface and of the agent's tools. Both are JSON Schema, which pi accepts for tool parameters, so one library validates input at both boundaries. |
 | Interface around the document | React with shadcn/ui renders the library, the settings, the chat panel, and the controls. The document surface has its own renderer, described under [Structural choices](#structural-choices). |
-| Import | unified with remark and rehype parses Markdown and HTML, Mozilla Readability on a DOM implementation for Node.js reduces a web page to its main content, and fflate reads the ZIP container of an EPUB file. |
+| Import | unified with remark and rehype parses Markdown and HTML, Mozilla Readability on a DOM implementation for Node.js reduces a web page to its main content, fflate reads the ZIP container of an EPUB file, and an in-memory TypeScript reader decodes PalmDB, PalmDOC, Huff/CDIC, MOBI6, and KF8 (AZW3) containers without external dependencies. |
 | Shell | Swift with WKWebView, built as an Xcode project. |
 
 The root `package.json` provides one command each for setup, format, lint, typecheck, test, and build, and the root README documents them. A library that only one package uses is chosen in the milestone that first needs it.
@@ -61,7 +61,7 @@ The package defines the service interface as schemas with derived types: the HTT
 | --- | --- | --- |
 | Transport | HTTP and WebSocket endpoints, authentication of clients, validation against the protocol schemas. | None. It calls the other parts. |
 | Library | Sources, their versions, trust levels, assets, reading positions, and the lock that admits one service per library. | A narrow storage interface with one adapter that writes files. |
-| Import | Conversion of a web page, an EPUB file, a Markdown file, a Markdown file set, or a plain-text file into a source version with local copies of its images. | One entry point that takes an input and returns a source version or an actionable error. |
+| Import | Conversion of a web page, an EPUB, AZW3, MOBI, or `.azw` file, a Markdown file, a Markdown file set, or a plain-text file into a source version with local copies of its images. | One entry point that takes an input and returns a source version or an actionable error. |
 | Documents | The open documents. It applies transactions, persists them, assigns sequence numbers, and broadcasts them. | Open a document, submit a transaction, subscribe to changes. |
 | Agent | The runtime interface with pi as its adapter, the reading tools, context assembly, and the single model calls for short operations. | Start an operation or a conversation and receive its events. |
 | Rules | The predefined rule kinds, the scheduler that applies a rule ahead of the reading position, the per-block cache, and the glossary shared across a document. | Preview, promote, pause, restrict, and delete a rule. |
@@ -102,7 +102,7 @@ The architecture leaves the following choices to implementation. A milestone tha
 
 **The document surface has its own renderer.** Pagination by clipping, placeholders with predicted heights, and position-preserving transitions need direct control over the elements of a block. The surface therefore manages its part of the DOM itself, and React renders everything around it.
 
-**Import converges on an HTML tree.** Markdown, EPUB chapters, and reduced web pages are all brought to an HTML syntax tree, and one converter turns that tree into blocks. The converter drops scripts, styles, and every reference to a remote resource. Plain text is divided into paragraphs directly.
+**Import converges on an HTML tree.** Markdown, EPUB chapters, AZW3 and MOBI sections, and reduced web pages are all brought to an HTML syntax tree, and one converter turns that tree into blocks. The converter drops scripts, styles, and every reference to a remote resource. Plain text is divided into paragraphs directly.
 
 **Block IDs are assigned at import and stored.** An ID is stable for the life of a source version. A new version, including one produced by an improved importer, gets new IDs, and patches move to it by re-anchoring.
 
@@ -439,7 +439,6 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 | Work | Builds on | Adds |
 | --- | --- | --- |
-| DRM-free AZW3 and MOBI | The import entry point and the shared converter of M2 | A reader for the two containers. foliate-js parses both in JavaScript, is written for browsers, is not published as a package, and declares its interface unstable, so it is evaluated against a reader written for the product. |
 | iOS client | The service interface, which the desktop client already uses exclusively, and the touch forms of the controls | The settled connection decisions, mobile access in the service, the menu bar mode of the desktop application with its start-at-login and keep-awake settings, pairing and revocation, the iOS shell, and the adaptation of the view to small screens. |
 | Automatic updates inside the application | The GitHub Releases and the update check of M12 | An established update framework for directly distributed macOS applications, which downloads a release, verifies its signature, and replaces the application. The framework is chosen when this work begins. |
 | Several desktop computers on one library | The on-disk format, in which each installation writes only its own files, and the merge at loading that M4 builds | Observation of the logs of other writers while a document is open, so that a change made on another computer appears without reopening the document, and a check of the format in folders synchronized by iCloud Drive and by the other supported sync tools. |

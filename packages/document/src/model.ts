@@ -200,6 +200,8 @@ export type InsertedBlock<X = unknown> = X & (Callout<X> | Figure<X> | Table<X> 
 export interface Chapter {
   readonly id: string;
   readonly title: string;
+  /** For a Markdown file set, the file's POSIX path relative to the content root. */
+  readonly path?: string;
   readonly blocks: readonly Block[];
 }
 

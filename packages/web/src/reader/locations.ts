@@ -67,8 +67,11 @@ export function remember(
   history = [...history, entry].slice(-50);
   return historyFor(sourceId);
 }
-export function takeBookmark(entry: Bookmark, source: SourceVersion, layer: PatchLayer) {
+export function forgetBookmark(entry: Bookmark): Bookmark[] {
   history = history.filter((item) => item !== entry);
+  return historyFor(entry.sourceId);
+}
+export function bookmarkPosition(entry: Bookmark, source: SourceVersion, layer: PatchLayer) {
   const resolved = entry.anchor && resolveAnchor(source, layer, entry.anchor);
   return resolved?.ok
     ? { ...entry.position, offset: resolved.value.start + (entry.relativeOffset ?? 0) }

@@ -18,6 +18,8 @@ export interface ReaderOutput {
   readonly language?: string;
   /** Whether the input declares itself fiction, such as by the subjects of an EPUB file. */
   readonly fiction?: boolean;
+  /** Asset name of the input's cover image, when available. */
+  readonly cover?: string;
   readonly originals: readonly OriginalFile[];
   /** For a Markdown file set, the resolved folder its text came from. */
   readonly folder?: string;
@@ -61,6 +63,17 @@ export function decodePath(value: string): string {
   } catch {
     return value;
   }
+}
+
+/**
+ * Whether a subject of an e-book names fiction, such as "Fiction", "Detective and mystery
+ * stories", or "Love stories", and not nonfiction.
+ */
+export function namesFiction(subject: string): boolean {
+  return (
+    /\b(fiction|novels?|stories|novellas?)\b|小说/iu.test(subject) &&
+    !/\bnon-?fiction\b/iu.test(subject)
+  );
 }
 
 async function readLocal(file: string): Promise<Result<Uint8Array, string>> {

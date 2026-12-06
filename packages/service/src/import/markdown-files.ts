@@ -598,6 +598,7 @@ async function readMarkdownSet(
     documents.push({
       key: file,
       title,
+      path: file,
       body: markdown.body,
       resolveLink: (href) => resolveSetLink(href, file, availableSet),
       image: imageLookup(outcomes),

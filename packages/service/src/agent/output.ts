@@ -17,19 +17,26 @@ import { convertDocuments } from "../import/html/convert.js";
 import { IdAllocator } from "../import/ids.js";
 import { parseMarkdown } from "../import/markdown.js";
 import { OUTSIDE_IMAGE } from "../gate/gate.js";
+import { resolveEvidence, type AnswerEvidence } from "./evidence.js";
 import { canonicalAddress } from "../gate/material.js";
+
+const EVIDENCE_NOTICE = ".evidence-notice";
 
 /** The blocks of an answer. Block IDs are derived from `idPrefix`, which is unique per patch. */
 export function answerBlocks(
   markdown: string,
   idPrefix: string,
   hasLocation: (id: string) => boolean = () => false,
+  evidence?: AnswerEvidence,
 ): Block[] {
+  const parsed = parseMarkdown(markdown).body;
+  const { body, notice } =
+    evidence === undefined ? { body: parsed } : resolveEvidence(parsed, evidence);
   const conversion = convertDocuments(
     [
       {
         key: "answer",
-        body: parseMarkdown(markdown).body,
+        body,
         resolveLink: (href) => {
           if (href.startsWith("#")) {
             const blockId = href.slice(1);
@@ -50,7 +57,15 @@ export function answerBlocks(
     ],
     new IdAllocator(idPrefix),
   );
-  return conversion.chapters.flatMap((chapter) => chapter.blocks);
+  const blocks = conversion.chapters.flatMap((chapter) => chapter.blocks);
+  // A reserved suffix distinguishes interface feedback from an explanation in reader memory.
+  if (notice !== undefined)
+    blocks.push({
+      id: idPrefix + EVIDENCE_NOTICE,
+      type: "paragraph",
+      content: [{ type: "emphasis", children: [{ type: "text", text: notice }] }],
+    });
+  return blocks;
 }
 
 /** An answer as blocks inserted after the selection's block: one callout that holds it. */
@@ -58,12 +73,13 @@ export function insertedAnswer(
   markdown: string,
   idPrefix: string,
   hasLocation?: (id: string) => boolean,
+  evidence?: AnswerEvidence,
 ): InsertedBlock[] {
   return [
     {
       type: "callout",
       id: `${idPrefix}.answer`,
-      blocks: answerBlocks(markdown, idPrefix, hasLocation),
+      blocks: answerBlocks(markdown, idPrefix, hasLocation, evidence),
     },
   ];
 }
@@ -71,6 +87,7 @@ export function insertedAnswer(
 /** Keeps an answer's blocks for history without linked outside addresses or fetched images. */
 export function historyBody(blocks: readonly Block[]): Block[] {
   return blocks.flatMap((block): Block[] => {
+    if (block.id.endsWith(EVIDENCE_NOTICE)) return [];
     switch (block.type) {
       case "figure": {
         const caption = historyInlines(block.caption);

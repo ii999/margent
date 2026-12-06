@@ -54,28 +54,61 @@ export interface RenderedChapter {
 }
 
 export function renderChapter(chapter: Chapter, context: RenderContext): RenderedChapter {
-  const footnoteNumbers = new Map<string, number>();
-  collectFootnotes(chapter.blocks, footnoteNumbers);
   const leafText = new Map<string, string>();
-  const renderer = new Renderer(context, footnoteNumbers, leafText);
-
   const element = document.createElement("article");
   element.className = "doc";
   if (context.language !== undefined) {
     element.lang = context.language;
   }
+  appendChapterContent(element, chapter, context, leafText);
+  return { element, leafText };
+}
+
+/**
+ * Renders every chapter of a document in continuous vertical order for the scrolling view,
+ * wrapping each chapter in a `<section class="doc-chapter" data-chapter="...">`.
+ */
+export function renderChapters(
+  chapters: readonly Chapter[],
+  context: RenderContext,
+): RenderedChapter {
+  const leafText = new Map<string, string>();
+  const element = document.createElement("article");
+  element.className = "doc";
+  element.dataset["view"] = "scroll";
+  if (context.language !== undefined) {
+    element.lang = context.language;
+  }
+  for (const chapter of chapters) {
+    const section = document.createElement("section");
+    section.className = "doc-chapter";
+    section.dataset["chapter"] = chapter.id;
+    appendChapterContent(section, chapter, context, leafText);
+    element.append(section);
+  }
+  return { element, leafText };
+}
+
+function appendChapterContent(
+  target: HTMLElement,
+  chapter: Chapter,
+  context: RenderContext,
+  leafText: Map<string, string>,
+): void {
+  const footnoteNumbers = new Map<string, number>();
+  collectFootnotes(chapter.blocks, footnoteNumbers);
+  const renderer = new Renderer(context, footnoteNumbers, leafText);
   const title = document.createElement("h1");
   title.className = "chapter-title";
   title.textContent = chapter.title;
   // The chapter title repeats the first heading in many sources; it is shown only when it differs.
   const first = chapter.blocks[0];
   if (chapter.title !== "" && !(first?.type === "heading" && blockText(first) === chapter.title)) {
-    element.append(title);
+    target.append(title);
   }
   for (const block of chapter.blocks) {
-    element.append(renderer.block(block));
+    target.append(renderer.block(block));
   }
-  return { element, leafText };
 }
 
 function collectFootnotes(blocks: readonly Block[], numbers: Map<string, number>): void {

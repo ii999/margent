@@ -129,6 +129,10 @@ export class Installation {
     return this.#settings;
   }
 
+  get readingSearchIndexPath(): string {
+    return join(this.#dataFolder, "reading-search.sqlite");
+  }
+
   /**
    * The random ID that names this installation in exported measurements, created on first use. It
    * serves nothing else, so an export cannot be linked to the library or its writer ID.

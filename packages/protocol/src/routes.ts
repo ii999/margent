@@ -79,6 +79,7 @@ import {
   ScanRejection,
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
+import { ReadingSearchRequest, ReadingSearchResponse } from "./search.js";
 
 type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -138,6 +139,12 @@ const CONVERSATIONS_PATH = "/api/sources/:sourceId/conversations";
 const CONVERSATION_PATH = `${CONVERSATIONS_PATH}/:conversationId`;
 
 export const routes = {
+  searchReading: route<"POST", typeof NoParams, typeof ReadingSearchRequest, ReadingSearchResponse>(
+    "POST",
+    "/api/library/search",
+    NoParams,
+    ReadingSearchRequest,
+  ),
   library: route<"GET", typeof NoParams, typeof NoBody, LibraryResponse>(
     "GET",
     "/api/library",
@@ -539,7 +546,6 @@ export type RouteResponse<Name extends RouteName> = NonNullable<Routes[Name]["re
 
 /** The address of an asset of a source version. Asset names are content hashes. */
 export const ASSET_PATH = "/api/sources/:sourceId/versions/:versionId/assets/:name";
-export const AssetName = Type.String({ pattern: "^[0-9a-f]{32}\\.(png|jpg|gif|webp|avif|svg)$" });
 
 export function assetPath(sourceId: string, versionId: string, name: string): string {
   return `/api/sources/${sourceId}/versions/${versionId}/assets/${name}`;

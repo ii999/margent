@@ -81,7 +81,17 @@ async function run(): Promise<void> {
   const library = new Library({ storage, installation, clock: new HybridClock(), log });
   // A removal that a previous run left unfinished completes before any request is served.
   await library.reconcileRemovals();
-  const runtime = await PiRuntime.create({ credentials });
+  let onCatalogChange: () => void = () => undefined;
+  const runtime = await PiRuntime.create({
+    credentials,
+    remoteCatalog: {
+      cachePath: join(config.dataFolder, "model-catalog.json"),
+      onChange: () => {
+        onCatalogChange();
+      },
+      log,
+    },
+  });
   const agent = new AgentSettings({
     runtime,
     credentials,
@@ -164,6 +174,10 @@ async function run(): Promise<void> {
         log,
       });
       rules = ruleParts;
+      onCatalogChange = () => {
+        broadcast({ type: "agentChanged" });
+        ruleParts.wake();
+      };
       credentials.onChange(() => {
         broadcast({ type: "agentChanged" });
         ruleParts.wake();
@@ -240,6 +254,7 @@ async function run(): Promise<void> {
     }
     stopping = true;
     log(`shutting down: ${cause}`);
+    runtime.dispose();
     operations?.cancelAll();
     conversations?.cancelAll();
     scanner?.cancelAll();

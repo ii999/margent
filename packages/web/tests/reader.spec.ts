@@ -12,7 +12,10 @@ function notes(page: Page) {
 }
 async function settle(page: Page) {
   await page.evaluate(async () => {
-    await Promise.all(document.getAnimations().map((animation) => animation.finished));
+    const article = document.querySelector(".doc");
+    await Promise.all(
+      (article?.getAnimations({ subtree: true }) ?? []).map((animation) => animation.finished),
+    );
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {

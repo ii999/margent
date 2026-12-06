@@ -188,6 +188,48 @@
       "url": "https://docs.python.org/3/howto/sorting.html",
       "source": "https://docs.python.org/3/howto/sorting.html",
       "license": "PSF License Agreement for Python (licenses/python-docs-PSF-2.0.txt)"
+    },
+    {
+      "name": "mill-on-liberty-azw3",
+      "kind": "azw3",
+      "path": "azw3/mill-on-liberty.azw3",
+      "source": "https://standardebooks.org/ebooks/john-stuart-mill/on-liberty",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "machiavelli-the-prince-azw3",
+      "kind": "azw3",
+      "path": "azw3/machiavelli-the-prince.azw3",
+      "source": "https://standardebooks.org/ebooks/niccolo-machiavelli/the-prince/w-k-marriott",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "paine-the-rights-of-man-azw3",
+      "kind": "azw3",
+      "path": "azw3/paine-the-rights-of-man.azw3",
+      "source": "https://standardebooks.org/ebooks/thomas-paine/the-rights-of-man",
+      "license": "Text in the US public domain; Standard Ebooks production under CC0 1.0"
+    },
+    {
+      "name": "hume-enquiry-mobi",
+      "kind": "mobi",
+      "path": "mobi/hume-enquiry.mobi",
+      "source": "https://www.gutenberg.org/ebooks/9662",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "ricardo-principles-mobi",
+      "kind": "mobi",
+      "path": "mobi/ricardo-principles.mobi",
+      "source": "https://www.gutenberg.org/ebooks/33310",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
+    },
+    {
+      "name": "marx-engels-communist-manifesto-mobi",
+      "kind": "mobi",
+      "path": "mobi/marx-engels-communist-manifesto.mobi",
+      "source": "https://www.gutenberg.org/ebooks/61",
+      "license": "Public domain in the USA; Project Gutenberg License included in the file"
     }
   ]
 }

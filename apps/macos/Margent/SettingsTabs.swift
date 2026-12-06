@@ -76,6 +76,126 @@ struct GeneralSettingsTab: View {
                 }
             }
 
+            Section {
+                ReaderFontPickerRow(
+                    theme: store.theme,
+                    accent: store.accent,
+                    selected: store.fontFamily,
+                    compact: false
+                ) { next in
+                    store.updateDevicePreferences(["fontFamily": next.rawValue])
+                }
+
+                let minSize = DevicePreferences.textSizeSteps.first ?? 14
+                let maxSize = DevicePreferences.textSizeSteps.last ?? 32
+                HStack {
+                    Text(verbatim: Localized.string("appearance.textSize"))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Button {
+                            let next = DevicePreferences.steppedTextSize(direction: -1)
+                            store.updateDevicePreferences(["textSize": next])
+                        } label: {
+                            Text(verbatim: "A−")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(width: 30, height: 22)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(store.textSize <= minSize)
+                        .accessibilityLabel(Localized.string("menu.smallerText"))
+
+                        Text(verbatim: "\(store.textSize) px")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .frame(minWidth: 48)
+                            .multilineTextAlignment(.center)
+
+                        Button {
+                            let next = DevicePreferences.steppedTextSize(direction: 1)
+                            store.updateDevicePreferences(["textSize": next])
+                        } label: {
+                            Text(verbatim: "A+")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(width: 30, height: 22)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(store.textSize >= maxSize)
+                        .accessibilityLabel(Localized.string("menu.largerText"))
+                    }
+                }
+
+                Picker(Localized.string("appearance.lineHeight"), selection: Binding(
+                    get: { store.lineHeight },
+                    set: { value in
+                        store.updateDevicePreferences(["lineHeight": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("appearance.lineHeight.compact")).tag("compact")
+                    Text(verbatim: Localized.string("appearance.lineHeight.standard")).tag("standard")
+                    Text(verbatim: Localized.string("appearance.lineHeight.relaxed")).tag("relaxed")
+                    Text(verbatim: Localized.string("appearance.lineHeight.loose")).tag("loose")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("appearance.paragraphSpacing"), selection: Binding(
+                    get: { store.paragraphSpacing },
+                    set: { value in
+                        store.updateDevicePreferences(["paragraphSpacing": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("appearance.paragraphSpacing.tight")).tag("tight")
+                    Text(verbatim: Localized.string("appearance.paragraphSpacing.standard")).tag("standard")
+                    Text(verbatim: Localized.string("appearance.paragraphSpacing.wide")).tag("wide")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("appearance.letterSpacing"), selection: Binding(
+                    get: { store.letterSpacing },
+                    set: { value in
+                        store.updateDevicePreferences(["letterSpacing": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("appearance.letterSpacing.normal")).tag("normal")
+                    Text(verbatim: Localized.string("appearance.letterSpacing.relaxed")).tag("relaxed")
+                    Text(verbatim: Localized.string("appearance.letterSpacing.wide")).tag("wide")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("appearance.contentWidth"), selection: Binding(
+                    get: { store.contentWidth },
+                    set: { value in
+                        store.updateDevicePreferences(["contentWidth": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("appearance.contentWidth.narrow")).tag("narrow")
+                    Text(verbatim: Localized.string("appearance.contentWidth.standard")).tag("standard")
+                    Text(verbatim: Localized.string("appearance.contentWidth.wide")).tag("wide")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("appearance.textAlign"), selection: Binding(
+                    get: { store.textAlign },
+                    set: { value in
+                        store.updateDevicePreferences(["textAlign": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("appearance.textAlign.start")).tag("start")
+                    Text(verbatim: Localized.string("appearance.textAlign.justify")).tag("justify")
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                HStack {
+                    Text(verbatim: Localized.string("appearance.typography"))
+                    Spacer()
+                    if !store.isDefaultTypography {
+                        Button(Localized.string("appearance.resetTypography")) {
+                            store.updateDevicePreferences(DevicePreferences.defaultTypographyPreferences())
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                }
+            }
+
             Section(Localized.string("settings.general.updates")) {
                 Toggle(Localized.string("settings.general.updateCheck"), isOn: Binding(
                     get: { store.updateCheck },
@@ -86,6 +206,40 @@ struct GeneralSettingsTab: View {
             }
 
             Section(Localized.string("settings.general.library")) {
+                Picker(Localized.string("library.display.layout"), selection: Binding(
+                    get: { store.libraryLayout },
+                    set: { value in
+                        store.updateDevicePreferences(["libraryLayout": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("library.display.layout.grid")).tag("grid")
+                    Text(verbatim: Localized.string("library.display.layout.list")).tag("list")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("library.display.size"), selection: Binding(
+                    get: { store.librarySize },
+                    set: { value in
+                        store.updateDevicePreferences(["librarySize": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("library.display.size.small")).tag("small")
+                    Text(verbatim: Localized.string("library.display.size.medium")).tag("medium")
+                    Text(verbatim: Localized.string("library.display.size.large")).tag("large")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(Localized.string("library.display.sort"), selection: Binding(
+                    get: { store.librarySort },
+                    set: { value in
+                        store.updateDevicePreferences(["librarySort": value])
+                    }
+                )) {
+                    Text(verbatim: Localized.string("library.display.sort.recent")).tag("recent")
+                    Text(verbatim: Localized.string("library.display.sort.title")).tag("title")
+                    Text(verbatim: Localized.string("library.display.sort.author")).tag("author")
+                }
+
                 if let libraryPath = store.settings?.library {
                     HStack(alignment: .center, spacing: 10) {
                         Text(verbatim: libraryPath)
@@ -335,12 +489,13 @@ struct MemorySettingsTab: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: entry.text)
                                     .fixedSize(horizontal: false, vertical: true)
-                                HStack(spacing: 6) {
+                                HStack(spacing: 5) {
                                     Text(verbatim: Self.categoryTitle(entry.category))
                                         .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary, in: Capsule())
+                                        .foregroundStyle(.secondary)
+                                    Text(verbatim: "·")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
                                     Text(verbatim: Localized.string(
                                         entry.origin == "inferred"
                                             ? "settings.memory.origin.inferred"
@@ -349,6 +504,9 @@ struct MemorySettingsTab: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     if entry.untrustedContext == true {
+                                        Text(verbatim: "·")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
                                         Text(verbatim: Localized.string("settings.memory.untrusted"))
                                             .font(.caption2)
                                             .foregroundStyle(.orange)

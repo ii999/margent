@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyTransaction, type Patch } from "@margent/document";
@@ -264,6 +264,99 @@ describe("library", () => {
     const { library } = await openLibrary();
     await importFile(library, join(documents, "other.md"));
     expect(await readFile(join(documents, "other.md"), "utf8")).toBe(NOTE);
+  });
+
+  it("extracts and serves covers for legacy e-book versions imported before version.toml recorded cover", async () => {
+    const { library, root } = await openLibrary();
+    const epub = join(import.meta.dirname, "../../corpus/epub/mill-on-liberty.epub");
+    const imported = await library.import({ kind: "path", path: epub });
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    const { id, versionId, cover } = imported.source;
+    expect(cover).toMatch(/^[0-9a-f]{32}\.svg$/u);
+    if (cover === undefined) return;
+
+    // Simulate a legacy version written before `cover` existed in `version.toml` or `assets/`.
+    const versionDir = join(root, "sources", id, "versions", versionId);
+    const versionToml = await readFile(join(versionDir, "version.toml"), "utf8");
+    const strippedToml = versionToml
+      .split("\n")
+      .filter((line) => !line.startsWith("cover ="))
+      .join("\n");
+    await writeFile(join(versionDir, "version.toml"), strippedToml);
+    await rm(join(versionDir, "assets", cover), { force: true });
+
+    const reopened = (await openLibrary()).library;
+    const listed = (await reopened.list()).find((source) => source.id === id);
+    expect(listed?.cover).toBe(cover);
+    const served = await reopened.asset(id, versionId, cover);
+    expect(served?.mediaType).toBe("image/svg+xml");
+    expect(served?.bytes.byteLength).toBeGreaterThan(0);
+
+    await reopened.removeSource(id);
+    expect(await reopened.asset(id, versionId, cover)).toBeUndefined();
+  });
+
+  it("reads the originals of legacy e-books one at a time and does not retry a failed read", async () => {
+    const { library, root } = await openLibrary();
+    const ids: string[] = [];
+    for (const name of ["mill-on-liberty", "hume-enquiry", "machiavelli-the-prince"]) {
+      const imported = await library.import({
+        kind: "path",
+        path: join(import.meta.dirname, `../../corpus/epub/${name}.epub`),
+      });
+      if (!imported.ok) throw new Error(`could not import ${name}`);
+      const { id, versionId } = imported.source;
+      ids.push(id);
+      const versionFile = join(root, "sources", id, "versions", versionId, "version.toml");
+      const toml = await readFile(versionFile, "utf8");
+      await writeFile(
+        versionFile,
+        toml
+          .split("\n")
+          .filter((line) => !line.startsWith("cover ="))
+          .join("\n"),
+      );
+    }
+    const unreadable = ids[1];
+
+    let active = 0;
+    let mostActive = 0;
+    const reads: string[] = [];
+    class CountingStorage extends FileStorage {
+      override async readOriginals(sourceId: string, versionId: string) {
+        reads.push(sourceId);
+        active++;
+        mostActive = Math.max(mostActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (sourceId === unreadable) throw new Error("EACCES: permission denied");
+          return await super.readOriginals(sourceId, versionId);
+        } finally {
+          active--;
+        }
+      }
+    }
+    const installation = await Installation.open(data);
+    const storage = new CountingStorage(installation.settings.library, installation.writerId);
+    await storage.initialize();
+    const logged: string[] = [];
+    const reopened = new Library({
+      storage,
+      installation,
+      clock: new HybridClock(),
+      log: (message) => logged.push(message),
+    });
+
+    await reopened.list();
+    expect(mostActive).toBe(1);
+    expect(reads.filter((id) => id === unreadable)).toHaveLength(1);
+    expect(logged.some((message) => message.includes(`the cover of ${unreadable ?? ""}/`))).toBe(
+      true,
+    );
+
+    await reopened.list();
+    expect(reads.filter((id) => id === unreadable)).toHaveLength(1);
   });
 });
 

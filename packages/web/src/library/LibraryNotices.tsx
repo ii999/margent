@@ -6,7 +6,6 @@ import {
   FolderIcon,
   GlobeIcon,
   KeyRoundIcon,
-  SparklesIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AppContext } from "../App.js";
@@ -47,7 +46,6 @@ export function ReleaseNotice({ app }: { app: AppContext }) {
         role="status"
         className="flex w-full flex-wrap items-center gap-2.5 text-[13px] text-ink"
       >
-        <SparklesIcon className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
         <p className="m-0 min-w-0 flex-1">
           {t("library.update.notice", { version: update.version, current: update.current })}
         </p>
