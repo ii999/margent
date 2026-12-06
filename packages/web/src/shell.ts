@@ -43,6 +43,8 @@ export type LetterSpacingPreset = "normal" | "relaxed" | "wide";
 export type ContentWidthPreset = "narrow" | "standard" | "wide";
 /** Paragraph alignment for source prose. */
 export type TextAlignPreset = "start" | "justify";
+/** Optional transition animation played when turning pages in paginated mode. */
+export type PageTurnAnimation = "none" | "fade" | "slide" | "cover";
 
 /** Preferences of this device. An absent value follows the default. */
 export interface Preferences {
@@ -72,6 +74,8 @@ export interface Preferences {
   readonly marginNoteStyle?: "rule" | "card" | "plain";
   /** The form in which documents are read: scrolling, or one page at a time. */
   readonly view?: "scroll" | "pages";
+  /** Transition style when turning pages in paginated view. */
+  readonly pageTurnAnimation?: PageTurnAnimation;
   /** How items in the library are arranged: cover grid or list rows. */
   readonly libraryLayout?: LibraryLayout;
   /** Visual size of each item in the library grid or list. */
@@ -147,6 +151,15 @@ export type ShellAction =
       readonly x?: number;
       readonly y?: number;
       readonly axis?: "x" | "y";
+    }
+  | {
+      readonly type: "pageTurnGesture";
+      readonly phase: "began" | "changed" | "ended" | "cancelled";
+      readonly dx: number;
+      readonly dy: number;
+      readonly x: number;
+      readonly y: number;
+      readonly timestamp: number;
     }
   | { readonly type: "checkForUpdates" }
   | { readonly type: "setLibraryFilter"; readonly filter: LibraryFilter }
@@ -488,6 +501,32 @@ function parseAction(value: unknown): ShellAction | null {
         ...(typeof y === "number" && Number.isFinite(y) ? { y } : {}),
         ...(axis === "x" || axis === "y" ? { axis } : {}),
       };
+    }
+    case "pageTurnGesture": {
+      const phase = record["phase"];
+      if (phase !== "began" && phase !== "changed" && phase !== "ended" && phase !== "cancelled") {
+        return null;
+      }
+      const dx = record["dx"];
+      const dy = record["dy"];
+      const x = record["x"];
+      const y = record["y"];
+      const timestamp = record["timestamp"];
+      if (
+        typeof dx !== "number" ||
+        !Number.isFinite(dx) ||
+        typeof dy !== "number" ||
+        !Number.isFinite(dy) ||
+        typeof x !== "number" ||
+        !Number.isFinite(x) ||
+        typeof y !== "number" ||
+        !Number.isFinite(y) ||
+        typeof timestamp !== "number" ||
+        !Number.isFinite(timestamp)
+      ) {
+        return null;
+      }
+      return { type, phase, dx, dy, x, y, timestamp };
     }
     case "setLibraryFilter": {
       const filter = record["filter"];

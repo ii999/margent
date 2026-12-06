@@ -59,6 +59,7 @@ import { measurements, type MeasurementSession } from "../measurement.js";
 import { useReaderMemory } from "../reader-memory.js";
 import { margent, isEditing, shell, type FolioTab } from "../shell.js";
 import { resolveTypography } from "../typography.js";
+import { resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { TermMarker } from "../surface/explained-terms.js";
 import type { PreviewState, RulePreviews } from "../surface/patches.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
@@ -133,6 +134,20 @@ function readDocument(sourceId: string, versionId: string | undefined) {
 const POSITION_DELAY_MS = 400;
 /** The shortest interval between two displays of streamed text. */
 const STREAM_FRAME_MS = 100;
+/** Minimum movement (CSS px) before a native trackpad gesture locks its primary axis. */
+const GESTURE_AXIS_LOCK_PX = 3;
+/** Minimum accumulated delta (CSS px) to commit a discrete turn when animation is `"none"`. */
+const NATIVE_TRACKPAD_THRESHOLD_PX = 30;
+
+interface NativeWheelGestureState {
+  axis: "x" | "y" | undefined;
+  ignored: boolean;
+  tracking: boolean;
+  accumX: number;
+  accumY: number;
+  beganTimestamp: number;
+  turned: boolean;
+}
 
 type LoadState = "loading" | "ready" | "notFound" | "failed";
 
@@ -273,7 +288,14 @@ export function ReaderScreen({
   const [loadingChapter, setLoadingChapter] = useState<string>();
   const [chapterFailures, setChapterFailures] = useState<ReadonlySet<string>>(new Set());
   const navigation = useRef<
-    { id: string; position?: ViewPosition; flash: boolean; after?: () => void } | undefined
+    | {
+        id: string;
+        position?: ViewPosition;
+        flash: boolean;
+        after?: () => void;
+        turnDirection?: 1 | -1;
+      }
+    | undefined
   >(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -295,6 +317,10 @@ export function ReaderScreen({
     ],
   );
   const textSize = typography.textSize;
+  const pageTurnAnimation = resolvePageTurnAnimation(app.preferences.pageTurnAnimation);
+  const pageTurnAnimationRef = useRef(pageTurnAnimation);
+  pageTurnAnimationRef.current = pageTurnAnimation;
+  const wheelGestureRef = useRef<NativeWheelGestureState | undefined>(undefined);
   const sourceKind = document_?.source.kind;
   const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
   const fileSetSource = sourceKind === "markdownSet";
@@ -770,16 +796,35 @@ export function ReaderScreen({
   );
 
   const openChapter = useCallback(
-    (id: string, position?: ViewPosition, flash = false, after?: () => void) => {
+    (
+      id: string,
+      position?: ViewPosition,
+      flash = false,
+      after?: () => void,
+      turnDirection?: 1 | -1,
+    ) => {
       const view = currentView.current;
       setLoadingChapter(undefined);
       if (view?.source.chapters.some((chapter) => chapter.id === id)) {
         navigation.current = undefined;
-        showChapter(id, position, flash);
-        after?.();
+        const apply = (): void => {
+          showChapter(id, position, flash);
+          after?.();
+        };
+        if (turnDirection !== undefined && surfaceRef.current !== undefined) {
+          surfaceRef.current.animateTurn(turnDirection, apply);
+        } else {
+          apply();
+        }
       } else {
         setLoadingChapter(id);
-        navigation.current = { id, ...(position && { position }), flash, ...(after && { after }) };
+        navigation.current = {
+          id,
+          ...(position && { position }),
+          flash,
+          ...(after && { after }),
+          ...(turnDirection !== undefined && { turnDirection }),
+        };
       }
       void windowRef.current?.focus(id);
     },
@@ -1040,6 +1085,12 @@ export function ReaderScreen({
   }, [typography]);
 
   useEffect(() => {
+    wheelGestureRef.current = undefined;
+    surfaceRef.current?.setPageTurnAnimation(pageTurnAnimation);
+  }, [pageTurnAnimation]);
+
+  useEffect(() => {
+    wheelGestureRef.current = undefined;
     surfaceRef.current?.setView(viewForm);
     if (viewForm === "scroll") {
       pageRef.current = undefined;
@@ -1055,23 +1106,33 @@ export function ReaderScreen({
 
   /** Turns the page, and past the end or the start of a chapter opens the next or previous one. */
   const turnPage = useCallback(
-    (direction: 1 | -1) => {
+    (direction: 1 | -1, options?: { readonly animate?: boolean }) => {
       const surface = surfaceRef.current;
       if (surface === undefined) return;
-      const number = pageRef.current?.number;
-      const result = surface.turn(direction);
+      const animate = options?.animate !== false;
+      if (animate) wheelGestureRef.current = undefined;
+      const result = surface.turn(direction, options);
       if (result === "moved") return;
+      const number = pageRef.current?.number;
       const chapters = windowRef.current?.outline.chapters ?? [];
       const index = chapters.findIndex((chapter) => chapter.id === chapterRef.current);
       const target = chapters[index + direction];
       if (index === -1 || target === undefined) return;
-      openChapter(target.id, undefined, false, () => {
-        if (result === "chapterStart") surface.goToEnd();
-        if (number !== undefined) surface.setPageNumber(number + direction);
-      });
+      openChapter(
+        target.id,
+        undefined,
+        false,
+        () => {
+          if (result === "chapterStart") surface.goToEnd();
+          if (number !== undefined) surface.setPageNumber(number + direction);
+        },
+        animate ? direction : undefined,
+      );
     },
     [openChapter],
   );
+  const turnPageRef = useRef(turnPage);
+  turnPageRef.current = turnPage;
 
   // In the paginated form, the arrow, page, and space keys and the wheel turn whole pages.
   useEffect(() => {
@@ -1348,9 +1409,16 @@ export function ReaderScreen({
     if (move && source?.chapters.some((chapter) => chapter.id === move.id)) {
       navigation.current = undefined;
       setLoadingChapter(undefined);
-      surfaceRef.current?.setTypography(typography);
-      showChapter(move.id, move.position, move.flash);
-      move.after?.();
+      const apply = (): void => {
+        surfaceRef.current?.setTypography(typography);
+        showChapter(move.id, move.position, move.flash);
+        move.after?.();
+      };
+      if (move.turnDirection !== undefined && surfaceRef.current !== undefined) {
+        surfaceRef.current.animateTurn(move.turnDirection, apply);
+      } else {
+        apply();
+      }
     } else if (chapterRef.current !== undefined && renderedViewRef.current !== patchView) {
       if (renderedViewRef.current?.layer !== patchView.layer) closeMarker();
       renderedViewRef.current = patchView;
@@ -1560,6 +1628,156 @@ export function ReaderScreen({
             if (!canWheelTurnAt(hit, container, action.axis === "x")) break;
           }
           turnPage(action.direction);
+          break;
+        }
+        case "pageTurnGesture": {
+          const container = containerRef.current;
+          const surface = surfaceRef.current;
+          if (viewForm !== "pages" || container === null || surface === undefined) {
+            wheelGestureRef.current = undefined;
+            break;
+          }
+
+          if (action.phase === "began") {
+            const hit = document.elementFromPoint(action.x, action.y);
+            const blocked =
+              hit === null ||
+              !container.contains(hit) ||
+              hit.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null;
+            const gesture: NativeWheelGestureState = {
+              axis: undefined,
+              ignored: blocked,
+              tracking: false,
+              accumX: 0,
+              accumY: 0,
+              beganTimestamp: action.timestamp,
+              turned: false,
+            };
+            wheelGestureRef.current = gesture;
+            if (blocked) break;
+
+            // Touching down while a release spring is settling catches the moving page immediately.
+            if (
+              pageTurnAnimationRef.current !== "none" &&
+              surface.isPageDragging &&
+              canWheelTurnAt(hit, container, true)
+            ) {
+              gesture.tracking = surface.beginPageDrag((dir) => {
+                turnPageRef.current(dir, { animate: false });
+              }, action.timestamp);
+            }
+            if (action.dx === 0 && action.dy === 0) break;
+          }
+
+          if (action.phase === "ended" || action.phase === "cancelled") {
+            const gesture = wheelGestureRef.current;
+            wheelGestureRef.current = undefined;
+            if (gesture === undefined || gesture.ignored) break;
+            if (action.phase === "ended" && (action.dx !== 0 || action.dy !== 0)) {
+              gesture.accumX += action.dx;
+              gesture.accumY += action.dy;
+              if (gesture.tracking && gesture.axis !== undefined) {
+                const delta = gesture.axis === "x" ? action.dx : action.dy;
+                if (delta !== 0) surface.updatePageDrag(delta, action.timestamp);
+              } else if (pageTurnAnimationRef.current === "none" && !gesture.turned) {
+                const horizontal =
+                  gesture.axis !== undefined
+                    ? gesture.axis === "x"
+                    : Math.abs(gesture.accumX) >= Math.abs(gesture.accumY);
+                const total = horizontal ? gesture.accumX : gesture.accumY;
+                if (
+                  Math.abs(total) >= NATIVE_TRACKPAD_THRESHOLD_PX &&
+                  canWheelTurnAt(
+                    document.elementFromPoint(action.x, action.y),
+                    container,
+                    horizontal,
+                  )
+                ) {
+                  gesture.turned = true;
+                  turnPageRef.current(total > 0 ? 1 : -1);
+                }
+              }
+            }
+            if (gesture.tracking) {
+              surface.endPageDrag(action.phase === "cancelled", action.timestamp);
+            }
+            break;
+          }
+
+          let gesture = wheelGestureRef.current;
+          if (gesture === undefined) {
+            const hit = document.elementFromPoint(action.x, action.y);
+            const blocked =
+              hit === null ||
+              !container.contains(hit) ||
+              hit.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null;
+            gesture = {
+              axis: undefined,
+              ignored: blocked,
+              tracking: false,
+              accumX: 0,
+              accumY: 0,
+              beganTimestamp: action.timestamp,
+              turned: false,
+            };
+            wheelGestureRef.current = gesture;
+          }
+          if (gesture.ignored) break;
+
+          gesture.accumX += action.dx;
+          gesture.accumY += action.dy;
+
+          if (gesture.axis === undefined) {
+            if (
+              Math.max(Math.abs(gesture.accumX), Math.abs(gesture.accumY)) < GESTURE_AXIS_LOCK_PX
+            ) {
+              break;
+            }
+            const horizontal = Math.abs(gesture.accumX) >= Math.abs(gesture.accumY);
+            const hit = document.elementFromPoint(action.x, action.y);
+            if (!canWheelTurnAt(hit, container, horizontal)) {
+              gesture.ignored = true;
+              if (gesture.tracking) {
+                gesture.tracking = false;
+                surface.endPageDrag(true, action.timestamp);
+              }
+              break;
+            }
+            gesture.axis = horizontal ? "x" : "y";
+            const initialDelta = horizontal ? gesture.accumX : gesture.accumY;
+            if (pageTurnAnimationRef.current === "none") {
+              if (!gesture.turned && Math.abs(initialDelta) >= NATIVE_TRACKPAD_THRESHOLD_PX) {
+                gesture.turned = true;
+                turnPageRef.current(initialDelta > 0 ? 1 : -1);
+              }
+              break;
+            }
+            if (!gesture.tracking) {
+              const seedTimestamp =
+                action.timestamp - gesture.beganTimestamp <= 80
+                  ? gesture.beganTimestamp
+                  : undefined;
+              gesture.tracking = surface.beginPageDrag((dir) => {
+                turnPageRef.current(dir, { animate: false });
+              }, seedTimestamp);
+            }
+            if (gesture.tracking) {
+              surface.updatePageDrag(initialDelta, action.timestamp);
+            }
+            break;
+          }
+
+          if (pageTurnAnimationRef.current === "none" || !gesture.tracking) {
+            const total = gesture.axis === "x" ? gesture.accumX : gesture.accumY;
+            if (!gesture.turned && Math.abs(total) >= NATIVE_TRACKPAD_THRESHOLD_PX) {
+              gesture.turned = true;
+              turnPageRef.current(total > 0 ? 1 : -1);
+            }
+            break;
+          }
+
+          const delta = gesture.axis === "x" ? action.dx : action.dy;
+          surface.updatePageDrag(delta, action.timestamp);
           break;
         }
         case "checkForUpdates":

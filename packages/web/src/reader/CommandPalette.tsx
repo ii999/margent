@@ -25,6 +25,7 @@ import {
   resolveTheme,
 } from "../palette.js";
 import { shell, type FolioTab, type Preferences } from "../shell.js";
+import { PAGE_TURN_ANIMATIONS, resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { ViewForm } from "../surface/surface.js";
 import { FONT_FAMILIES, resolveFontFamily } from "../typography.js";
 
@@ -157,6 +158,7 @@ export function CommandPalette({
     const currentAccent = resolveAccent(preferences.accent);
     const currentAgentColor = resolveAgentColor(preferences.agentColor);
     const currentFont = resolveFontFamily(preferences.fontFamily);
+    const currentPageTurnAnimation = resolvePageTurnAnimation(preferences.pageTurnAnimation);
     const appearance: PaletteItem[] = [
       ...FONT_FAMILIES.map((fontFamily) => ({
         id: `font-${fontFamily}`,
@@ -208,6 +210,18 @@ export function CommandPalette({
           onSetView(option);
         },
       })),
+      ...(view === "pages"
+        ? PAGE_TURN_ANIMATIONS.map((option) => ({
+            id: `page-turn-${option}`,
+            section: "appearance" as const,
+            label: `${t("reader.pageTurnAnimation")}: ${t(`reader.pageTurnAnimation.${option}`)}`,
+            ...(currentPageTurnAnimation === option ? { detail: "●" } : {}),
+            icon: <BookOpenIcon className="size-4 text-ink2" />,
+            run: () => {
+              onSetPreferences({ pageTurnAnimation: option });
+            },
+          }))
+        : []),
     ];
 
     const chapterItems: PaletteItem[] = [];
@@ -252,6 +266,7 @@ export function CommandPalette({
     preferences.accent,
     preferences.agentColor,
     preferences.fontFamily,
+    preferences.pageTurnAnimation,
     view,
     chapters,
     onToggleContents,

@@ -21,6 +21,7 @@ nonisolated enum DevicePreferences {
     static let insertedBlockStyles: Set<String> = ["rule", "sheet", "indented"]
     static let marginNoteStyles: Set<String> = ["rule", "card", "plain"]
     static let views: Set<String> = ["scroll", "pages"]
+    static let pageTurnAnimations: Set<String> = ["none", "fade", "slide", "cover"]
     static let libraryLayouts: Set<String> = ["grid", "list"]
     static let librarySizes: Set<String> = ["small", "medium", "large"]
     static let librarySorts: Set<String> = ["recent", "title", "author"]
@@ -51,6 +52,7 @@ nonisolated enum DevicePreferences {
     private static let insertedBlockStyleKey = "insertedBlockStyle"
     private static let marginNoteStyleKey = "marginNoteStyle"
     private static let viewKey = "view"
+    private static let pageTurnAnimationKey = "pageTurnAnimation"
     private static let libraryLayoutKey = "libraryLayout"
     private static let librarySizeKey = "librarySize"
     private static let librarySortKey = "librarySort"
@@ -165,6 +167,13 @@ nonisolated enum DevicePreferences {
         return stored
     }
 
+    static var pageTurnAnimation: String {
+        guard let stored = UserDefaults.standard.string(forKey: pageTurnAnimationKey),
+              pageTurnAnimations.contains(stored)
+        else { return "none" }
+        return stored
+    }
+
     static var libraryLayout: String {
         guard let stored = UserDefaults.standard.string(forKey: libraryLayoutKey),
               libraryLayouts.contains(stored)
@@ -242,6 +251,11 @@ nonisolated enum DevicePreferences {
         if let view = defaults.string(forKey: viewKey), views.contains(view) {
             values[viewKey] = view
         }
+        if let animation = defaults.string(forKey: pageTurnAnimationKey),
+           pageTurnAnimations.contains(animation)
+        {
+            values[pageTurnAnimationKey] = animation
+        }
         if let layout = defaults.string(forKey: libraryLayoutKey), libraryLayouts.contains(layout) {
             values[libraryLayoutKey] = layout
         }
@@ -318,6 +332,11 @@ nonisolated enum DevicePreferences {
         }
         if let view = changes[viewKey] as? String, views.contains(view) {
             defaults.set(view, forKey: viewKey)
+        }
+        if let animation = changes[pageTurnAnimationKey] as? String,
+           pageTurnAnimations.contains(animation)
+        {
+            defaults.set(animation, forKey: pageTurnAnimationKey)
         }
         if let layout = changes[libraryLayoutKey] as? String, libraryLayouts.contains(layout) {
             defaults.set(layout, forKey: libraryLayoutKey)

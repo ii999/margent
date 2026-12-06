@@ -10,6 +10,7 @@ import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import type { Preferences } from "../shell.js";
+import { PAGE_TURN_ANIMATIONS, resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { ViewForm } from "../surface/surface.js";
 import {
   CONTENT_WIDTH_PRESETS,
@@ -81,6 +82,7 @@ export function AppearancePopover({
   const theme = resolveTheme(preferences.theme);
   const typography = resolveTypography(preferences);
   const typographyDefault = isDefaultTypography(preferences);
+  const pageTurnAnimation = resolvePageTurnAnimation(preferences.pageTurnAnimation);
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
 
@@ -363,6 +365,26 @@ export function AppearancePopover({
                   ]}
                 />
               </div>
+
+              {view === "pages" && (
+                <div className="grid gap-1.5">
+                  <span className="text-[11px] font-medium text-ink2">
+                    {t("reader.pageTurnAnimation")}
+                  </span>
+                  <SegmentedControl
+                    ariaLabel={t("reader.pageTurnAnimation")}
+                    fullWidth
+                    value={pageTurnAnimation}
+                    onValueChange={(next) => {
+                      onSetPreferences({ pageTurnAnimation: next });
+                    }}
+                    options={PAGE_TURN_ANIMATIONS.map((option) => ({
+                      value: option,
+                      label: t(`reader.pageTurnAnimation.${option}`),
+                    }))}
+                  />
+                </div>
+              )}
 
               <div className="grid gap-1.5">
                 <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">

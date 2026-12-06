@@ -923,6 +923,10 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     // MARK: - NSWindowDelegate
 
+    func windowDidResignKey(_ notification: Notification) {
+        webCore.webView.cancelActiveWheelGesture()
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if isPreparedToClose {
             return true

@@ -42,6 +42,8 @@ import {
 import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
+import { PageTransition, type PageSnapshot } from "./page-transition.js";
+import type { PageTurnAnimation } from "../shell.js";
 
 /** A location in the source text of a leaf block of the displayed document. */
 export interface ViewPosition {
@@ -119,6 +121,7 @@ export class DocumentSurface {
   readonly #options: SurfaceOptions;
   readonly #markers = new TermMarkers();
   readonly #estimator = new HeightEstimator();
+  readonly #pageTransition: PageTransition;
   readonly #resizeObserver: ResizeObserver;
   readonly #mathObserver: IntersectionObserver;
   #chapter: Chapter | undefined;
@@ -168,11 +171,13 @@ export class DocumentSurface {
   #estimateKey = "";
   #pageFrame = 0;
   #dragging = false;
+  #capturingPreview = false;
   #edgeTimer = 0;
   #edgeDirection: 1 | -1 | 0 = 0;
 
   constructor(options: SurfaceOptions) {
     this.#options = options;
+    this.#pageTransition = new PageTransition(options.container, options.host);
     this.#resizeObserver = new ResizeObserver(() => {
       if (this.#form === "pages") {
         this.#schedulePageLayout();
@@ -344,41 +349,312 @@ export class DocumentSurface {
     if (this.#pages !== undefined && this.#page !== undefined) this.#reportPage();
   }
 
+  /** Sets the optional transition animation played when turning pages in paginated mode. */
+  setPageTurnAnimation(animation: PageTurnAnimation): void {
+    this.#pageTransition.setStyle(animation);
+  }
+
+  /** Whether an interactive page drag or its release spring is currently active. */
+  get isPageDragging(): boolean {
+    return this.#pageTransition.isDragging;
+  }
+
+  /**
+   * Begins (or interrupts mid-spring) a 1:1 finger-tracked page-turn gesture in paginated mode.
+   * Returns `false` when paginated mode is inactive, a text-selection drag is underway, or page
+   * turn animation is `"none"`.
+   */
+  beginPageDrag(onCommit: (direction: 1 | -1) => void, timestampMs?: number): boolean {
+    if (
+      this.#form !== "pages" ||
+      this.#dragging ||
+      this.#article === undefined ||
+      this.#pages === undefined
+    ) {
+      return false;
+    }
+    return this.#pageTransition.beginDrag(
+      {
+        capturePreview: (direction) => this.#capturePreviewPage(direction),
+        commit: onCommit,
+      },
+      timestampMs,
+    );
+  }
+
+  /** Advances an active 1:1 finger-tracked page drag by `deltaPx` CSS pixels. */
+  updatePageDrag(deltaPx: number, timestampMs: number): void {
+    this.#pageTransition.updateDrag(deltaPx, timestampMs);
+  }
+
+  /** Ends an active 1:1 finger-tracked page drag and releases into the settling spring. */
+  endPageDrag(cancelled: boolean, timestampMs: number): void {
+    this.#pageTransition.endDrag(cancelled, timestampMs);
+  }
+
+  /** Cancels any active page-turn transition or interactive drag immediately. */
+  cancelPageDrag(): void {
+    this.#pageTransition.cancel();
+  }
+
+  /**
+   * Captures the current paginated view, applies `apply` synchronously, and plays the configured
+   * directional page-turn animation when paginated mode is active and no selection drag is underway.
+   */
+  animateTurn(direction: 1 | -1, apply: () => void): void {
+    const snapshot =
+      this.#form === "pages" &&
+      !this.#dragging &&
+      this.#article !== undefined &&
+      this.#pages !== undefined
+        ? this.#pageTransition.capture(this.#article, this.#pages.shown)
+        : undefined;
+    apply();
+    if (snapshot !== undefined && this.#form === "pages" && this.#article !== undefined) {
+      this.#pageTransition.play(snapshot, direction);
+    }
+  }
+
   /** Turns to the next or the previous page of the chapter. */
-  turn(direction: 1 | -1): TurnResult {
+  turn(direction: 1 | -1, options?: { readonly animate?: boolean }): TurnResult {
+    const animate = options?.animate !== false;
+    if (animate) {
+      this.#pageTransition.flushPendingCommit();
+    }
     const pages = this.#pages;
     const page = this.#page;
     if (pages === undefined || page === undefined) {
       return direction === 1 ? "chapterEnd" : "chapterStart";
     }
+    const run = (apply: () => void): void => {
+      if (animate) {
+        this.animateTurn(direction, apply);
+      } else {
+        apply();
+      }
+    };
     if (direction === 1) {
       if (page.next === undefined) {
         // The reader may turn back into this chapter; its last page is then this one.
         if (this.#chapter !== undefined) this.#lastPages.set(this.#chapter.id, page.start);
         return "chapterEnd";
       }
-      const state = this.#stateFrom(pages, page.next);
-      this.#previousPages.set(startKey(state.start), page.start);
-      this.#layoutPage(pages, state, "forward");
+      const next = page.next;
+      run(() => {
+        const state = this.#stateFrom(pages, next);
+        this.#previousPages.set(startKey(state.start), page.start);
+        this.#layoutPage(pages, state, "forward");
+      });
       return "moved";
     }
     if (page.first) return "chapterStart";
-    const known = this.#previousPages.get(startKey(page.start));
-    let state = known === undefined ? undefined : this.#stateFrom(pages, known);
-    // A page turned through before is shown again only while it still ends where this page
-    // begins; otherwise the page before is filled upward to end there.
-    if (state?.next === undefined || startKey(state.next) !== startKey(page.start)) {
-      state = pages.backward(page.start);
-      this.#nextPages.set(startKey(state.start), page.start);
-    }
-    this.#layoutPage(pages, state, "backward");
+    run(() => {
+      const known = this.#previousPages.get(startKey(page.start));
+      let state = known === undefined ? undefined : this.#stateFrom(pages, known);
+      // A page turned through before is shown again only while it still ends where this page
+      // begins; otherwise the page before is filled upward to end there.
+      if (state?.next === undefined || startKey(state.next) !== startKey(page.start)) {
+        state = pages.backward(page.start);
+        this.#nextPages.set(startKey(state.start), page.start);
+      }
+      this.#layoutPage(pages, state, "backward");
+    });
     return "moved";
+  }
+
+  /**
+   * Builds a detached visual preview sheet for the adjacent page in `direction` without mutating
+   * live pagination state, returning `undefined` at the document's start or end boundary.
+   */
+  #capturePreviewPage(direction: 1 | -1): PageSnapshot | undefined {
+    const page = this.#page;
+    if (this.#form !== "pages" || page === undefined) return undefined;
+    const sameChapter = direction === 1 ? page.next !== undefined : !page.first;
+    return sameChapter
+      ? this.#captureSameChapterPreview(direction)
+      : this.#captureCrossChapterPreview(direction);
+  }
+
+  #captureSameChapterPreview(direction: 1 | -1): PageSnapshot | undefined {
+    const article = this.#article;
+    const pages = this.#pages;
+    const page = this.#page;
+    if (article === undefined || pages === undefined || page === undefined) return undefined;
+    if (direction === 1 && page.next === undefined) return undefined;
+    if (direction === -1 && page.first) return undefined;
+
+    const selection = window.getSelection();
+    const savedSelection =
+      selection !== null &&
+      selection.rangeCount > 0 &&
+      selection.anchorNode !== null &&
+      selection.focusNode !== null &&
+      (article.contains(selection.anchorNode) || article.contains(selection.focusNode))
+        ? {
+            anchorNode: selection.anchorNode,
+            anchorOffset: selection.anchorOffset,
+            focusNode: selection.focusNode,
+            focusOffset: selection.focusOffset,
+          }
+        : undefined;
+    const activeElement =
+      document.activeElement instanceof HTMLElement && article.contains(document.activeElement)
+        ? document.activeElement
+        : undefined;
+
+    const layoutTarget = (): void => {
+      if (direction === 1) {
+        if (page.next !== undefined) this.#stateFrom(pages, page.next);
+        return;
+      }
+      const known = this.#previousPages.get(startKey(page.start));
+      const state = known === undefined ? undefined : this.#stateFrom(pages, known);
+      if (state?.next === undefined || startKey(state.next) !== startKey(page.start)) {
+        pages.backward(page.start);
+      }
+    };
+
+    this.#capturingPreview = true;
+    try {
+      layoutTarget();
+      if (this.#renderPendingMath(pages.shown)) {
+        layoutTarget();
+      }
+      return this.#pageTransition.captureDetached(article, pages.shown);
+    } finally {
+      this.#stateFrom(pages, page.start);
+      if (savedSelection !== undefined) {
+        const currentSelection = window.getSelection();
+        if (
+          currentSelection !== null &&
+          savedSelection.anchorNode.isConnected &&
+          savedSelection.focusNode.isConnected
+        ) {
+          try {
+            currentSelection.setBaseAndExtent(
+              savedSelection.anchorNode,
+              savedSelection.anchorOffset,
+              savedSelection.focusNode,
+              savedSelection.focusOffset,
+            );
+          } catch {
+            // Selection node can no longer hold a range.
+          }
+        }
+      }
+      if (
+        activeElement !== undefined &&
+        activeElement.isConnected &&
+        document.activeElement !== activeElement
+      ) {
+        activeElement.focus({ preventScroll: true });
+      }
+      this.#capturingPreview = false;
+    }
+  }
+
+  #captureCrossChapterPreview(direction: 1 | -1): PageSnapshot | undefined {
+    const pages = this.#pages;
+    const currentId = this.#chapter?.id;
+    if (pages === undefined || currentId === undefined) return undefined;
+    const index = this.#outline.findIndex((entry) => entry.id === currentId);
+    const targetOutline = index === -1 ? undefined : this.#outline[index + direction];
+    if (targetOutline === undefined) return undefined;
+
+    const targetChapter = this.#chapters.find((entry) => entry.id === targetOutline.id);
+    const context = this.#context;
+    if (targetChapter === undefined || context === undefined) {
+      return this.#pageTransition.createBlankSnapshot();
+    }
+
+    const livePage = this.#options.host.parentElement;
+    const tempPage = document.createElement("div");
+    if (livePage !== null && livePage !== this.#options.container) {
+      tempPage.className = livePage.className;
+      tempPage.classList.remove(
+        "page-turn-live",
+        "page-turn-live-top",
+        "page-turn-edge-left",
+        "page-turn-edge-right",
+        "page-turn-shadow-right",
+      );
+      const docWidth = livePage.style.getPropertyValue("--doc-width");
+      if (docWidth !== "") tempPage.style.setProperty("--doc-width", docWidth);
+    } else {
+      tempPage.className = "reader-page";
+    }
+    tempPage.style.position = "absolute";
+    tempPage.style.inset = "0";
+    tempPage.style.visibility = "hidden";
+    tempPage.style.pointerEvents = "none";
+    tempPage.setAttribute("aria-hidden", "true");
+
+    const rendered = renderChapter(targetChapter, context);
+    const tempArticle = rendered.element;
+    let cleanup: (() => void) | undefined;
+    let tempPages: PageView | undefined;
+    try {
+      if (this.#patchView !== undefined) {
+        const shadowPatchView: PatchView = {
+          ...this.#patchView,
+          threads: () => undefined,
+          threadHost: () => undefined,
+          glosses: { observe: () => () => undefined, opened: () => undefined },
+        };
+        cleanup = decorateChapter(tempArticle, context, shadowPatchView, rendered.leafText);
+      }
+      tempArticle.style.setProperty("--fs", `${String(this.#typography.textSize)}px`);
+      applyTypographyVars(tempArticle, this.#typography);
+      tempPage.append(tempArticle);
+      this.#options.container.append(tempPage);
+      tempPages = new PageView(
+        tempArticle,
+        pages.height,
+        (id) => rendered.leafText.get(id)?.length ?? 0,
+      );
+      const layoutTarget = (): void => {
+        if (tempPages === undefined) return;
+        if (direction === 1) {
+          tempPages.forward(this.#firstStart(tempPages));
+          return;
+        }
+        const left = this.#lastPages.get(targetChapter.id);
+        const state = left === undefined ? undefined : tempPages.forward(left);
+        if (state?.next !== undefined || state === undefined) {
+          tempPages.backward(undefined);
+        }
+      };
+      layoutTarget();
+      if (this.#renderPendingMath(tempPages.shown, false)) {
+        layoutTarget();
+      }
+      return this.#pageTransition.captureDetached(tempArticle, tempPages.shown);
+    } finally {
+      tempPages?.destroy();
+      cleanup?.();
+      tempPage.remove();
+    }
+  }
+
+  #renderPendingMath(elements: readonly HTMLElement[], unobserve = true): boolean {
+    let rendered = false;
+    for (const item of elements) {
+      for (const math of item.querySelectorAll<HTMLElement>(".math[data-tex]")) {
+        if (math.querySelector(".katex") === null) {
+          if (unobserve) this.#mathObserver.unobserve(math);
+          renderMath(math);
+          rendered = true;
+        }
+      }
+    }
+    return rendered;
   }
 
   /** Shows the last page of the chapter. */
   goToEnd(): void {
     const pages = this.#pages;
     if (pages === undefined) return;
+    this.#pageTransition.cancel();
     // The last page the reader left the chapter from, while it still ends the chapter.
     const left = this.#chapter === undefined ? undefined : this.#lastPages.get(this.#chapter.id);
     let state = left === undefined ? undefined : pages.forward(left);
@@ -455,6 +731,7 @@ export class DocumentSurface {
 
   /** Shows the page that holds the display position, starting at its line. */
   #goTo(pages: PageView, position: ViewPosition, flash?: HTMLElement): void {
+    this.#pageTransition.cancel();
     const index = pages.itemOfBlock(position.blockId);
     const item = pages.items[index];
     const key = item === undefined ? undefined : itemKey(item);
@@ -601,6 +878,7 @@ export class DocumentSurface {
   #relayoutPages(): void {
     const pages = this.#pages;
     if (pages === undefined) return;
+    this.#pageTransition.cancel();
     pages.setHeight(this.#pageHeight());
     this.#nextPages.clear();
     this.#previousPages.clear();
@@ -1693,6 +1971,7 @@ export class DocumentSurface {
   };
 
   readonly #onSelection = (): void => {
+    if (this.#capturingPreview) return;
     const selection = window.getSelection();
     if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
       this.#options.onSelection?.(undefined);
@@ -1950,6 +2229,7 @@ export class DocumentSurface {
   }
 
   #clear(): void {
+    this.#pageTransition.cancel();
     this.#markers.clear();
     this.#scrollChapters?.destroy();
     this.#scrollChapters = undefined;

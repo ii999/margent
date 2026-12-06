@@ -654,6 +654,7 @@ final class AppearancePopoverModel {
     var contentWidth: String = DevicePreferences.contentWidth
     var textAlign: String = DevicePreferences.textAlign
     var view: String = DevicePreferences.view
+    var pageTurnAnimation: String = DevicePreferences.pageTurnAnimation
     var insertedBlockStyle: String = DevicePreferences.insertedBlockStyle
     var marginNoteStyle: String = DevicePreferences.marginNoteStyle
     var availablePopoverHeight: CGFloat = ReaderPopoverLayout.appearanceMaxHeight
@@ -693,6 +694,7 @@ final class AppearancePopoverModel {
         contentWidth = DevicePreferences.contentWidth
         textAlign = DevicePreferences.textAlign
         view = activeView ?? DevicePreferences.view
+        pageTurnAnimation = DevicePreferences.pageTurnAnimation
         insertedBlockStyle = DevicePreferences.insertedBlockStyle
         marginNoteStyle = DevicePreferences.marginNoteStyle
     }
@@ -973,6 +975,29 @@ struct AppearancePopoverView: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(maxWidth: .infinity)
+                }
+
+                if model.view == "pages" {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: Localized.string("appearance.pageTurnAnimation"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: Binding(
+                            get: { model.pageTurnAnimation },
+                            set: { value in
+                                model.pageTurnAnimation = value
+                                model.onApply?(["pageTurnAnimation": value])
+                            }
+                        )) {
+                            Text(verbatim: Localized.string("appearance.pageTurnAnimation.none")).tag("none")
+                            Text(verbatim: Localized.string("appearance.pageTurnAnimation.fade")).tag("fade")
+                            Text(verbatim: Localized.string("appearance.pageTurnAnimation.slide")).tag("slide")
+                            Text(verbatim: Localized.string("appearance.pageTurnAnimation.cover")).tag("cover")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {

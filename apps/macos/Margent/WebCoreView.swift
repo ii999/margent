@@ -43,6 +43,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// JSON, until the next page takes them.
     private var keptMeasurements: String?
     private var titleObservation: NSKeyValueObservation?
+    private var gestureQueue: [PaginatedWheelGesture] = []
+    private var isDispatchingGesture = false
     private let logger = Logger(subsystem: Logging.subsystem, category: "web-view")
 
     override init() {
@@ -80,6 +82,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
                     "axis": axis,
                 ])
             }
+        }
+        webView.onPaginatedWheelGesture = { [weak self] gesture in
+            self?.enqueueWheelGesture(gesture)
         }
         #if DEBUG
         webView.isInspectable = true
@@ -121,6 +126,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             )
             keptMeasurements = unsent as? String ?? keptMeasurements
         }
+        gestureQueue.removeAll()
         webView.isPaginatedReader = false
         webView.load(URLRequest(url: Self.webCoreURL(of: endpoint, continuing: webView.url, from: previous)))
     }
@@ -180,7 +186,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             forName: Self.handlerName,
             contentWorld: .page
         )
+        gestureQueue.removeAll()
         webView.onPaginatedWheelTurn = nil
+        webView.onPaginatedWheelGesture = nil
         webView.isPaginatedReader = false
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -219,6 +227,33 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             arguments: ["action": action],
             contentWorld: .page
         )
+    }
+
+    /// Serializes continuous trackpad gesture events to the web core while coalescing consecutive
+    /// `.changed` deltas whenever an earlier IPC call is still in flight.
+    private func enqueueWheelGesture(_ gesture: PaginatedWheelGesture) {
+        if gesture.phase == .changed, let last = gestureQueue.last, last.phase == .changed {
+            gestureQueue[gestureQueue.count - 1].dx += gesture.dx
+            gestureQueue[gestureQueue.count - 1].dy += gesture.dy
+            gestureQueue[gestureQueue.count - 1].x = gesture.x
+            gestureQueue[gestureQueue.count - 1].y = gesture.y
+            gestureQueue[gestureQueue.count - 1].timestamp = gesture.timestamp
+        } else {
+            gestureQueue.append(gesture)
+        }
+        guard !isDispatchingGesture else { return }
+        isDispatchingGesture = true
+        Task { @MainActor [weak self] in
+            await self?.drainGestureQueue()
+        }
+    }
+
+    private func drainGestureQueue() async {
+        while !gestureQueue.isEmpty {
+            let next = gestureQueue.removeFirst()
+            await dispatchAction(next.payload)
+        }
+        isDispatchingGesture = false
     }
 
     /// Asks the web core to undo the latest change to the document made in this window.
@@ -551,37 +586,63 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     }
 }
 
+/// One sample of a physical macOS trackpad gesture streamed to the paginated web core.
+struct PaginatedWheelGesture {
+    enum Phase: String {
+        case began
+        case changed
+        case ended
+        case cancelled
+    }
+
+    let phase: Phase
+    var dx: CGFloat
+    var dy: CGFloat
+    var x: CGFloat
+    var y: CGFloat
+    var timestamp: TimeInterval
+
+    var payload: [String: Any] {
+        [
+            "type": "pageTurnGesture",
+            "phase": phase.rawValue,
+            "dx": Double(dx),
+            "dy": Double(dy),
+            "x": Double(x),
+            "y": Double(y),
+            "timestamp": timestamp * 1000,
+        ]
+    }
+}
+
 /// `WKWebView` subclass that reads physical trackpad gesture phases (`NSEvent.phase` and
 /// `NSEvent.momentumPhase`) directly from AppKit for paginated reading.
 ///
 /// Relying solely on DOM `wheel` events in `WKWebView` stalls consecutive trackpad page turns when
 /// the block under a stationary pointer becomes `display: none` (`.off-page`), and exposes no phase
-/// distinction between active finger swipes and inertia coasting. Tracking AppKit phases directly
-/// guarantees every physical swipe turns one page without requiring pointer movement, while still
-/// forwarding events to `super.scrollWheel` so scrollable code blocks, popovers, and chat panels
-/// keep native scrolling and momentum.
+/// distinction between active finger swipes and inertia coasting. Streaming AppKit trackpad phases
+/// directly enables 1:1 finger-tracked page turns and clean velocity handoff without requiring
+/// pointer movement, while still forwarding events to `super.scrollWheel` so scrollable code
+/// blocks, popovers, and chat panels keep native scrolling and momentum.
 final class MargentWebView: WKWebView {
-    /// Minimum accumulated trackpad delta (in AppKit scrolling points) to commit a page turn.
-    private static let trackpadThreshold: CGFloat = 30
     /// Quiet window (seconds) separating discrete notched scroll-wheel bursts.
     private static let discreteWheelDebounce: TimeInterval = 0.18
-    /// Safety reset interval (seconds) if a trackpad gesture ends without delivering `.ended`.
-    private static let gestureTimeout: TimeInterval = 0.5
 
     var isPaginatedReader = false {
         didSet {
             if !isPaginatedReader {
-                resetWheelGesture()
+                cancelActiveWheelGesture()
             }
         }
     }
 
+    /// Fires for discrete scroll-wheel mice (notched wheels without gesture phases).
     var onPaginatedWheelTurn: ((_ direction: Int, _ x: CGFloat, _ y: CGFloat, _ axis: String) -> Void)?
+    /// Fires for physical trackpad scroll gestures carrying AppKit `NSEvent.Phase`.
+    var onPaginatedWheelGesture: ((PaginatedWheelGesture) -> Void)?
 
-    private var wheelAccumX: CGFloat = 0
-    private var wheelAccumY: CGFloat = 0
-    private var wheelTurnedInGesture = false
-    private var lastTrackpadTimestamp: TimeInterval = 0
+    private var trackpadGestureActive = false
+    private var lastTrackpadLocation: NSPoint = .zero
     private var lastDiscreteTimestamp: TimeInterval = 0
     private var discreteLocked = false
 
@@ -592,48 +653,89 @@ final class MargentWebView: WKWebView {
         super.scrollWheel(with: event)
     }
 
+    /// Cancels an in-flight trackpad page drag (for example when the window loses focus or leaves
+    /// paginated mode) so the web surface snaps cleanly back to rest.
+    func cancelActiveWheelGesture() {
+        if trackpadGestureActive {
+            trackpadGestureActive = false
+            onPaginatedWheelGesture?(
+                PaginatedWheelGesture(
+                    phase: .cancelled,
+                    dx: 0,
+                    dy: 0,
+                    x: lastTrackpadLocation.x,
+                    y: lastTrackpadLocation.y,
+                    timestamp: ProcessInfo.processInfo.systemUptime
+                )
+            )
+        }
+        discreteLocked = false
+    }
+
     private func handlePaginatedScrollWheel(_ event: NSEvent) {
         guard event.modifierFlags.intersection([.control, .command, .option]).isEmpty else {
-            resetWheelGesture()
+            cancelActiveWheelGesture()
             return
         }
 
         if event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) {
-            // Momentum coasting must never double-turn pages or block the next physical swipe.
+            // Momentum coasting must never double-turn pages or block the next physical swipe;
+            // the web surface's critically damped spring provides release inertia.
             if !event.momentumPhase.isEmpty {
                 return
             }
 
-            let phase = event.phase
-            let stale = lastTrackpadTimestamp > 0 && (event.timestamp - lastTrackpadTimestamp) > Self.gestureTimeout
-            if phase.contains(.mayBegin) || phase.contains(.began) || stale {
-                wheelAccumX = 0
-                wheelAccumY = 0
-                wheelTurnedInGesture = false
-            }
-            lastTrackpadTimestamp = event.timestamp
-
             // Negate AppKit deltas to match DOM WheelEvent polarity (two-finger swipe left -> +1).
-            wheelAccumX += -event.scrollingDeltaX
-            wheelAccumY += -event.scrollingDeltaY
+            let dx = -event.scrollingDeltaX
+            let dy = -event.scrollingDeltaY
+            let phase = event.phase
+            var emittedDelta = false
 
-            if !wheelTurnedInGesture {
-                let horizontal = abs(wheelAccumX) >= abs(wheelAccumY)
-                let primary = horizontal ? wheelAccumX : wheelAccumY
-                if abs(primary) >= Self.trackpadThreshold {
-                    wheelTurnedInGesture = true
-                    emitPageTurn(
-                        direction: primary > 0 ? 1 : -1,
-                        axis: horizontal ? "x" : "y",
-                        at: event.locationInWindow
+            if phase.contains(.mayBegin) {
+                if !trackpadGestureActive {
+                    trackpadGestureActive = true
+                    emitGesture(
+                        phase: .began,
+                        dx: dx,
+                        dy: dy,
+                        at: event.locationInWindow,
+                        timestamp: event.timestamp
                     )
+                    emittedDelta = true
+                }
+            } else if phase.contains(.began) || phase.contains(.changed) {
+                if !trackpadGestureActive {
+                    trackpadGestureActive = true
+                    emitGesture(
+                        phase: .began,
+                        dx: dx,
+                        dy: dy,
+                        at: event.locationInWindow,
+                        timestamp: event.timestamp
+                    )
+                    emittedDelta = true
+                } else if dx != 0 || dy != 0 {
+                    emitGesture(
+                        phase: .changed,
+                        dx: dx,
+                        dy: dy,
+                        at: event.locationInWindow,
+                        timestamp: event.timestamp
+                    )
+                    emittedDelta = true
                 }
             }
 
             if phase.contains(.ended) || phase.contains(.cancelled) {
-                wheelAccumX = 0
-                wheelAccumY = 0
-                wheelTurnedInGesture = false
+                guard trackpadGestureActive else { return }
+                trackpadGestureActive = false
+                emitGesture(
+                    phase: phase.contains(.cancelled) ? .cancelled : .ended,
+                    dx: emittedDelta ? 0 : dx,
+                    dy: emittedDelta ? 0 : dy,
+                    at: event.locationInWindow,
+                    timestamp: event.timestamp
+                )
             }
             return
         }
@@ -659,20 +761,38 @@ final class MargentWebView: WKWebView {
         )
     }
 
-    private func emitPageTurn(direction: Int, axis: String, at locationInWindow: NSPoint) {
+    private func viewportPoint(for locationInWindow: NSPoint) -> NSPoint {
         let local = convert(locationInWindow, from: nil)
         let clampedX = min(max(0, local.x), bounds.width)
         let topDownY = isFlipped ? local.y : bounds.height - local.y
         let clampedY = min(max(0, topDownY), bounds.height)
-        onPaginatedWheelTurn?(direction, clampedX, clampedY, axis)
+        return NSPoint(x: clampedX, y: clampedY)
     }
 
-    private func resetWheelGesture() {
-        wheelAccumX = 0
-        wheelAccumY = 0
-        wheelTurnedInGesture = false
-        lastTrackpadTimestamp = 0
-        discreteLocked = false
+    private func emitGesture(
+        phase: PaginatedWheelGesture.Phase,
+        dx: CGFloat,
+        dy: CGFloat,
+        at locationInWindow: NSPoint,
+        timestamp: TimeInterval
+    ) {
+        let point = viewportPoint(for: locationInWindow)
+        lastTrackpadLocation = point
+        onPaginatedWheelGesture?(
+            PaginatedWheelGesture(
+                phase: phase,
+                dx: dx,
+                dy: dy,
+                x: point.x,
+                y: point.y,
+                timestamp: timestamp
+            )
+        )
+    }
+
+    private func emitPageTurn(direction: Int, axis: String, at locationInWindow: NSPoint) {
+        let point = viewportPoint(for: locationInWindow)
+        onPaginatedWheelTurn?(direction, point.x, point.y, axis)
     }
 }
 
