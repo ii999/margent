@@ -273,7 +273,9 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
     blocks: Array.from({ length: 28 }, (_, index) => ({
       id: `p-${String(index)}`,
       type: "paragraph",
-      content: [{ type: "text", text: "Scrollable prose paragraph for scrubber verification. ".repeat(10) }],
+      content: [
+        { type: "text", text: "Scrollable prose paragraph for scrubber verification. ".repeat(10) },
+      ],
     })),
   };
   await library(context, [], { kind: "epub", chapter });
@@ -313,7 +315,9 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
   expect(initialMetrics.maxScroll).toBeGreaterThan(80);
 
   // Hidden at rest before any scroll or rail hover.
-  await expect(page.locator('[data-overlay-scrollbar-rail="y"][data-visible="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-overlay-scrollbar-rail="y"][data-visible="true"]')).toHaveCount(
+    0,
+  );
 
   // Reveal slim 3px thumb on scroll without shifting clientWidth.
   await panel.evaluate((el) => {
@@ -322,9 +326,7 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
   const rail = page.locator('[data-overlay-scrollbar-rail="y"]');
   const thumb = page.locator('[data-overlay-scrollbar-thumb="y"]');
   await expect(rail).toHaveAttribute("data-visible", "true");
-  await expect
-    .poll(() => rail.evaluate((el) => Number(getComputedStyle(el).opacity)))
-    .toBe(1);
+  await expect.poll(() => rail.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
 
   const slimWidth = await thumb.evaluate((el) => el.getBoundingClientRect().width);
   expect(slimWidth).toBeCloseTo(3, 0);
@@ -355,10 +357,15 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
 
   // Auto-hides back to invisible after idle timeout.
   await expect
-    .poll(async () => {
-      const count = await page.locator('[data-overlay-scrollbar-rail="y"][data-visible="true"]').count();
-      return count;
-    }, { timeout: 2500 })
+    .poll(
+      async () => {
+        const count = await page
+          .locator('[data-overlay-scrollbar-rail="y"][data-visible="true"]')
+          .count();
+        return count;
+      },
+      { timeout: 2500 },
+    )
     .toBe(0);
 
   // Open a PreferenceSelect trigger and verify uniform 1px borders (no 2px bottom accent underline).

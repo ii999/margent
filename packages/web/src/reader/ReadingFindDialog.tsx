@@ -116,7 +116,10 @@ export function ReadingFindDialog({
           }}
         />
       </div>
-      <PopoverScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
+      <PopoverScrollArea
+        className="flex min-h-0 flex-1 flex-col"
+        viewportClassName="min-h-0 flex-1"
+      >
         <div ref={results}>
           {needle !== "" && (
             <FindResults

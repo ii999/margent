@@ -637,11 +637,7 @@ export function OverlayScrollbars() {
       );
 
       let cursor: Element | null = hit;
-      while (
-        cursor !== null &&
-        cursor !== document.body &&
-        cursor !== document.documentElement
-      ) {
+      while (cursor !== null && cursor !== document.body && cursor !== document.documentElement) {
         if (isEligibleTarget(cursor)) {
           // Do not steal pointer events from an underlying button near the edge when hidden at rest.
           const buttonInsideTarget =
