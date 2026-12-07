@@ -69,10 +69,10 @@ export function SelectionActions({
           <Button
             variant={primary ? "prominent" : "inset"}
             size="sm"
-            className="h-8 rounded-full px-2.5 text-[12.5px]"
+            className="group h-8 rounded-full px-2.5 text-[12.5px]"
           >
             {actionLabel(t, action)}
-            <ChevronDownIcon className="size-3.5" />
+            <ChevronDownIcon className="size-3.5 transition-transform duration-150 group-data-[state=open]:rotate-180" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" aria-label={t("agent.translateInto")}>

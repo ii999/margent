@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { cn } from "../lib/utils.js";
 import { Composer } from "./Conversations.js";
 
 /**
@@ -14,6 +15,7 @@ import { Composer } from "./Conversations.js";
  */
 export function FloatingChat({
   open,
+  abovePageFoot = false,
   newChat,
   activeChat,
   entries,
@@ -30,6 +32,7 @@ export function FloatingChat({
   onOpenEntry,
 }: {
   readonly open: boolean;
+  readonly abovePageFoot?: boolean;
   readonly newChat: boolean;
   readonly activeChat: string | undefined;
   readonly entries: readonly ConversationSummary[] | undefined;
@@ -52,10 +55,20 @@ export function FloatingChat({
   return (
     <aside
       aria-label={t("chat.panel")}
-      className="chat-panel fixed right-4 bottom-4 z-35 w-[min(404px,calc(100vw-32px))]"
+      className={cn(
+        "chat-panel fixed right-4 z-35 w-[min(404px,calc(100vw-32px))]",
+        abovePageFoot ? "bottom-15" : "bottom-4",
+      )}
     >
       <GlassSurface radius={20} className="block w-full p-2.5">
-        <div className="flex max-h-[min(600px,calc(100vh-104px))] w-full flex-col">
+        <div
+          className={cn(
+            "flex w-full flex-col",
+            abovePageFoot
+              ? "max-h-[min(560px,calc(100vh-144px))]"
+              : "max-h-[min(600px,calc(100vh-104px))]",
+          )}
+        >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 px-1 pb-2">
             <div className="flex min-w-0 items-center gap-1.5">
               {(newChat || activeChat !== undefined) && (

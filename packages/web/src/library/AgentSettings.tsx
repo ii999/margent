@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
+import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
@@ -23,6 +24,7 @@ const NEW_ENDPOINT = "endpoint";
 
 export function AgentSettings({ app, open }: { app: AppContext; open: boolean }) {
   const t = useT();
+  const windows = shell.usesWindowsChrome;
   const [status, setStatus] = useState<AgentStatus | undefined>();
   const load = useCallback(() => {
     void call("agent", {}, null).then(
@@ -77,54 +79,59 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
           <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
             {t("settings.agent")}
           </h3>
-          <p className="m-0 text-xs text-ink2">{t("settings.agent.description")}</p>
+          <p className="m-0 text-xs text-ink2">
+            {t(windows ? "settings.agent.windowsDescription" : "settings.agent.description")}
+          </p>
         </div>
 
         <ul className="settings-group m-0 list-none p-0">
-          {status?.providers.map((provider) => (
-            <li key={provider.id} className="settings-row">
-              <span className="min-w-0 flex-1 text-xs">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-ink">{provider.name}</span>
-                  <span aria-hidden="true" className="text-ink3">
-                    ·
+          {status?.providers.map((provider) => {
+            const needsConsent = provider.endpoint !== undefined && !provider.agreed;
+            return (
+              <li key={provider.id} className="settings-row">
+                <span className="min-w-0 flex-1 text-xs">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        needsConsent
+                          ? "bg-reader-line"
+                          : provider.hasCredential
+                            ? "bg-accent"
+                            : "bg-ink3/40",
+                      )}
+                    />
+                    <span className="text-[13px] font-medium text-ink">{provider.name}</span>
+                    <span aria-hidden="true" className="text-ink3">
+                      ·
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[12px]",
+                        needsConsent
+                          ? "text-warn"
+                          : provider.hasCredential
+                            ? "font-medium text-accent"
+                            : "text-ink3",
+                      )}
+                    >
+                      {t(
+                        provider.hasCredential
+                          ? "settings.agent.hasKey"
+                          : needsConsent
+                            ? "settings.agent.endpointUnagreed"
+                            : "settings.agent.noKey",
+                      )}
+                    </span>
                   </span>
-                  <span
-                    className={cn(
-                      "text-[11.5px]",
-                      provider.hasCredential ? "font-medium text-accent" : "text-ink3",
-                    )}
-                  >
-                    {t(
-                      provider.hasCredential
-                        ? "settings.agent.hasKey"
-                        : provider.endpoint !== undefined && !provider.agreed
-                          ? "settings.agent.endpointUnagreed"
-                          : "settings.agent.noKey",
-                    )}
-                  </span>
+                  {provider.endpoint !== undefined && (
+                    <span className="mt-0.5 block truncate pl-4 font-mono text-[11.5px] text-ink3">
+                      {provider.endpoint.baseUrl}
+                    </span>
+                  )}
                 </span>
-                {provider.endpoint !== undefined && (
-                  <span className="mt-0.5 block truncate font-mono text-[11px] text-ink3">
-                    {provider.endpoint.baseUrl}
-                  </span>
-                )}
-              </span>
-              {shell.canOpenCredentials && provider.endpoint !== undefined && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="rounded-full"
-                  onClick={() => {
-                    shell.openCredentials(provider.id);
-                  }}
-                >
-                  {t("settings.agent.editEndpoint")}
-                </Button>
-              )}
-              {shell.canOpenCredentials &&
-                provider.endpoint === undefined &&
-                !provider.hasCredential && (
+                {shell.canOpenCredentials && provider.endpoint !== undefined && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -133,11 +140,40 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                       shell.openCredentials(provider.id);
                     }}
                   >
-                    {t("settings.agent.add")}
+                    {t("settings.agent.editEndpoint")}
                   </Button>
                 )}
-            </li>
-          ))}
+                {shell.canOpenCredentials &&
+                  provider.endpoint === undefined &&
+                  provider.hasCredential && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => {
+                        shell.openCredentials(provider.id);
+                      }}
+                    >
+                      {t("settings.agent.editEndpoint")}
+                    </Button>
+                  )}
+                {shell.canOpenCredentials &&
+                  provider.endpoint === undefined &&
+                  !provider.hasCredential && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => {
+                        shell.openCredentials(provider.id);
+                      }}
+                    >
+                      {t("settings.agent.add")}
+                    </Button>
+                  )}
+              </li>
+            );
+          })}
         </ul>
 
         {status?.refusedEndpoints.map((refused, index) => (
@@ -197,13 +233,34 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
         )}
 
         <div className="settings-group">
-          <label className="settings-row text-xs">
-            <span className="font-medium text-ink">{t("settings.agent.model")}</span>
+          <div className="settings-row model-select-row text-xs">
+            <span className="text-[13px] font-medium text-ink">{t("settings.agent.model")}</span>
             {status === undefined || status.models.length === 0 ? (
               <span className="text-ink3">{t("settings.agent.noModel")}</span>
+            ) : windows ? (
+              <PreferenceSelect
+                ariaLabel={t("settings.agent.model")}
+                fullWidth
+                value={chosen}
+                onValueChange={setModel}
+                options={[
+                  {
+                    value: "",
+                    label: t("settings.agent.defaultModel", { model: effectiveName ?? "" }),
+                  },
+                  ...status.models.map((model) => ({
+                    value: `${model.provider}/${model.id}`,
+                    label: `${
+                      status.providers.find((provider) => provider.id === model.provider)?.name ??
+                      model.provider
+                    } · ${model.name}`,
+                  })),
+                ]}
+              />
             ) : (
               <select
-                className="h-8 max-w-[320px] rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
+                aria-label={t("settings.agent.model")}
+                className="preference-select h-8 max-w-[320px] rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
                 value={chosen}
                 onChange={(event) => {
                   setModel(event.target.value);
@@ -224,7 +281,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                 ))}
               </select>
             )}
-          </label>
+          </div>
         </div>
       </section>
 
@@ -240,7 +297,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
               : t("settings.privacy.agreed", { providers: names })}
           </p>
         </div>
-        <div className="grid gap-2 rounded-[13px] border border-line bg-paper p-4 text-xs leading-relaxed text-ink2">
+        <div className="settings-panel grid gap-2 rounded-[13px] border border-line bg-paper p-4 text-xs leading-relaxed text-ink2">
           <strong className="text-[13px] text-ink">
             {t("notice.title", { provider: noticeProvider })}
           </strong>

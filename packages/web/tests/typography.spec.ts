@@ -341,6 +341,7 @@ test("centers reading prose symmetrically and shifts only the minimum needed for
 
   // On a wide viewport (1440px), standard prose remains dead center even with a margin note.
   await page.evaluate(() => window.margent?.preferencesChanged({ contentWidth: "standard" }));
+  await expect(page.locator("html")).toHaveAttribute("data-content-width", "standard");
   await page.setViewportSize({ width: 1440, height: 900 });
   const noted1440 = await measure();
   expect(noted1440.docWidth).toBeCloseTo(680, 0);

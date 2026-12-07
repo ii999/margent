@@ -11,6 +11,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassPill, GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { shell } from "../shell.js";
 import { SelectionActions, type AgentSelection } from "./AgentControls.js";
 import { Composer } from "./Conversations.js";
 
@@ -38,18 +39,20 @@ function clampPosition(
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
   const margin = 12;
+  const topClearance = shell.usesWindowsChrome ? margin : 64;
   if (anchor === undefined) {
     return {
       left: Math.max(margin, Math.round((viewportWidth - width) / 2)),
-      top: Math.max(64, viewportHeight - height - 24),
+      top: Math.max(topClearance, viewportHeight - height - 24),
     };
   }
   const centerX = (anchor.left + anchor.right) / 2;
   const left = Math.max(margin, Math.min(centerX - width / 2, viewportWidth - width - margin));
   const above = anchor.top - height - 10;
   const below = anchor.bottom + 10;
-  const preferred = above >= 64 ? above : below + height + margin <= viewportHeight ? below : above;
-  const top = Math.max(64, Math.min(preferred, viewportHeight - height - margin));
+  const preferred =
+    above >= topClearance ? above : below + height + margin <= viewportHeight ? below : above;
+  const top = Math.max(topClearance, Math.min(preferred, viewportHeight - height - margin));
   return { left: Math.round(left), top: Math.round(top) };
 }
 

@@ -250,8 +250,12 @@ export function PopoverScrollArea({
           <span
             data-popover-scrollbar-thumb=""
             className={cn(
-              "pointer-events-none absolute top-0 right-[3px] rounded-full transition-[width,background-color] duration-120",
-              dragging ? "w-[5px] bg-ink/58" : hovered ? "w-[5px] bg-ink/46" : "w-[3px] bg-ink/30",
+              "pointer-events-none absolute top-0 right-[2.5px] rounded-full transition-[width,background-color] duration-120",
+              dragging
+                ? "w-[7px] bg-ink/68"
+                : hovered
+                  ? "w-[5px] bg-ink/50"
+                  : "w-[3px] bg-ink/34",
             )}
             style={{
               height: `${String(metrics.thumbHeight)}px`,

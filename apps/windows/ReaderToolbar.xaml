@@ -1,0 +1,530 @@
+<UserControl
+    x:Class="Margent.ReaderToolbar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Margent"
+    Foreground="{StaticResource MargentInkBrush}">
+    <UserControl.Resources>
+        <MenuFlyout x:Key="ModeMenu" Placement="Bottom"
+                    MenuFlyoutPresenterStyle="{StaticResource MargentMenuFlyoutPresenterStyle}">
+            <RadioMenuFlyoutItem x:Name="ScrollMode" GroupName="ReadingMode" Text="Scroll"
+                                 Tag="scroll" Click="SetMode" />
+            <RadioMenuFlyoutItem x:Name="PagesMode" GroupName="ReadingMode" Text="Pages"
+                                 Tag="pages" Click="SetMode" />
+        </MenuFlyout>
+
+        <Flyout x:Key="AppearanceFlyout" Placement="Bottom"
+                FlyoutPresenterStyle="{StaticResource MargentFlyoutPresenterStyle}">
+            <Grid>
+                <ScrollViewer x:Name="AppearanceScroll" MaxHeight="520" VerticalScrollBarVisibility="Hidden">
+                    <StackPanel x:Name="AppearanceFlyoutRoot" Width="316" Spacing="14" Padding="2,2,8,2">
+                    <!-- Header + Reset -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AppearanceTitle" Text="Appearance"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.HeadingLevel="Level2" />
+                        <Button x:Name="ResetButton" Grid.Column="1" Content="Reset"
+                                Visibility="Collapsed" Click="ResetTypography"
+                                Padding="8,3" CornerRadius="6" FontSize="11.5"
+                                Background="Transparent" BorderThickness="0"
+                                Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                    </Grid>
+
+                    <!-- 4 Tactile Paper Theme Swatches -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="ThemeHeaderLabel" Text="Theme"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Grid x:Name="ThemeGrid" ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button x:Name="ThemeLightButton" Tag="light" Click="SelectThemeSwatch"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
+                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                <Border Padding="4,8" CornerRadius="8" Background="#FAF8F3"
+                                        BorderBrush="#281E1C19" BorderThickness="1">
+                                    <Border.ScaleTransition>
+                                        <Vector3Transition Duration="0:0:0.12" />
+                                    </Border.ScaleTransition>
+                                    <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                        <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
+                                                   FontWeight="SemiBold" Foreground="#1E1C19"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ThemeLightText" Text="Light" FontSize="11"
+                                                   Foreground="#5F5A52" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+
+                            <Button x:Name="ThemeSepiaButton" Grid.Column="1" Tag="sepia" Click="SelectThemeSwatch"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
+                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                <Border Padding="4,8" CornerRadius="8" Background="#F4ECDC"
+                                        BorderBrush="#32342A1E" BorderThickness="1">
+                                    <Border.ScaleTransition>
+                                        <Vector3Transition Duration="0:0:0.12" />
+                                    </Border.ScaleTransition>
+                                    <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                        <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
+                                                   FontWeight="SemiBold" Foreground="#342A1E"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ThemeSepiaText" Text="Sepia" FontSize="11"
+                                                   Foreground="#6D5E4B" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+
+                            <Button x:Name="ThemeDarkButton" Grid.Column="2" Tag="dark" Click="SelectThemeSwatch"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
+                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                <Border Padding="4,8" CornerRadius="8" Background="#181715"
+                                        BorderBrush="#38EAE5DC" BorderThickness="1">
+                                    <Border.ScaleTransition>
+                                        <Vector3Transition Duration="0:0:0.12" />
+                                    </Border.ScaleTransition>
+                                    <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                        <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
+                                                   FontWeight="SemiBold" Foreground="#EAE5DC"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ThemeDarkText" Text="Dark" FontSize="11"
+                                                   Foreground="#A9A398" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+
+                            <Button x:Name="ThemeOledButton" Grid.Column="3" Tag="oled" Click="SelectThemeSwatch"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
+                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                <Border Padding="4,8" CornerRadius="8" Background="#000000"
+                                        BorderBrush="#42FFFFFF" BorderThickness="1">
+                                    <Border.ScaleTransition>
+                                        <Vector3Transition Duration="0:0:0.12" />
+                                    </Border.ScaleTransition>
+                                    <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                        <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
+                                                   FontWeight="SemiBold" Foreground="#E5E1D8"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="ThemeOledText" Text="OLED" FontSize="11"
+                                                   Foreground="#A39D92" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Reading View Mode Pill -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="ModeHeaderLabel" Text="Reading mode"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Border Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <local:SegmentPillButton x:Name="FlyoutScrollPill" Tag="scroll" Click="SetModePill"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="8,5" BorderThickness="0"
+                                                         Content="Scroll" FontSize="12.5" />
+                                <local:SegmentPillButton x:Name="FlyoutPagesPill" Grid.Column="1" Tag="pages" Click="SetModePill"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="8,5" BorderThickness="0"
+                                                         Content="Pages" FontSize="12.5" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 5 Tactile Typeface Cards -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="TypefaceHeaderLabel" Text="Typeface"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Grid x:Name="FontGrid" ColumnSpacing="5">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <local:SegmentPillButton x:Name="FontSerifButton" Tag="serif" Click="SelectFontPill"
+                                                     HorizontalAlignment="Stretch" Padding="2,6" CornerRadius="7">
+                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="FontSerifSample" Text="Ag" FontFamily="Cambria, SimSun"
+                                               FontSize="14.5" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="FontSerifLabel" Text="Cambria" FontSize="10"
+                                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </local:SegmentPillButton>
+
+                            <local:SegmentPillButton x:Name="FontCharterButton" Grid.Column="1" Tag="charter" Click="SelectFontPill"
+                                                     HorizontalAlignment="Stretch" Padding="2,6" CornerRadius="7">
+                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="FontCharterSample" Text="Ag" FontFamily="Georgia, FangSong"
+                                               FontSize="14.5" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="FontCharterLabel" Text="Georgia" FontSize="10"
+                                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </local:SegmentPillButton>
+
+                            <local:SegmentPillButton x:Name="FontSansButton" Grid.Column="2" Tag="sans" Click="SelectFontPill"
+                                                     HorizontalAlignment="Stretch" Padding="2,6" CornerRadius="7">
+                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="FontSansSample" Text="Ag" FontFamily="Segoe UI, Microsoft YaHei"
+                                               FontSize="14.5" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="FontSansLabel" Text="Segoe UI" FontSize="10"
+                                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </local:SegmentPillButton>
+
+                            <local:SegmentPillButton x:Name="FontKaiButton" Grid.Column="3" Tag="kai" Click="SelectFontPill"
+                                                     HorizontalAlignment="Stretch" Padding="2,6" CornerRadius="7">
+                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="FontKaiSample" Text="Ag" FontFamily="Palatino Linotype, KaiTi"
+                                               FontSize="14.5" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="FontKaiLabel" Text="Palatino" FontSize="10"
+                                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </local:SegmentPillButton>
+
+                            <local:SegmentPillButton x:Name="FontMonoButton" Grid.Column="4" Tag="mono" Click="SelectFontPill"
+                                                     HorizontalAlignment="Stretch" Padding="2,6" CornerRadius="7">
+                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="FontMonoSample" Text="Ag" FontFamily="Consolas"
+                                               FontSize="14.5" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="FontMonoLabel" Text="Consolas" FontSize="10"
+                                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </local:SegmentPillButton>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Text Size Stepper -->
+                    <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TextSizeHeaderLabel" Text="Text size" VerticalAlignment="Center"
+                                   FontSize="13" />
+                        <Border Grid.Column="1" Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Button x:Name="SmallerTextButton" Content="A−" Tag="-1" Click="StepTextSize"
+                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
+                                        Background="Transparent" FontWeight="SemiBold"
+                                        AutomationProperties.Name="Decrease text size" />
+                                <TextBlock x:Name="TextSizeValue" Text="18 px" Width="52"
+                                           TextAlignment="Center" VerticalAlignment="Center"
+                                           FontSize="12.5" FontWeight="SemiBold" />
+                                <Button x:Name="LargerTextButton" Content="A+" Tag="1" Click="StepTextSize"
+                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
+                                        Background="Transparent" FontWeight="SemiBold"
+                                        AutomationProperties.Name="Increase text size" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Column Width & Line Spacing Segmented Pills -->
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="ColumnWidthLabel" Text="Column width"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Border Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <Grid x:Name="WidthGroup" Tag="contentWidth" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <local:SegmentPillButton x:Name="WidthNarrowPill" Tag="narrow" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="6,4" BorderThickness="0"
+                                                         Content="Narrow" FontSize="12" />
+                                <local:SegmentPillButton x:Name="WidthStandardPill" Grid.Column="1" Tag="standard" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="6,4" BorderThickness="0"
+                                                         Content="Standard" FontSize="12" />
+                                <local:SegmentPillButton x:Name="WidthWidePill" Grid.Column="2" Tag="wide" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="6,4" BorderThickness="0"
+                                                         Content="Wide" FontSize="12" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="LineSpacingLabel" Text="Line spacing"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Border Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <Grid x:Name="LineHeightGroup" Tag="lineHeight" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <local:SegmentPillButton Tag="compact" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="4,4" BorderThickness="0"
+                                                         Content="1.4" FontSize="12" />
+                                <local:SegmentPillButton Grid.Column="1" Tag="standard" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="4,4" BorderThickness="0"
+                                                         Content="1.6" FontSize="12" />
+                                <local:SegmentPillButton Grid.Column="2" Tag="relaxed" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="4,4" BorderThickness="0"
+                                                         Content="1.8" FontSize="12" />
+                                <local:SegmentPillButton Grid.Column="3" Tag="loose" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="4,4" BorderThickness="0"
+                                                         Content="2.0" FontSize="12" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="AlignmentLabel" Text="Alignment"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <Border Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <Grid x:Name="TextAlignGroup" Tag="textAlign" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <local:SegmentPillButton x:Name="AlignStartPill" Tag="start" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="6,4" BorderThickness="0"
+                                                         Content="Start" FontSize="12" />
+                                <local:SegmentPillButton x:Name="AlignJustifyPill" Grid.Column="1" Tag="justify" Click="SelectSegmentPreference"
+                                                         HorizontalAlignment="Stretch" CornerRadius="6" Padding="6,4" BorderThickness="0"
+                                                         Content="Justified" FontSize="12" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Secondary Spacing & Page Turn Details -->
+                    <Border Padding="10,8" CornerRadius="8"
+                            Background="{StaticResource MargentSurfaceBrush}"
+                            BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                        <StackPanel x:Name="AppearanceChoices" Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="136" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ParagraphSpacingLabel" Text="Paragraph spacing"
+                                           VerticalAlignment="Center" FontSize="12.5" />
+                                <ComboBox x:Name="ParagraphSpacingBox" Grid.Column="1" Tag="paragraphSpacing"
+                                          CornerRadius="6" SelectionChanged="ChangePreference" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem x:Name="ParaTightItem" Content="Tight" Tag="tight" />
+                                    <ComboBoxItem x:Name="ParaStandardItem" Content="Standard" Tag="standard" />
+                                    <ComboBoxItem x:Name="ParaWideItem" Content="Wide" Tag="wide" />
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="136" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LetterSpacingLabel" Text="Letter spacing"
+                                           VerticalAlignment="Center" FontSize="12.5" />
+                                <ComboBox x:Name="LetterSpacingBox" Grid.Column="1" Tag="letterSpacing"
+                                          CornerRadius="6" SelectionChanged="ChangePreference" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem x:Name="LetterNormalItem" Content="Normal" Tag="normal" />
+                                    <ComboBoxItem x:Name="LetterRelaxedItem" Content="Relaxed" Tag="relaxed" />
+                                    <ComboBoxItem x:Name="LetterWideItem" Content="Wide" Tag="wide" />
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="136" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="PageTurnLabel" Text="Page turn"
+                                           VerticalAlignment="Center" FontSize="12.5" />
+                                <ComboBox x:Name="PageTurnBox" Grid.Column="1" Tag="pageTurnAnimation"
+                                          CornerRadius="6" SelectionChanged="ChangePreference" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem x:Name="TurnNoneItem" Content="Instant" Tag="none" />
+                                    <ComboBoxItem x:Name="TurnFadeItem" Content="Fade" Tag="fade" />
+                                    <ComboBoxItem x:Name="TurnSlideItem" Content="Slide" Tag="slide" />
+                                    <ComboBoxItem x:Name="TurnCoverItem" Content="Cover" Tag="cover" />
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                </ScrollViewer>
+                <local:SlimScrollBar x:Name="AppearanceScrollBar" />
+            </Grid>
+        </Flyout>
+    </UserControl.Resources>
+
+    <!-- 48px Integrated Fluent 2 Reader Titlebar & Toolbar -->
+    <Grid x:Name="HeaderBar" Height="48" Padding="10,0,148,0" ColumnSpacing="6"
+          SizeChanged="HandleToolbarSizeChanged"
+          Background="{StaticResource MargentPaperBrush}"
+          BorderThickness="0,0,0,1" BorderBrush="{StaticResource MargentDividerBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Zone: Back to Library, History Back, Contents, Appearance & View Mode -->
+        <StackPanel x:Name="LeftZone" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button x:Name="LibraryButton" Tag="navigateLibrary" Click="RunAction"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    Padding="9,5" AutomationProperties.Name="Library">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE72B;" FontSize="12.5" />
+                    <TextBlock x:Name="LibraryButtonText" Text="Library" FontSize="12.5" FontWeight="Medium" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="Back" Tag="goBack" Click="RunAction" Visibility="Collapsed"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Back">
+                <FontIcon Glyph="&#xE7A7;" FontSize="13.5" />
+            </Button>
+
+            <Border Width="1" Height="16" Margin="4,0" VerticalAlignment="Center"
+                    Background="{StaticResource MargentDividerBrush}" />
+
+            <ToggleButton x:Name="Contents" Click="ToggleContents" IsEnabled="False"
+                          Style="{StaticResource MargentToolbarToggleButtonStyle}"
+                          AutomationProperties.Name="Contents">
+                <ToggleButton.KeyboardAccelerators>
+                    <KeyboardAccelerator Key="O" Modifiers="Control,Shift" />
+                </ToggleButton.KeyboardAccelerators>
+                <FontIcon x:Name="ContentsIcon" Glyph="&#xE8FD;" FontSize="14.5" />
+            </ToggleButton>
+
+            <Button x:Name="AppearanceButton" Flyout="{StaticResource AppearanceFlyout}"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    Padding="8,5" AutomationProperties.Name="Appearance">
+                <StackPanel Orientation="Horizontal" Spacing="3.5" VerticalAlignment="Center">
+                    <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="14.5" FontWeight="SemiBold" />
+                    <FontIcon Glyph="&#xE70D;" FontSize="8.5" Opacity="0.7"
+                              VerticalAlignment="Center" Margin="0,1,0,0" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="Mode" Flyout="{StaticResource ModeMenu}" IsEnabled="False"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    Padding="8,5" AutomationProperties.Name="Reading mode">
+                <StackPanel Orientation="Horizontal" Spacing="4.5" VerticalAlignment="Center">
+                    <FontIcon x:Name="ModeIcon" Glyph="&#xE8A5;" FontSize="13" />
+                    <TextBlock x:Name="ModeText" Text="Scroll" FontSize="12" VerticalAlignment="Center" />
+                    <FontIcon Glyph="&#xE70D;" FontSize="9" Opacity="0.72"
+                              VerticalAlignment="Center" Margin="0,1,0,0" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <!-- Center Zone: Window Titlebar Drag Region + Centered Document Title -->
+        <Grid Grid.Column="1" MinWidth="48">
+            <Border x:Name="DragRegion" Background="Transparent" />
+            <StackPanel x:Name="CenterStack" IsHitTestVisible="False" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" MaxWidth="420" Padding="6,0">
+                <TextBlock x:Name="Title" Text="Reader" FontSize="12.5" FontWeight="SemiBold"
+                           MaxLines="1" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.HeadingLevel="Level1" />
+                <TextBlock x:Name="Authors" FontSize="11" TextAlignment="Center"
+                           Foreground="{StaticResource MargentSecondaryInkBrush}"
+                           MaxLines="1" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Right Zone: Detached Warning, Folio (Patches/Rules/Versions), Chat, Find & Commands -->
+        <StackPanel x:Name="RightZone" Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button x:Name="DetachedButton" Tag="detached" Click="OpenFolio" Visibility="Collapsed"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    Padding="8,5">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE7BA;" FontSize="12.5" Foreground="#C67D0A" />
+                    <TextBlock x:Name="DetachedText" FontSize="12" FontWeight="Medium" Foreground="#C67D0A" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="PatchesButton" Tag="patches" Click="OpenFolio"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Patches">
+                <Grid>
+                    <FontIcon Glyph="&#xE81E;" FontSize="14.5" />
+                    <Ellipse x:Name="PatchesDot" Width="6" Height="6" Visibility="Collapsed"
+                             Fill="#CF8F1B" HorizontalAlignment="Right" VerticalAlignment="Top"
+                             Margin="0,-2,-3,0" />
+                </Grid>
+            </Button>
+
+            <Button x:Name="RulesButton" Tag="rules" Click="OpenFolio"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Rules">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <FontIcon Glyph="&#xE9E9;" FontSize="14" />
+                    <TextBlock x:Name="RulesCountText" Visibility="Collapsed"
+                               FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{StaticResource MargentAccentBrush}" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="VersionsButton" Tag="versions" Click="OpenFolio"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Versions">
+                <FontIcon Glyph="&#xE81C;" FontSize="14" />
+            </Button>
+
+            <ToggleButton x:Name="Conversation" Tag="toggleChat" Click="RunAction"
+                          Style="{StaticResource MargentToolbarToggleButtonStyle}"
+                          AutomationProperties.Name="Conversation">
+                <FontIcon Glyph="&#xE8BD;" FontSize="14" />
+            </ToggleButton>
+
+            <Border Width="1" Height="16" Margin="4,0" VerticalAlignment="Center"
+                    Background="{StaticResource MargentDividerBrush}" />
+
+            <Button x:Name="FindButton" Tag="openFind" Click="RunAction"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Find">
+                <FontIcon Glyph="&#xE721;" FontSize="14" />
+            </Button>
+
+            <Button x:Name="CommandsButton" Tag="openCommandPalette" Click="RunAction"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Command palette">
+                <FontIcon Glyph="&#xE945;" FontSize="14" />
+            </Button>
+
+            <Button x:Name="SettingsButton" Tag="openLibrarySettings" Click="RunAction"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                    AutomationProperties.Name="Settings">
+                <FontIcon Glyph="&#xE713;" FontSize="14" />
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

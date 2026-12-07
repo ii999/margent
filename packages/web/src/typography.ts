@@ -42,6 +42,14 @@ export const FONT_STACKS: Readonly<Record<FontFamily, string>> = {
   mono: 'Menlo, "PingFang SC", monospace',
 };
 
+export const WINDOWS_FONT_STACKS: Readonly<Record<FontFamily, string>> = {
+  serif: 'Cambria, SimSun, "Microsoft YaHei", serif',
+  charter: "Georgia, FangSong, SimSun, serif",
+  sans: '"Segoe UI", "Microsoft YaHei", sans-serif',
+  kai: '"Palatino Linotype", KaiTi, SimSun, serif',
+  mono: 'Consolas, "Microsoft YaHei", monospace',
+};
+
 export const LINE_HEIGHT_RATIOS: Readonly<Record<LineHeightPreset, number>> = {
   compact: 1.4,
   standard: 1.6,
@@ -158,7 +166,10 @@ export function resolveTextAlign(value: unknown): TextAlignPreset {
   return isTextAlignPreset(value) ? value : "start";
 }
 
-export function resolveTypography(preferences: Preferences | undefined): TypographyConfig {
+export function resolveTypography(
+  preferences: Preferences | undefined,
+  windows = false,
+): TypographyConfig {
   const fontFamily = resolveFontFamily(preferences?.fontFamily);
   const textSize = resolveTextSize(preferences?.textSize);
   const lineHeight = resolveLineHeight(preferences?.lineHeight);
@@ -169,7 +180,7 @@ export function resolveTypography(preferences: Preferences | undefined): Typogra
 
   return {
     fontFamily,
-    fontStack: FONT_STACKS[fontFamily],
+    fontStack: (windows ? WINDOWS_FONT_STACKS : FONT_STACKS)[fontFamily],
     textSize,
     lineHeight,
     lineHeightRatio: LINE_HEIGHT_RATIOS[lineHeight],
@@ -200,6 +211,7 @@ export function isDefaultTypography(preferences: Preferences | undefined): boole
 export function typographyKey(typography: TypographyConfig): string {
   return [
     typography.fontFamily,
+    ...(typography.fontStack === FONT_STACKS[typography.fontFamily] ? [] : [typography.fontStack]),
     String(typography.textSize),
     typography.lineHeight,
     typography.paragraphSpacing,
@@ -223,8 +235,9 @@ export function applyTypographyVars(element: HTMLElement, typography: Typography
 export function applyTypographyToRoot(
   root: HTMLElement,
   preferences: Preferences | undefined,
+  windows = false,
 ): void {
-  const typography = resolveTypography(preferences);
+  const typography = resolveTypography(preferences, windows);
   root.dataset["fontFamily"] = typography.fontFamily;
   root.dataset["lineHeight"] = typography.lineHeight;
   root.dataset["paragraphSpacing"] = typography.paragraphSpacing;

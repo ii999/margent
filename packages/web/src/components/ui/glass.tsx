@@ -10,6 +10,10 @@
 import { LiquidGlass, type LiquidGlassProps } from "@vepando/liquid-glass-react";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.js";
+import { shell } from "../../shell.js";
+
+type SurfaceProps = ComponentProps<"div"> &
+  Pick<LiquidGlassProps, "radius" | "variant" | "interactive">;
 
 /** A floating pill-shaped Liquid Glass capsule (toolbars, selection actions, toasts). */
 export function GlassPill({
@@ -18,7 +22,10 @@ export function GlassPill({
   variant = "regular",
   interactive = false,
   ...props
-}: LiquidGlassProps) {
+}: SurfaceProps) {
+  if (shell.usesWindowsChrome) {
+    return <div className={cn("fluent-flyout inline-flex items-center", className)} {...props} />;
+  }
   return (
     <LiquidGlass
       radius={radius}
@@ -37,7 +44,10 @@ export function GlassSurface({
   variant = "regular",
   interactive = false,
   ...props
-}: LiquidGlassProps) {
+}: SurfaceProps) {
+  if (shell.usesWindowsChrome) {
+    return <div className={cn("fluent-flyout", className)} {...props} />;
+  }
   return (
     <LiquidGlass
       radius={radius}

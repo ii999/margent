@@ -21,6 +21,7 @@ import { Button } from "../components/ui/button.js";
 import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
+import { PreferenceChoice } from "../components/ui/preference-select.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { Switch } from "../components/ui/switch.js";
 import { LANGUAGES, useT } from "../i18n/i18n.js";
@@ -41,6 +42,7 @@ import {
   resolveTypography,
   TEXT_ALIGN_PRESETS,
   TEXT_SIZES,
+  WINDOWS_FONT_STACKS,
 } from "../typography.js";
 import { AgentSettings } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
@@ -167,7 +169,8 @@ export function SettingsDialog({
 
   const language = app.preferences.language ?? "system";
   const theme = resolveTheme(app.preferences.theme);
-  const typography = resolveTypography(app.preferences);
+  const windows = shell.usesWindowsChrome;
+  const typography = resolveTypography(app.preferences, windows);
   const typographyDefault = isDefaultTypography(app.preferences);
   const stepTextSize = (direction: 1 | -1): void => {
     const sizes: readonly number[] = TEXT_SIZES;
@@ -216,7 +219,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("settings.language")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("settings.language")}
                       value={language}
                       onValueChange={(option) => {
@@ -241,7 +244,7 @@ export function SettingsDialog({
                 <div
                   role="radiogroup"
                   aria-label={t("reader.theme")}
-                  className="grid grid-cols-4 gap-2"
+                  className="grid grid-cols-4 gap-2 max-[420px]:grid-cols-2"
                 >
                   {PAPER_SWATCHES.map((swatch) => {
                     const selected = theme === swatch.value;
@@ -252,8 +255,12 @@ export function SettingsDialog({
                         role="radio"
                         aria-checked={selected}
                         className={cn(
-                          "color-swatch flex cursor-pointer items-center justify-center gap-1.5 rounded-[13px] px-2.5 py-3 text-[13px] font-medium transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                          selected && "ring-2 ring-accent ring-offset-2 ring-offset-surface",
+                          "color-swatch flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[13px] px-2.5 py-3 text-[13px] font-medium transition-[transform,box-shadow,filter] duration-130 ease-[var(--ease-out)] hover:brightness-[0.98] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                          selected
+                            ? windows
+                              ? "ring-2 ring-accent ring-offset-2 ring-offset-paper hover:brightness-100"
+                              : "ring-2 ring-accent ring-offset-2 ring-offset-surface hover:brightness-100"
+                            : "hover:shadow-xs",
                         )}
                         style={{
                           backgroundColor: swatch.bg,
@@ -265,7 +272,7 @@ export function SettingsDialog({
                         }}
                       >
                         {selected && <CheckIcon className="size-3.5 shrink-0" />}
-                        <span>{t(`theme.${swatch.value}`)}</span>
+                        <span className="truncate">{t(`theme.${swatch.value}`)}</span>
                       </button>
                     );
                   })}
@@ -296,25 +303,26 @@ export function SettingsDialog({
                     {t("appearance.typography")}
                   </h3>
                   {!typographyDefault && (
-                    <button
-                      type="button"
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-ink2 transition-colors hover:bg-ink/6 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 rounded-full px-2.5 text-[12px]"
                       onClick={() => {
                         app.setPreferences(DEFAULT_TYPOGRAPHY_PREFERENCES);
                       }}
                     >
                       <RotateCcwIcon className="size-3" aria-hidden="true" />
                       <span>{t("appearance.resetTypography")}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
-                <div className="settings-group">
+                <div className="settings-group typography-settings">
                   <div className="settings-row flex-wrap">
                     <span className="text-[13px] font-medium text-ink">{t("appearance.font")}</span>
                     <div
                       role="radiogroup"
                       aria-label={t("appearance.font")}
-                      className="grid grid-cols-5 gap-1.5"
+                      className="grid max-w-full grid-cols-5 gap-1.5 max-[460px]:w-full max-[460px]:grid-cols-3"
                     >
                       {FONT_FAMILIES.map((family) => {
                         const selected = typography.fontFamily === family;
@@ -325,10 +333,12 @@ export function SettingsDialog({
                             role="radio"
                             aria-checked={selected}
                             className={cn(
-                              "flex min-w-[60px] cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-2 py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+                              "flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-2 py-1.5 transition-[transform,background-color,border-color,color] duration-130 ease-[var(--ease-out)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:min-w-[60px]",
                               selected
-                                ? "border-accent bg-accent-tint/70 text-ink"
-                                : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
+                                ? "border-accent bg-accent-tint/70 text-ink active:scale-100"
+                                : windows
+                                  ? "border-line bg-paper/70 text-ink2 hover:border-line-strong hover:bg-paper hover:text-ink"
+                                  : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
                             )}
                             onClick={() => {
                               app.setPreferences({ fontFamily: family });
@@ -336,12 +346,20 @@ export function SettingsDialog({
                           >
                             <span
                               className="text-[15px] leading-tight"
-                              style={{ fontFamily: FONT_STACKS[family] }}
+                              style={{
+                                fontFamily: windows
+                                  ? WINDOWS_FONT_STACKS[family]
+                                  : FONT_STACKS[family],
+                              }}
                             >
                               {t("appearance.fontPreview")}
                             </span>
-                            <span className="text-[11px] font-medium">
-                              {t(`appearance.font.${family}`)}
+                            <span className="max-w-full truncate text-[11px] font-medium">
+                              {t(
+                                windows
+                                  ? `appearance.windowsFont.${family}`
+                                  : `appearance.font.${family}`,
+                              )}
                             </span>
                           </button>
                         );
@@ -384,7 +402,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("appearance.lineHeight")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("appearance.lineHeight")}
                       value={typography.lineHeight}
                       onValueChange={(lineHeight) => {
@@ -400,7 +418,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("appearance.paragraphSpacing")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("appearance.paragraphSpacing")}
                       value={typography.paragraphSpacing}
                       onValueChange={(paragraphSpacing) => {
@@ -416,7 +434,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("appearance.letterSpacing")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("appearance.letterSpacing")}
                       value={typography.letterSpacing}
                       onValueChange={(letterSpacing) => {
@@ -432,7 +450,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("appearance.contentWidth")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("appearance.contentWidth")}
                       value={typography.contentWidth}
                       onValueChange={(contentWidth) => {
@@ -448,7 +466,7 @@ export function SettingsDialog({
                     <span className="text-[13px] font-medium text-ink">
                       {t("appearance.textAlign")}
                     </span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("appearance.textAlign")}
                       value={typography.textAlign}
                       onValueChange={(textAlign) => {
@@ -467,12 +485,12 @@ export function SettingsDialog({
 
               <section className="grid gap-2">
                 <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
-                  {t("settings.library")}
+                  {t(windows ? "library.title" : "settings.library")}
                 </h3>
                 <div className="settings-group">
                   <div className="settings-row">
                     <span className="text-[13px] font-medium text-ink">{t("library.layout")}</span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("library.layout")}
                       value={app.preferences.libraryLayout ?? "grid"}
                       onValueChange={(libraryLayout) => {
@@ -486,7 +504,7 @@ export function SettingsDialog({
                   </div>
                   <div className="settings-row">
                     <span className="text-[13px] font-medium text-ink">{t("library.size")}</span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("library.size")}
                       value={app.preferences.librarySize ?? "medium"}
                       onValueChange={(librarySize) => {
@@ -501,7 +519,7 @@ export function SettingsDialog({
                   </div>
                   <div className="settings-row">
                     <span className="text-[13px] font-medium text-ink">{t("library.sort")}</span>
-                    <SegmentedControl
+                    <PreferenceChoice
                       ariaLabel={t("library.sort")}
                       value={app.preferences.librarySort ?? "recent"}
                       onValueChange={(librarySort) => {
@@ -515,7 +533,19 @@ export function SettingsDialog({
                     />
                   </div>
                   <div className="settings-row">
-                    <p className="m-0 font-mono text-xs break-all text-ink2">{settings?.library}</p>
+                    {windows && (
+                      <span className="text-[13px] font-medium text-ink">
+                        {t("settings.library")}
+                      </span>
+                    )}
+                    <p
+                      className={cn(
+                        "m-0 font-mono text-xs break-all text-ink2",
+                        windows && "text-right",
+                      )}
+                    >
+                      {settings?.library}
+                    </p>
                   </div>
                 </div>
               </section>
@@ -533,13 +563,21 @@ export function SettingsDialog({
                   <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                     {t("settings.budget")}
                   </h3>
-                  <p className="m-0 text-xs text-ink2">{t("settings.budget.description")}</p>
+                  <p id="budget-mode-description" className="m-0 text-xs text-ink2">
+                    {t("settings.budget.description")}
+                  </p>
                 </div>
                 <div className="settings-group">
                   <div className="settings-row">
-                    <SegmentedControl
-                      fullWidth
+                    {windows && (
+                      <span className="text-[13px] font-medium text-ink">
+                        {t("settings.budget")}
+                      </span>
+                    )}
+                    <PreferenceChoice
+                      fullWidth={!windows}
                       ariaLabel={t("settings.budget")}
+                      ariaDescribedBy="budget-mode-description"
                       value={settings?.budget.mode}
                       disabled={settings === undefined}
                       onValueChange={(mode) => {
@@ -613,7 +651,7 @@ export function SettingsDialog({
                         <span className="text-[13px] font-medium text-ink">
                           {t("settings.budget.tokenTier")}
                         </span>
-                        <SegmentedControl
+                        <PreferenceChoice
                           ariaLabel={t("settings.budget.tokenTier")}
                           ariaDescribedBy="settings-token-budget-description"
                           value={tokenBudget}

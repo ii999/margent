@@ -1,12 +1,14 @@
 import type { ProfileEntry, ProfileEntryRequest } from "@margent/protocol";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
+import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { useT, type MessageKey } from "../i18n/i18n.js";
 import { useReaderMemory } from "../reader-memory.js";
+import { shell } from "../shell.js";
 
 const categories = ["knowledge", "style", "environment"] as const;
 const readProfile = async () => {
@@ -34,6 +36,7 @@ function EntryForm({
   cancel?: () => void;
 }) {
   const t = useT();
+  const categoryId = useId();
   const [category, setCategory] = useState<ProfileEntryRequest["category"]>(
     entry?.category ?? "knowledge",
   );
@@ -43,7 +46,7 @@ function EntryForm({
   const changed = entry !== undefined && (category !== entry.category || trimmed !== entry.text);
   return (
     <form
-      className="grid gap-2.5 rounded-[12px] border border-line bg-paper p-3 text-xs"
+      className="settings-panel grid gap-3 rounded-[12px] border border-line bg-paper p-3.5 text-xs"
       onSubmit={(event) => {
         event.preventDefault();
         void save({ category, text: trimmed }).then((saved) => {
@@ -52,23 +55,41 @@ function EntryForm({
       }}
     >
       <div className="grid gap-2.5 sm:grid-cols-[170px_1fr]">
-        <label className="grid gap-1 font-medium text-ink2">
-          {t("memory.category")}
-          <select
-            className="h-9 rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
-            value={category}
-            disabled={busy}
-            onChange={(event) => {
-              setCategory(event.target.value as ProfileEntryRequest["category"]);
-            }}
-          >
-            {categories.map((value) => (
-              <option key={value} value={value}>
-                {t(`memory.category.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+        {shell.usesWindowsChrome ? (
+          <div className="grid gap-1 font-medium text-ink2">
+            <label htmlFor={categoryId}>{t("memory.category")}</label>
+            <PreferenceSelect
+              id={categoryId}
+              ariaLabel={t("memory.category")}
+              fullWidth
+              value={category}
+              disabled={busy}
+              options={categories.map((value) => ({
+                value,
+                label: t(`memory.category.${value}`),
+              }))}
+              onValueChange={setCategory}
+            />
+          </div>
+        ) : (
+          <label className="grid gap-1 font-medium text-ink2">
+            {t("memory.category")}
+            <select
+              className="preference-select h-9 w-full rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
+              value={category}
+              disabled={busy}
+              onChange={(event) => {
+                setCategory(event.target.value as ProfileEntryRequest["category"]);
+              }}
+            >
+              {categories.map((value) => (
+                <option key={value} value={value}>
+                  {t(`memory.category.${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="grid gap-1 font-medium text-ink2">
           {t("memory.entryText")}
           <Input
@@ -186,7 +207,10 @@ export function MemorySettings({ connection }: { connection: Connection }) {
               </h4>
               <ul className="settings-group m-0 list-none p-0">
                 {entries.map((entry) => (
-                  <li key={entry.id} className="border-t border-line first:border-t-0">
+                  <li
+                    key={entry.id}
+                    className="settings-entry-item border-t border-line first:border-t-0"
+                  >
                     {editing === entry.id ? (
                       <div className="p-2.5">
                         <EntryForm
@@ -206,11 +230,11 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                         />
                       </div>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5 text-xs">
-                        <div className="min-w-0 flex-1 break-words text-ink">
+                      <div className="settings-row text-xs">
+                        <div className="min-w-0 flex-1 break-words text-[13px] text-ink">
                           {entry.text}
                           {entry.origin === "inferred" && (
-                            <div className="mt-0.5 text-[11px] text-ink3">
+                            <div className="mt-0.5 text-[11.5px] text-ink3">
                               {t("memory.inferred", {
                                 source:
                                   profile.value?.titles.get(entry.from?.sourceId ?? "") ??
@@ -219,26 +243,28 @@ export function MemorySettings({ connection }: { connection: Connection }) {
                             </div>
                           )}
                         </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 rounded-full"
-                          onClick={() => {
-                            setEditing(entry.id);
-                          }}
-                        >
-                          {t("memory.edit")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 rounded-full text-warn hover:text-warn"
-                          onClick={() => {
-                            setRemoval({ kind: "profile", id: entry.id, text: entry.text });
-                          }}
-                        >
-                          {t("patch.delete")}
-                        </Button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 rounded-full"
+                            onClick={() => {
+                              setEditing(entry.id);
+                            }}
+                          >
+                            {t("memory.edit")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 rounded-full text-warn hover:text-warn"
+                            onClick={() => {
+                              setRemoval({ kind: "profile", id: entry.id, text: entry.text });
+                            }}
+                          >
+                            {t("patch.delete")}
+                          </Button>
+                        </div>
                       </div>
                     )}
                   </li>

@@ -2,6 +2,7 @@ import { CheckIcon } from "lucide-react";
 import { DropdownMenu as MenuPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.js";
+import { isOverlayScrollbarTarget } from "./overlay-scrollbar.js";
 
 export const DropdownMenu = MenuPrimitive.Root;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
@@ -9,6 +10,8 @@ export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export function DropdownMenuContent({
   className,
   sideOffset = 6,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: ComponentProps<typeof MenuPrimitive.Content>) {
   return (
@@ -16,9 +19,23 @@ export function DropdownMenuContent({
       <MenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "margent-menu-content z-50 min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
+          "margent-menu-content z-[70] min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
           className,
         )}
+        onPointerDownOutside={(event) => {
+          if (isOverlayScrollbarTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onPointerDownOutside?.(event);
+        }}
+        onInteractOutside={(event) => {
+          if (isOverlayScrollbarTarget(event.target)) {
+            event.preventDefault();
+            return;
+          }
+          onInteractOutside?.(event);
+        }}
         {...props}
       />
     </MenuPrimitive.Portal>
