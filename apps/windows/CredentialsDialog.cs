@@ -191,11 +191,9 @@ internal sealed class CredentialsDialog
                         FontSize = 12.5,
                         Background = new SolidColorBrush(Colors.Transparent),
                     };
-                    removeBtn.Click += async (_, _) =>
+                    removeBtn.Click += (_, _) =>
                     {
-                        _store.RemoveBuiltInKey(provider.Id);
-                        await _onChanged();
-                        nextModalAction = () => Task.CompletedTask;
+                        nextModalAction = () => ApplyAsync(() => _store.RemoveBuiltInKey(provider.Id));
                         dialog?.Hide();
                     };
                     actions.Children.Add(removeBtn);
@@ -319,11 +317,9 @@ internal sealed class CredentialsDialog
                         FontSize = 12.5,
                         Background = new SolidColorBrush(Colors.Transparent),
                     };
-                    removeBtn.Click += async (_, _) =>
+                    removeBtn.Click += (_, _) =>
                     {
-                        _store.RemoveEndpoint(ep.Id);
-                        await _onChanged();
-                        nextModalAction = () => Task.CompletedTask;
+                        nextModalAction = () => ApplyAsync(() => _store.RemoveEndpoint(ep.Id));
                         dialog?.Hide();
                     };
                     actions.Children.Add(removeBtn);
@@ -423,13 +419,11 @@ internal sealed class CredentialsDialog
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Primary)
         {
-            _store.SaveBuiltInKey(provider.Id, passwordBox.Password);
-            await _onChanged();
+            await ApplyAsync(() => _store.SaveBuiltInKey(provider.Id, passwordBox.Password));
         }
         else if (result == ContentDialogResult.Secondary && hasExisting)
         {
-            _store.RemoveBuiltInKey(provider.Id);
-            await _onChanged();
+            await ApplyAsync(() => _store.RemoveBuiltInKey(provider.Id));
         }
     }
 
@@ -767,16 +761,49 @@ internal sealed class CredentialsDialog
         if (result == ContentDialogResult.Primary)
         {
             var finalDraft = BuildDraft();
-            var agreeing = _store.NeedsEndpointAgreement(finalDraft);
             var keyToSave = string.IsNullOrWhiteSpace(keyBox.Password) ? null : keyBox.Password.Trim();
-            _store.SaveEndpoint(finalDraft, keyToSave, agreeing: agreeing || !_store.NeedsEndpointAgreement(finalDraft));
-            await _onChanged();
+            // The primary button reads "Agree & save" whenever the origin still needs consent.
+            await ApplyAsync(() => _store.SaveEndpoint(finalDraft, keyToSave, agreeing: true));
         }
         else if (result == ContentDialogResult.Secondary && existing is not null)
         {
-            _store.RemoveEndpoint(existing.Id);
-            await _onChanged();
+            await ApplyAsync(() => _store.RemoveEndpoint(existing.Id));
         }
+    }
+
+    /// <summary>
+    /// Applies a credential store change and pushes the result to the running service. A refused
+    /// change is shown to the reader in its own dialog instead of closing as though it succeeded.
+    /// </summary>
+    private async Task ApplyAsync(Action change)
+    {
+        try
+        {
+            change();
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException
+            or IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.WriteLine(error.Message, "Margent credentials");
+            await ShowFailureAsync(error.Message);
+            return;
+        }
+        await _onChanged();
+    }
+
+    private async Task ShowFailureAsync(string detail)
+    {
+        var s = _strings();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _xamlRoot,
+            Title = s.CredentialsChangeFailed,
+            Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
+            CloseButtonText = s.Close,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        WindowsPalette.StyleDialog(dialog, _theme(), _highContrast());
+        await dialog.ShowAsync();
     }
 
     private static TextBlock SectionHeader(string text) => new()

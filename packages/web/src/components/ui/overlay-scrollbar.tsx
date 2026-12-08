@@ -200,6 +200,8 @@ export function isOverlayScrollbarTarget(target: EventTarget | null): boolean {
  * outside the main prose reading canvas (which uses ReadingScrubber).
  *
  * - Hidden at rest (opacity: 0, pointer-events: none) so it never shifts layout or blocks clicks.
+ * - While revealed only by scrolling, just the thumb accepts presses; the full rail (track
+ *   click-to-jump) is armed once the pointer hovers the edge.
  * - Reveals at a slim 3px width on scroll, widens to 5px on rail hover, and widens to 7px while
  *   actively dragged with 1:1 pointer capture (plus track click-to-jump).
  */
@@ -320,7 +322,10 @@ export function OverlayScrollbars() {
       rail.style.width = `${String(metrics.railWidth)}px`;
       rail.style.height = `${String(metrics.railHeight)}px`;
       rail.style.opacity = shown ? "1" : "0";
-      rail.style.pointerEvents = shown ? "auto" : "none";
+      // While only revealed by scrolling, only the thumb takes presses so controls beside the
+      // slim thumb keep their clicks. Hovering the edge (see evaluateHoverEdge) arms the whole rail.
+      rail.style.pointerEvents = expanded ? "auto" : "none";
+      thumb.style.pointerEvents = shown ? "auto" : "none";
       rail.style.cursor = instance.dragging ? "grabbing" : expanded ? "grab" : "default";
 
       track.style.opacity = expanded ? "1" : "0";

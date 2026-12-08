@@ -159,6 +159,7 @@ internal sealed class WindowsStrings
 
     // AI Model Credentials & Custom Endpoints
     public string ProvidersDialogTitle => IsChinese ? "模型提供商与 API 密钥" : "Model Providers & API Keys";
+    public string CredentialsChangeFailed => IsChinese ? "无法保存模型提供商设置" : "Margent could not save the model provider settings";
     public string ProvidersDialogSubtitle => IsChinese
         ? "密钥加密保存在当前 Windows 用户的凭据管理器中，仅通过本地进程管道传递给阅读服务。"
         : "API keys are encrypted in your Windows Credential Manager and never exposed to web pages or logs.";

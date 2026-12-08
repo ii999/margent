@@ -469,7 +469,14 @@ internal sealed class ModelCredentialsStore
             {
                 return new StoredProviderSettings();
             }
-            parsed.Endpoints.RemoveAll(e => !ModelEndpoint.IsValidId(e.Id));
+            parsed.AgreedProviders ??= [];
+            parsed.Endpoints ??= [];
+            parsed.AgreedOrigins ??= new(StringComparer.Ordinal);
+            parsed.KeyAccounts ??= new(StringComparer.Ordinal);
+            parsed.AgreedProviders.RemoveAll(id => id is null);
+            parsed.Endpoints.RemoveAll(e => e is null || !ModelEndpoint.IsValidId(e.Id)
+                || e.Name is null || e.BaseUrl is null || e.Models is null
+                || e.Models.Any(model => model is null || model.Id is null));
             foreach (var key in parsed.AgreedOrigins.Keys.Where(k => !ModelEndpoint.IsValidId(k)).ToArray())
             {
                 parsed.AgreedOrigins.Remove(key);
@@ -480,9 +487,14 @@ internal sealed class ModelCredentialsStore
             }
             return parsed;
         }
-        catch (Exception error)
+        catch (JsonException error)
         {
-            Trace.WriteLine(error.GetType().Name, "Margent model settings");
+            // Keep the unreadable file so the next write cannot silently erase its endpoints.
+            var preserved = $"{_settingsFile}.unreadable-{DateTime.UtcNow:yyyyMMddHHmmss}";
+            File.Move(_settingsFile, preserved, overwrite: true);
+            Trace.WriteLine(
+                $"model-providers.json could not be read ({error.Message}); it was moved to {preserved}.",
+                "Margent model settings");
             return new StoredProviderSettings();
         }
     }

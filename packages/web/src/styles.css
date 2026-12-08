@@ -845,14 +845,6 @@ body {
 .scrollbar-hidden {
   scrollbar-width: none;
 }
-@media not (forced-colors: active) {
-  * {
-    scrollbar-width: none;
-  }
-  *::-webkit-scrollbar {
-    display: none;
-  }
-}
 @supports not (scrollbar-width: none) {
   .reader-scroll::-webkit-scrollbar,
   .scrollbar-hidden::-webkit-scrollbar {

@@ -229,7 +229,7 @@ export function App() {
   };
   return (
     <TranslatorProvider value={t}>
-      <OverlayScrollbars />
+      {shell.usesWindowsChrome && <OverlayScrollbars />}
       {route.screen === "library" ? (
         <LibraryScreen app={context} findOpen={initialFindQuery !== undefined} />
       ) : (

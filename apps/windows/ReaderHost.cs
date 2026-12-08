@@ -54,6 +54,8 @@ internal sealed class ReaderHost
         })();
         """;
 
+    private const int MaximumMessageLength = 4_000_000;
+
     private readonly WebView2 _view;
     private readonly AppWindow _window;
     private readonly ReaderPreferences _preferences;
@@ -234,10 +236,6 @@ internal sealed class ReaderHost
 
         var origin = _origin;
         var navigation = _ready;
-        if (args.WebMessageAsJson.Length > 4_000_000)
-        {
-            return;
-        }
         using var document = JsonDocument.Parse(args.WebMessageAsJson);
         var envelope = document.RootElement;
         if (envelope.ValueKind != JsonValueKind.Object
@@ -252,20 +250,24 @@ internal sealed class ReaderHost
         object? value = null;
         try
         {
-            value = command.GetString() switch
+            // Oversized requests are refused with a null reply so the page's promise still settles.
+            if (args.WebMessageAsJson.Length <= MaximumMessageLength)
             {
-                "readerReady" => navigation?.TrySetResult(),
-                "getPreferences" => _preferences.Snapshot(),
-                "setPreferences" => SetPreferences(message),
-                "updateWindowsChrome" => UpdateWindowsChrome(message),
-                "toggleWindowsContents" => ToggleWindowsContents(),
-                "openCredentials" => OpenCredentials(StringProperty(message, "provider")),
-                "chooseFiles" => await ChooseFilesAsync(),
-                "chooseFolder" => await ChooseFolderAsync(),
-                "openExternal" => OpenExternal(StringProperty(message, "url")),
-                "saveFile" => await SaveFileAsync(message),
-                _ => null,
-            };
+                value = command.GetString() switch
+                {
+                    "readerReady" => navigation?.TrySetResult(),
+                    "getPreferences" => _preferences.Snapshot(),
+                    "setPreferences" => SetPreferences(message),
+                    "updateWindowsChrome" => UpdateWindowsChrome(message),
+                    "toggleWindowsContents" => ToggleWindowsContents(),
+                    "openCredentials" => OpenCredentials(StringProperty(message, "provider")),
+                    "chooseFiles" => await ChooseFilesAsync(),
+                    "chooseFolder" => await ChooseFolderAsync(),
+                    "openExternal" => OpenExternal(StringProperty(message, "url")),
+                    "saveFile" => await SaveFileAsync(message),
+                    _ => null,
+                };
+            }
         }
         catch (Exception error)
         {
