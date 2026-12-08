@@ -38,9 +38,10 @@ function SwatchDot({
       title={label}
       onClick={onSelect}
       className={cn(
-        "color-swatch group relative flex cursor-pointer items-center justify-center rounded-full border border-ink/18 transition-transform active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "color-swatch group relative flex cursor-pointer items-center justify-center rounded-full border border-ink/18 transition-[transform,box-shadow] duration-130 ease-[var(--ease-out)] hover:scale-[1.07] active:scale-[0.93] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         compact ? "size-6" : "size-7",
-        selected && "ring-2 ring-accent ring-offset-2 ring-offset-surface",
+        selected &&
+          "ring-2 ring-accent ring-offset-2 ring-offset-surface hover:scale-100 active:scale-100",
       )}
       style={{
         backgroundColor: color,

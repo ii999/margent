@@ -1,0 +1,42 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-desktop.yml"
+      - "apps/windows/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-*.yaml"
+      - "scripts/verify-service.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install workspace dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Build the x64 installer
+        run: ./apps/windows/BuildSupport/installer.ps1
+      - name: Verify the shared service
+        run: node scripts/verify-service.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: margent-windows-x64
+          path: |
+            apps/windows/build/installer/Margent-*-windows-x64.exe
+            apps/windows/build/installer/Margent-*-windows-x64.exe.sha256
+          if-no-files-found: error

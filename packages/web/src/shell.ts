@@ -134,9 +134,53 @@ export type ChromeState =
       readonly isFileSet: boolean;
     };
 
-/** Commands sent from the native macOS toolbar, popovers, or menus to the web core. */
+export interface WindowsLibraryState {
+  readonly screen: "library";
+  readonly showWebDialog: boolean;
+  readonly settingsOpen: boolean;
+  readonly filter: LibraryFilter;
+  readonly search: string;
+  readonly layout: LibraryLayout;
+  readonly size: LibrarySize;
+  readonly sort: LibrarySort;
+  readonly rows: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly detail: string;
+    readonly kindLabel: string;
+    readonly coverColor: string;
+    readonly coverPath?: string;
+  }[];
+  readonly message: string;
+  readonly emptyLibrary: boolean;
+  readonly canRetry: boolean;
+  readonly notices: readonly {
+    readonly id: number;
+    readonly text: string;
+    readonly canDismiss: boolean;
+  }[];
+}
+
+type WindowsReaderState = Extract<ChromeState, { screen: "reader" }> & {
+  readonly ready: boolean;
+  readonly overlayOpen?: boolean;
+  readonly page?: {
+    readonly label: string;
+    readonly canTurnBack: boolean;
+    readonly canTurnForward: boolean;
+  };
+};
+
+/** Commands sent from a desktop toolbar, popover, or menu to the web core. */
 export type ShellAction =
   | { readonly type: "navigateLibrary" }
+  | { readonly type: "openSource"; readonly sourceId: string }
+  | { readonly type: "showSourceDetails"; readonly sourceId: string }
+  | { readonly type: "openLibrarySettings" }
+  | { readonly type: "dismissLibraryPane" }
+  | { readonly type: "refreshLibrary" }
+  | { readonly type: "dismissImport"; readonly id: number }
+  | { readonly type: "importAddress"; readonly url: string }
   | { readonly type: "openChapter"; readonly chapterId: string; readonly blockId?: string }
   | { readonly type: "goBack" }
   | { readonly type: "openFolio"; readonly tab: FolioTab }
@@ -164,7 +208,8 @@ export type ShellAction =
   | { readonly type: "checkForUpdates" }
   | { readonly type: "setLibraryFilter"; readonly filter: LibraryFilter }
   | { readonly type: "setLibrarySearch"; readonly query: string }
-  | { readonly type: "import"; readonly kind: "file" | "folder" | "address" };
+  | { readonly type: "import"; readonly kind: "file" | "folder" | "address" }
+  | { readonly type: "importPaths"; readonly paths: readonly string[] };
 
 export interface NativeMenuItem {
   readonly id: string;
@@ -179,12 +224,18 @@ export interface NativeMenuItem {
 type Command =
   | { readonly command: "chooseFiles" }
   | { readonly command: "chooseFolder" }
+  | { readonly command: "readerReady" }
   | { readonly command: "getPreferences" }
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
   | { readonly command: "openExternal"; readonly url: string }
   | { readonly command: "openCredentials"; readonly provider?: string }
   | { readonly command: "openSettings"; readonly tab?: SettingsTab }
   | { readonly command: "updateChromeState"; readonly state: ChromeState }
+  | {
+      readonly command: "updateWindowsChrome";
+      readonly state: WindowsLibraryState | WindowsReaderState;
+    }
+  | { readonly command: "toggleWindowsContents" }
   | {
       readonly command: "showContextMenu";
       readonly items: readonly NativeMenuItem[];
@@ -210,6 +261,8 @@ interface MessageHandler {
 declare global {
   interface Window {
     webkit?: { messageHandlers?: { margent?: MessageHandler } };
+    /** Installed at document start by the Windows WebView2 host. */
+    __margentWindows?: MessageHandler;
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
     __margentNativeChrome?: boolean;
     /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
@@ -259,15 +312,20 @@ export function isEditing(): boolean {
 }
 
 function handler(): MessageHandler | undefined {
-  return window.webkit?.messageHandlers?.margent;
+  return window.webkit?.messageHandlers?.margent ?? window.__margentWindows;
 }
 
 let memoryPreferences: Preferences = {};
+let sentReaderReady = false;
 
 export const shell = {
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
     return handler() !== undefined && window.__margentNativeChrome === true;
+  },
+
+  get usesWindowsChrome(): boolean {
+    return window.__margentWindows !== undefined;
   },
 
   /** Whether the host translates native macOS trackpad/wheel gestures into `turnPage` actions. */
@@ -278,6 +336,14 @@ export const shell = {
   /** Whether the shell can select files and folders for import. */
   get canChooseFiles(): boolean {
     return handler() !== undefined;
+  },
+  /** Tell the Windows window it can reveal the reader after appearance has been applied. */
+  readerReady(): void {
+    const windows = window.__margentWindows;
+    if (windows !== undefined && !sentReaderReady) {
+      sentReaderReady = true;
+      void windows.postMessage({ command: "readerReady" });
+    }
   },
 
   /** Asks the reader for files to import. Resolves to no paths when the reader cancels. */
@@ -337,6 +403,14 @@ export const shell = {
   updateChromeState(state: ChromeState): void {
     if (!this.usesNativeChrome) return;
     void handler()?.postMessage({ command: "updateChromeState", state });
+  },
+
+  updateWindowsChrome(state: WindowsLibraryState | WindowsReaderState): void {
+    void window.__margentWindows?.postMessage({ command: "updateWindowsChrome", state });
+  },
+
+  toggleWindowsContents(): void {
+    void window.__margentWindows?.postMessage({ command: "toggleWindowsContents" });
   },
 
   /** Subscribes to commands sent from native macOS toolbar items, popovers, or menus. */
@@ -421,7 +495,7 @@ export const shell = {
 
   /** Whether the shell carries unsent measurement events from one page of the web core to the next. */
   get carriesMeasurements(): boolean {
-    return handler() !== undefined;
+    return window.webkit?.messageHandlers?.margent !== undefined;
   },
 
   /** The measurement events, as JSON, that the page before this one left unsent, or null. */
@@ -461,12 +535,28 @@ function parseAction(value: unknown): ShellAction | null {
   const type = record["type"];
   switch (type) {
     case "navigateLibrary":
+    case "openLibrarySettings":
+    case "dismissLibraryPane":
+    case "refreshLibrary":
     case "goBack":
     case "toggleChat":
     case "openCommandPalette":
     case "openFind":
     case "checkForUpdates":
       return { type };
+    case "openSource":
+    case "showSourceDetails": {
+      const sourceId = record["sourceId"];
+      return typeof sourceId === "string" ? { type, sourceId } : null;
+    }
+    case "importAddress": {
+      const url = record["url"];
+      return typeof url === "string" ? { type, url } : null;
+    }
+    case "dismissImport": {
+      const id = record["id"];
+      return typeof id === "number" && Number.isSafeInteger(id) ? { type, id } : null;
+    }
     case "openChapter": {
       const chapterId = record["chapterId"];
       const blockId = record["blockId"];
@@ -545,6 +635,10 @@ function parseAction(value: unknown): ShellAction | null {
         return { type, kind };
       }
       return null;
+    }
+    case "importPaths": {
+      const rawPaths = paths(record["paths"]);
+      return rawPaths.length > 0 ? { type, paths: rawPaths } : null;
     }
     default:
       return null;

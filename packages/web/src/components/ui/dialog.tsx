@@ -2,6 +2,7 @@ import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/utils.js";
+import { isOverlayScrollbarTarget } from "./overlay-scrollbar.js";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -19,6 +20,8 @@ export function DialogContent({
   closeLabel,
   size = "default",
   hideDefaultClose = false,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & {
   closeLabel: string;
@@ -35,6 +38,20 @@ export function DialogContent({
           DIALOG_WIDTHS[size],
           className,
         )}
+        onPointerDownOutside={(event) => {
+          if (isOverlayScrollbarTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onPointerDownOutside?.(event);
+        }}
+        onInteractOutside={(event) => {
+          if (isOverlayScrollbarTarget(event.target)) {
+            event.preventDefault();
+            return;
+          }
+          onInteractOutside?.(event);
+        }}
         {...props}
       >
         {children}
@@ -54,7 +71,7 @@ export function DialogContent({
 export function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
-      className={cn("text-[15px] font-semibold tracking-[-0.01em]", className)}
+      className={cn("margent-dialog-title text-[15px] font-semibold tracking-[-0.01em]", className)}
       {...props}
     />
   );

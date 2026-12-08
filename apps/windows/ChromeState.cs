@@ -1,0 +1,49 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+
+namespace Margent;
+
+public sealed record LibraryRow(string Id, string Title, string Detail, string KindLabel, string CoverColor, string? CoverPath)
+{
+    internal string Size { get; init; } = "medium";
+    public double CoverWidth => Size switch { "small" => 104, "large" => 160, _ => 132 };
+    public double CoverHeight => CoverWidth * 1.5;
+    public double TileWidth => CoverWidth + 32;
+    public double ShelfHeight => CoverHeight + 16;
+    public double TileHeight => ShelfHeight + 64;
+    public double CoverFontSize => Size switch { "small" => 13, "large" => 17, _ => 15 };
+    public double ThumbnailWidth => Size switch { "small" => 32, "large" => 48, _ => 40 };
+    public double ThumbnailHeight => ThumbnailWidth * 1.5;
+    public bool HasCover => !string.IsNullOrEmpty(CoverPath);
+    public SolidColorBrush CoverFill => new(WindowsPalette.ParseHex(CoverColor));
+    public SolidColorBrush CoverLightFill => new(WindowsPalette.Mix(WindowsPalette.ParseHex(CoverColor), WindowsPalette.ParseHex("#FFFFFF"), 0.86));
+    public SolidColorBrush CoverDarkFill => new(WindowsPalette.Mix(WindowsPalette.ParseHex(CoverColor), WindowsPalette.ParseHex("#000000"), 0.76));
+}
+
+public sealed record LibraryNotice(int Id, string Text, bool CanDismiss);
+
+internal sealed record LibraryChrome(
+    bool ShowWebDialog, bool SettingsOpen, string Filter, string Search, string Layout, string Size, string Sort,
+    LibraryRow[] Rows, string Message, bool CanRetry, bool EmptyLibrary, LibraryNotice[] Notices);
+
+internal sealed record ReadingChrome(
+    string Title, string[] Authors, string? ChapterId, bool Ready, bool ReadOnly,
+    bool CanGoBack, bool ChatOpen, string View, JsonElement Chapters, ReadingPage? Page,
+    int PatchCount = 0, int RuleCount = 0, int DetachedCount = 0, bool IsBook = false,
+    bool IsFileSet = false, bool OverlayOpen = false);
+
+internal sealed record ReadingPage(string Label, bool CanTurnBack, bool CanTurnForward);
+internal sealed record ReadingChapter(string Id, string Title, string? Path, ReadingHeading[] Headings);
+internal sealed record ReadingHeading(string BlockId, int Level, string Text);
+
+public sealed record OutlineEntry(string ChapterId, string? BlockId, string Title, string Detail, int Depth, bool IsChapter)
+{
+    public Thickness Indent => new(Depth * 14, 0, 0, 0);
+    public Visibility DetailVisibility => Detail.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    public double TitleOpacity => IsChapter ? 1.0 : 0.86;
+    public Windows.UI.Text.FontWeight TitleWeight => IsChapter
+        ? Microsoft.UI.Text.FontWeights.SemiBold
+        : Microsoft.UI.Text.FontWeights.Normal;
+    public double FontSize => IsChapter ? 13.5 : 13.0;
+}

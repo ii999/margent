@@ -77,6 +77,7 @@ export function ReaderChrome({
 }: ReaderChromeProps) {
   const t = useT();
 
+  if (shell.usesWindowsChrome) return null;
   if (shell.usesNativeChrome) {
     return <div className="top-edge-fade" aria-hidden="true" />;
   }

@@ -41,7 +41,7 @@ export function originLabel(source: SourceSummary): string {
       return source.origin.finalUrl;
     }
   }
-  return source.origin.path.split("/").filter(Boolean).at(-1) ?? source.origin.path;
+  return source.origin.path.split(/[/\\]/u).filter(Boolean).at(-1) ?? source.origin.path;
 }
 
 export function describeImportError(t: Translator, error: ImportError): string {

@@ -188,6 +188,40 @@ async function openRules(page: Page) {
   return list;
 }
 
+test("the Windows rule picker shows parameters for the selected kind", async ({
+  page,
+  context,
+}) => {
+  await library(context, [], { chapter: examples, agent: withModel });
+  await page.addInitScript(() => {
+    window.__margentWindows = {
+      postMessage: (message) =>
+        Promise.resolve(message.command === "getPreferences" ? { view: "scroll" } : null),
+    };
+  });
+  await open(page);
+  await select(page, "c1", 0, 5);
+  await page.getByRole("button", { name: "Make a rule" }).click();
+  const panel = page.getByRole("dialog", { name: "Make a rule" });
+  const kind = panel.getByRole("combobox", { name: "Kind" });
+  const language = panel.getByRole("combobox", { name: "Language", exact: true });
+  await expect(kind).toContainText("Code in another language");
+  await language.click();
+  await page.getByRole("listbox").getByRole("option", { name: "Rust", exact: true }).click();
+  await kind.click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: "Your values in examples", exact: true })
+    .click();
+  await expect(language).toHaveCount(0);
+  await kind.click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: "Code in another language", exact: true })
+    .click();
+  await expect(language).toContainText("Rust");
+});
+
 test("the rule list counts the blocks a rule's enabled patches modify in the current chapter", async ({
   page,
   context,

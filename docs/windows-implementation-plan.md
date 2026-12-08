@@ -38,6 +38,8 @@ Phase 3 delivers an internal reading preview. Phases 4 through 6 complete featur
 
 **Acceptance.** Each baseline operation has a named Windows owner and a reproducible check. The three layouts show which controls use XAML and which use Fluent UI React. The selection-to-explanation and citation-to-passage flows can each be traced from user input to a visible result.
 
+Use the [Windows parity baseline](windows-parity-baseline.md) for the comparison revision, operation matrix, layouts, and test recipes.
+
 ### 2. Start the service from an installed Windows application
 
 **Reuse.** Keep the service bundle, standard-input launch and credential messages, loopback HTTP and WebSocket interfaces, session cookie, and shutdown handshake. [macOS startup and recovery](../apps/macos/README.md) · [Service transport](../packages/service/src/transport.ts)

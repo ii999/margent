@@ -7,6 +7,7 @@
 
 import type { ReadingSearchHit } from "@margent/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
 import { Connection, type ConnectionState } from "./connection.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
@@ -114,6 +115,12 @@ export function App() {
     };
     window.addEventListener("keydown", keyDown);
     const unsubscribe = shell.onAction((action) => {
+      if (action.type === "dismissLibraryPane") {
+        // Use the topmost dialog's Escape handler, including its busy/dismissal guards.
+        (document.activeElement ?? document).dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+      }
       if (
         action.type === "openFind" &&
         !document.querySelector('[aria-modal="true"], dialog:modal')
@@ -198,10 +205,12 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language;
     applyAppearanceToRoot(document.documentElement, preferences);
-    applyTypographyToRoot(document.documentElement, preferences);
+    if (shell.usesWindowsChrome) document.documentElement.dataset["windowsReader"] = "";
+    applyTypographyToRoot(document.documentElement, preferences, shell.usesWindowsChrome);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";
+    if (preferences !== undefined) shell.readerReady();
   }, [language, preferences]);
 
   if (preferences === undefined) {
@@ -220,8 +229,9 @@ export function App() {
   };
   return (
     <TranslatorProvider value={t}>
+      {shell.usesWindowsChrome && <OverlayScrollbars />}
       {route.screen === "library" ? (
-        <LibraryScreen app={context} />
+        <LibraryScreen app={context} findOpen={initialFindQuery !== undefined} />
       ) : (
         <SourceReader
           key={route.sourceId}

@@ -18,6 +18,8 @@ import { call } from "../api.js";
 import type { Connection } from "../connection.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
+import { PreferenceSelect } from "../components/ui/preference-select.js";
+import { shell } from "../shell.js";
 import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import {
@@ -103,6 +105,7 @@ function RuleForm({
 }) {
   const t = useT();
   const id = useId();
+  const windows = shell.usesWindowsChrome;
   const kinds = KINDS.filter((kind) => offered(options, kind));
   const [kind, setKind] = useState<Kind | undefined>(kinds[0]);
   const [language, setLanguage] = useState<CodeLanguage | undefined>(options.codeTranslation[0]);
@@ -153,126 +156,197 @@ function RuleForm({
     >
       <fieldset className="grid gap-1.5">
         <legend className="mb-1 text-xs font-semibold text-ink2">{t("rules.kind")}</legend>
-        {kinds.map((option) => (
-          <div key={option} className="grid gap-1.5">
-            <label className="rule-option">
-              <input
-                type="radio"
-                name={`${id}-kind`}
-                checked={kind === option}
-                disabled={busy}
-                onChange={() => {
-                  setKind(option);
-                }}
-              />
-              {t(`rules.kind.${option}`)}
-            </label>
-            {kind === option && option === "codeTranslation" && (
-              <div className="rule-parameter">
-                <label htmlFor={`${id}-language`}>{t("rules.parameter.codeLanguage")}</label>
-                <select
-                  id={`${id}-language`}
-                  className={fieldClass}
-                  value={language}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setLanguage(event.target.value as CodeLanguage);
-                  }}
-                >
-                  {options.codeTranslation.map((key) => (
-                    <option key={key} value={key}>
-                      {CODE_LANGUAGES[key].name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {kind === option && option === "gloss" && (
-              <fieldset className="rule-parameter">
-                <legend className="sr-only">{t("rules.parameter.subjects")}</legend>
-                {GLOSS_SUBJECTS.map((subject) => (
-                  <label key={subject} className="rule-option">
-                    <input
-                      type="checkbox"
-                      checked={subjects.includes(subject)}
+        {windows && (
+          <PreferenceSelect
+            ariaLabel={t("rules.kind")}
+            value={kind}
+            disabled={busy}
+            options={kinds.map((value) => ({ value, label: t(`rules.kind.${value}`) }))}
+            onValueChange={setKind}
+          />
+        )}
+        {kinds
+          .filter((option) => !windows || option === kind)
+          .map((option) => (
+            <div key={option} className="grid gap-1.5">
+              {!windows && (
+                <label className="rule-option">
+                  <input
+                    type="radio"
+                    name={`${id}-kind`}
+                    checked={kind === option}
+                    disabled={busy}
+                    onChange={() => {
+                      setKind(option);
+                    }}
+                  />
+                  {t(`rules.kind.${option}`)}
+                </label>
+              )}
+              {kind === option && option === "codeTranslation" && (
+                <div className="rule-parameter">
+                  <label htmlFor={`${id}-language`}>{t("rules.parameter.codeLanguage")}</label>
+                  {windows ? (
+                    <PreferenceSelect
+                      id={`${id}-language`}
+                      ariaLabel={t("rules.parameter.codeLanguage")}
+                      fullWidth
+                      value={language}
                       disabled={busy}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setSubjects((current) =>
-                          checked
-                            ? GLOSS_SUBJECTS.filter(
-                                (entry) => entry === subject || current.includes(entry),
-                              )
-                            : current.filter((entry) => entry !== subject),
-                        );
-                      }}
+                      options={options.codeTranslation.map((key) => ({
+                        value: key,
+                        label: CODE_LANGUAGES[key].name,
+                      }))}
+                      onValueChange={setLanguage}
                     />
-                    {t(`rules.subjectOption.${subject}`)}
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {kind === option && option === "alongside" && (
-              <fieldset className="rule-parameter">
-                <legend className="sr-only">{t("rules.parameter.alongside")}</legend>
-                {(["translation", "paraphrase"] as const).map((value) => (
-                  <label key={value} className="rule-option">
-                    <input
-                      type="radio"
-                      name={`${id}-mode`}
-                      checked={mode === value}
-                      disabled={busy}
-                      onChange={() => {
-                        setMode(value);
-                      }}
-                    />
-                    {t(`rules.mode.${value}`)}
-                  </label>
-                ))}
-                {mode === "translation" && (
-                  <div className="grid gap-1">
-                    <label htmlFor={`${id}-target`}>
-                      {t("rules.parameter.translationLanguage")}
-                    </label>
+                  ) : (
                     <select
-                      id={`${id}-target`}
+                      id={`${id}-language`}
                       className={fieldClass}
-                      value={target}
+                      value={language}
                       disabled={busy}
                       onChange={(event) => {
-                        setTarget(event.target.value);
+                        setLanguage(event.target.value as CodeLanguage);
                       }}
                     >
-                      {translationTargets.map((tag) => (
-                        <option key={tag} value={tag}>
-                          {languageDisplayName(tag, t.language)}
+                      {options.codeTranslation.map((key) => (
+                        <option key={key} value={key}>
+                          {CODE_LANGUAGES[key].name}
                         </option>
                       ))}
                     </select>
-                  </div>
-                )}
-              </fieldset>
-            )}
-          </div>
-        ))}
+                  )}
+                </div>
+              )}
+              {kind === option && option === "gloss" && (
+                <fieldset className="rule-parameter">
+                  <legend className="sr-only">{t("rules.parameter.subjects")}</legend>
+                  {GLOSS_SUBJECTS.map((subject) => (
+                    <label key={subject} className="rule-option">
+                      <input
+                        type="checkbox"
+                        checked={subjects.includes(subject)}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setSubjects((current) =>
+                            checked
+                              ? GLOSS_SUBJECTS.filter(
+                                  (entry) => entry === subject || current.includes(entry),
+                                )
+                              : current.filter((entry) => entry !== subject),
+                          );
+                        }}
+                      />
+                      {t(`rules.subjectOption.${subject}`)}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {kind === option && option === "alongside" && (
+                <fieldset className="rule-parameter">
+                  <legend className={windows ? "mb-1" : "sr-only"}>
+                    {t("rules.parameter.alongside")}
+                  </legend>
+                  {windows ? (
+                    <PreferenceSelect
+                      ariaLabel={t("rules.parameter.alongside")}
+                      value={mode}
+                      disabled={busy}
+                      options={(["translation", "paraphrase"] as const).map((value) => ({
+                        value,
+                        label: t(`rules.mode.${value}`),
+                      }))}
+                      onValueChange={setMode}
+                    />
+                  ) : (
+                    (["translation", "paraphrase"] as const).map((value) => (
+                      <label key={value} className="rule-option">
+                        <input
+                          type="radio"
+                          name={`${id}-mode`}
+                          checked={mode === value}
+                          disabled={busy}
+                          onChange={() => {
+                            setMode(value);
+                          }}
+                        />
+                        {t(`rules.mode.${value}`)}
+                      </label>
+                    ))
+                  )}
+                  {mode === "translation" && (
+                    <div className="grid gap-1">
+                      <label htmlFor={`${id}-target`}>
+                        {t("rules.parameter.translationLanguage")}
+                      </label>
+                      {windows ? (
+                        <PreferenceSelect
+                          id={`${id}-target`}
+                          ariaLabel={t("rules.parameter.translationLanguage")}
+                          fullWidth
+                          value={target}
+                          disabled={busy}
+                          options={translationTargets.map((tag) => ({
+                            value: tag,
+                            label: languageDisplayName(tag, t.language),
+                          }))}
+                          onValueChange={setTarget}
+                        />
+                      ) : (
+                        <select
+                          id={`${id}-target`}
+                          className={fieldClass}
+                          value={target}
+                          disabled={busy}
+                          onChange={(event) => {
+                            setTarget(event.target.value);
+                          }}
+                        >
+                          {translationTargets.map((tag) => (
+                            <option key={tag} value={tag}>
+                              {languageDisplayName(tag, t.language)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+                </fieldset>
+              )}
+            </div>
+          ))}
       </fieldset>
       {scopeChoice === true && (
         <fieldset className="grid gap-1.5">
           <legend className="mb-1 text-xs font-semibold text-ink2">{t("rules.scope")}</legend>
-          {(["chapter", "document"] as const).map((value) => (
-            <label key={value} className="rule-option">
-              <input
-                type="radio"
-                name={`${id}-scope`}
-                checked={scope === value}
-                disabled={busy}
-                onChange={() => {
-                  setScope(value);
-                }}
-              />
-              {t(`rules.scope.${value}`)}
-            </label>
-          ))}
+          {windows ? (
+            <PreferenceSelect
+              ariaLabel={t("rules.scope")}
+              value={scope}
+              disabled={busy}
+              options={(["chapter", "document"] as const).map((value) => ({
+                value,
+                label: t(`rules.scope.${value}`),
+              }))}
+              onValueChange={setScope}
+            />
+          ) : (
+            (["chapter", "document"] as const).map((value) => (
+              <label key={value} className="rule-option">
+                <input
+                  type="radio"
+                  name={`${id}-scope`}
+                  checked={scope === value}
+                  disabled={busy}
+                  onChange={() => {
+                    setScope(value);
+                  }}
+                />
+                {t(`rules.scope.${value}`)}
+              </label>
+            ))
+          )}
         </fieldset>
       )}
       <WordingField value={wording} onChange={setWording} disabled={busy} />
@@ -677,22 +751,39 @@ function RuleEntry({
         >
           {t(rule.state === "active" ? "rules.pause" : "rules.resume")}
         </Button>
-        <div role="group" aria-label={t("rules.scope")} className="flex flex-wrap gap-1">
-          {scopes.map(({ key, scope, current }) => (
-            <Button
-              key={key}
-              size="sm"
-              variant={current ? "default" : "outline"}
-              aria-pressed={current}
-              disabled={scope === undefined}
-              onClick={() => {
-                if (!current && scope !== undefined) run(session.update(rule, { scope }));
-              }}
-            >
-              {t(`rules.scope.${key}`)}
-            </Button>
-          ))}
-        </div>
+        {shell.usesWindowsChrome ? (
+          <PreferenceSelect
+            ariaLabel={t("rules.scope")}
+            value={scopes.find((entry) => entry.current)?.key}
+            placeholder={scopeText}
+            options={scopes.map(({ key, scope }) => ({
+              value: key,
+              label: t(`rules.scope.${key}`),
+              disabled: scope === undefined,
+            }))}
+            onValueChange={(key) => {
+              const scope = scopes.find((entry) => entry.key === key)?.scope;
+              if (scope !== undefined) run(session.update(rule, { scope }));
+            }}
+          />
+        ) : (
+          <div role="group" aria-label={t("rules.scope")} className="flex flex-wrap gap-1">
+            {scopes.map(({ key, scope, current }) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={current ? "default" : "outline"}
+                aria-pressed={current}
+                disabled={scope === undefined}
+                onClick={() => {
+                  if (!current && scope !== undefined) run(session.update(rule, { scope }));
+                }}
+              >
+                {t(`rules.scope.${key}`)}
+              </Button>
+            ))}
+          </div>
+        )}
         <Button
           size="sm"
           variant="outline"

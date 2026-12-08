@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { call } from "../api.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
+import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
 import type { Connection } from "../connection.js";
 import { useT } from "../i18n/i18n.js";
 
@@ -66,7 +67,7 @@ export function ReadingFindDialog({
       ref={dialog}
       popover="auto"
       aria-labelledby={titleId}
-      className="fixed inset-auto top-14 right-3 z-50 m-0 max-h-[min(72vh,560px)] w-[min(430px,calc(100vw-24px))] overflow-auto overscroll-contain rounded-2xl border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)]"
+      className="fixed inset-auto top-14 right-3 z-50 m-0 max-h-[min(72vh,560px)] w-[min(430px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)] [&:is(:popover-open,[open])]:flex [&:is(:popover-open,[open])]:flex-col"
       onToggle={(event) => {
         if (event.newState === "closed") onClose();
       }}
@@ -78,7 +79,7 @@ export function ReadingFindDialog({
         }
       }}
     >
-      <div className="sticky top-0 z-1 grid gap-2 border-b border-line bg-surface px-3.5 py-3">
+      <div className="find-dialog-header z-10 grid shrink-0 gap-2 border-b border-line bg-surface px-3.5 py-3">
         <div className="flex items-center justify-between">
           <h2 id={titleId} className="m-0 text-sm font-semibold">
             {t(scope.sourceId ? "find.book" : "find.library")}
@@ -115,16 +116,21 @@ export function ReadingFindDialog({
           }}
         />
       </div>
-      <div ref={results}>
-        {needle !== "" && (
-          <FindResults
-            key={JSON.stringify([needle, revision])}
-            scope={scope}
-            query={needle}
-            onChoose={onChoose}
-          />
-        )}
-      </div>
+      <PopoverScrollArea
+        className="flex min-h-0 flex-1 flex-col"
+        viewportClassName="min-h-0 flex-1"
+      >
+        <div ref={results}>
+          {needle !== "" && (
+            <FindResults
+              key={JSON.stringify([needle, revision])}
+              scope={scope}
+              query={needle}
+              onChoose={onChoose}
+            />
+          )}
+        </div>
+      </PopoverScrollArea>
     </dialog>
   );
 }

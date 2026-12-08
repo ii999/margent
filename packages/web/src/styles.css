@@ -537,9 +537,6 @@ body {
   font: 13px/1.45 var(--font-sans);
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
-  transition:
-    background-color 200ms ease,
-    color 200ms ease;
 }
 
 /*
@@ -568,6 +565,10 @@ body {
   white-space: normal;
   word-break: normal;
   color: var(--ink);
+}
+
+[data-windows-reader] .doc {
+  --doc-mono: Consolas, "Microsoft YaHei", monospace;
 }
 
 .doc .blk {
@@ -1615,6 +1616,9 @@ body {
 @container reader (max-width: 600px) {
   .reader-page {
     padding-inline: 32px 20px;
+  }
+  .page-edge {
+    width: 20px;
   }
   .patch-comparison:not([hidden]) {
     grid-template-columns: minmax(0, 1fr);

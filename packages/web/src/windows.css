@@ -1,0 +1,938 @@
+/*
+ * Windows 11 Fluent 2 control plane for WebView2.
+ * Shares the native Segoe UI Variable / Microsoft YaHei UI type ramp, Acrylic-in-App floating
+ * surfaces, Fluent 2 SettingsCard & SelectorBar geometry, and compositor-only micro-transitions,
+ * while keeping the reading paper plane (`.doc`, `--paper`) completely untouched.
+ */
+:root[data-windows-reader] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --flyout-surface: var(--paper);
+  --flyout-acrylic: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--paper) 88%, var(--surface) 12%) 93%,
+    transparent
+  );
+  --flyout-card: var(--surface);
+  --flyout-ink: var(--ink);
+  --flyout-secondary: var(--ink2);
+  --flyout-stroke: color-mix(in srgb, var(--ink) 12%, transparent);
+  --flyout-stroke-strong: var(--line-strong);
+  --flyout-divider: color-mix(in srgb, var(--ink) 8%, transparent);
+  --flyout-rim: var(--glass-rim);
+  --flyout-shadow: var(--shadow), inset 0 1px 0 var(--flyout-rim);
+  --control-fill: color-mix(in srgb, var(--surface) 84%, var(--paper) 16%);
+  --control-fill-hover: var(--surface);
+  --control-fill-active: color-mix(in srgb, var(--chrome) 55%, var(--surface) 45%);
+  --control-stroke: color-mix(in srgb, var(--ink) 13%, transparent);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%235f5a52' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-windows-reader][data-theme="sepia"] {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%236d5e4b' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-windows-reader]:is([data-theme="dark"], [data-theme="oled"]) {
+  --flyout-acrylic: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--paper) 78%, var(--surface) 22%) 94%,
+    transparent
+  );
+  --flyout-stroke: color-mix(in srgb, var(--ink) 14%, transparent);
+  --flyout-divider: color-mix(in srgb, var(--ink) 9%, transparent);
+  --flyout-rim: rgb(255 255 255 / 9%);
+  --control-fill: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  --control-fill-hover: color-mix(in srgb, var(--ink) 10%, var(--surface));
+  --control-fill-active: color-mix(in srgb, var(--ink) 3.5%, var(--surface));
+  --control-stroke: color-mix(in srgb, var(--ink) 14%, transparent);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%23a9a398' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-windows-reader][data-theme="oled"] {
+  --flyout-stroke: rgb(255 255 255 / 16%);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%23a39d92' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+[data-windows-reader] body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+[data-windows-reader] body:has(.library-canvas),
+[data-windows-reader] .library-canvas {
+  background: var(--flyout-surface);
+}
+
+[data-windows-reader] .library-canvas::before {
+  display: none;
+}
+
+/* Hide native browser scrollbars outside forced-colors mode; OverlayScrollbars renders auto-hiding slim draggable thumbs. */
+@media not (forced-colors: active) {
+  [data-windows-reader] *:not(.reader-scroll) {
+    scrollbar-width: none;
+  }
+}
+
+/* Align ReadingScrubber vertically with the reading canvas (toolbar lives in WinUI above WebView2). */
+[data-windows-reader] [role="slider"] {
+  top: 16px;
+  bottom: 16px;
+}
+
+/* Remove oval/pill backings from inline badges, document action buttons, and scrubber tooltips. */
+[data-windows-reader] [data-scrubber-tooltip] {
+  border-radius: 6px;
+}
+
+[data-windows-reader] .chat-compose-box {
+  border-radius: 8px;
+}
+
+[data-windows-reader] .chat-send-button {
+  border-radius: 6px;
+}
+
+[data-windows-reader] .origin-badge,
+[data-windows-reader] .rule-paused {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 4px;
+  padding-inline: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader] .origin-badge:hover {
+    background: color-mix(in srgb, var(--author-tint) 65%, transparent);
+  }
+}
+
+[data-windows-reader]
+  :is(.doc button:not(.origin-badge, .chat-send-button), .patch-popover button) {
+  border-radius: 6px;
+  background: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader]
+    :is(.doc button:not(.origin-badge, .chat-send-button), .patch-popover button):hover:not(
+      :disabled
+    ) {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+}
+
+/* Shared Fluent 2 control-plane surface mapping harmonized with the active paper theme. */
+[data-windows-reader]
+  :is(
+    .fluent-flyout,
+    .margent-menu-content,
+    .margent-select-content,
+    .patch-popover,
+    dialog[popover],
+    .margent-dialog-content
+  ) {
+  --line: var(--flyout-stroke);
+  --line-strong: var(--flyout-stroke-strong);
+  --glass-inset: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--flyout-stroke);
+  border-radius: 8px;
+  box-shadow: var(--flyout-shadow);
+}
+
+/* Theme-matched translucent surface for floating reader flyouts & passage popovers. */
+[data-windows-reader]
+  :is(
+    .fluent-flyout,
+    .margent-menu-content,
+    .margent-select-content,
+    .patch-popover,
+    dialog[popover]
+  ) {
+  background: var(--flyout-acrylic);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  backdrop-filter: blur(20px) saturate(135%);
+}
+
+[data-windows-reader] .margent-dialog-content {
+  background: var(--flyout-surface);
+  backdrop-filter: none;
+  padding: 24px;
+  border-radius: 10px;
+  box-shadow: var(--flyout-shadow);
+}
+
+[data-windows-reader] .margent-dialog-content :is(.rule-entry, .patch-list-entry, .note-editor) {
+  background: var(--flyout-card);
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-windows-reader]
+    :is(
+      .fluent-flyout,
+      .margent-menu-content,
+      .margent-select-content,
+      .patch-popover,
+      dialog[popover]
+    ) {
+    background: var(--flyout-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+[data-windows-reader] dialog[popover] {
+  top: 10px;
+  right: 12px;
+}
+
+[data-windows-reader] .margent-dialog-overlay {
+  backdrop-filter: none;
+  background: var(--scrim);
+}
+
+/* Compositor-only entry motion without scale() on backdrop-filter surfaces (prevents WebView2 blur-pass reallocation flicker). */
+@media (prefers-reduced-motion: no-preference) {
+  [data-windows-reader] .selection-actions {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 120ms var(--ease-out),
+      transform 130ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+  }
+
+  [data-windows-reader] .patch-popover {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 125ms var(--ease-out),
+      transform 135ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+  }
+
+  [data-windows-reader] .chat-panel {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 145ms var(--ease-out),
+      transform 155ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  [data-windows-reader] body:not(:has(.library-canvas)) dialog[popover]:popover-open {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 125ms var(--ease-out),
+      transform 135ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
+  [data-windows-reader]
+    :is(.margent-select-content[data-state="open"], .margent-menu-content[data-state="open"]) {
+    animation: margent-win-menu-in 120ms var(--ease-out) both;
+  }
+
+  [data-windows-reader] .margent-dialog-content[data-state="open"] {
+    animation: margent-win-dialog-in 145ms var(--ease-out) both;
+  }
+
+  [data-windows-reader] .margent-dialog-overlay[data-state="open"] {
+    animation: margent-fade-in 135ms ease-out both;
+  }
+}
+
+@keyframes margent-win-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes margent-win-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* WinUI sizes and animates the Library side-sheet pane and its scrim; keep its primary dialog flush with no duplicate inner scrim flash. */
+[data-windows-reader]
+  body:has(.library-canvas)
+  .margent-dialog-overlay:nth-child(1 of .margent-dialog-overlay) {
+  display: none;
+  animation: none;
+}
+
+[data-windows-reader]
+  body:has(.library-canvas)
+  > .margent-dialog-content:nth-child(1 of .margent-dialog-content),
+[data-windows-reader] body:has(.library-canvas) dialog[popover] {
+  inset: 0;
+  --tw-translate-x: 0px;
+  --tw-translate-y: 0px;
+  translate: none;
+  transform: none;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  align-content: start;
+  background: var(--flyout-surface);
+  backdrop-filter: none;
+  border-width: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+  transition: none;
+}
+
+[data-windows-reader] dialog[popover] > .find-dialog-header {
+  background: var(--flyout-card);
+}
+
+[data-windows-reader] body:has(.library-canvas) dialog[popover] > .find-dialog-header {
+  background: var(--flyout-surface);
+}
+
+[data-windows-reader] .margent-dialog-content:has(> [role="tabpanel"]) {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+  overflow-y: hidden;
+}
+
+[data-windows-reader] .margent-dialog-content:has(> [role="tabpanel"]) > :first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--flyout-divider);
+}
+
+[data-windows-reader] .margent-dialog-content > [role="tabpanel"] {
+  align-content: start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin-inline: -4px;
+  padding: 6px 6px 18px 6px;
+}
+
+[data-windows-reader] .margent-dialog-title {
+  font: 600 20px/28px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+[data-windows-reader] .margent-dialog-content > .margent-dialog-title {
+  padding-inline-end: 32px;
+}
+
+/* Windows 11 Fluent 2 sentence-case SemiBold section headings inside Settings & Folio dialogs. */
+[data-windows-reader] .margent-dialog-content [role="tabpanel"] h3 {
+  font: 600 13.5px/18px var(--font-sans);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+
+/* Fluent 2 SettingsCard groups, panels, and rows. */
+[data-windows-reader] .settings-group,
+[data-windows-reader] .settings-panel {
+  background: var(--flyout-card);
+  border: 1px solid var(--flyout-stroke);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+}
+
+[data-windows-reader] .settings-group {
+  padding-block: 2px;
+}
+
+[data-windows-reader] .settings-entry-item {
+  border-top-width: 0;
+}
+
+[data-windows-reader] .settings-row {
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+[data-windows-reader]
+  .settings-group
+  > :is(.settings-row, .settings-disclosure, li)
+  + :is(.settings-row, .settings-disclosure, li) {
+  border-top: 1px solid var(--flyout-divider);
+}
+
+[data-windows-reader] .settings-row:has(> .toggle-switch) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+[data-windows-reader] .settings-row:has(> select, > .preference-select, > .color-choice),
+[data-windows-reader] .typography-settings .settings-row:not(:has(> [role="radiogroup"])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(52%, 11rem);
+  padding-block: 8px;
+  align-items: center;
+}
+
+[data-windows-reader] .settings-row.model-select-row:has(> select, > .preference-select) {
+  grid-template-columns: minmax(0, 1fr) min(64%, 17rem);
+}
+
+[data-windows-reader] .settings-row > :is(select, .preference-select):only-child {
+  grid-column: 2;
+}
+
+[data-windows-reader]
+  .typography-settings
+  .settings-row:not(:has(> [role="radiogroup"]))
+  > div:not(.color-choice) {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* TextBox / Input unification inside dialogs & popovers (uniform 4-sided 1px border, no bottom bar). */
+[data-windows-reader]
+  :is(.margent-dialog-content, dialog[popover])
+  input:not([type="checkbox"], [type="radio"]) {
+  height: 32px;
+  padding-inline: 10px;
+  border: 1px solid var(--control-stroke);
+  border-radius: 6px;
+  background-color: var(--control-fill);
+  color: var(--ink);
+  font: 400 13.5px/20px var(--font-sans);
+  box-shadow: none;
+  --tw-ring-shadow: 0 0 #0000;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader]
+    :is(.margent-dialog-content, dialog[popover])
+    input:not([type="checkbox"], [type="radio"]):hover:not(:disabled):not(:focus-visible) {
+    background-color: var(--control-fill-hover);
+    border-color: var(--flyout-stroke-strong);
+  }
+}
+
+[data-windows-reader]
+  :is(.margent-dialog-content, dialog[popover])
+  input:not([type="checkbox"], [type="radio"]):focus-visible {
+  background-color: var(--flyout-card);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--flyout-stroke-strong));
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  --tw-ring-shadow: 0 0 #0000;
+}
+
+/* Fluent 2 ComboBox / custom Radix Select trigger & dropdown menu surface. */
+button.preference-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 11px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--ink);
+  font: 400 13.5px/20px var(--font-sans);
+  cursor: pointer;
+  outline: none;
+}
+
+.preference-select-full {
+  width: 100%;
+}
+
+.preference-select-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.preference-select-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--ink2);
+  transition:
+    transform 150ms var(--ease-out),
+    color 120ms ease;
+}
+
+button.preference-select[data-state="open"] .preference-select-chevron {
+  transform: rotate(180deg);
+  color: var(--ink);
+}
+
+.margent-select-content {
+  min-width: max(var(--radix-select-trigger-width, 8.5rem), 8.5rem);
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: min(320px, var(--radix-select-content-available-height, 320px));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--menu-bg);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  transform-origin: var(--radix-select-content-transform-origin);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .margent-select-content[data-state="open"] {
+    animation: margent-pop-in 140ms var(--ease-out) both;
+  }
+}
+
+.margent-select-viewport {
+  padding: 4px;
+}
+
+.margent-select-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 12px 5px 30px;
+  border-radius: 6px;
+  font: 400 13.5px/20px var(--font-sans);
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
+}
+
+.margent-select-item[data-highlighted] {
+  background-color: color-mix(in srgb, var(--ink) 6.5%, transparent);
+}
+
+.margent-select-item[data-state="checked"] {
+  font-weight: 600;
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.margent-select-item[data-state="checked"][data-highlighted] {
+  background-color: color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+.margent-select-item[data-state="checked"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 4px;
+  top: calc(50% - 7px);
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.margent-select-indicator {
+  position: absolute;
+  inset-inline-start: 10px;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.margent-select-item[data-disabled] {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.margent-select-scroll-button {
+  display: flex;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink2);
+  cursor: default;
+}
+
+[data-windows-reader] button.preference-select {
+  border: 1px solid var(--control-stroke);
+  border-radius: 6px;
+  background-color: var(--control-fill);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+[data-windows-reader] select.preference-select,
+[data-windows-reader] :is(.margent-dialog-content, .fluent-flyout) select {
+  appearance: none;
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 11px 30px;
+  border: 1px solid var(--control-stroke);
+  border-radius: 6px;
+  color: var(--ink);
+  background-color: var(--control-fill);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  font: 400 13.5px/20px var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+[data-windows-reader] .preference-select:not(.preference-select-full) {
+  width: min(100%, 11rem);
+}
+
+[data-windows-reader] .settings-row :is(select, .preference-select) {
+  width: 100%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader]
+    :is(.preference-select, .margent-dialog-content select, .fluent-flyout select):hover:not(
+      :disabled
+    ) {
+    background-color: var(--control-fill-hover);
+    border-color: var(--flyout-stroke-strong);
+  }
+}
+
+[data-windows-reader]
+  :is(.preference-select, .margent-dialog-content select, .fluent-flyout select):active:not(
+    :disabled
+  ) {
+  background-color: var(--control-fill-active);
+}
+
+[data-windows-reader] button.preference-select[data-state="open"] {
+  background-color: var(--flyout-card);
+  border-color: var(--flyout-stroke-strong);
+  outline: none;
+}
+
+[data-windows-reader] button.preference-select:focus-visible {
+  background-color: var(--flyout-card);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--flyout-stroke-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+
+[data-windows-reader] button.preference-select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+[data-windows-reader] .margent-menu-content {
+  padding: 4px;
+}
+
+[data-windows-reader] .margent-menu-content [role^="menuitem"] {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font: 400 13.5px/20px var(--font-sans);
+}
+
+[data-windows-reader] .margent-menu-content [role^="menuitem"][data-highlighted] {
+  background-color: color-mix(in srgb, var(--ink) 6.5%, transparent);
+}
+
+[data-windows-reader] .margent-menu-content [role="menuitemcheckbox"][data-state="checked"] {
+  font-weight: 600;
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+[data-windows-reader] select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+[data-windows-reader] select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+[data-windows-reader] select option {
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+[data-windows-reader] .color-choice {
+  position: relative;
+}
+
+[data-windows-reader] .color-choice select {
+  padding-inline-start: 30px;
+}
+
+[data-windows-reader] .current-color {
+  position: absolute;
+  inset-inline-start: 10px;
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--flyout-stroke-strong);
+  border-radius: 50%;
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 25%);
+  pointer-events: none;
+}
+
+[data-windows-reader] .rule-parameter {
+  margin-inline-start: 0;
+}
+
+[data-windows-reader] .settings-row > span:has(+ .color-choice),
+[data-windows-reader] .settings-row > span:has(+ .preference-select) {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Concentric Fluent 2 6px control corner radii & tactile press feedback. */
+[data-windows-reader]
+  :is(.margent-button, .glass-inset, .segmented, .segmented-item, [role^="menuitem"]),
+[data-windows-reader]
+  .margent-dialog-content
+  :is(input, select, textarea, button[aria-label]:not(.color-swatch, .toggle-switch)) {
+  border-radius: 6px;
+}
+
+[data-windows-reader] .margent-button {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 120ms var(--ease-out);
+}
+
+[data-windows-reader] .margent-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Fluent 2 SelectorBar / Segmented Tabs. */
+[data-windows-reader] .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+[data-windows-reader] .segmented-item {
+  position: relative;
+  min-height: 32px;
+  font: 400 13.5px/20px var(--font-sans);
+  padding: 5px 11px;
+}
+
+[data-windows-reader] .segmented-item[data-active="true"] {
+  font-weight: 600;
+}
+
+[data-windows-reader] .segmented-item[data-active="true"]:active:not(:disabled) {
+  transform: none;
+}
+
+[data-windows-reader] .segmented-item::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  width: 16px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  transform: scaleX(0.45);
+  transition:
+    opacity 140ms ease,
+    transform 160ms var(--ease-out);
+}
+
+[data-windows-reader] .segmented-item[data-active="true"]::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+[data-windows-reader] .segmented[role="tablist"] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  gap: 4px;
+}
+
+@media (max-width: 580px) {
+  [data-windows-reader] .margent-dialog-content .segmented[role="tablist"] {
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader] [role="tablist"] .segmented-item:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  }
+}
+
+[data-windows-reader] [role="tablist"] .segmented-item[data-active="true"] {
+  background: var(--glass-inset);
+  box-shadow: none;
+}
+
+/* Authentic Fluent 2 ToggleSwitch physics (fixes macOS thumb active width/offset conflict). */
+[data-windows-reader] .toggle-switch {
+  width: 40px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--flyout-secondary);
+  background: transparent;
+}
+
+[data-windows-reader] .toggle-switch::after {
+  width: 12px;
+  height: 12px;
+  top: 3px;
+  left: 3px;
+  background: var(--flyout-secondary);
+  box-shadow: none;
+  transition:
+    transform 150ms var(--ease-out),
+    width 130ms var(--ease-out),
+    height 130ms var(--ease-out),
+    top 130ms var(--ease-out),
+    left 130ms var(--ease-out),
+    background-color 130ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-windows-reader] .toggle-switch:hover:not(:disabled)::after {
+    width: 14px;
+    height: 14px;
+    top: 2px;
+    left: 2px;
+  }
+
+  [data-windows-reader] .toggle-switch[aria-checked="true"]:hover:not(:disabled)::after {
+    transform: translateX(20px);
+  }
+}
+
+[data-windows-reader] .toggle-switch:active:not(:disabled)::after {
+  width: 17px;
+  height: 14px;
+  top: 2px;
+  left: 2px;
+  background: var(--flyout-secondary);
+  box-shadow: none;
+}
+
+[data-windows-reader] .toggle-switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+[data-windows-reader] .toggle-switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+  background: var(--accent-fg);
+}
+
+[data-windows-reader] .toggle-switch[aria-checked="true"]:active:not(:disabled)::after {
+  transform: translateX(17px);
+  background: var(--accent-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-windows-reader]
+    :is(
+      .margent-button,
+      .segmented-item,
+      .segmented-item::after,
+      .selection-actions,
+      .patch-popover,
+      .chat-panel
+    ),
+  [data-windows-reader] .toggle-switch::after {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-windows-reader]
+    :is(
+      .fluent-flyout,
+      .margent-menu-content,
+      .margent-select-content,
+      .patch-popover,
+      dialog[popover],
+      .margent-dialog-content,
+      .settings-group
+    ) {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    backdrop-filter: none;
+  }
+
+  [data-windows-reader] button.preference-select,
+  [data-windows-reader] select.preference-select,
+  [data-windows-reader] :is(.margent-dialog-content, .fluent-flyout) select {
+    border-color: ButtonText;
+  }
+
+  [data-windows-reader] .segmented-item[data-active="true"]::after,
+  [data-windows-reader] .toggle-switch::after {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  [data-windows-reader] .toggle-switch[aria-checked="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  [data-windows-reader] .toggle-switch[aria-checked="true"]::after {
+    background: HighlightText;
+  }
+}

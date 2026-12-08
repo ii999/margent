@@ -1,0 +1,90 @@
+<Application
+    x:Class="Margent.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <SolidColorBrush x:Key="MargentAccentBrush" Color="#1C6E77" />
+            <SolidColorBrush x:Key="MargentAccentForegroundBrush" Color="#FAF8F3" />
+            <SolidColorBrush x:Key="MargentAccentTintBrush" Color="#E5F2F2" />
+            <SolidColorBrush x:Key="MargentAccentLineBrush" Color="#38929B" />
+            <SolidColorBrush x:Key="MargentPaperBrush" Color="#FAF8F3" />
+            <SolidColorBrush x:Key="MargentSurfaceBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MargentChromeBrush" Color="#F1EDE4" />
+            <SolidColorBrush x:Key="MargentFlyoutBrush" Color="#FBF9F5" />
+            <SolidColorBrush x:Key="MargentInkBrush" Color="#1E1C19" />
+            <SolidColorBrush x:Key="MargentSecondaryInkBrush" Color="#5F5A52" />
+            <SolidColorBrush x:Key="MargentStrokeBrush" Color="#1F1E1C19" />
+            <SolidColorBrush x:Key="MargentDividerBrush" Color="#141E1C19" />
+            <SolidColorBrush x:Key="MargentScrimBrush" Color="#3E1C1812" />
+            <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+
+            <Style x:Key="MargentFlyoutPresenterStyle" TargetType="FlyoutPresenter">
+                <Setter Property="Background" Value="{StaticResource MargentFlyoutBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource MargentInkBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MargentStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+            </Style>
+
+            <Style x:Key="MargentMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter">
+                <Setter Property="Background" Value="{StaticResource MargentFlyoutBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource MargentInkBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MargentStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="4" />
+            </Style>
+
+            <Style x:Key="MargentToolbarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="8,6" />
+                <Setter Property="MinWidth" Value="34" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="MargentToolbarToggleButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="8,6" />
+                <Setter Property="MinWidth" Value="34" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="MargentBookTileContainerStyle" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                <Setter Property="Margin" Value="6,6,6,10" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            </Style>
+
+            <Style x:Key="MargentBookRowContainerStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="Margin" Value="0,2" />
+                <Setter Property="Padding" Value="8,4" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+
+            <Style x:Key="MargentOutlineItemContainerStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="Margin" Value="0,1" />
+                <Setter Property="Padding" Value="10,2" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

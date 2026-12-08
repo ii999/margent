@@ -1,5 +1,43 @@
 # Windows development checks
 
+## Building the desktop preview
+
+Use Windows 11 x64, the .NET 10 SDK or newer, the Windows SDK, and the Evergreen WebView2 Runtime. Install the workspace's pinned pnpm version and use x64 Node.js. From the repository root in PowerShell:
+
+```powershell
+pnpm install --frozen-lockfile
+./apps/windows/BuildSupport/build.ps1
+```
+
+This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private copy of Node.js and the shared reader in `apps/windows/build/Debug`. WinUI hosts the library, import controls, chapter outline, reading toolbar, and page controls. The shared WebView2 surface renders the document and handles passage actions.
+
+### Checking the desktop preview
+
+1. Create an isolated Debug profile and turn on logging before launch:
+
+   ```powershell
+   $env:MARGENT_DATA_FOLDER = Join-Path ([System.IO.Path]::GetTempPath()) "margent-$([Guid]::NewGuid())"
+   $env:MARGENT_WINDOWS_LOG = "$env:MARGENT_DATA_FOLDER.log"
+   $app = Start-Process (Resolve-Path 'apps/windows/build/Debug/Margent.exe').Path -PassThru
+   ```
+
+2. Wait for the library to open. Launch the same EXE again with the same environment, while the first window is minimized. Confirm the original window is restored and the second process exits. The log should contain one active service PID and an assigned loopback port. A request from PowerShell to that port without a cookie must return HTTP 403.
+3. Import a Markdown fixture from a path with spaces and Chinese characters and an EPUB from the [import corpus](../packages/service/corpus/README.md). Exercise **Books** and **Documents**, search by title, change the sort order, and switch between **Grid** and **List**. Check a Markdown folder and a web page through their respective native import entries.
+4. Open the EPUB, navigate from **Contents**, switch between **Scroll** and **Pages**, and use the page buttons. Open the mixed Chinese and English Markdown fixture, change its typeface and size in **Appearance**, and resize the window. Select **Dark** and jump to a heading. After the position is saved, stop only the service PID in the log. Confirm a new PID and an authenticated events connection, the same passage reopens, and the dark appearance is restored.
+5. Close the window with Alt+F4 and check that the last logged service PID has exited. Relaunch and reopen the same document to verify the saved passage. Preserve the log and let the Debug profile sit separately from your installed library. Release builds store data in `%LOCALAPPDATA%\Margent`.
+
+### Building the installer
+
+Install Inno Setup 6.3 or newer, then run:
+
+```powershell
+./apps/windows/BuildSupport/installer.ps1
+```
+
+Pass `-CompilerPath` if the compiler is in a custom location. The script builds the Release payload and writes an unsigned per-user EXE and SHA-256 checksum in `apps/windows/build/installer`. The installer provisions Evergreen WebView2 when it is missing and needs network access for that step. The Windows desktop GitHub Actions workflow builds the same files on an x64 runner and attaches them to the workflow run.
+
+Use a disposable standard-user Windows 11 x64 image for installation checks. Start with an image with no developer tools and repeat on an image without WebView2 to cover provisioning. Install, launch from Start, import a fixture, close, and uninstall in Windows Settings. The uninstaller removes the application from `%LOCALAPPDATA%\Programs\Margent`. Reinstall and confirm the fixture remains in the retained library. For the later signed release, run the [installer qualification checks](windows-implementation-plan.md#7-qualify-and-distribute-the-installer).
+
 ## Running the service check
 
 Use Windows 11 x64 with Visual Studio's WinUI application development workload, the Windows SDK, and WebView2. Use the Node.js version range and pnpm version in the workspace's `package.json`. Run these commands from the repository root in PowerShell:

@@ -36,7 +36,8 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
-import { useT } from "../i18n/i18n.js";
+import { Switch } from "../components/ui/switch.js";
+import { useT, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { isBookKind } from "../reader/view-mode.js";
 import {
@@ -129,14 +130,16 @@ const EAGER_COVER_COUNT: Readonly<Record<LibraryLayout, Readonly<Record<LibraryS
   list: { small: 12, medium: 8, large: 6 },
 };
 
-export function LibraryScreen({ app }: { app: AppContext }) {
+export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: boolean }) {
   const t = useT();
+  const { setNotice } = app;
   const [sources, setSources] = useState<SourceSummary[] | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
   const [displayOpen, setDisplayOpen] = useState(false);
   const [removing, setRemoving] = useState<SourceSummary | undefined>();
+  const [detailsId, setDetailsId] = useState<string>();
   const [feedback, setFeedback] = useState<CardFeedback | undefined>();
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [search, setSearch] = useState("");
@@ -174,7 +177,8 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const runImport = useCallback(
     (input: ImportInput) => {
       const id = nextOutcomeId++;
-      const label = input.kind === "address" ? input.url : (input.path.split("/").at(-1) ?? "");
+      const label =
+        input.kind === "address" ? input.url : (input.path.split(/[/\\]/u).at(-1) ?? "");
       setOutcomes((current) => [{ id, label, state: "running" }, ...current]);
       const finish = (update: Partial<ImportOutcome>): void => {
         setOutcomes((current) =>
@@ -233,11 +237,36 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           if (action.kind === "address") setDialog("address");
           else void chooseAndImport(action.kind);
           break;
+        case "importPaths":
+          for (const path of action.paths) {
+            runImport({ kind: "path", path });
+          }
+          break;
+        case "importAddress":
+          runImport({ kind: "address", url: action.url });
+          break;
+        case "openSource":
+          if (sources?.some((source) => source.id === action.sourceId))
+            navigate({ screen: "reader", sourceId: action.sourceId });
+          break;
+        case "showSourceDetails":
+          setDetailsId(action.sourceId);
+          break;
+        case "openLibrarySettings":
+          setDialog("settings");
+          break;
+        case "refreshLibrary":
+          load();
+          break;
+        case "dismissImport":
+          if (action.id === 0) setNotice(undefined);
+          else setOutcomes((current) => current.filter((outcome) => outcome.id !== action.id));
+          break;
         default:
           break;
       }
     });
-  }, [chooseAndImport]);
+  }, [chooseAndImport, load, runImport, setNotice, sources]);
 
   const requestRemove = useCallback(
     async (source: SourceSummary) => {
@@ -285,14 +314,77 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   }, [sources, filter, search, sort, t.language]);
 
   const usesNative = shell.usesNativeChrome;
+  const windows = shell.usesWindowsChrome;
+  const details = sources?.find((source) => source.id === detailsId);
+  useEffect(() => {
+    if (!windows) return;
+    shell.updateWindowsChrome({
+      screen: "library",
+      showWebDialog:
+        dialog !== undefined || details !== undefined || removing !== undefined || findOpen,
+      settingsOpen: dialog === "settings",
+      filter,
+      search,
+      layout,
+      size,
+      sort,
+      rows: (visibleSources ?? []).map((source) => ({
+        id: source.id,
+        title: source.title,
+        detail: [...source.authors, kindLabel(t, source.kind)].filter(Boolean).join(" · "),
+        kindLabel: kindLabel(t, source.kind),
+        coverColor: coverColor(source.id),
+        ...(source.cover === undefined
+          ? {}
+          : { coverPath: assetPath(source.id, source.versionId, source.cover) }),
+      })),
+      message: loadFailed
+        ? t("library.loadFailed")
+        : sources?.length === 0
+          ? t("library.empty.title")
+          : visibleSources?.length === 0
+            ? t("library.noMatches")
+            : "",
+      canRetry: loadFailed,
+      emptyLibrary: !loadFailed && sources?.length === 0,
+      notices: [
+        ...(app.notice === undefined ? [] : [{ id: 0, text: app.notice, canDismiss: true }]),
+        ...outcomes.map((outcome) => {
+          const { text, warnings } = describeOutcome(t, outcome);
+          return {
+            id: outcome.id,
+            text: [text, ...warnings].join("\n"),
+            canDismiss: outcome.state === "done",
+          };
+        }),
+      ],
+    });
+  }, [
+    windows,
+    dialog,
+    details,
+    removing,
+    findOpen,
+    filter,
+    search,
+    layout,
+    size,
+    sort,
+    visibleSources,
+    loadFailed,
+    sources?.length,
+    outcomes,
+    app.notice,
+    t,
+  ]);
   const hasTopBanner =
     app.connectionState !== "connected" || app.notice !== undefined || outcomes.length > 0;
 
   return (
-    <div className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
-      <div className="top-edge-fade" aria-hidden="true" />
+    <div className="library-canvas paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+      {!windows && <div className="top-edge-fade" aria-hidden="true" />}
 
-      {!usesNative && (
+      {!usesNative && !windows && (
         <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-5 py-2.5 select-none">
           <div className="pointer-events-auto flex items-center gap-3">
             <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink">
@@ -410,7 +502,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
         </header>
       )}
 
-      {!usesNative && (
+      {!usesNative && !windows && (
         <LibraryDisplayPopover
           open={displayOpen}
           layout={layout}
@@ -425,7 +517,10 @@ export function LibraryScreen({ app }: { app: AppContext }) {
         />
       )}
 
-      <main className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[74px] pb-14 sm:px-9">
+      <main
+        hidden={windows}
+        className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[74px] pb-14 sm:px-9"
+      >
         {usesNative && <h1 className="sr-only">{t("library.title")}</h1>}
 
         <div
@@ -503,7 +598,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           <p className="mt-16 text-center text-[13.5px] text-ink3">{t("library.noMatches")}</p>
         )}
 
-        {visibleSources !== undefined && visibleSources.length > 0 && (
+        {!windows && visibleSources !== undefined && visibleSources.length > 0 && (
           <ul
             data-layout={layout}
             data-size={size}
@@ -589,6 +684,18 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           setDialog(open ? "settings" : undefined);
         }}
       />
+      {windows && details !== undefined && (
+        <WindowsSourceDetailsDialog
+          source={details}
+          onClose={() => {
+            setDetailsId(undefined);
+          }}
+          onRemove={(source) => {
+            setDetailsId(undefined);
+            void requestRemove(source);
+          }}
+        />
+      )}
       {removing !== undefined && (
         <RemoveSourceDialog
           source={removing}
@@ -602,6 +709,221 @@ export function LibraryScreen({ app }: { app: AppContext }) {
         />
       )}
     </div>
+  );
+}
+
+/** Purpose-built Fluent 2 side-sheet inspector for a library source on Windows. */
+function WindowsSourceDetailsDialog({
+  source,
+  onClose,
+  onRemove,
+}: {
+  source: SourceSummary;
+  onClose: () => void;
+  onRemove: (source: SourceSummary) => void;
+}) {
+  const t = useT();
+  const [scanning, setScanning] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [failedCoverSrc, setFailedCoverSrc] = useState<string | undefined>();
+  const [inlineNotice, setInlineNotice] = useState<CardFeedback | undefined>();
+
+  const own = source.trust === "ownWriting";
+  const scanLabel = own ? undefined : describeScanStatus(t, source.scan);
+  const canScan = !own && (source.scan.state === "notScanned" || source.scan.state === "failed");
+  const scanNeedsAttention =
+    !own &&
+    (source.scan.state === "failed" ||
+      (source.scan.state === "complete" && source.scan.flagged > 0));
+  const origin = originLabel(source);
+  const dateLine =
+    source.updatedAt === undefined
+      ? t("library.importedDate", { date: t.date(source.importedAt) })
+      : t("library.updatedDate", { date: t.date(source.updatedAt) });
+  const coverSrc =
+    source.cover === undefined ? undefined : assetPath(source.id, source.versionId, source.cover);
+  const showCoverImage = coverSrc !== undefined && failedCoverSrc !== coverSrc;
+
+  const runScan = async (): Promise<void> => {
+    setScanning(true);
+    setInlineNotice(undefined);
+    try {
+      await call("scanSource", { sourceId: source.id }, null);
+    } catch (error) {
+      setInlineNotice({ kind: "error", text: describeScanError(t, error) });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const runUpdateCheck = async (): Promise<void> => {
+    setCheckingUpdate(true);
+    setInlineNotice(undefined);
+    try {
+      const text = await checkForUpdate(t, source);
+      setInlineNotice({ kind: "status", text });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent closeLabel={t("action.close")} className="gap-5">
+        <div className="pr-8">
+          <DialogTitle>{source.title}</DialogTitle>
+          <DialogDescription className="mt-1">
+            {[...source.authors, kindLabel(t, source.kind)].filter(Boolean).join(" · ")}
+          </DialogDescription>
+        </div>
+
+        <div className="flex items-start gap-4 rounded-[8px] border border-line bg-surface p-3.5">
+          {showCoverImage ? (
+            <div className="source-cover relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-[3px_6px_6px_3px] bg-chrome">
+              <img
+                src={coverSrc}
+                alt=""
+                decoding="async"
+                onError={() => {
+                  setFailedCoverSrc(coverSrc);
+                }}
+                className="block h-full w-full object-cover"
+              />
+              <span
+                className="source-cover-sheen pointer-events-none absolute inset-0"
+                aria-hidden="true"
+              />
+            </div>
+          ) : (
+            <div
+              aria-hidden="true"
+              className="source-cover relative flex aspect-[2/3] w-16 shrink-0 flex-col justify-between overflow-hidden rounded-[3px_6px_6px_3px] p-2"
+              style={{
+                background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
+              }}
+            >
+              <span className="mt-1 block h-px w-3/4 bg-white/45" />
+              <span className="mb-1 block h-px w-1/2 bg-white/30" />
+              <span
+                className="source-cover-sheen pointer-events-none absolute inset-0"
+                aria-hidden="true"
+              />
+            </div>
+          )}
+
+          <div className="grid min-w-0 flex-1 gap-1.5 text-[12.5px] leading-snug">
+            <span className="break-all font-medium text-ink" title={origin}>
+              {origin}
+            </span>
+            <span className="text-ink2">{dateLine}</span>
+            {scanLabel !== undefined && (
+              <span className={scanNeedsAttention ? "font-medium text-warn" : "text-ink2"}>
+                {scanLabel}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="prominent"
+            size="sm"
+            onClick={() => {
+              onClose();
+              navigate({ screen: "reader", sourceId: source.id });
+            }}
+          >
+            <BookOpenIcon className="size-3.5" />
+            {t("library.open")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={checkingUpdate}
+            onClick={() => {
+              void runUpdateCheck();
+            }}
+          >
+            <RefreshCwIcon className={cn("size-3.5", checkingUpdate && "animate-spin")} />
+            {t("update.check")}
+          </Button>
+          {canScan && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={scanning}
+              onClick={() => {
+                void runScan();
+              }}
+            >
+              <SearchIcon className="size-3.5" />
+              {t("scan.action")}
+            </Button>
+          )}
+        </div>
+
+        {inlineNotice !== undefined && (
+          <div
+            role={inlineNotice.kind === "error" ? "alert" : "status"}
+            className={cn(
+              "rounded-[8px] border px-3.5 py-2.5 text-[12.5px] leading-relaxed",
+              inlineNotice.kind === "error"
+                ? "border-warn/30 bg-warn-tint text-warn"
+                : "border-line bg-surface text-ink",
+            )}
+          >
+            {inlineNotice.text}
+          </div>
+        )}
+
+        <div className="settings-group">
+          <div className="settings-row">
+            <span className="text-[13px] font-medium text-ink">{t("trust.ownWriting")}</span>
+            <Switch
+              aria-label={t("trust.ownWriting")}
+              checked={own}
+              onCheckedChange={(checked) => {
+                void call(
+                  "setSourceTrust",
+                  { sourceId: source.id },
+                  {
+                    trust: checked ? "ownWriting" : "untrusted",
+                  },
+                );
+              }}
+            />
+          </div>
+          <div className="settings-row">
+            <span className="text-[13px] font-medium text-ink">{t("fiction.label")}</span>
+            <Switch
+              aria-label={t("fiction.label")}
+              checked={source.fiction}
+              onCheckedChange={(fiction) => {
+                void call("setSourceFiction", { sourceId: source.id }, { fiction });
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="pt-1">
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => {
+              onRemove(source);
+            }}
+          >
+            <Trash2Icon className="size-3.5" />
+            {t("library.remove")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1255,38 +1577,40 @@ function ImportOutcomes({
 
 function ImportOutcomeText({ outcome }: { outcome: ImportOutcome }) {
   const t = useT();
-  if (outcome.state === "running") {
-    return <span className="text-ink2">{t("import.running", { name: outcome.label })}</span>;
-  }
-  if (outcome.failure !== undefined) {
-    return <span className="text-warn">{outcome.failure}</span>;
-  }
-  const response = outcome.response;
-  if (response === undefined) {
-    return null;
-  }
-  if (!response.ok) {
-    return <span className="text-warn">{describeImportError(t, response.error)}</span>;
-  }
-  if (response.warnings.length === 0) {
-    return <span>{t("import.done", { title: response.source.title })}</span>;
-  }
+  const { text, tone, warnings } = describeOutcome(t, outcome);
+  if (warnings.length === 0) return <span className={tone}>{text}</span>;
   return (
     <details>
-      <summary className="cursor-pointer">
-        {t.plural("import.doneWithWarnings", response.warnings.length, {
-          title: response.source.title,
-        })}
-      </summary>
+      <summary className="cursor-pointer">{text}</summary>
       <ul className="mt-1 max-h-40 overflow-y-auto pl-5 text-xs text-ink2">
-        {response.warnings.map((warning, index) => (
+        {warnings.map((warning, index) => (
           <li key={index} className="break-all">
-            {describeWarning(t, warning)}
+            {warning}
           </li>
         ))}
       </ul>
     </details>
   );
+}
+
+function describeOutcome(t: Translator, outcome: ImportOutcome) {
+  const response = outcome.response;
+  if (outcome.state === "running")
+    return { text: t("import.running", { name: outcome.label }), tone: "text-ink2", warnings: [] };
+  if (outcome.failure !== undefined)
+    return { text: outcome.failure, tone: "text-warn", warnings: [] };
+  if (response === undefined) return { text: "", warnings: [] };
+  if (!response.ok)
+    return { text: describeImportError(t, response.error), tone: "text-warn", warnings: [] };
+  const title = response.source.title;
+  const warnings = response.warnings.map((warning) => describeWarning(t, warning));
+  return {
+    text:
+      warnings.length === 0
+        ? t("import.done", { title })
+        : t.plural("import.doneWithWarnings", warnings.length, { title }),
+    warnings,
+  };
 }
 
 const COVER_COLORS = ["#6b4f3a", "#3d5a6c", "#526542", "#6e3e4d", "#484a6b", "#7c5e32", "#2c5f5a"];

@@ -305,7 +305,7 @@ export function ReaderScreen({
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const typography = useMemo(
-    () => resolveTypography(app.preferences),
+    () => resolveTypography(app.preferences, shell.usesWindowsChrome),
     [
       app.preferences.fontFamily,
       app.preferences.textSize,
@@ -1142,7 +1142,9 @@ export function ReaderScreen({
       if (event.metaKey || event.ctrlKey || event.altKey || isEditing()) return;
       if (
         event.target instanceof Element &&
-        event.target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null
+        event.target.closest(
+          "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+        ) !== null
       )
         return;
       let direction: 1 | -1 | 0 = 0;
@@ -1527,6 +1529,10 @@ export function ReaderScreen({
         setCommandsOpen((open) => !open);
       } else if (key === "o" && event.shiftKey && !isEditing() && !shell.usesNativeChrome) {
         event.preventDefault();
+        if (shell.usesWindowsChrome) {
+          shell.toggleWindowsContents();
+          return;
+        }
         setAppearanceOpen(false);
         setTocAnchor("left");
         setTocOpen((open) => !open);
@@ -1546,12 +1552,25 @@ export function ReaderScreen({
     };
   }, [flushPosition, session, readOnly, measurement]);
 
-  // Push toolbar state to native macOS shell when running with native chrome.
+  // Publish document navigation state to the desktop shell.
   const chapters = document_?.chapters ?? [];
   const ruleCount = rules.rules?.length ?? 0;
+  const windowsChrome = shell.usesWindowsChrome;
+  const windowsReaderState = windowsChrome ? state : undefined;
+  const windowsPage = windowsChrome ? page : undefined;
+  const windowsOverlayOpen =
+    windowsChrome &&
+    (settingsOpen ||
+      folioTab !== undefined ||
+      commandsOpen ||
+      inspected !== undefined ||
+      noteEditor !== undefined ||
+      wordingRule !== undefined ||
+      ruleDraft !== undefined ||
+      activeBlocked !== undefined);
   useEffect(() => {
-    shell.updateChromeState({
-      screen: "reader",
+    const chrome = {
+      screen: "reader" as const,
       title: document_?.source.title ?? "",
       authors: document_?.source.authors ?? [],
       chapters: chapters.map((chapter, index) => ({
@@ -1570,7 +1589,26 @@ export function ReaderScreen({
       view: viewForm,
       isBook: bookSource,
       isFileSet: fileSetSource,
-    });
+    };
+    if (windowsChrome) {
+      const current = chapters.findIndex((chapter) => chapter.id === chapterId);
+      shell.updateWindowsChrome({
+        ...chrome,
+        ready: windowsReaderState === "ready",
+        overlayOpen: windowsOverlayOpen,
+        ...(viewForm !== "pages" || windowsPage === undefined || current < 0
+          ? {}
+          : {
+              page: {
+                label: t("reader.pageOf", { number: windowsPage.number, count: windowsPage.count }),
+                canTurnBack: !windowsPage.first || current > 0,
+                canTurnForward: !windowsPage.last || current < chapters.length - 1,
+              },
+            }),
+      });
+    } else {
+      shell.updateChromeState(chrome);
+    }
   }, [
     document_?.source.title,
     document_?.source.authors,
@@ -1585,6 +1623,10 @@ export function ReaderScreen({
     viewForm,
     bookSource,
     fileSetSource,
+    windowsChrome,
+    windowsReaderState,
+    windowsOverlayOpen,
+    windowsPage,
     t,
   ]);
 
@@ -1613,6 +1655,9 @@ export function ReaderScreen({
           break;
         case "openCommandPalette":
           setCommandsOpen((open) => !open);
+          break;
+        case "openLibrarySettings":
+          setSettingsOpen(true);
           break;
         case "stepTextSize":
           stepTextSize(action.direction);
@@ -1643,7 +1688,9 @@ export function ReaderScreen({
             const blocked =
               hit === null ||
               !container.contains(hit) ||
-              hit.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null;
+              hit.closest(
+                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+              ) !== null;
             const gesture: NativeWheelGestureState = {
               axis: undefined,
               ignored: blocked,
@@ -1710,7 +1757,9 @@ export function ReaderScreen({
             const blocked =
               hit === null ||
               !container.contains(hit) ||
-              hit.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null;
+              hit.closest(
+                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+              ) !== null;
             gesture = {
               axis: undefined,
               ignored: blocked,
@@ -2339,7 +2388,7 @@ export function ReaderScreen({
         }}
       />
 
-      {!shell.usesNativeChrome && (
+      {!shell.usesNativeChrome && !windowsChrome && (
         <>
           <IndexPopover
             open={tocOpen}
@@ -2374,7 +2423,12 @@ export function ReaderScreen({
       )}
 
       {hasTopBanner && (
-        <div className="relative z-20 grid shrink-0 gap-2 px-4 pt-[60px] pb-1.5">
+        <div
+          className={cn(
+            "relative z-20 grid shrink-0 gap-2 px-4 pb-1.5",
+            windowsChrome ? "pt-3" : "pt-[60px]",
+          )}
+        >
           {earlierVersion !== undefined && (
             <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
           )}
@@ -2452,10 +2506,10 @@ export function ReaderScreen({
         <div
           className={
             viewForm === "pages"
-              ? hasTopBanner
+              ? hasTopBanner || windowsChrome
                 ? "reader-page pt-5"
                 : "reader-page pt-[88px]"
-              : hasTopBanner
+              : hasTopBanner || windowsChrome
                 ? "reader-page pt-5 pb-40"
                 : "reader-page pt-[88px] pb-40"
           }
@@ -2727,6 +2781,7 @@ export function ReaderScreen({
 
       <FloatingChat
         open={chatOpen && !readOnly}
+        abovePageFoot={viewForm === "pages"}
         newChat={newChat}
         activeChat={activeChat}
         entries={chats.entries}
@@ -2919,7 +2974,10 @@ function canWheelTurnAt(
   horizontal: boolean,
 ): boolean {
   if (target === null || !container.contains(target)) return false;
-  if (target.closest("[role='dialog'], [role='menu'], [popover], .chat-panel") !== null) {
+  if (
+    target.closest("[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel") !==
+    null
+  ) {
     return false;
   }
   return !scrollsAlongAxis(target, container, horizontal);
@@ -3008,49 +3066,51 @@ function PageControls({
           onTurn(1);
         }}
       />
-      <div className="page-foot">
-        <div className="page-foot-pill" data-page-foot-pill="">
-          <GlassPill className="gap-1 px-1.5 py-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 rounded-full text-ink"
-              aria-label={t("reader.previousPage")}
-              title={t("reader.previousPage")}
-              disabled={atDocumentStart}
-              onPointerDown={keep}
-              onClick={() => {
-                onTurn(-1);
-              }}
-            >
-              <ChevronLeftIcon className="size-3.5" />
-            </Button>
-            <p
-              className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
-              aria-live="polite"
-            >
-              {page === undefined
-                ? ""
-                : t("reader.pageOf", { number: page.number, count: page.count })}
-            </p>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 rounded-full text-ink"
-              aria-label={t("reader.nextPage")}
-              title={t("reader.nextPage")}
-              disabled={atDocumentEnd}
-              data-last={String(page?.last ?? false)}
-              onPointerDown={keep}
-              onClick={() => {
-                onTurn(1);
-              }}
-            >
-              <ChevronRightIcon className="size-3.5" />
-            </Button>
-          </GlassPill>
+      {!shell.usesWindowsChrome && (
+        <div className="page-foot">
+          <div className="page-foot-pill" data-page-foot-pill="">
+            <GlassPill className="gap-1 px-1.5 py-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 rounded-full text-ink"
+                aria-label={t("reader.previousPage")}
+                title={t("reader.previousPage")}
+                disabled={atDocumentStart}
+                onPointerDown={keep}
+                onClick={() => {
+                  onTurn(-1);
+                }}
+              >
+                <ChevronLeftIcon className="size-3.5" />
+              </Button>
+              <p
+                className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
+                aria-live="polite"
+              >
+                {page === undefined
+                  ? ""
+                  : t("reader.pageOf", { number: page.number, count: page.count })}
+              </p>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 rounded-full text-ink"
+                aria-label={t("reader.nextPage")}
+                title={t("reader.nextPage")}
+                disabled={atDocumentEnd}
+                data-last={String(page?.last ?? false)}
+                onPointerDown={keep}
+                onClick={() => {
+                  onTurn(1);
+                }}
+              >
+                <ChevronRightIcon className="size-3.5" />
+              </Button>
+            </GlassPill>
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
