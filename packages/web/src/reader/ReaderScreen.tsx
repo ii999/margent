@@ -292,12 +292,14 @@ export function ReaderScreen({
         id: string;
         position?: ViewPosition;
         flash: boolean;
+        restorePassage?: boolean;
         after?: () => void;
         turnDirection?: 1 | -1;
       }
     | undefined
   >(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>();
+  const toolbarRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
@@ -735,7 +737,7 @@ export function ReaderScreen({
 
   /** Opens a chapter or scrolls to it in continuous scrolling mode. */
   const showChapter = useCallback(
-    (id: string, position?: ViewPosition, flash = false) => {
+    (id: string, position?: ViewPosition, flash = false, restorePassage = false) => {
       const surface = surfaceRef.current;
       if (surface === undefined) {
         return;
@@ -754,7 +756,7 @@ export function ReaderScreen({
         setChapterId(id);
         closeMarker();
         if (position !== undefined) {
-          surface.scrollTo(position, { flash });
+          surface.scrollTo(position, { flash, restorePassage });
         } else {
           surface.scrollToChapter(id);
         }
@@ -762,7 +764,7 @@ export function ReaderScreen({
       }
       if (chapterRef.current === id && surface.contains(position?.blockId ?? "")) {
         if (position !== undefined) {
-          surface.scrollTo(position, { flash });
+          surface.scrollTo(position, { flash, restorePassage });
         }
         return;
       }
@@ -778,7 +780,7 @@ export function ReaderScreen({
       renderedViewRef.current = view;
       surface.show(view.composed.chapters, id, context, surface.typography, view);
       if (position !== undefined) {
-        surface.scrollTo(position, { flash });
+        surface.scrollTo(position, { flash, restorePassage });
       } else if (
         surface.form === "scroll" &&
         !surface.singleChapterScroll &&
@@ -1011,6 +1013,7 @@ export function ReaderScreen({
       return;
     }
     const surface = new DocumentSurface({
+      toolbar: () => toolbarRef.current,
       container,
       host,
       onPosition: (position) => {
@@ -1348,6 +1351,7 @@ export function ReaderScreen({
           id: target,
           ...(position && { position }),
           flash: earlier?.blockId !== undefined,
+          restorePassage: earlier?.blockId === undefined && response.position !== undefined,
         };
         setLoadingChapter(target);
         void reader.focus(target);
@@ -1413,7 +1417,7 @@ export function ReaderScreen({
       setLoadingChapter(undefined);
       const apply = (): void => {
         surfaceRef.current?.setTypography(typography);
-        showChapter(move.id, move.position, move.flash);
+        showChapter(move.id, move.position, move.flash, move.restorePassage);
         move.after?.();
       };
       if (move.turnDirection !== undefined && surfaceRef.current !== undefined) {
@@ -2308,7 +2312,7 @@ export function ReaderScreen({
     earlierVersion !== undefined ||
     update !== undefined ||
     checkNotice !== undefined ||
-    app.connectionState !== "connected" ||
+    (!app.connection.mobileHost && app.connectionState !== "connected") ||
     session.error !== undefined ||
     chapterFailures.size > 0;
 
@@ -2352,6 +2356,7 @@ export function ReaderScreen({
         }}
       />
       <ReaderChrome
+        toolbarRef={toolbarRef}
         title={document_?.source.title}
         authors={document_?.source.authors ?? []}
         chapterTitle={currentChapterTitle}
@@ -2484,7 +2489,7 @@ export function ReaderScreen({
               </div>
             );
           })}
-          <ConnectionNotice state={app.connectionState} />
+          {!app.connection.mobileHost && <ConnectionNotice state={app.connectionState} />}
           {session.error !== undefined && (
             <p
               role="alert"

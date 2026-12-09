@@ -309,6 +309,7 @@ nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case memory
     case safety
     case insights
+    case mobile
 
     var id: String { rawValue }
 
@@ -319,6 +320,7 @@ nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .memory: Localized.string("settings.tab.memory")
         case .safety: Localized.string("settings.tab.safety")
         case .insights: Localized.string("settings.tab.insights")
+        case .mobile: Localized.string("settings.tab.mobile")
         }
     }
 
@@ -329,6 +331,7 @@ nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .memory: "brain"
         case .safety: "shield"
         case .insights: "chart.bar"
+        case .mobile: "iphone"
         }
     }
 }

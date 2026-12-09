@@ -2,6 +2,7 @@ import {
   DEFAULT_TOKEN_BUDGET_TIER,
   type BudgetSettings,
   type GateSettings,
+  type MobileSettings,
   type Settings,
   type TokenBudgetTier,
 } from "@margent/protocol";
@@ -57,6 +58,8 @@ function defaultTab(): SettingsTab {
   return window.location.hash.startsWith("#/read/") ? "safety" : "general";
 }
 
+type ClientSettings = Settings | MobileSettings;
+
 export function SettingsDialog({
   app,
   open,
@@ -70,9 +73,9 @@ export function SettingsDialog({
 }) {
   const t = useT();
   const [tab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
-  const [settings, setSettings] = useState<Settings | undefined>();
+  const [settings, setSettings] = useState<ClientSettings | undefined>();
   const [typedPath, setTypedPath] = useState("");
-  const shown = useRef<Settings | undefined>(undefined);
+  const shown = useRef<ClientSettings | undefined>(undefined);
   const saves = useRef({ pending: 0, queue: Promise.resolve() });
 
   useEffect(() => {
@@ -81,7 +84,7 @@ export function SettingsDialog({
     }
   }, [open, initialTab]);
 
-  const show = useCallback((value: Settings | undefined) => {
+  const show = useCallback((value: ClientSettings | undefined) => {
     shown.current = value;
     setSettings(value);
   }, []);
@@ -109,7 +112,10 @@ export function SettingsDialog({
   );
 
   /** Shows a changed setting at once and saves it after the saves before it. */
-  const saveSetting = (next: Settings, request: () => Promise<Settings | null>): void => {
+  const saveSetting = (
+    next: ClientSettings,
+    request: () => Promise<ClientSettings | null>,
+  ): void => {
     show(next);
     const state = saves.current;
     state.pending += 1;
@@ -133,6 +139,7 @@ export function SettingsDialog({
     if (current === undefined) {
       return;
     }
+    if (!("ownWriting" in current)) return;
     const ownWriting = change(current.ownWriting);
     saveSetting({ ...current, ownWriting }, () => call("setOwnWriting", {}, { ownWriting }));
   };
@@ -141,7 +148,10 @@ export function SettingsDialog({
     if (current === undefined) {
       return;
     }
-    const budget = change(current.budget);
+    let budget = change(current.budget);
+    if (!("ownWriting" in current) && current.budget.mode === "high" && budget.mode === "low") {
+      budget = { ...budget, lowBudget: { ...budget.lowBudget, importScan: true } };
+    }
     saveSetting({ ...current, budget }, () => call("setBudget", {}, budget));
   };
   const changeGate = (change: (current: GateSettings) => GateSettings): void => {
@@ -213,6 +223,33 @@ export function SettingsDialog({
         <div role="tabpanel" className="grid gap-5">
           {tab === "general" && (
             <>
+              {shell.isMobileClient && (
+                <section className="grid gap-2">
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <span className="grid gap-0.5">
+                        <span className="text-[13px] font-medium text-ink">
+                          {t("settings.computers")}
+                        </span>
+                        <span className="text-[12px] text-ink2">
+                          {t("settings.computers.description")}
+                        </span>
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 shrink-0 rounded-full px-3"
+                        onClick={() => {
+                          onOpenChange(false);
+                          shell.showComputers();
+                        }}
+                      >
+                        {t("settings.computers.manage")}
+                      </Button>
+                    </div>
+                  </div>
+                </section>
+              )}
               <section className="grid gap-2">
                 <div className="settings-group">
                   <div className="settings-row">
@@ -532,21 +569,23 @@ export function SettingsDialog({
                       ]}
                     />
                   </div>
-                  <div className="settings-row">
-                    {windows && (
-                      <span className="text-[13px] font-medium text-ink">
-                        {t("settings.library")}
-                      </span>
-                    )}
-                    <p
-                      className={cn(
-                        "m-0 font-mono text-xs break-all text-ink2",
-                        windows && "text-right",
+                  {settings && "library" in settings && (
+                    <div className="settings-row">
+                      {windows && (
+                        <span className="text-[13px] font-medium text-ink">
+                          {t("settings.library")}
+                        </span>
                       )}
-                    >
-                      {settings?.library}
-                    </p>
-                  </div>
+                      <p
+                        className={cn(
+                          "m-0 font-mono text-xs break-all text-ink2",
+                          windows && "text-right",
+                        )}
+                      >
+                        {settings.library}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </section>
             </>
@@ -602,6 +641,9 @@ export function SettingsDialog({
                         </span>
                         <Switch
                           aria-label={t("settings.budget.importScan")}
+                          disabled={
+                            !("ownWriting" in settings) && settings.budget.lowBudget.importScan
+                          }
                           checked={settings.budget.lowBudget.importScan}
                           onCheckedChange={(importScan) => {
                             changeBudget((current) => ({
@@ -678,100 +720,112 @@ export function SettingsDialog({
                 </div>
               </section>
 
-              <section id="settings-gate" className="grid gap-2.5">
-                <div className="grid gap-0.5">
-                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
-                    {t("settings.gate")}
-                  </h3>
-                  <p className="m-0 text-xs text-ink2">{t("settings.gate.description")}</p>
-                </div>
-                <div className="settings-group">
-                  {(["link", "image"] as const).map((kind) => (
-                    <div key={kind} className="settings-row">
-                      <span className="grid gap-0.5 text-xs">
-                        <span className="font-medium text-ink">{t(`settings.gate.${kind}`)}</span>
-                        <span className="text-ink2">{t(`settings.gate.${kind}.consequence`)}</span>
-                      </span>
-                      <Switch
-                        aria-label={t(`settings.gate.${kind}`)}
-                        disabled={settings === undefined}
-                        checked={settings?.gate[kind] ?? true}
-                        onCheckedChange={(enabled) => {
-                          changeGate((current) => ({ ...current, [kind]: enabled }));
-                        }}
-                      />
+              {settings && "ownWriting" in settings && (
+                <>
+                  <section id="settings-gate" className="grid gap-2.5">
+                    <div className="grid gap-0.5">
+                      <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                        {t("settings.gate")}
+                      </h3>
+                      <p className="m-0 text-xs text-ink2">{t("settings.gate.description")}</p>
                     </div>
-                  ))}
-                </div>
-              </section>
+                    <div className="settings-group">
+                      {(["link", "image"] as const).map((kind) => (
+                        <div key={kind} className="settings-row">
+                          <span className="grid gap-0.5 text-xs">
+                            <span className="font-medium text-ink">
+                              {t(`settings.gate.${kind}`)}
+                            </span>
+                            <span className="text-ink2">
+                              {t(`settings.gate.${kind}.consequence`)}
+                            </span>
+                          </span>
+                          <Switch
+                            aria-label={t(`settings.gate.${kind}`)}
 
-              <section className="grid gap-2.5">
-                <div className="grid gap-0.5">
-                  <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
-                    {t("settings.ownWriting")}
-                  </h3>
-                  <p className="m-0 text-xs text-ink2">{t("settings.ownWriting.description")}</p>
-                </div>
-                <div className="settings-group">
-                  {settings?.ownWriting.length === 0 && (
-                    <div className="settings-row">
-                      <p className="m-0 text-xs text-ink3">{t("settings.ownWriting.none")}</p>
+                            checked={settings.gate[kind]}
+                            onCheckedChange={(enabled) => {
+                              changeGate((current) => ({ ...current, [kind]: enabled }));
+                            }}
+                          />
+                        </div>
+                      ))}
                     </div>
-                  )}
-                  {settings?.ownWriting.map((path) => (
-                    <div key={path} className="settings-row">
-                      <span
-                        className="min-w-0 flex-1 truncate font-mono text-xs text-ink"
-                        title={path}
-                      >
-                        {path}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 rounded-full"
-                        aria-label={t("settings.ownWriting.remove", { path })}
-                        onClick={() => {
-                          changeOwnWriting((current) => current.filter((entry) => entry !== path));
-                        }}
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
+                  </section>
+
+                  <section className="grid gap-2.5">
+                    <div className="grid gap-0.5">
+                      <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+                        {t("settings.ownWriting")}
+                      </h3>
+                      <p className="m-0 text-xs text-ink2">
+                        {t("settings.ownWriting.description")}
+                      </p>
                     </div>
-                  ))}
-                </div>
-                {shell.canChooseFiles ? (
-                  <div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={() => void addFolders()}
-                    >
-                      <FolderPlusIcon className="size-3.5" />
-                      {t("settings.ownWriting.add")}
-                    </Button>
-                  </div>
-                ) : (
-                  <form onSubmit={addTyped} className="flex gap-2">
-                    <Input
-                      placeholder="/Users/…"
-                      value={typedPath}
-                      onChange={(event) => {
-                        setTypedPath(event.target.value);
-                      }}
-                    />
-                    <Button
-                      type="submit"
-                      variant="outline"
-                      className="rounded-full"
-                      disabled={!typedPath.trim().startsWith("/")}
-                    >
-                      {t("settings.ownWriting.addPath")}
-                    </Button>
-                  </form>
-                )}
-              </section>
+                    <div className="settings-group">
+                      {settings.ownWriting.length === 0 && (
+                        <div className="settings-row">
+                          <p className="m-0 text-xs text-ink3">{t("settings.ownWriting.none")}</p>
+                        </div>
+                      )}
+                      {settings.ownWriting.map((path) => (
+                        <div key={path} className="settings-row">
+                          <span
+                            className="min-w-0 flex-1 truncate font-mono text-xs text-ink"
+                            title={path}
+                          >
+                            {path}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 rounded-full"
+                            aria-label={t("settings.ownWriting.remove", { path })}
+                            onClick={() => {
+                              changeOwnWriting((current) =>
+                                current.filter((entry) => entry !== path),
+                              );
+                            }}
+                          >
+                            <XIcon className="size-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                    {shell.canChooseFiles ? (
+                      <div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="rounded-full"
+                          onClick={() => void addFolders()}
+                        >
+                          <FolderPlusIcon className="size-3.5" />
+                          {t("settings.ownWriting.add")}
+                        </Button>
+                      </div>
+                    ) : (
+                      <form onSubmit={addTyped} className="flex gap-2">
+                        <Input
+                          placeholder="/Users/…"
+                          value={typedPath}
+                          onChange={(event) => {
+                            setTypedPath(event.target.value);
+                          }}
+                        />
+                        <Button
+                          type="submit"
+                          variant="outline"
+                          className="rounded-full"
+                          disabled={!typedPath.trim().startsWith("/")}
+                        >
+                          {t("settings.ownWriting.addPath")}
+                        </Button>
+                      </form>
+                    )}
+                  </section>
+                </>
+              )}
             </>
           )}
 

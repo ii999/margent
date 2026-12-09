@@ -9,11 +9,12 @@ import type { ReadingSearchHit } from "@margent/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
 import { Connection, type ConnectionState } from "./connection.js";
+import { ConnectionNotice } from "./ConnectionNotice.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen } from "./library/LibraryScreen.js";
 import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
-import { applyAppearanceToRoot } from "./palette.js";
+import { applyAppearanceToRoot, publishThemeColor } from "./palette.js";
 import { ReaderScreen } from "./reader/ReaderScreen.js";
 import { ReadingFindDialog } from "./reader/ReadingFindDialog.js";
 import { shell, margent, type Preferences } from "./shell.js";
@@ -155,8 +156,14 @@ export function App() {
   useEffect(() => {
     const unsubscribe = connection.onState(setConnectionState);
     const unfollow = measurements.follow(connection);
+    const visibilityChanged = () => {
+      connection.disconnect();
+      if (!document.hidden) connection.connect();
+    };
+    if (connection.mobileHost) document.addEventListener("visibilitychange", visibilityChanged);
     connection.connect();
     return () => {
+      document.removeEventListener("visibilitychange", visibilityChanged);
       unsubscribe();
       unfollow();
       connection.disconnect();
@@ -205,7 +212,9 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language;
     applyAppearanceToRoot(document.documentElement, preferences);
+    publishThemeColor(document);
     if (shell.usesWindowsChrome) document.documentElement.dataset["windowsReader"] = "";
+    if (shell.isMobileClient) document.documentElement.dataset["mobileClient"] = "";
     applyTypographyToRoot(document.documentElement, preferences, shell.usesWindowsChrome);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
@@ -229,6 +238,11 @@ export function App() {
   };
   return (
     <TranslatorProvider value={t}>
+      {connection.mobileHost && connectionState !== "connected" && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]">
+          <ConnectionNotice state={connectionState} />
+        </div>
+      )}
       {shell.usesWindowsChrome && <OverlayScrollbars />}
       {route.screen === "library" ? (
         <LibraryScreen app={context} findOpen={initialFindQuery !== undefined} />

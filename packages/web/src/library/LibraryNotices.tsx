@@ -98,6 +98,8 @@ export function WelcomePanel({
   useEffect(() => {
     if (needed && !closed) setShown(true);
   }, [needed, closed]);
+  // Setting up a provider and importing files happen on the computer, so a phone skips the card.
+  if (shell.isMobileClient) return null;
   if (!shown || closed || sources === undefined || model === undefined) return null;
   const imported = sources.length > 0;
   const ready = imported && model;

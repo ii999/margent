@@ -557,9 +557,9 @@ internal static class WindowsVault
         return true;
     }
 
-    public static string? Read(string target)
+    public static string? Read(string target, bool distinguishMissing = false)
     {
-        var (firstBytes, chunkCount) = ReadSingleBlob(target);
+        var (firstBytes, chunkCount) = ReadSingleBlob(target, distinguishMissing);
         if (firstBytes is null)
         {
             return null;
@@ -686,10 +686,12 @@ internal static class WindowsVault
         }
     }
 
-    private static (byte[]? Data, int Chunks) ReadSingleBlob(string target)
+    private static (byte[]? Data, int Chunks) ReadSingleBlob(string target, bool distinguishMissing = false)
     {
         if (!CredRead(target, CredTypeGeneric, 0, out var ptr) || ptr == IntPtr.Zero)
         {
+            var error = Marshal.GetLastWin32Error();
+            if (distinguishMissing && error != 1168) throw new System.ComponentModel.Win32Exception(error);
             return (null, 0);
         }
         try

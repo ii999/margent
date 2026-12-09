@@ -205,6 +205,22 @@ const SYSTEM_ACCENT_PROPS = ["--accent", "--accent-fg", "--accent-line", "--acce
  * document root. When `accent` is `"system"` and the native shell supplies resolved macOS system
  * accent colors, inline custom properties override the CSS defaults while deriving tints in `oklab`.
  */
+/**
+ * Publishes the paper color of the applied theme as the page's `theme-color`, which a mobile
+ * shell paints into the status bar and home indicator areas around the page.
+ */
+export function publishThemeColor(document: Document): void {
+  const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+  if (paper === "") return;
+  let meta = document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta === null) {
+    meta = document.createElement("meta");
+    meta.name = "theme-color";
+    document.head.append(meta);
+  }
+  meta.content = paper;
+}
+
 export function applyAppearanceToRoot(
   root: HTMLElement,
   preferences: Preferences | undefined,

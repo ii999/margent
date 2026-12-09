@@ -11,12 +11,17 @@
 // The service answers on standard output with one JSON line per event. Standard
 // output carries nothing else; log lines go to standard error.
 
+import { randomUUID } from "node:crypto";
+import type { MobileIdentity } from "./mobile-host.js";
 import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Endpoint, EndpointModel } from "./agent/providers.js";
 import { DiagnosticError } from "./diagnostics.js";
 
 export interface LaunchConfig {
+  readonly mobileKeychain?: boolean;
+  readonly mobileIdentity?: { key: string; cert: string };
+  readonly stableIPv6?: string[];
   /** The secret for this launch: 32 random bytes as 64 lowercase hex digits. */
   readonly secret: string;
   /** Absolute path of the directory that holds the built web core. */
@@ -79,7 +84,13 @@ export interface CredentialsMessage {
   /** The endpoints of the line that break a rule, which the service leaves out. */
   readonly refused: readonly RefusedEndpoint[];
 }
-export type ShellMessage = CredentialsMessage;
+interface IdentityMessage {
+  type: "mobileIdentity";
+  id: string;
+  identity: MobileIdentity | undefined;
+}
+export type ShellMessage =
+  CredentialsMessage | IdentityMessage | { type: "networkAddresses"; stableIPv6: string[] };
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,49}$/u;
 const MAX_KEY_LENGTH = 4096;
@@ -101,6 +112,22 @@ export class ShellChannel {
   #receiver: ((message: ShellMessage) => void) | undefined;
   #invalid: ((error: LaunchConfigError) => void) | undefined;
 
+  #identityReply: { id: string; finish: (identity?: MobileIdentity) => void } | undefined;
+  requestIdentity(output: Writable): Promise<MobileIdentity | undefined> {
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      const finish = (identity?: MobileIdentity) => {
+        clearTimeout(timer);
+        this.#identityReply = undefined;
+        resolve(identity);
+      };
+      const timer = setTimeout(() => {
+        finish();
+      }, 30000);
+      this.#identityReply = { id, finish };
+      output.write(JSON.stringify({ event: "mobileIdentityRequested", id }) + "\n");
+    });
+  }
   constructor(input: Readable) {
     let buffered = "";
     let configured = false;
@@ -165,6 +192,10 @@ export class ShellChannel {
       if (error instanceof LaunchConfigError) this.#invalid?.(error);
       return;
     }
+    if (message.type === "mobileIdentity") {
+      if (this.#identityReply?.id === message.id) this.#identityReply.finish(message.identity);
+      return;
+    }
     if (this.#receiver === undefined) this.#queued.push(message);
     else this.#receiver(message);
   }
@@ -182,6 +213,27 @@ export function parseShellMessage(line: string): ShellMessage {
     throw new LaunchConfigError("A message from the shell is not a JSON object.");
   }
   const { type, credentials, agreed, endpoints } = value as Record<string, unknown>;
+  if (type === "mobileIdentity" && "id" in value && typeof value.id === "string") {
+    const identity = "identity" in value ? value.identity : null;
+    if (identity == null) return { type, id: value.id, identity: undefined };
+    if (
+      typeof identity === "object" &&
+      "key" in identity &&
+      typeof identity.key === "string" &&
+      "cert" in identity &&
+      typeof identity.cert === "string"
+    )
+      return { type, id: value.id, identity: { key: identity.key, cert: identity.cert } };
+    throw new LaunchConfigError("Invalid TLS identity message.");
+  }
+  if (
+    type === "networkAddresses" &&
+    "stableIPv6" in value &&
+    Array.isArray(value.stableIPv6) &&
+    value.stableIPv6.every((a: unknown) => typeof a === "string")
+  ) {
+    return { type, stableIPv6: value.stableIPv6 };
+  }
   if (type !== "credentials") {
     throw new LaunchConfigError("A message from the shell has an unknown `type`.");
   }
@@ -395,7 +447,8 @@ export function parseLaunchConfig(line: string): LaunchConfig {
   if (typeof value !== "object" || value === null) {
     throw new LaunchConfigError("The launch configuration is not a JSON object.");
   }
-  const { secret, webRoot, dataFolder, port, version } = value as Record<string, unknown>;
+  const { secret, webRoot, dataFolder, port, version, mobileIdentity, stableIPv6 } =
+    value as Record<string, unknown>;
   if (typeof secret !== "string" || !SECRET_PATTERN.test(secret)) {
     throw new LaunchConfigError(
       "The launch configuration needs `secret`: 64 lowercase hexadecimal digits.",
@@ -424,6 +477,18 @@ export function parseLaunchConfig(line: string): LaunchConfig {
     secret,
     webRoot,
     dataFolder,
+    ...("mobileKeychain" in value && value.mobileKeychain === true ? { mobileKeychain: true } : {}),
+    ...(typeof mobileIdentity === "object" &&
+    mobileIdentity !== null &&
+    "key" in mobileIdentity &&
+    typeof mobileIdentity.key === "string" &&
+    "cert" in mobileIdentity &&
+    typeof mobileIdentity.cert === "string"
+      ? { mobileIdentity: { key: mobileIdentity.key, cert: mobileIdentity.cert } }
+      : {}),
+    ...(Array.isArray(stableIPv6) && stableIPv6.every((a) => typeof a === "string")
+      ? { stableIPv6: stableIPv6 }
+      : {}),
     ...(port === undefined ? {} : { port }),
     ...(version === undefined ? {} : { version }),
   };

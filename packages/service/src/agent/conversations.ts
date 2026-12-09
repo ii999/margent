@@ -121,6 +121,7 @@ interface Turn {
   readonly readerId: string;
   readonly request: SendConversationMessageRequest;
   readonly clientId: string | undefined;
+  readonly deviceId: string;
   readonly controller: AbortController;
   readonly remembered: ProfileEntry[];
   memorySourceIds: ReadonlySet<string>;
@@ -300,6 +301,7 @@ export class Conversations {
     sourceId: string,
     request: StartConversationRequest,
     clientId?: string,
+    deviceId = DESKTOP_DEVICE,
   ): Promise<HandlerResult<"startConversation">> {
     return this.#withSource(sourceId, async () => {
       const { documents, library, operations } = this.#options;
@@ -313,7 +315,7 @@ export class Conversations {
           : this.#seed(sourceId, request.versionId, request.seed, current.layer.patches);
       if (request.seed !== undefined && (seed === undefined || anchor === undefined))
         return NOT_FOUND;
-      const prepared = await this.#prepare(sourceId, request, anchor, current);
+      const prepared = await this.#prepare(sourceId, request, anchor, current, deviceId);
       if ("status" in prepared) return prepared;
       const seedAnchor = seed?.anchor;
       if (seedAnchor !== undefined) {
@@ -334,7 +336,7 @@ export class Conversations {
           return UNRESOLVED;
       }
       const id = randomUUID();
-      const turn = newTurn(request, clientId);
+      const turn = newTurn(request, clientId, deviceId);
       const patch: ConversationPatch | undefined =
         anchor === undefined
           ? undefined
@@ -453,6 +455,7 @@ export class Conversations {
     id: string,
     request: SendConversationMessageRequest,
     clientId?: string,
+    deviceId = DESKTOP_DEVICE,
   ): Promise<HandlerResult<"sendConversationMessage">> {
     const { library, documents } = this.#options;
     return this.#withSource<HandlerResult<"sendConversationMessage">>(sourceId, async () => {
@@ -466,10 +469,10 @@ export class Conversations {
       if (stored.summary.passagePending || active?.waiting !== undefined)
         return { status: 409, body: { error: "busy" } };
       const anchor = passagePatch(stored, current.layer.patches)?.anchor;
-      const prepared = await this.#prepare(sourceId, request, anchor, current);
+      const prepared = await this.#prepare(sourceId, request, anchor, current, deviceId);
       if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       if ("status" in prepared) return prepared;
-      const turn = newTurn(request, clientId);
+      const turn = newTurn(request, clientId, deviceId);
       if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
         if (!library.isConversationDeleted(sourceId, id)) {
           await library.conversation(sourceId, id);
@@ -622,6 +625,7 @@ export class Conversations {
     request: SendConversationMessageRequest,
     anchor: Anchor | undefined,
     current: NonNullable<Awaited<ReturnType<Documents["current"]>>>,
+    deviceId: string,
   ): Promise<Prepared | typeof NOT_FOUND | typeof NO_CREDENTIAL | typeof UNRESOLVED> {
     const { library, settings } = this.#options;
     const model = settings.model();
@@ -633,8 +637,7 @@ export class Conversations {
       anchor === undefined ? undefined : resolveAnchor(source, current.layer, anchor);
     if (resolvedAnchor !== undefined && !resolvedAnchor.ok) return UNRESOLVED;
     const leaves = indexLeafBlocks(source);
-    const position =
-      request.position ?? (await library.document(sourceId, DESKTOP_DEVICE))?.position;
+    const position = request.position ?? (await library.document(sourceId, deviceId))?.position;
     const positionBlockId =
       position !== undefined && leaves.get(position.blockId)?.chapterId === position.chapterId
         ? position.blockId
@@ -841,6 +844,7 @@ export class Conversations {
                 waiting.request,
                 passagePatch(stored, current.layer.patches)?.anchor,
                 current,
+                waiting.deviceId,
               )
             : versionMismatch(current.versionId);
         if (library.isConversationDeleted(sourceId, id)) return;
@@ -1227,7 +1231,7 @@ export class Conversations {
           clientId !== undefined &&
           operations.showConversationPopover(
             { sourceId, versionId: source.id, anchor, body, text },
-            (event) => this.#options.sendToWindow(clientId, event),
+            (event) => this.#options.sendToWindow(clientId, event, turn.deviceId),
           );
         if (shown) turn.acted = true;
         return shown;
@@ -1237,14 +1241,18 @@ export class Conversations {
         turn.controller.signal.throwIfAborted();
         const delivered =
           turn.clientId !== undefined &&
-          this.#options.sendToWindow(turn.clientId, {
-            type: "navigate",
-            sourceId,
-            conversationId: id,
-            messageId: turn.id,
-            kind,
-            target: { blockId },
-          });
+          this.#options.sendToWindow(
+            turn.clientId,
+            {
+              type: "navigate",
+              sourceId,
+              conversationId: id,
+              messageId: turn.id,
+              kind,
+              target: { blockId },
+            },
+            turn.deviceId,
+          );
         if (delivered) turn.acted = true;
         return delivered;
       },
@@ -1389,12 +1397,17 @@ function versionMismatch(versionId: string) {
   return { status: 409, body: { error: "versionMismatch", versionId } } as const;
 }
 
-function newTurn(request: SendConversationMessageRequest, clientId: string | undefined): Turn {
+function newTurn(
+  request: SendConversationMessageRequest,
+  clientId: string | undefined,
+  deviceId: string,
+): Turn {
   return {
     id: randomUUID(),
     readerId: randomUUID(),
     request,
     clientId,
+    deviceId,
     controller: new AbortController(),
     remembered: [],
     memorySourceIds: new Set(),

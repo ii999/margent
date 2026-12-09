@@ -1,7 +1,7 @@
 // Fails when the interface copy of one language lacks a message that the other has.
 //
 // It compares the web core's message catalogs, which must have the same keys and the same
-// placeholders in each message, and checks that every string of the macOS shell's string catalog
+// placeholders in each message, and checks that every string of the native shells' string catalogs
 // has an English and a Simplified Chinese translation.
 
 import { readFile } from "node:fs/promises";
@@ -12,7 +12,11 @@ const WEB_CATALOGS = {
     en: "packages/web/src/i18n/messages/en.json",
     "zh-Hans": "packages/web/src/i18n/messages/zh-Hans.json",
 };
-const SHELL_CATALOG = "apps/macos/Margent/Localizable.xcstrings";
+const SHELL_CATALOGS = [
+    "apps/macos/Margent/Localizable.xcstrings",
+    "apps/ios/Margent/Localizable.xcstrings",
+    "apps/ios/Margent/InfoPlist.xcstrings",
+];
 const LANGUAGES = Object.keys(WEB_CATALOGS);
 
 const problems = [];
@@ -51,15 +55,17 @@ for (const key of [...allKeys].sort()) {
     }
 }
 
-const shell = await readJson(SHELL_CATALOG);
-for (const [key, entry] of Object.entries(shell.strings ?? {})) {
-    if (entry.shouldTranslate === false) {
-        continue;
-    }
-    for (const language of LANGUAGES) {
-        const unit = entry.localizations?.[language]?.stringUnit;
-        if (typeof unit?.value !== "string" || unit.value === "") {
-            problems.push(`${SHELL_CATALOG}: "${key}" has no ${language} translation`);
+for (const catalog of SHELL_CATALOGS) {
+    const shell = await readJson(catalog);
+    for (const [key, entry] of Object.entries(shell.strings ?? {})) {
+        if (entry.shouldTranslate === false) {
+            continue;
+        }
+        for (const language of LANGUAGES) {
+            const unit = entry.localizations?.[language]?.stringUnit;
+            if (typeof unit?.value !== "string" || unit.value === "") {
+                problems.push(`${catalog}: "${key}" has no ${language} translation`);
+            }
         }
     }
 }

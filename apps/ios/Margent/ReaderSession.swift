@@ -1,0 +1,395 @@
+import Network
+import Observation
+import OSLog
+import UIKit
+import WebKit
+
+/// The reader for one paired desktop: its pinned connection, its web view, and the checks that
+/// decide whether the view may show. A session is retired when the reader leaves the desktop or
+/// the desktop revokes the phone; a retired session ignores every late callback.
+@MainActor
+@Observable
+final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    enum Phase: Equatable {
+        /// Checking the enrollment before the first load.
+        case checking
+        /// The web view is loading and stays hidden until its event stream is live.
+        case loading
+        case live
+        /// The desktop did not answer; the session retries on its own.
+        case unreachable
+        case incompatible(UpdateTarget)
+        /// A host at the saved endpoint presented another key. The view stays concealed.
+        case identityChanged
+        /// The phone could not prepare the reader's web view, which no retry by the desktop fixes.
+        case failed
+    }
+
+    /// How long a host switch waits for the last reading position to be stored.
+    static let saveBound: Duration = .seconds(3)
+    private static let startupBound: Duration = .seconds(20)
+    private static let retryDelay: Duration = .seconds(3)
+
+    private(set) var desktop: PairedDesktop
+    private(set) var phase: Phase = .checking
+    private(set) var localNetworkDenied = false
+    private(set) var webView: WKWebView?
+    /// The page's `theme-color`, its paper, which the safe areas around the web view take on.
+    private(set) var pageColor: UIColor?
+    /// Called once when the desktop confirms that this phone's enrollment is gone.
+    @ObservationIgnored var onRevoked: ((ReaderSession) -> Void)?
+    /// Called when the web core's Settings asks for the paired computers.
+    @ObservationIgnored var onShowComputers: (() -> Void)?
+
+    @ObservationIgnored private let connection: PinnedConnection
+    @ObservationIgnored private var transport: ReaderTransport?
+    @ObservationIgnored private var retired = false
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var startupTask: Task<Void, Never>?
+    @ObservationIgnored private var routeObservation: NSKeyValueObservation?
+    @ObservationIgnored private var colorObservation: NSKeyValueObservation?
+    @ObservationIgnored private var pathCheck: NWConnection?
+
+    init(desktop: PairedDesktop) {
+        self.desktop = desktop
+        connection = PinnedConnection(endpoint: desktop.endpoint, pin: desktop.pin)
+        super.init()
+    }
+
+    var client: HostClient { HostClient(connection: connection) }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard !retired else { return }
+        phase = webView == nil ? .checking : phase
+        checkTask?.cancel()
+        checkTask = Task { await self.checkBeforeLoad() }
+    }
+
+    /// The reader asked to try again, or the app returned to the foreground.
+    func retry() {
+        guard !retired else { return }
+        switch phase {
+        case .unreachable, .incompatible, .identityChanged, .failed:
+            if webView == nil { phase = .checking }
+            start()
+        default: break
+        }
+    }
+
+    private func checkBeforeLoad() async {
+        let result = await client.checkSession(credential: desktop.credential)
+        guard !retired, !Task.isCancelled else { return }
+        switch result {
+        case .ready:
+            localNetworkDenied = false
+            if webView == nil { await load() } else if phase != .live { phase = .loading }
+        case .revoked:
+            revoke()
+        case .incompatible(let target):
+            phase = .incompatible(target)
+            webView?.isHidden = true
+        case .identityChanged:
+            phase = .identityChanged
+            webView?.isHidden = true
+        case .unreachable(let code):
+            guard webView == nil else { return }
+            phase = .unreachable
+            checkLocalNetwork(after: code)
+            try? await Task.sleep(for: Self.retryDelay)
+            guard !retired, !Task.isCancelled, phase == .unreachable else { return }
+            await checkBeforeLoad()
+        }
+    }
+
+    private func load() async {
+        phase = .loading
+        let transport = ReaderTransport(connection: connection, credential: desktop.credential) { [weak self] in
+            self?.revoke()
+        }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(transport, forURLScheme: ReaderTransport.scheme)
+        let content = configuration.userContentController
+        content.addScriptMessageHandler(transport, contentWorld: .page, name: "readerSocket")
+        content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentConnection")
+        let rules: WKContentRuleList
+        do {
+            rules = try await Self.blockNetworkRules()
+        } catch {
+            Self.log.error("Compiling the reader's content rules failed: \(error, privacy: .public)")
+            phase = .failed
+            return
+        }
+        guard let script = Self.socketScript else {
+            Self.log.error("The application bundle lacks ReaderSocket.js")
+            phase = .failed
+            return
+        }
+        guard !retired else { return }
+        content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.add(rules)
+
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isHidden = true
+        view.navigationDelegate = self
+        view.allowsBackForwardNavigationGestures = false
+        view.allowsLinkPreview = false
+        view.isOpaque = false
+        view.backgroundColor = .systemBackground
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        self.transport = transport
+        webView = view
+        routeObservation = view.observe(\.url, options: [.new]) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.remember(view.url) }
+        }
+        colorObservation = view.observe(\.themeColor, options: [.new]) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.pageColor = view.themeColor }
+        }
+        var address = URLComponents(url: ReaderTransport.origin, resolvingAgainstBaseURL: false)!
+        address.path = "/"
+        address.fragment = ReaderPlace.route(pin: desktop.pin)
+        view.load(URLRequest(url: address.url!))
+        startupTask?.cancel()
+        startupTask = Task {
+            try? await Task.sleep(for: Self.startupBound)
+            guard !Task.isCancelled, !retired, phase == .loading else { return }
+            reload(after: .unreachable)
+        }
+    }
+
+    /// Discards the web view and starts again from the enrollment check.
+    private func reload(after next: Phase) {
+        tearDownWebView()
+        phase = next
+        start()
+    }
+
+    private func remember(_ url: URL?) {
+        guard !retired, let url, ReaderTransport.isLocal(url) else { return }
+        let route = url.fragment(percentEncoded: false)
+        ReaderPlace.setRoute(route?.hasPrefix("/read/") == true ? route : nil, pin: desktop.pin)
+    }
+
+    /// Stores the reader's latest position on this desktop before the reader leaves it. Returns
+    /// whether the desktop acknowledged the write within the save bound.
+    func leave() async -> Bool {
+        guard !retired, let webView, let transport else { return true }
+        webView.isHidden = true
+        let flushed = Task { @MainActor in
+            _ = try? await webView.callAsyncJavaScript(
+                "await window.margent?.prepareToClose?.()", contentWorld: .page)
+        }
+        let deadline = ContinuousClock.now + Self.saveBound
+        _ = await withTaskGroup(of: Void.self) { group in
+            group.addTask { await flushed.value }
+            group.addTask { try? await Task.sleep(until: deadline) }
+            await group.next()
+            group.cancelAll()
+        }
+        while transport.positionWrite == .pending, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return transport.positionWrite == .saved
+    }
+
+    func retire() {
+        guard !retired else { return }
+        retired = true
+        checkTask?.cancel()
+        startupTask?.cancel()
+        stopPathCheck()
+        tearDownWebView()
+        connection.invalidate()
+    }
+
+    private func tearDownWebView() {
+        startupTask?.cancel()
+        routeObservation = nil
+        colorObservation = nil
+        transport?.invalidate()
+        transport = nil
+        guard let webView else { return }
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeAllScriptMessageHandlers()
+        webView.removeFromSuperview()
+        self.webView = nil
+    }
+
+    private func revoke() {
+        guard !retired else { return }
+        let handler = onRevoked
+        retire()
+        handler?(self)
+    }
+
+    // MARK: Messages from the web core
+
+    func userContentController(
+        _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        guard !retired, let webView, message.webView === webView, message.frameInfo.isMainFrame,
+              let frame = message.frameInfo.request.url, ReaderTransport.isLocal(frame)
+        else {
+            replyHandler(false, nil)
+            return
+        }
+        switch message.body as? String {
+        case "authorize":
+            Task { replyHandler(await authorize(), nil) }
+        case "live":
+            startupTask?.cancel()
+            phase = .live
+            pageColor = webView.themeColor
+            webView.isHidden = false
+            replyHandler(true, nil)
+        case "offline":
+            // The web core shows its reconnecting notice over the retained passage.
+            replyHandler(true, nil)
+        case "revoked":
+            replyHandler(false, nil)
+            Task { await confirmRevocation() }
+        case "computers":
+            onShowComputers?()
+            replyHandler(true, nil)
+        default:
+            replyHandler(false, "Unknown reader connection event.")
+        }
+    }
+
+    /// Runs before each event-stream attempt. A WebSocket upgrade failure cannot tell the web
+    /// core that the desktop answered 401, so the shell checks the enrollment over HTTPS.
+    private func authorize() async -> Bool {
+        let result = await client.checkSession(credential: desktop.credential)
+        guard !retired else { return false }
+        switch result {
+        case .ready:
+            localNetworkDenied = false
+            if phase != .live && phase != .loading { phase = .loading }
+            return UIApplication.shared.applicationState != .background
+        case .revoked:
+            revoke()
+        case .incompatible(let target):
+            phase = .incompatible(target)
+            webView?.isHidden = true
+        case .identityChanged:
+            phase = .identityChanged
+            webView?.isHidden = true
+        case .unreachable(let code):
+            checkLocalNetwork(after: code)
+        }
+        return false
+    }
+
+    /// The revocation close code arrives on the event stream; the HTTPS check confirms it so that
+    /// a stray close code cannot discard a credential.
+    private func confirmRevocation() async {
+        if await client.checkSession(credential: desktop.credential) == .revoked { revoke() }
+    }
+
+    // MARK: Navigation
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = action.request.url else { return .cancel }
+        if ReaderTransport.isLocal(url), action.targetFrame?.isMainFrame != false { return .allow }
+        if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme) {
+            await UIApplication.shared.open(url)
+        }
+        return .cancel
+    }
+
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (
+        URLSession.AuthChallengeDisposition, URLCredential?
+    ) {
+        (.cancelAuthenticationChallenge, nil)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        guard webView === self.webView, !retired, phase != .live else { return }
+        reload(after: .unreachable)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView, !retired else { return }
+        reload(after: .checking)
+    }
+
+    // MARK: Local network permission
+
+    /// An offline error alone cannot distinguish Wi-Fi loss from a denied Local Network
+    /// permission; a direct connection attempt reports the denial.
+    private func checkLocalNetwork(after code: URLError.Code?) {
+        guard code == .notConnectedToInternet || code == .cannotConnectToHost || code == .timedOut,
+              pathCheck == nil, let host = connection.endpoint.bareHost,
+              let port = connection.endpoint.port.flatMap(UInt16.init(exactly:)).flatMap(NWEndpoint.Port.init(rawValue:))
+        else { return }
+        let probe = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        pathCheck = probe
+        probe.stateUpdateHandler = { [weak self, weak probe] state in
+            Task { @MainActor in
+                guard let self, let probe, self.pathCheck === probe else { return }
+                switch state {
+                case .waiting:
+                    self.localNetworkDenied = probe.currentPath?.unsatisfiedReason == .localNetworkDenied
+                case .ready:
+                    self.localNetworkDenied = false
+                case .failed, .cancelled: break
+                default: return
+                }
+                self.stopPathCheck()
+            }
+        }
+        probe.start(queue: .main)
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if pathCheck === probe { stopPathCheck() }
+        }
+    }
+
+    private func stopPathCheck() {
+        pathCheck?.stateUpdateHandler = nil
+        pathCheck?.cancel()
+        pathCheck = nil
+    }
+
+    // MARK: Shared resources
+
+    private static let socketScript: String? = Bundle.main.url(forResource: "ReaderSocket", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+
+    /// Blocks every network load from the page; the reader reaches its desktop only through the
+    /// `margent-reader` scheme and the native event-stream bridge.
+    /// Content-blocker URL filters accept no alternation, so each scheme family has its own rule.
+    private static func blockNetworkRules() async throws -> WKContentRuleList {
+        let filters = ["^https?:", "^wss?:", "^ftp:", "^file:"]
+        let rules = filters.map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"block"}}"# }
+        let list = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "margent-reader-confinement", encodedContentRuleList: "[" + rules.joined(separator: ",") + "]")
+        guard let list else { throw CocoaError(.featureUnsupported) }
+        return list
+    }
+
+    private static let log = Logger(subsystem: "app.margent.Margent", category: "reader")
+}
+
+/// Script message handlers are retained by the content controller; this indirection keeps the
+/// session collectable once it is retired.
+@MainActor
+private final class LeakFreeHandler: NSObject, WKScriptMessageHandlerWithReply {
+    weak var target: (any WKScriptMessageHandlerWithReply)?
+    init(_ target: any WKScriptMessageHandlerWithReply) { self.target = target }
+
+    func userContentController(
+        _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        guard let target else {
+            replyHandler(false, nil)
+            return
+        }
+        target.userContentController(controller, didReceive: message, replyHandler: replyHandler)
+    }
+}

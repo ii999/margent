@@ -26,6 +26,81 @@ async function settle(page: Page) {
   });
 }
 
+test("reopening a saved passage shows the whole paragraph below the floating toolbar", async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  await library(context, [], { position: { chapterId: chapter.id, blockId: "p20", offset: 48 } });
+  await open(page);
+  const paragraph = page.locator('[data-block="p20"]');
+  await expect(paragraph).toBeInViewport();
+  await settle(page);
+  const bounds = await paragraph.evaluate((element) => {
+    const toolbar = document.querySelector("header")!;
+    const viewport = element.closest(".reader-scroll")!;
+    return {
+      top: element.getBoundingClientRect().top,
+      bottom: element.getBoundingClientRect().bottom,
+      toolbarBottom: toolbar.getBoundingClientRect().bottom,
+      viewportBottom: viewport.getBoundingClientRect().bottom,
+    };
+  });
+  expect(bounds.top).toBeGreaterThanOrEqual(bounds.toolbarBottom);
+  expect(bounds.bottom).toBeLessThanOrEqual(bounds.viewportBottom);
+});
+
+test("the mobile reader keeps the visible passage during reconnection and catches up in place", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: {
+        messageHandlers: {
+          margentConnection: {
+            postMessage: (event: string) =>
+              Promise.resolve(
+                event !== "authorize" ||
+                  !document.documentElement.hasAttribute("data-test-offline"),
+              ),
+          },
+        },
+      },
+    });
+  });
+  const peer = await library(context);
+  await open(page);
+  const passage = page.locator('[data-block="p20"]');
+  await passage.scrollIntoViewIfNeeded();
+  await settle(page);
+  const scrollTop = () => page.locator(".reader-scroll").evaluate((el) => el.scrollTop);
+  const position = await scrollTop();
+  expect(position).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-test-offline", "");
+  });
+  await peer.disconnect();
+  const notice = page.getByRole("status").filter({ hasText: "Reconnecting" });
+  await expect(notice).toBeVisible();
+  await expect(passage).toBeInViewport();
+  expect(await scrollTop()).toBe(position);
+  expect(
+    peer.apply({
+      operations: [
+        { type: "add", patch: inserted("missed", "p25", "Change made while disconnected") },
+      ],
+    }).ok,
+  ).toBe(true);
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute("data-test-offline");
+  });
+  await expect(notice).toBeHidden();
+  await expect(page.getByText("Change made while disconnected", { exact: true })).toBeAttached();
+  expect(await scrollTop()).toBe(position);
+});
+
 test("patch changes above and inside the viewport preserve the focused block within one pixel", async ({
   page,
   context,

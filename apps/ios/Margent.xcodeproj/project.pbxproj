@@ -1,0 +1,220 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2E0A00000000000000000090 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2E0A00000000000000000005 /* AppIcon.icon */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		2E0A00000000000000000001 /* Margent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Margent.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2E0A00000000000000000002 /* Margent.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Margent.xcconfig; sourceTree = "<group>"; };
+		2E0A00000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		2E0A00000000000000000005 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = ../macos/Margent/AppIcon.icon; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		2E0A00000000000000000010 /* Margent */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Margent; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2E0A00000000000000000020 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2E0A00000000000000000030 = {
+			isa = PBXGroup;
+			children = (
+				2E0A00000000000000000010 /* Margent */,
+				2E0A00000000000000000031 /* BuildSupport */,
+				2E0A00000000000000000005 /* AppIcon.icon */,
+				2E0A00000000000000000032 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2E0A00000000000000000031 /* BuildSupport */ = {
+			isa = PBXGroup;
+			children = (
+				2E0A00000000000000000002 /* Margent.xcconfig */,
+				2E0A00000000000000000003 /* Info.plist */,
+			);
+			path = BuildSupport;
+			sourceTree = "<group>";
+		};
+		2E0A00000000000000000032 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2E0A00000000000000000001 /* Margent.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		2E0A00000000000000000040 /* Margent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2E0A00000000000000000060 /* Build configuration list for PBXNativeTarget "Margent" */;
+			buildPhases = (
+				2E0A00000000000000000021 /* Sources */,
+				2E0A00000000000000000020 /* Frameworks */,
+				2E0A00000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				2E0A00000000000000000010 /* Margent */,
+			);
+			name = Margent;
+			packageProductDependencies = (
+			);
+			productName = Margent;
+			productReference = 2E0A00000000000000000001 /* Margent.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2E0A00000000000000000050 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					2E0A00000000000000000040 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = 2E0A00000000000000000061 /* Build configuration list for PBXProject "Margent" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 2E0A00000000000000000030;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 2E0A00000000000000000032 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				2E0A00000000000000000040 /* Margent */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		2E0A00000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2E0A00000000000000000090 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2E0A00000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2E0A00000000000000000070 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		2E0A00000000000000000071 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		2E0A00000000000000000072 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 2E0A00000000000000000002 /* Margent.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		2E0A00000000000000000073 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 2E0A00000000000000000002 /* Margent.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2E0A00000000000000000060 /* Build configuration list for PBXNativeTarget "Margent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2E0A00000000000000000072 /* Debug */,
+				2E0A00000000000000000073 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2E0A00000000000000000061 /* Build configuration list for PBXProject "Margent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2E0A00000000000000000070 /* Debug */,
+				2E0A00000000000000000071 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2E0A00000000000000000050 /* Project object */;
+}

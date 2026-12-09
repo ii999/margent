@@ -78,7 +78,14 @@ export interface PageReport {
 /** What a turn did: moved to another page, or found no page there in the chapter. */
 export type TurnResult = "moved" | "chapterEnd" | "chapterStart";
 
+interface ScrollTargetOptions {
+  readonly flash?: boolean;
+  readonly restorePassage?: boolean;
+}
+
 export interface SurfaceOptions {
+  /** The floating web toolbar, when it overlaps the scroll container. */
+  readonly toolbar?: () => HTMLElement | null;
   /** The element that scrolls. */
   readonly container: HTMLElement;
   /** The element inside the container that holds the chapter. */
@@ -251,10 +258,18 @@ export class DocumentSurface {
     );
   }
 
+  #readingInset(): number {
+    const toolbar = this.#options.toolbar?.();
+    if (!toolbar) return TOP_INSET;
+    const covered =
+      toolbar.getBoundingClientRect().bottom - this.#options.container.getBoundingClientRect().top;
+    return Math.max(0, covered) + TOP_INSET;
+  }
+
   /** The unloaded chapter at the viewport's leading edge during a scroll or scrub. */
-  #visiblePlaceholder(): HTMLElement | undefined {
+  #visiblePlaceholder(inset = this.#readingInset()): HTMLElement | undefined {
     if (this.#form !== "scroll" || !this.#article) return undefined;
-    const top = this.#options.container.getBoundingClientRect().top + TOP_INSET;
+    const top = this.#options.container.getBoundingClientRect().top + inset;
     const sections = this.#article.querySelectorAll<HTMLElement>(":scope > [data-unloaded]");
     for (const section of sections) {
       const rect = section.getBoundingClientRect();
@@ -290,7 +305,7 @@ export class DocumentSurface {
     if (form === this.#form) return;
     // The displayed passage, not its source position: several places inside inserted content map
     // to the same source position, the block the insertion is anchored to.
-    const position = this.#topDisplay();
+    const position = this.#topDisplay(TOP_INSET);
     const activeChapterId = position?.chapterId ?? this.#chapter?.id ?? this.#chapters[0]?.id;
     this.#form = form;
     this.#options.container.dataset["view"] = form;
@@ -330,7 +345,7 @@ export class DocumentSurface {
           : [this.#chapter];
     const active = chapters.find((entry) => entry.id === activeChapterId) ?? chapters[0];
     this.#renderScroll(chapters, active, context, this.#typography, this.#patchView);
-    if (position !== undefined && this.#scrollToDisplay(position)) return;
+    if (position !== undefined && this.#scrollToDisplay(position, {}, TOP_INSET)) return;
     if (activeChapterId !== undefined && this.scrollToChapter(activeChapterId)) return;
     this.#setScroll(0);
     this.#captureAnchor();
@@ -1836,7 +1851,7 @@ export class DocumentSurface {
   }
 
   /** Scrolls so that the position is at the top of the view. Returns false for an unknown block. */
-  scrollTo(position: ViewPosition, options: { flash?: boolean } = {}): boolean {
+  scrollTo(position: ViewPosition, options: ScrollTargetOptions = {}): boolean {
     if (this.#patchView !== undefined) {
       const mapped = toDisplayPosition(this.#patchView.composed, position);
       if (mapped.ok) position = mapped.value;
@@ -1845,7 +1860,11 @@ export class DocumentSurface {
   }
 
   /** Places a displayed leaf and offset at the top of the view. */
-  #scrollToDisplay(position: ViewPosition, options: { flash?: boolean } = {}): boolean {
+  #scrollToDisplay(
+    position: ViewPosition,
+    options: ScrollTargetOptions = {},
+    readingInset = this.#readingInset(),
+  ): boolean {
     const element = this.#element(position.blockId);
     if (element === undefined) {
       return false;
@@ -1859,12 +1878,15 @@ export class DocumentSurface {
     // measure. Showing it for the measurement lays it out; once it is in the view it stays so.
     const block = topLevelBlock(element);
     block.style.contentVisibility = "visible";
-    const inset = options.flash === true ? JUMP_TOP_INSET : TOP_INSET;
+    const inset = Math.max(readingInset, options.flash === true ? JUMP_TOP_INSET : 0);
     const place = (): void => {
+      const bounds = element.getBoundingClientRect();
+      const showWholePassage =
+        options.restorePassage && bounds.height <= container.clientHeight - inset;
       const top =
-        (position.offset > 0 && element.dataset["leaf"] !== undefined
+        (!showWholePassage && position.offset > 0 && element.dataset["leaf"] !== undefined
           ? lineTopAt(element, position.offset)
-          : undefined) ?? element.getBoundingClientRect().top;
+          : undefined) ?? bounds.top;
       this.#setScroll(container.scrollTop + top - container.getBoundingClientRect().top - inset);
     };
     // The first placement lays out the blocks around the target; their actual heights may differ
@@ -1900,14 +1922,14 @@ export class DocumentSurface {
   }
 
   /** The displayed leaf and offset of the passage at the top of the view. */
-  #topDisplay(): ViewPosition | undefined {
+  #topDisplay(inset = this.#readingInset()): ViewPosition | undefined {
     const article = this.#article;
     if (article === undefined) {
       return undefined;
     }
     if (this.#pages !== undefined) return this.#pageTopDisplay(this.#pages);
-    if (this.#visiblePlaceholder()) return undefined;
-    const containerTop = this.#options.container.getBoundingClientRect().top + TOP_INSET;
+    if (this.#visiblePlaceholder(inset)) return undefined;
+    const containerTop = this.#options.container.getBoundingClientRect().top + inset;
     const leaves = [...article.querySelectorAll<HTMLElement>("[data-leaf]")];
     const first = firstBelow(leaves, containerTop);
     for (let index = first; index < leaves.length; index += 1) {

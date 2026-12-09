@@ -571,6 +571,7 @@ export const ErrorResponse = Type.Union([
   Type.Object({
     error: Type.Union([
       Type.Literal("badRequest"),
+      Type.Literal("forbidden"),
       Type.Literal("notFound"),
       Type.Literal("sourceRemoved"),
       Type.Literal("positionUnresolved"),

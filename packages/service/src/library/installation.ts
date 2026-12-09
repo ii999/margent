@@ -201,8 +201,24 @@ export class Installation {
     });
   }
 
-  async setBudget(budget: BudgetSettings): Promise<Settings> {
+  async setMobileBudget(budget: BudgetSettings): Promise<Settings | undefined> {
+    try {
+      return await this.setBudget(budget, true);
+    } catch (error) {
+      if (error instanceof ScanPolicyChange) return undefined;
+      throw error;
+    }
+  }
+
+  async setBudget(budget: BudgetSettings, preserveScan = false): Promise<Settings> {
     await this.#write(() => {
+      if (
+        preserveScan &&
+        this.scansImports &&
+        budget.mode === "low" &&
+        !budget.lowBudget.importScan
+      )
+        throw new ScanPolicyChange();
       this.#settings = {
         ...this.#settings,
         budget: {
@@ -345,3 +361,5 @@ function parseToml(text: string, file: string): unknown {
     throw new InstallationError(`${file} is not valid TOML (${parseFailure(error)}).`);
   }
 }
+
+class ScanPolicyChange extends Error {}
