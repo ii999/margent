@@ -1,0 +1,75 @@
+992049.051 pair accepted
+992049.177 web trust port 56985 matched=true
+992049.255 web trust port 56985 matched=true
+992049.283 web trust port 56985 matched=true
+992049.530 web trust port 56985 matched=true
+992049.556 web trust port 56985 matched=true
+992049.557 web trust port 56985 matched=true
+992049.557 web trust port 56985 matched=true
+992049.561 web trust port 56985 matched=true
+992049.591 reader presented
+992049.603 web trust port 56985 matched=true
+992049.604 web trust port 56985 matched=true
+992049.605 web trust port 56985 matched=true
+992049.609 web trust port 56985 matched=true
+992049.611 web trust port 56985 matched=true
+992049.647 web trust port 56985 matched=true
+992049.668 web trust port 56985 matched=true
+992050.117 web trust port 56985 matched=true
+992057.361 reader stream offline; view retained
+992057.941 web trust port 56985 matched=true
+992057.968 reader stream restored in retained view
+992057.979 web trust port 56985 matched=true
+992058.003 web trust port 56985 matched=true
+992058.006 web trust port 56985 matched=true
+992058.012 web trust port 56985 matched=true
+992058.014 web trust port 56985 matched=true
+992058.016 web trust port 56985 matched=true
+992063.454 web trust port 56985 matched=true
+992064.376 web trust port 56985 matched=true
+992065.274 web trust port 56985 matched=true
+992066.038 pair accepted
+992066.189 web trust port 56985 matched=true
+992066.209 web trust port 56985 matched=true
+992066.276 web trust port 56985 matched=true
+992066.419 web trust port 56985 matched=true
+992066.442 web trust port 56985 matched=true
+992066.443 web trust port 56985 matched=true
+992066.443 web trust port 56985 matched=true
+992066.451 web trust port 56985 matched=true
+992066.474 reader presented
+992066.480 web trust port 56985 matched=true
+992066.488 web trust port 56985 matched=true
+992066.491 web trust port 56985 matched=true
+992066.491 web trust port 56985 matched=true
+992066.492 web trust port 56985 matched=true
+992066.495 web trust port 56985 matched=true
+992066.517 web trust port 56985 matched=true
+992066.526 web trust port 56985 matched=true
+992066.931 web trust port 56985 matched=true
+992090.977 web trust port 56985 matched=true
+992113.288 reader stream offline; view retained
+992115.302 web trust port 56985 matched=true
+992115.332 reader stream restored in retained view
+992115.339 web trust port 56985 matched=true
+992115.368 web trust port 56985 matched=true
+992115.374 web trust port 56985 matched=true
+992115.376 web trust port 56985 matched=true
+992115.378 web trust port 56985 matched=true
+992115.380 web trust port 56985 matched=true
+992128.469 web trust port 56985 matched=true
+992136.928 reader stream offline; view retained
+992174.981 web trust port 56985 matched=true
+992175.006 reader stream restored in retained view
+992175.023 web trust port 56985 matched=true
+992175.054 web trust port 56985 matched=true
+992175.056 web trust port 56985 matched=true
+992175.057 web trust port 56985 matched=true
+992175.058 web trust port 56985 matched=true
+992175.059 web trust port 56985 matched=true
+992188.459 web trust port 56985 matched=true
+992192.575 reader stream offline; view retained
+992196.212 web trust port 56985 matched=true
+992196.242 reader cleared
+992196.243 revoked
+992209.146 default trust control failed -1202

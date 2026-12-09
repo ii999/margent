@@ -1,0 +1,93 @@
+import Foundation
+import Security
+
+/// A desktop this phone has paired with. The pin of the desktop's TLS public key identifies it;
+/// the endpoint can change when the desktop moves to another address.
+nonisolated struct PairedDesktop: Codable, Equatable, Identifiable, Sendable {
+    let pin: String
+    var endpoint: URL
+    var name: String
+    var deviceID: String
+    var credential: String
+
+    var id: String { pin }
+}
+
+/// The paired desktops, each one Keychain item on this device only. The credential never
+/// leaves the native shell: the web view receives neither it nor the endpoint.
+nonisolated enum PairedDesktops {
+    private static let service = "app.margent.paired-desktop"
+
+    static func all() throws -> [PairedDesktop] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnData as String: true,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = result as? [Data] else { throw KeychainError(status) }
+        return items.compactMap { try? JSONDecoder().decode(PairedDesktop.self, from: $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func save(_ desktop: PairedDesktop) throws {
+        let data = try JSONEncoder().encode(desktop)
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: desktop.pin,
+        ]
+        let update = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return }
+        guard update == errSecItemNotFound else { throw KeychainError(update) }
+        let add = item.merging([
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]) { _, new in new }
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status == errSecSuccess else { throw KeychainError(status) }
+    }
+
+    static func remove(pin: String) throws {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: pin,
+        ]
+        let status = SecItemDelete(item as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
+        ReaderPlace.forget(pin: pin)
+    }
+}
+
+nonisolated struct KeychainError: Error {
+    let status: OSStatus
+    init(_ status: OSStatus) { self.status = status }
+}
+
+/// Which desktop was open last and the route the reader was on there, so a relaunch returns to
+/// the same document. The route holds an opaque source ID and no library content.
+nonisolated enum ReaderPlace {
+    private static let lastDesktopKey = "lastDesktop"
+
+    static var lastDesktop: String? {
+        get { UserDefaults.standard.string(forKey: lastDesktopKey) }
+        set { UserDefaults.standard.set(newValue, forKey: lastDesktopKey) }
+    }
+
+    static func route(pin: String) -> String? {
+        UserDefaults.standard.string(forKey: "route." + pin)
+    }
+
+    static func setRoute(_ route: String?, pin: String) {
+        UserDefaults.standard.set(route, forKey: "route." + pin)
+    }
+
+    static func forget(pin: String) {
+        setRoute(nil, pin: pin)
+        if lastDesktop == pin { lastDesktop = nil }
+    }
+}

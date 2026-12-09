@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native macOS Settings window (`Cmd+,`) with zero sidebar and five top-segmented tabs:
-/// General, Models & Credentials, Memory, Budget & Safety, and Insights & Usage.
+/// Native macOS Settings window (`Cmd+,`) with zero sidebar and six top-segmented tabs:
+/// General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Phones.
 ///
 /// Absorbs `CredentialsWindow` directly into the Models & Credentials tab so Keychain API keys
 /// remain isolated in the native shell while local-service settings communicate directly over
@@ -85,6 +85,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        store.mobile.watch(false)
         store.credentials.adding = nil
         store.credentials.editing = nil
         store.editingProfileEntry = nil
@@ -213,6 +214,9 @@ final class SettingsStore {
     // Native Keychain credentials & endpoints
     let credentials = CredentialsModel()
 
+    // Phone access, administered over loopback
+    let mobile = MobileAccessModel()
+
     // Local service state
     var serviceReady = false
     var settings: ServiceSettings?
@@ -272,6 +276,7 @@ final class SettingsStore {
         let nextClient = ServiceClient(endpoint: endpoint, secret: secret)
         client = nextClient
         credentials.providers = endpoint.providers
+        mobile.setClient(nextClient)
         serviceReady = true
         startEventStream(client: nextClient, generation: generation)
     }
@@ -294,6 +299,7 @@ final class SettingsStore {
         acknowledgedSettings = nil
         client?.invalidate()
         client = nil
+        mobile.clearClient()
         serviceReady = false
         isLoading = false
         settings = nil
@@ -384,6 +390,8 @@ final class SettingsStore {
             await loadSettings()
         case .insights:
             await loadInsights()
+        case .mobile:
+            mobile.watch(true)
         }
     }
 
@@ -829,6 +837,8 @@ private struct SettingsRootView: View {
                     SafetySettingsTab(store: store)
                 case .insights:
                     InsightsSettingsTab(store: store)
+                case .mobile:
+                    MobileSettingsTab(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

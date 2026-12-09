@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,8 @@ internal sealed class ServiceProcess : IAsyncDisposable
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
     private readonly Task _stdout;
     private readonly Task _stderr;
+    private bool _watchingNetwork;
+    private Timer? _networkPoll;
 
     private ServiceProcess(Process process, string secret)
     {
@@ -82,11 +85,12 @@ internal sealed class ServiceProcess : IAsyncDisposable
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             deadline.CancelAfter(StartupTimeout);
             var token = deadline.Token;
-            await child.SendAsync(new { secret, webRoot, dataFolder, version }, token);
+            await child.SendAsync(new { secret, webRoot, dataFolder, version, mobileKeychain = true, stableIPv6 = AvailableIPv6() }, token);
             var (port, providers) = await child.Listening.Task.WaitAsync(token);
             child.Origin = new Uri($"http://127.0.0.1:{port}/");
             child.OfferedProviders = providers;
             await child.SendCredentialsAsync(initialCredentialsHandover, token);
+            child.WatchNetwork();
             return child;
         }
         catch (OperationCanceledException) when (!stopping.IsCancellationRequested)
@@ -134,18 +138,71 @@ internal sealed class ServiceProcess : IAsyncDisposable
         }
     }
 
+    private static string[] AvailableIPv6()
+    {
+        try { return MobileTLSIdentity.StableIPv6(); }
+        catch (NetworkInformationException)
+        {
+            Debug.WriteLine("Stable IPv6 addresses are unavailable.");
+            return [];
+        }
+    }
+
+    private async Task ReplyIdentityAsync(string? id)
+    {
+        MobileTLSIdentity? identity = null;
+        try { identity = await Task.Run(() => MobileTLSIdentity.Load(_process.StartInfo.WorkingDirectory)); }
+        catch (Exception error) when (error is CryptographicException or System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException)
+        {
+            Debug.WriteLine("Desktop pairing identity unavailable.");
+        }
+        try { await SendAsync(new { type = "mobileIdentity", id, identity }, CancellationToken.None); }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            Debug.WriteLine("The service could not receive the desktop pairing identity.");
+        }
+    }
+
+    private void WatchNetwork()
+    {
+        try
+        {
+            NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            _watchingNetwork = true;
+        }
+        catch (Exception error) when (error is NetworkInformationException or System.Net.Sockets.SocketException)
+        {
+            NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+            Trace.WriteLine("Network change notifications unavailable. Polling mobile addresses.", "Margent service");
+            _networkPoll = new Timer(_ => OnNetworkChanged(null, EventArgs.Empty), null,
+                TimeSpan.Zero, TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private async void OnNetworkChanged(object? sender, EventArgs args)
+    {
+        try { await SendAsync(new { type = "networkAddresses", stableIPv6 = AvailableIPv6() }, CancellationToken.None); }
+        catch (Exception error) when (error is IOException or InvalidOperationException or NetworkInformationException)
+        {
+            Debug.WriteLine("The service could not refresh mobile addresses.");
+        }
+    }
+
     private async Task ReadEventsAsync()
     {
         try
         {
             while (await _process.StandardOutput.ReadLineAsync() is { } line)
             {
-                if (Listening.Task.IsCompleted)
-                {
-                    continue;
-                }
                 using var parsed = JsonDocument.Parse(line);
                 var message = parsed.RootElement;
+                if (message.GetProperty("event").GetString() == "mobileIdentityRequested")
+                {
+                    var id = message.GetProperty("id").GetString();
+                    _ = ReplyIdentityAsync(id);
+                    continue;
+                }
+                if (Listening.Task.IsCompleted) continue;
                 switch (message.GetProperty("event").GetString())
                 {
                     case "listening" when message.GetProperty("port").TryGetInt32(out var port)
@@ -187,6 +244,8 @@ internal sealed class ServiceProcess : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_watchingNetwork) NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        if (_networkPoll is not null) await _networkPoll.DisposeAsync();
         try
         {
             try

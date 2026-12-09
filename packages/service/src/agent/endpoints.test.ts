@@ -380,6 +380,11 @@ describe("OpenAI-compatible endpoints", () => {
 });
 
 describe("the endpoints of the credentials line", () => {
+  function readCredentials(text: string) {
+    const message = parseShellMessage(text);
+    if (message.type !== "credentials") throw new Error("Expected a credentials message");
+    return message;
+  }
   const line = (endpoints: unknown, credentials: Record<string, string> = { [ID]: KEY }) =>
     JSON.stringify({ type: "credentials", credentials, agreed: [ID], endpoints });
   const valid = {
@@ -390,7 +395,7 @@ describe("the endpoints of the credentials line", () => {
   };
 
   it("are read with the name trimmed and the address without its trailing slash", () => {
-    expect(parseShellMessage(line([valid])).endpoints).toEqual([
+    expect(readCredentials(line([valid])).endpoints).toEqual([
       { ...valid, name: "Team gateway", baseUrl: "https://gateway.example.com/v1" },
     ]);
   });
@@ -429,7 +434,7 @@ describe("the endpoints of the credentials line", () => {
       "models",
     ],
   ])("leave out an endpoint with %s and keep the rest of the line", (_, invalid, problem) => {
-    const message = parseShellMessage(line([invalid, other], { [ID]: KEY, [other.id]: KEY }));
+    const message = readCredentials(line([invalid, other], { [ID]: KEY, [other.id]: KEY }));
     expect(message.endpoints.map((endpoint) => endpoint.id)).toEqual([other.id]);
     expect(message.credentials).toEqual({ [ID]: KEY, [other.id]: KEY });
     expect(message.refused).toHaveLength(1);
@@ -442,7 +447,7 @@ describe("the endpoints of the credentials line", () => {
   });
 
   it("leave out a repeated endpoint and refuse a line without the list", () => {
-    const message = parseShellMessage(line([valid, valid]));
+    const message = readCredentials(line([valid, valid]));
     expect(message.endpoints).toHaveLength(1);
     expect(message.refused).toMatchObject([{ id: ID, name: "Team gateway", problem: "id" }]);
     expect(() =>
@@ -452,7 +457,7 @@ describe("the endpoints of the credentials line", () => {
 
   it("leave out an endpoint that repeats the ID of an earlier endpoint that was left out", () => {
     const invalid = { ...valid, baseUrl: "file:///etc/v1" };
-    const message = parseShellMessage(line([invalid, valid]));
+    const message = readCredentials(line([invalid, valid]));
     expect(message.endpoints).toEqual([]);
     expect(message.refused.map((refused) => refused.problem)).toEqual(["baseUrl", "id"]);
   });
@@ -461,7 +466,7 @@ describe("the endpoints of the credentials line", () => {
     const credentials = new Credentials(OFFERED_PROVIDERS);
     const runtime = await PiRuntime.create({ credentials });
     const settings = new AgentSettings({ runtime, credentials, installation: installation() });
-    const message = parseShellMessage(line([{ ...valid, baseUrl: "http://[::gggg]/v1" }]));
+    const message = readCredentials(line([{ ...valid, baseUrl: "http://[::gggg]/v1" }]));
     credentials.replace({
       keys: message.credentials,
       agreed: message.agreed,

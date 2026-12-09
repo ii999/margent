@@ -12,3 +12,4 @@ export * from "./search.js";
 export * from "./rules.js";
 export * from "./selection-kind.js";
 export * from "./settings.js";
+export * from "./mobile.js";

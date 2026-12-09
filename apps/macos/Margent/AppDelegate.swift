@@ -10,6 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var service: (endpoint: ServiceEndpoint, secret: LaunchSecret)?
     private let settingsWindow = SettingsWindow()
     private let updateCheck = UpdateCheck()
+    /// While phones may connect, the service outlives the last window and a menu bar item offers
+    /// Open and Quit.
+    private var mobileHosting = false
+    private var statusItem: NSStatusItem?
     private lazy var supervisor = ServiceSupervisor { [weak self] event in
         self?.handle(event)
     }
@@ -21,6 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
         settingsWindow.onPreferencesChange = { [weak self] change in
             self?.applyPreferencesChange(change, except: nil)
+        }
+        settingsWindow.store.mobile.onHostingChange = { [weak self] hosting in
+            self?.setMobileHosting(hosting)
         }
         updateCheck.onChange = { [weak self] update in
             for window in self?.windows ?? [] {
@@ -56,7 +63,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !mobileHosting
+    }
+
+    /// The Dock icon reopens a reader window while the app keeps hosting phones without one.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if windows.isEmpty { openWindow() }
+        return true
+    }
+
+    private func setMobileHosting(_ hosting: Bool) {
+        mobileHosting = hosting
+        if hosting {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+                item.button?.image = NSImage(
+                    systemSymbolName: "iphone.radiowaves.left.and.right",
+                    accessibilityDescription: Localized.string("statusItem.label")
+                )
+                item.button?.image?.isTemplate = true
+                statusItem = item
+            }
+            statusItem?.menu = makeStatusMenu()
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+    }
+
+    private func makeStatusMenu() -> NSMenu {
+        let menu = NSMenu()
+        let status = menu.addItem(withTitle: Localized.string("statusItem.hosting"), action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(.separator())
+        menu.addItem(withTitle: Localized.string("statusItem.open"), action: #selector(openReader(_:)), keyEquivalent: "")
+            .target = self
+        menu.addItem(withTitle: Localized.string("statusItem.phones"), action: #selector(showPhoneAccess(_:)), keyEquivalent: "")
+            .target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: Localized.string("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    /// Menu bar > Open Margent: the frontmost reader window, or a new one when none is open.
+    @objc func openReader(_ sender: Any?) {
+        NSApp.activate()
+        if let window = windows.last?.window {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow()
+        }
+    }
+
+    @objc func showPhoneAccess(_ sender: Any?) {
+        NSApp.activate()
+        settingsWindow.show(tab: .mobile)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -123,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyPreferencesChange(_ change: DevicePreferences.Change, except origin: ReaderWindow?) {
         if change.language {
             NSApp.mainMenu = MainMenu.make()
+            if statusItem != nil { statusItem?.menu = makeStatusMenu() }
             settingsWindow.refreshLocalization()
             for window in windows {
                 window.refreshLocalization()
@@ -175,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .failed(let error):
             service = nil
             settingsWindow.clearService()
+            setMobileHosting(false)
             showStartFailure(error)
         }
     }

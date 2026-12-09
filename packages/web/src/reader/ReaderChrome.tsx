@@ -11,6 +11,7 @@ import {
   SlidersHorizontalIcon,
   Undo2Icon,
 } from "lucide-react";
+import type { RefObject } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
@@ -18,6 +19,7 @@ import { cn } from "../lib/utils.js";
 import { shell, type FolioTab } from "../shell.js";
 
 export interface ReaderChromeProps {
+  readonly toolbarRef: RefObject<HTMLElement | null>;
   readonly title: string | undefined;
   readonly authors: readonly string[];
   readonly chapterTitle: string | undefined;
@@ -51,6 +53,7 @@ export interface ReaderChromeProps {
  * fade so paper content glides cleanly beneath the transparent titlebar.
  */
 export function ReaderChrome({
+  toolbarRef,
   title,
   authors,
   chapterTitle,
@@ -101,7 +104,10 @@ export function ReaderChrome({
   return (
     <>
       <div className="top-edge-fade" aria-hidden="true" />
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3.5 py-2.5 select-none">
+      <header
+        ref={toolbarRef}
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3.5 py-2.5 select-none"
+      >
         <div className="pointer-events-auto flex items-center gap-2">
           <GlassPill className="p-1">
             <Button

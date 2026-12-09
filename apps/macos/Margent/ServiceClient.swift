@@ -183,6 +183,29 @@ nonisolated final class ServiceClient: Sendable {
         try await request(method: "POST", path: "/api/usage", body: period)
     }
 
+    // MARK: - Mobile Access
+
+    func mobileStatus() async throws -> MobileHostStatusDTO {
+        try await request(method: "GET", path: "/api/mobile")
+    }
+
+    /// Selects and enables an endpoint, or disables access with `nil` while keeping the selection
+    /// and enrollments. A 409 means the listener could not open; its body names the problem.
+    func setMobileEndpoint(_ endpoint: MobileEndpointDTO?) async throws {
+        let payload = try JSONEncoder().encode(endpoint)
+        _ = try await send(method: "PUT", path: "/api/mobile", bodyData: payload)
+    }
+
+    /// The QR payload as the service encoded it. The caller renders it without logging it.
+    func mobilePairingCode() async throws -> Data {
+        try await send(method: "POST", path: "/api/mobile/code", bodyData: nil)
+    }
+
+    func revokeMobileDevice(id: String) async throws {
+        guard id.wholeMatch(of: /[a-f0-9]{32}/) != nil else { throw ServiceClientError.invalidIdentifier }
+        try await requestVoid(method: "DELETE", path: "/api/mobile/devices/\(id)")
+    }
+
     // MARK: - Transport
 
     private func request<Response: Decodable>(method: String, path: String) async throws -> Response {
@@ -226,7 +249,7 @@ nonisolated final class ServiceClient: Sendable {
             throw ServiceClientError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            let apiError = (try? JSONDecoder().decode(ServiceAPIErrorBody.self, from: data))?.error
+            let apiError = data.isEmpty ? nil : (try? JSONDecoder().decode(ServiceAPIErrorBody.self, from: data))?.error
             logger.notice("Local service request \(method, privacy: .public) \(path, privacy: .public) failed with status \(http.statusCode, privacy: .public)")
             throw ServiceClientError.httpStatus(http.statusCode, code: apiError)
         }
@@ -323,6 +346,27 @@ private nonisolated struct ServiceAPIErrorBody: Decodable {
 }
 
 // MARK: - Protocol DTOs
+
+/// `MobileEndpoint` in `packages/protocol/src/mobile.ts`.
+nonisolated struct MobileEndpointDTO: Codable, Equatable, Hashable, Sendable {
+    var address: String
+    var port: Int
+}
+
+/// `MobileHostStatus` in `packages/protocol/src/mobile.ts`.
+nonisolated struct MobileHostStatusDTO: Decodable, Equatable, Sendable {
+    struct Device: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    let enabled: Bool
+    let endpoint: MobileEndpointDTO?
+    let online: Bool
+    let problem: String?
+    let addresses: [String]
+    let devices: [Device]
+}
 
 nonisolated struct BudgetSettingsDTO: Codable, Equatable, Sendable {
     struct LowBudget: Codable, Equatable, Sendable {

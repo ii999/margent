@@ -378,7 +378,9 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
     t,
   ]);
   const hasTopBanner =
-    app.connectionState !== "connected" || app.notice !== undefined || outcomes.length > 0;
+    (!app.connection.mobileHost && app.connectionState !== "connected") ||
+    app.notice !== undefined ||
+    outcomes.length > 0;
 
   return (
     <div className="library-canvas paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
@@ -386,24 +388,27 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
 
       {!usesNative && !windows && (
         <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-5 py-2.5 select-none">
-          <div className="pointer-events-auto flex items-center gap-3">
-            <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink">
+          <div className="pointer-events-auto flex min-w-0 items-center gap-3">
+            <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink max-sm:hidden">
               {t("library.title")}
             </h1>
-            <SegmentedControl
-              ariaLabel={t("library.filter")}
-              value={filter}
-              onValueChange={setFilter}
-              options={[
-                { value: "all", label: t("library.filter.all") },
-                { value: "books", label: t("library.filter.books") },
-                { value: "docs", label: t("library.filter.docs") },
-                { value: "own", label: t("library.filter.own") },
-              ]}
-            />
+            {/* On a phone the filters scroll sideways so the actions stay on screen. */}
+            <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">
+              <SegmentedControl
+                ariaLabel={t("library.filter")}
+                value={filter}
+                onValueChange={setFilter}
+                options={[
+                  { value: "all", label: t("library.filter.all") },
+                  { value: "books", label: t("library.filter.books") },
+                  { value: "docs", label: t("library.filter.docs") },
+                  { value: "own", label: t("library.filter.own") },
+                ]}
+              />
+            </div>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div className="pointer-events-auto flex shrink-0 items-center gap-2">
             <GlassPill className="hidden h-9 w-52 px-3 sm:inline-flex">
               <SearchIcon className="mr-1.5 size-3.5 shrink-0 text-ink3" aria-hidden="true" />
               <input
@@ -456,20 +461,28 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="prominent" size="sm" className="h-9 rounded-full px-3.5 shadow-sm">
+                <Button
+                  variant="prominent"
+                  size="sm"
+                  className="h-9 rounded-full px-3.5 shadow-sm max-sm:px-2.5"
+                >
                   <PlusIcon className="size-3.5" />
-                  {t("import.menu")}
+                  <span className="max-sm:sr-only">{t("import.menu")}</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
-                  <FileIcon />
-                  {t("import.file")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
-                  <FolderIcon />
-                  {t("import.folder")}
-                </DropdownMenuItem>
+                {!shell.isMobileClient && (
+                  <>
+                    <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
+                      <FileIcon />
+                      {t("import.file")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
+                      <FolderIcon />
+                      {t("import.folder")}
+                    </DropdownMenuItem>
+                  </>
+                )}
                 <DropdownMenuItem
                   onSelect={() => {
                     setDialog("address");
@@ -530,7 +543,7 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
               : "mx-auto mb-4 grid max-w-[1120px] gap-2.5 empty:mb-0"
           }
         >
-          <ConnectionNotice state={app.connectionState} />
+          {!app.connection.mobileHost && <ConnectionNotice state={app.connectionState} />}
           <ReleaseNotice app={app} />
           {app.notice !== undefined && (
             <GlassPill className="mx-auto max-w-[min(780px,100%)] px-4 py-1.5">
@@ -1453,14 +1466,16 @@ function SourceCard({
           {t("update.check")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={own}
-          onCheckedChange={() => {
-            setTrust(own ? "untrusted" : "ownWriting");
-          }}
-        >
-          {t("trust.ownWriting")}
-        </DropdownMenuCheckboxItem>
+        {!shell.isMobileClient && (
+          <DropdownMenuCheckboxItem
+            checked={own}
+            onCheckedChange={() => {
+              setTrust(own ? "untrusted" : "ownWriting");
+            }}
+          >
+            {t("trust.ownWriting")}
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuCheckboxItem
           checked={source.fiction}
           onCheckedChange={() => {

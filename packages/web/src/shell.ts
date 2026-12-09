@@ -260,7 +260,16 @@ interface MessageHandler {
 
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { margent?: MessageHandler } };
+    webkit?: {
+      messageHandlers?: {
+        margent?: MessageHandler;
+        margentConnection?: {
+          postMessage(
+            event: "authorize" | "offline" | "live" | "revoked" | "computers",
+          ): Promise<boolean>;
+        };
+      };
+    };
     /** Installed at document start by the Windows WebView2 host. */
     __margentWindows?: MessageHandler;
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
@@ -319,6 +328,13 @@ let memoryPreferences: Preferences = {};
 let sentReaderReady = false;
 
 export const shell = {
+  get isMobileClient(): boolean {
+    return Boolean(window.webkit?.messageHandlers?.margentConnection);
+  },
+  /** Opens the mobile shell's list of paired computers, where the reader switches or pairs. */
+  showComputers(): void {
+    void window.webkit?.messageHandlers?.margentConnection?.postMessage("computers");
+  },
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
     return handler() !== undefined && window.__margentNativeChrome === true;

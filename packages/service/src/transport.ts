@@ -1,9 +1,5 @@
-// HTTP and WebSocket endpoints of the service on the loopback address.
-//
-// Every request and every WebSocket handshake passes the access policy before anything else looks
-// at it. A refused request receives a bare 403 so that a caller learns nothing about which check
-// failed; the reason goes to the log. Requests to the service interface are then validated against
-// the route's schemas once, here, and the handlers behind the transport rely on the validated types.
+// Shared HTTP handlers and WebSocket subscriptions for the desktop and mobile listeners.
+// Each listener applies its own authentication policy before route matching and validation.
 //
 // The log records route names, status codes, and errors. It never records parameters, bodies, or
 // responses, so that no document text reaches it.
@@ -14,6 +10,8 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import {
   ASSET_PATH,
+  MOBILE_ADMIN_PATH,
+  MOBILE_REVOKED_CLOSE,
   AssetName,
   FETCHED_PATH,
   FetchedName,
@@ -30,6 +28,9 @@ import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import type { Validator } from "typebox/compile";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
+import { MobileHost, mobileReply, type MobileOptions } from "./mobile-host.js";
+import { mobileResponse } from "./mobile-response.js";
+import { DESKTOP_DEVICE } from "./api.js";
 import { AccessPolicy } from "./access.js";
 import type { EventsConnection, Handlers, HandlerResult } from "./api.js";
 import { StaticFiles } from "./static-files.js";
@@ -42,7 +43,7 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 
 export type Broadcast = (message: ServerMessage, sourceId?: string) => void;
 export type WindowEvent = Extract<ConversationEvent, { type: "navigate" | "conversationPopover" }>;
-export type SendToWindow = (clientId: string, message: WindowEvent) => boolean;
+export type SendToWindow = (clientId: string, message: WindowEvent, deviceId?: string) => boolean;
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -51,6 +52,7 @@ export type Log = (message: string) => void;
 
 export interface TransportOptions {
   readonly secret: string;
+  readonly mobile?: MobileOptions;
   readonly webRoot: string;
   readonly log: Log;
   /** Defaults to 0, which lets the operating system choose a free port. */
@@ -128,6 +130,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       readonly subscribed: Set<string>;
       readonly pending: Map<string, object>;
       readonly clientId: string | undefined;
+      readonly deviceId: string;
     }
   >();
   /**
@@ -162,10 +165,11 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       }
     }
   };
-  const sendToWindow: SendToWindow = (clientId, message) => {
+  const sendToWindow: SendToWindow = (clientId, message, deviceId = DESKTOP_DEVICE) => {
     let delivered = false;
     for (const [client, subscription] of subscriptions) {
       if (
+        subscription.deviceId === deviceId &&
         subscription.clientId === clientId &&
         subscription.subscribed.has(message.sourceId) &&
         client.readyState === 1
@@ -177,7 +181,24 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     return delivered;
   };
   const handlers = options.handlers(broadcast, sendToWindow);
-  const securityHeaders = headersFor(port);
+  const localOrigin = "http://127.0.0.1:" + String(port);
+  const mobile =
+    options.mobile &&
+    new MobileHost(options.mobile, {
+      request: handleRequest,
+      upgrade: upgradeEvents,
+      log,
+      retire: (device) => {
+        for (const [socket, sub] of subscriptions) {
+          if (
+            sub.deviceId !== DESKTOP_DEVICE &&
+            (device === undefined || sub.deviceId === device)
+          ) {
+            socket.close(device === undefined ? 1001 : MOBILE_REVOKED_CLOSE);
+          }
+        }
+      },
+    });
 
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
     const decision = policy.decide(request.headers);
@@ -186,10 +207,18 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       response.writeHead(403, { "Content-Length": 0, Connection: "close" }).end();
       return;
     }
-    for (const [name, value] of Object.entries(securityHeaders)) {
+    handleRequest(request, response, DESKTOP_DEVICE, localOrigin);
+  });
+  function handleRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+    deviceId: string,
+    origin: string,
+  ): void {
+    for (const [name, value] of Object.entries(headersFor(origin))) {
       response.setHeader(name, value);
     }
-    serve(request, response).catch((error: unknown) => {
+    serve(request, response, deviceId).catch((error: unknown) => {
       log(`request failed: ${describeError(error)}`);
       if (!response.headersSent) {
         sendJson(response, 500, { error: "internal" } satisfies ErrorResponse);
@@ -197,12 +226,28 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         response.destroy();
       }
     });
-  });
+  }
 
-  async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  async function serve(
+    request: IncomingMessage,
+    response: ServerResponse,
+    deviceId: string,
+  ): Promise<void> {
     const path = pathOf(request);
     if (path === undefined) {
       sendJson(response, 400, { error: "badRequest" } satisfies ErrorResponse);
+      return;
+    }
+    if (path === MOBILE_ADMIN_PATH || path.startsWith(MOBILE_ADMIN_PATH + "/")) {
+      if (deviceId !== DESKTOP_DEVICE) {
+        mobileReply(response, 403);
+        return;
+      }
+      if (!mobile) {
+        mobileReply(response, 503);
+        return;
+      }
+      await mobile.admin(request, response, path);
       return;
     }
     if (path !== "/api" && !path.startsWith("/api/")) {
@@ -212,12 +257,12 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     const segments = path.split("/");
     const assetParams = match(assetPattern, segments);
     if (assetParams !== undefined) {
-      await serveAsset(request, response, assetParams);
+      await serveAsset(request, response, assetParams, deviceId);
       return;
     }
     const fetchedParams = match(fetchedPattern, segments);
     if (fetchedParams !== undefined) {
-      await serveAsset(request, response, fetchedParams);
+      await serveAsset(request, response, fetchedParams, deviceId);
       return;
     }
     let methodMismatch = false;
@@ -230,7 +275,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         methodMismatch = true;
         continue;
       }
-      await dispatch(route, params, request, response);
+      await dispatch(route, params, request, response, deviceId);
       return;
     }
     sendJson(response, methodMismatch ? 405 : 404, {
@@ -243,6 +288,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     params: Record<string, string>,
     request: IncomingMessage,
     response: ServerResponse,
+    deviceId: string,
   ): Promise<void> {
     const body = await readJsonBody(request);
     if (body === INVALID || !route.params.Check(params) || !route.body.Check(body)) {
@@ -250,10 +296,25 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       sendJson(response, 400, { error: "badRequest" } satisfies ErrorResponse);
       return;
     }
+    if (deviceId !== DESKTOP_DEVICE) {
+      if (mobile?.device(request)?.id !== deviceId) {
+        mobileReply(response, 401);
+        return;
+      }
+      if (
+        ["setOwnWriting", "setGate", "setSourceTrust"].includes(route.name) ||
+        (route.name === "importSource" &&
+          (body as { input: { kind: string } }).input.kind === "path")
+      ) {
+        mobileReply(response, 403);
+        return;
+      }
+    }
     const handler = handlers[route.name] as (
       params: unknown,
       body: unknown,
       clientId?: string,
+      deviceId?: string,
     ) => Promise<HandlerResult<RouteName>>;
     let clientId: string | undefined;
     if (route.name === "startConversation" || route.name === "sendConversationMessage") {
@@ -264,12 +325,18 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       }
       clientId = header;
     }
-    const result = await handler(params, body, clientId);
+    const result = await handler(params, body, clientId, deviceId);
     log(`${route.name}: ${String(result.status)}`);
     if (!("body" in result)) {
       response.writeHead(result.status).end();
     } else {
-      sendJson(response, result.status, result.body);
+      sendJson(
+        response,
+        result.status,
+        deviceId !== DESKTOP_DEVICE && result.status < 300
+          ? mobileResponse(route.name, result.body)
+          : result.body,
+      );
     }
   }
 
@@ -277,6 +344,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     request: IncomingMessage,
     response: ServerResponse,
     params: Record<string, string>,
+    deviceId: string,
   ): Promise<void> {
     if (request.method !== "GET" && request.method !== "HEAD") {
       sendJson(response, 405, { error: "badRequest" } satisfies ErrorResponse);
@@ -300,7 +368,8 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       "Content-Type": asset.mediaType,
       "Content-Length": asset.bytes.byteLength,
       // Assets are named by their content, so a name always refers to the same bytes.
-      "Cache-Control": "private, max-age=31536000, immutable",
+      "Cache-Control":
+        deviceId === DESKTOP_DEVICE ? "private, max-age=31536000, immutable" : "no-store",
       // An image opened as a document, which an SVG file can be, runs nothing and loads nothing.
       "Content-Security-Policy":
         "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
@@ -315,6 +384,14 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       rejectUpgrade(socket, 403, "Forbidden");
       return;
     }
+    upgradeEvents(request, socket, head, DESKTOP_DEVICE);
+  });
+  function upgradeEvents(
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    deviceId: string,
+  ): void {
     if (pathOf(request) !== EVENTS_PATH) {
       rejectUpgrade(socket, 404, "Not Found");
       return;
@@ -330,7 +407,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     events.handleUpgrade(request, socket, head, (connection) => {
       const subscribed = new Set<string>();
       const pending = new Map<string, object>();
-      subscriptions.set(connection, { subscribed, pending, clientId });
+      subscriptions.set(connection, { subscribed, pending, deviceId, clientId: clientId });
       connections += 1;
       const window: EventsConnection = {
         id: connections,
@@ -342,6 +419,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         },
       };
       acceptEventsConnection(connection, log, (message) => {
+        if (deviceId !== DESKTOP_DEVICE && mobile?.device(request)?.id !== deviceId) return;
         if (message.type === "unsubscribeLayer") {
           const waiting = pending.delete(message.sourceId);
           if (subscribed.delete(message.sourceId) || waiting)
@@ -381,11 +459,13 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         }
       });
     });
-  });
+  }
+  await mobile?.start();
 
   return {
     port,
     close: async () => {
+      await mobile?.close();
       for (const client of events.clients) {
         client.close(1001, "service shutting down");
       }
@@ -403,8 +483,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
  * scripts, styles, images, and fonts only from the service, and connect only to the service, so
  * that displaying a document sends no request to any other host.
  */
-function headersFor(port: number): Record<string, string> {
-  const origin = `http://127.0.0.1:${String(port)}`;
+function headersFor(origin: string): Record<string, string> {
   return {
     "Content-Security-Policy": [
       "default-src 'none'",
@@ -413,7 +492,7 @@ function headersFor(port: number): Record<string, string> {
       `style-src ${origin} 'unsafe-inline'`,
       `img-src ${origin}`,
       `font-src ${origin}`,
-      `connect-src ${origin} ws://127.0.0.1:${String(port)}`,
+      `connect-src ${origin} ${origin.replace(/^http/u, "ws")}`,
       "base-uri 'none'",
       "form-action 'none'",
       "frame-ancestors 'none'",

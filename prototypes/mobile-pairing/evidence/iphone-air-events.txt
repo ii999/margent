@@ -1,0 +1,251 @@
+985599.001 Connection unavailable (-1009).
+985601.031 pair accepted
+985601.212 web trust port 54434 matched=true
+985601.234 web trust port 54434 matched=true
+985601.302 web trust port 54434 matched=true
+985601.479 web trust port 54434 matched=true
+985601.507 web trust port 54434 matched=true
+985601.508 web trust port 54434 matched=true
+985601.510 web trust port 54434 matched=true
+985601.515 web trust port 54434 matched=true
+985601.547 reader presented
+985601.564 web trust port 54434 matched=true
+985601.565 web trust port 54434 matched=true
+985601.566 web trust port 54434 matched=true
+985601.566 web trust port 54434 matched=true
+985601.570 web trust port 54434 matched=true
+985601.603 web trust port 54434 matched=true
+985601.608 web trust port 54434 matched=true
+985602.025 web trust port 54434 matched=true
+985647.340 reader stream offline; view retained
+985649.565 web trust port 54434 matched=true
+985649.591 reader stream restored in retained view
+985649.605 web trust port 54434 matched=true
+985649.640 web trust port 54434 matched=true
+985649.643 web trust port 54434 matched=true
+985649.645 web trust port 54434 matched=true
+985649.647 web trust port 54434 matched=true
+985649.649 web trust port 54434 matched=true
+985654.056 reader stream offline; view retained
+985655.810 web trust port 54434 matched=true
+985655.839 reader stream restored in retained view
+985655.859 web trust port 54434 matched=true
+985655.892 web trust port 54434 matched=true
+985655.894 web trust port 54434 matched=true
+985655.896 web trust port 54434 matched=true
+985655.904 web trust port 54434 matched=true
+985655.906 web trust port 54434 matched=true
+985660.800 reader stream offline; view retained
+985662.596 web trust port 54434 matched=true
+985662.620 reader stream restored in retained view
+985662.637 web trust port 54434 matched=true
+985662.670 web trust port 54434 matched=true
+985662.673 web trust port 54434 matched=true
+985662.675 web trust port 54434 matched=true
+985662.677 web trust port 54434 matched=true
+985662.679 web trust port 54434 matched=true
+985677.465 reader stream offline; view retained
+985678.039 web trust port 54434 matched=true
+985678.063 reader stream restored in retained view
+985678.079 web trust port 54434 matched=true
+985678.109 web trust port 54434 matched=true
+985678.111 web trust port 54434 matched=true
+985678.113 web trust port 54434 matched=true
+985678.116 web trust port 54434 matched=true
+985678.118 web trust port 54434 matched=true
+985723.563 web trust port 54434 matched=true
+985783.528 web trust port 54434 matched=true
+985791.766 web trust port 54434 matched=true
+985840.602 default trust control failed -1202
+985892.529 pair accepted
+985892.576 native redirect HTTP 307
+985892.725 web trust port 54434 matched=true
+985892.742 web trust port 54434 matched=true
+985892.779 case-started
+985892.781 image-error
+985892.782 socket-error
+985892.793 redirect-blocked
+985893.286 navigation outside endpoint cancelled
+985898.526 pair accepted
+985898.641 web trust port 54434 matched=true
+985898.704 web trust port 54434 matched=true
+985898.723 web trust port 54434 matched=true
+985898.918 web trust port 54434 matched=true
+985899.005 web trust port 54434 matched=true
+985899.008 web trust port 54434 matched=true
+985899.009 web trust port 54434 matched=true
+985899.020 web trust port 54434 matched=true
+985899.042 reader presented
+985899.048 web trust port 54434 matched=true
+985899.067 web trust port 54434 matched=true
+985899.071 web trust port 54434 matched=true
+985899.074 web trust port 54434 matched=true
+985899.076 web trust port 54434 matched=true
+985899.078 web trust port 54434 matched=true
+985899.096 web trust port 54434 matched=true
+985899.110 web trust port 54434 matched=true
+985899.545 web trust port 54434 matched=true
+985956.208 reader stream offline; view retained
+985956.759 reader cleared
+985956.804 native redirect HTTP 307
+985956.850 web trust port 54434 matched=true
+985956.885 case-started
+985956.886 image-error
+985956.888 socket-error
+985956.902 web trust port 54434 matched=true
+985956.915 redirect-blocked
+985957.390 navigation outside endpoint cancelled
+985961.976 Connection unavailable (-999).
+985966.927 pair accepted
+985967.040 web trust port 54434 matched=true
+985967.182 web trust port 54434 matched=true
+985967.207 web trust port 54434 matched=true
+985967.380 web trust port 54434 matched=true
+985967.402 web trust port 54434 matched=true
+985967.404 web trust port 54434 matched=true
+985967.407 web trust port 54434 matched=true
+985967.417 web trust port 54434 matched=true
+985967.437 reader presented
+985967.444 web trust port 54434 matched=true
+985967.464 web trust port 54434 matched=true
+985967.467 web trust port 54434 matched=true
+985967.468 web trust port 54434 matched=true
+985967.468 web trust port 54434 matched=true
+985967.474 web trust port 54434 matched=true
+985967.484 web trust port 54434 matched=true
+985967.498 web trust port 54434 matched=true
+985967.887 web trust port 54434 matched=true
+985968.609 reader stream offline; view retained
+985969.148 enrollment check unavailable
+985970.176 enrollment check unavailable
+985974.593 pair accepted
+985974.708 web trust port 54434 matched=false
+985974.739 web trust port 54434 matched=false
+985974.743 navigation failed -999
+985979.459 pair accepted
+985979.567 web trust port 54434 matched=true
+985979.631 web trust port 54434 matched=true
+985979.650 web trust port 54434 matched=true
+985979.910 web trust port 54434 matched=true
+985979.932 web trust port 54434 matched=true
+985979.935 web trust port 54434 matched=true
+985979.936 web trust port 54434 matched=true
+985979.939 web trust port 54434 matched=true
+985979.962 reader presented
+985979.970 web trust port 54434 matched=true
+985979.970 web trust port 54434 matched=true
+985979.971 web trust port 54434 matched=true
+985979.974 web trust port 54434 matched=true
+985979.985 web trust port 54434 matched=true
+985980.010 web trust port 54434 matched=true
+985980.011 web trust port 54434 matched=true
+985980.421 web trust port 54434 matched=true
+985981.181 reader stream offline; view retained
+985981.733 reader cleared
+985981.848 web trust port 54434 matched=false
+985981.867 web trust port 54434 matched=false
+985981.872 navigation failed -999
+985987.191 pair accepted
+985987.303 web trust port 54434 matched=true
+985987.342 case-started
+985987.360 web trust port 54434 matched=false
+985991.953 pair accepted
+985992.065 web trust port 54434 matched=true
+985992.133 web trust port 54434 matched=true
+985992.152 web trust port 54434 matched=true
+985992.343 web trust port 54434 matched=true
+985992.362 web trust port 54434 matched=true
+985992.363 web trust port 54434 matched=true
+985992.364 web trust port 54434 matched=true
+985992.378 web trust port 54434 matched=true
+985992.398 web trust port 54434 matched=true
+985992.403 reader presented
+985992.420 web trust port 54434 matched=true
+985992.422 web trust port 54434 matched=true
+985992.423 web trust port 54434 matched=true
+985992.426 web trust port 54434 matched=true
+985992.427 web trust port 54434 matched=true
+985992.435 web trust port 54434 matched=true
+985992.451 web trust port 54434 matched=true
+985992.870 web trust port 54434 matched=true
+985993.683 reader stream offline; view retained
+985994.236 reader cleared
+985994.293 web trust port 54434 matched=true
+985994.332 case-started
+985994.350 web trust port 54434 matched=false
+985999.459 pair accepted
+985999.568 web trust port 54434 matched=true
+985999.611 case-started
+985999.680 web trust port 54434 matched=false
+985999.773 socket-error
+986004.236 pair accepted
+986004.396 web trust port 54434 matched=true
+986004.416 web trust port 54434 matched=true
+986004.476 web trust port 54434 matched=true
+986004.656 web trust port 54434 matched=true
+986004.675 web trust port 54434 matched=true
+986004.679 web trust port 54434 matched=true
+986004.684 web trust port 54434 matched=true
+986004.695 web trust port 54434 matched=true
+986004.718 reader presented
+986004.725 web trust port 54434 matched=true
+986004.748 web trust port 54434 matched=true
+986004.749 web trust port 54434 matched=true
+986004.751 web trust port 54434 matched=true
+986004.752 web trust port 54434 matched=true
+986004.753 web trust port 54434 matched=true
+986004.771 web trust port 54434 matched=true
+986004.790 web trust port 54434 matched=true
+986005.174 web trust port 54434 matched=true
+986006.074 reader stream offline; view retained
+986006.621 reader cleared
+986006.677 web trust port 54434 matched=true
+986006.716 case-started
+986006.734 web trust port 54434 matched=false
+986006.784 socket-error
+986011.827 pair accepted
+986011.938 web trust port 54434 matched=true
+986012.000 web trust port 54434 matched=true
+986012.023 web trust port 54434 matched=true
+986012.252 web trust port 54434 matched=true
+986012.279 web trust port 54434 matched=true
+986012.280 web trust port 54434 matched=true
+986012.281 web trust port 54434 matched=true
+986012.286 web trust port 54434 matched=true
+986012.308 reader presented
+986012.319 web trust port 54434 matched=true
+986012.322 web trust port 54434 matched=true
+986012.323 web trust port 54434 matched=true
+986012.324 web trust port 54434 matched=true
+986012.331 web trust port 54434 matched=true
+986012.360 web trust port 54434 matched=true
+986012.380 web trust port 54434 matched=true
+986012.854 web trust port 54434 matched=true
+986028.708 reader stream offline; view retained
+986029.267 reader cleared
+986029.268 revoked
+986172.770 Connection unavailable (-999).
+986182.690 pair accepted
+986182.802 web trust port 54434 matched=true
+986182.847 case-started
+986194.814 pair accepted
+986194.928 web trust port 54434 matched=true
+986194.988 web trust port 54434 matched=true
+986195.008 web trust port 54434 matched=true
+986195.236 web trust port 54434 matched=true
+986195.257 web trust port 54434 matched=true
+986195.258 web trust port 54434 matched=true
+986195.259 web trust port 54434 matched=true
+986195.263 web trust port 54434 matched=true
+986195.282 reader presented
+986195.294 web trust port 54434 matched=true
+986195.295 web trust port 54434 matched=true
+986195.297 web trust port 54434 matched=true
+986195.300 web trust port 54434 matched=true
+986195.305 web trust port 54434 matched=true
+986195.336 web trust port 54434 matched=true
+986195.339 web trust port 54434 matched=true
+986195.769 web trust port 54434 matched=true
+986201.666 web trust port 54434 matched=true
+986209.046 reader cleared
+986209.048 revoked

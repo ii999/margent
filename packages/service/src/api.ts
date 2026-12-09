@@ -27,10 +27,7 @@ import { SourceRemovedError } from "./library/storage.js";
 import type { Rules } from "./rules/rules.js";
 import { Versions } from "./versions.js";
 
-/**
- * The device whose reading positions a request reads and writes. Every client of this stage is the
- * desktop application on the computer the service runs on.
- */
+/** Persistent position key shared by all windows on the desktop loopback listener. */
 export const DESKTOP_DEVICE = "desktop";
 
 export type HandlerResult<Name extends RouteName> =
@@ -39,7 +36,7 @@ export type HandlerResult<Name extends RouteName> =
       readonly body: RouteResponse<Name>;
     }
   | { readonly status: 202 | 204 }
-  | { readonly status: 404 | 409 | 410 | 422 | 502; readonly body: ErrorResponse };
+  | { readonly status: 403 | 404 | 409 | 410 | 422 | 502; readonly body: ErrorResponse };
 
 /** One events connection of a window, which receives the messages meant for that window alone. */
 export interface EventsConnection {
@@ -65,6 +62,7 @@ export type Handlers = {
     params: RouteParams<Name>,
     body: RouteBody<Name>,
     clientId?: string,
+    deviceId?: string,
   ) => Promise<HandlerResult<Name>>;
 };
 
@@ -215,11 +213,11 @@ export function createHandlers(parts: Parts): Handlers {
     allowPatchItem: (params, body) =>
       operations.allowInPatch(params.sourceId, params.patchId, body),
     listConversations: ({ sourceId }) => conversations.list(sourceId),
-    startConversation: ({ sourceId }, body, clientId) =>
-      conversations.start(sourceId, body, clientId),
+    startConversation: ({ sourceId }, body, clientId, deviceId) =>
+      conversations.start(sourceId, body, clientId, deviceId),
     getConversation: ({ sourceId, conversationId }) => conversations.get(sourceId, conversationId),
-    sendConversationMessage: ({ sourceId, conversationId }, body, clientId) =>
-      conversations.send(sourceId, conversationId, body, clientId),
+    sendConversationMessage: ({ sourceId, conversationId }, body, clientId, deviceId) =>
+      conversations.send(sourceId, conversationId, body, clientId, deviceId),
     cancelConversation: ({ conversationId }) =>
       Promise.resolve(conversations.cancel(conversationId)),
     deleteConversation: ({ sourceId, conversationId }) =>
@@ -251,8 +249,8 @@ export function createHandlers(parts: Parts): Handlers {
       return { status: 200, body: agent.status() };
     },
 
-    document: async (params) => {
-      const document = await library.document(params.sourceId, DESKTOP_DEVICE);
+    document: async (params, _body, _client, deviceId = DESKTOP_DEVICE) => {
+      const document = await library.document(params.sourceId, deviceId);
       if (document !== undefined) {
         await conversations.open(params.sourceId, true);
         await operations.removeUnusedFetched(params.sourceId);
@@ -297,10 +295,10 @@ export function createHandlers(parts: Parts): Handlers {
         : { status: 200, body: { versionId: params.versionId, layer } };
     },
 
-    setPosition: async (params, body) => {
+    setPosition: async (params, body, _client, deviceId = DESKTOP_DEVICE) => {
       const outcome = await library.setPosition(
         params.sourceId,
-        DESKTOP_DEVICE,
+        deviceId,
         body.versionId,
         body.position,
       );
@@ -384,8 +382,12 @@ export function createHandlers(parts: Parts): Handlers {
 
     settings: () => Promise.resolve({ status: 200, body: installation.settings }),
 
-    setBudget: async (_params, body) => {
-      const settings = await installation.setBudget(body);
+    setBudget: async (_params, body, _client, deviceId = DESKTOP_DEVICE) => {
+      const settings =
+        deviceId === DESKTOP_DEVICE
+          ? await installation.setBudget(body)
+          : await installation.setMobileBudget(body);
+      if (!settings) return { status: 403, body: { error: "forbidden" } };
       broadcast({ type: "settingsChanged" });
       rules.wake();
       return { status: 200, body: settings };
@@ -420,11 +422,13 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       params: unknown,
       body: unknown,
       clientId?: string,
+      deviceId?: string,
     ) => Promise<HandlerResult<RouteName>>;
     answering[name] = async (
       params: unknown,
       body: unknown,
       clientId?: string,
+      deviceId?: string,
     ): Promise<HandlerResult<RouteName>> => {
       const sourceId =
         typeof params === "object" &&
@@ -434,12 +438,12 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
           ? params.sourceId
           : undefined;
       const operation = typeof params === "object" && params !== null && "operationId" in params;
-      if (sourceId === undefined && !operation) return handler(params, body, clientId);
+      if (sourceId === undefined && !operation) return handler(params, body, clientId, deviceId);
       if (sourceId === undefined) {
         // A route that names an operation acts on that operation's one source, whose removal
         // storage may know before the library does.
         try {
-          return await handler(params, body, clientId);
+          return await handler(params, body, clientId, deviceId);
         } catch (error) {
           if (error instanceof SourceRemovedError) return SOURCE_REMOVED;
           throw error;
@@ -448,7 +452,7 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
       let result: HandlerResult<RouteName>;
       try {
-        result = await handler(params, body, clientId);
+        result = await handler(params, body, clientId, deviceId);
       } catch (error) {
         // A request whose reads failed because the source's files were erased meanwhile, or whose
         // write storage refused for the removal of this source, which it knows before the library

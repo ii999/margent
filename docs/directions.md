@@ -12,7 +12,7 @@ The decisions in this section are binding product decisions. Propose a change to
 | Priority scenarios | Two scenarios are implemented first: reading technical documentation, and reading books in philosophy, economics, politics, and similar fields. |
 | Content | Web pages, DRM-free e-books (EPUB, AZW3, MOBI, and `.azw`), Markdown files, Markdown file sets, and plain text are supported. DRM-protected files, KFX, Topaz, PDF, and Word files are not supported. |
 | Platforms | The long-term targets are Windows, macOS, and Linux on the desktop, and Android and iOS on mobile. macOS and iOS come first, followed by Windows and Android. Linux comes last. Dedicated reading devices such as Kindle and Kobo are not supported. The order of features is set on the desktop, and the mobile applications offer the same features adapted to mobile. |
-| Desktop and mobile | The desktop application holds the library and runs the agent, and it acts as a service for the reader's mobile devices. A mobile application contains no agent and no library. It connects to the desktop application that the reader runs, over HTTPS, the local network, or a private network such as Tailscale. While the desktop is unreachable, the mobile application shows no content. |
+| Desktop and mobile | The desktop application holds the library and runs the agent, and it acts as a service for the reader's mobile devices. A mobile application contains no agent and no library. It connects to the desktop application that the reader runs, over HTTPS, the local network, or a private network such as Tailscale. If a connection drops, the phone keeps the current view and reading position in memory and shows a reconnecting notice. Loading new content and running the agent require a reachable paired desktop. |
 | Application technology | Each platform has its own native shell, which hosts a web view. Tauri is not used. The service is one standalone program written in TypeScript. Every desktop application ships it together with the Node.js runtime it needs. |
 | Typography and document model | The product uses a normalized document model with its own typography in place of the publisher's styling. The model is built for the product and does not rest on an editor framework. |
 | Views | A paginated view is required in addition to the scrolling view. |
@@ -32,7 +32,7 @@ These decisions have several consequences for the rest of the design:
 
 - The product is a desktop application with mobile clients. A browser extension or share action sends pages to it, and the embeddable SDK for documentation sites is deferred, because it serves content owners.
 - Readers whose material is mostly PDF or Word, and readers of DRM-protected commercial e-books, are served only for the part of their reading that exists in a supported format.
-- A reader without a desktop computer is not served. Reading on a mobile device requires the desktop application to be running and reachable.
+- A reader without a desktop computer is not served. Opening the library and receiving updates on a mobile device require the desktop application to be running and reachable.
 - The mobile applications offer the same features as the desktop without further work on capability, because they show the same view of the same service. Every control still needs a touch form.
 - The desktop application exposes a service on the network. Access to it is a security boundary that needs pairing, encryption, and revocation, described under [Service and clients](architecture.md#service-and-clients).
 - Heavily designed books render poorly under the normalized model. A model built for the product has to supply what an editor framework would have provided, which [Document model](architecture.md#document-model) lists.
@@ -99,7 +99,7 @@ The product addresses individual readers first. The table lists the types of ind
 
 Tolerance for rewritten text differs between these types. Developers accept it readily and can detect errors by running the code. Readers of philosophy, researchers, and legal professionals need fidelity to the original wording, so content placed alongside the text suits them better than in-place rewriting. For leisure reading, rewriting has the least value.
 
-Every reader type needs a desktop computer, and reading on a phone additionally needs that computer to stay reachable. This suits readers who keep a computer running and are comfortable with a private network, which describes developers better than the other types.
+Every reader type needs a desktop computer, and opening new material on a phone additionally needs that computer to be reachable. This suits readers who keep a computer running and are comfortable with a private network, which describes developers better than the other types.
 
 Three groups are deferred. Teams and companies are a later user type. Content owners are not a target for now. Curators, such as instructors and senior engineers who prepare lenses or patch layers for others, depend on [shared patch layers](architecture.md#shared-patch-layers).
 
@@ -164,11 +164,11 @@ A low rate of inspection also results when readers trust rewrites that are wrong
 
 ### Connection between mobile and desktop
 
-The decision that mobile devices connect to the reader's desktop leaves three points open, which are evaluated together because they depend on one another:
+The reader enables mobile access on a desktop and scans its QR code with the phone. The code identifies the desktop by its TLS public key, gives its network address and includes a short-lived, single-use pairing secret. The phone verifies the key before sending the secret. The paired desktop serves the web core and library over authenticated HTTPS and sends live updates over WSS. The same protocol applies to Mac and Windows desktops and to iOS and Android clients. [Mobile service protocol v1](mobile-pairing-protocol.md)
 
-- **Pairing.** How a phone is introduced to the service, for example by scanning a code that the desktop application displays, and how the reader reviews and revokes paired devices.
-- **Encryption on a local network.** HTTPS on a local network needs a certificate that the phone trusts. The options are a certificate created by the service and verified during pairing, reliance on the encryption of a private network such as Tailscale, and unencrypted HTTP, which leaves the traffic readable to others on the same network.
-- **Delivery of the web core.** The service can serve the web core to the mobile shell, so that client and service versions always match. Web content loaded over unencrypted HTTP runs without some web platform features, which ties this option to the encryption choice. Alternatively the mobile application bundles the web core, and the two versions can then diverge and need a compatibility rule.
+A phone can remember several desktops. When the selected desktop returns at the same address and port, the phone uses its saved credential to reconnect and resume reading. Moving the desktop to a different endpoint requires a fresh scan. A matching key and a valid credential preserve that phone's enrollment and reading position. The desktop can revoke each phone separately.
+
+On a physical iPhone, the native pinned transport kept credentials confined to the selected desktop during reader navigation, image loads and event-stream reconnects. The Android reader transport still requires physical validation, including a position write and readback and a live document update. The first Mac connection with its firewall enabled and recovery from actual Mac sleep or Wi-Fi loss also remain to be verified. [iPhone evidence](../prototypes/mobile-pairing/RESULTS.md#native-reader-transport-on-the-physical-iphone) · [Platform qualification](implementation-plan.md#mobile-connection-infrastructure)
 
 ## Later direction: an optional hosted service
 

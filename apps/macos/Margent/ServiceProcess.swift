@@ -81,6 +81,7 @@ final class ServiceProcess {
     private let bundle: ServiceBundle
     private let process = Process()
     private let input = Pipe()
+    private var installationFolder: URL?
     private let output = Pipe()
     private let errors = Pipe()
     private let logger = Logger(subsystem: Logging.subsystem, category: "service")
@@ -100,6 +101,7 @@ final class ServiceProcess {
     /// Starts the child and returns once it reports the port it listens on. `dataFolder`
     /// holds the installation's settings and writer ID, and by default the library.
     func start(secret: LaunchSecret, dataFolder: URL) async throws -> ServiceEndpoint {
+        installationFolder = dataFolder
         process.executableURL = bundle.node
         process.arguments = [bundle.program.path(percentEncoded: false)]
         process.environment = Self.childEnvironment()
@@ -213,6 +215,23 @@ final class ServiceProcess {
     }
 
     private func receive(line: String) {
+        if let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)),
+           event.event == "mobileIdentityRequested", let id = event.id, let folder = installationFolder {
+            Task {
+                let identity: MobileTLSIdentity?
+                do { identity = try await MobileTLSIdentity.load(for: folder) }
+                catch {
+                    logger.error("The desktop pairing identity is unavailable.")
+                    identity = nil
+                }
+                do {
+                    var line = try JSONEncoder().encode(IdentityReply(id: id, identity: identity))
+                    line.append(0x0a)
+                    try input.fileHandleForWriting.write(contentsOf: line)
+                } catch { logger.error("The desktop pairing identity could not be handed to the service.") }
+            }
+            return
+        }
         guard let continuation = readiness else {
             logger.notice("Service output: \(line, privacy: .public)")
             return
@@ -265,7 +284,14 @@ final class ServiceProcess {
 }
 
 /// The line the shell writes to the service's standard input.
+private struct IdentityReply: Encodable {
+    let type = "mobileIdentity"
+    let id: String
+    let identity: MobileTLSIdentity?
+}
+
 private struct LaunchConfiguration: Encodable {
+    let mobileKeychain = true
     let secret: String
     let webRoot: String
     let dataFolder: String
@@ -286,6 +312,7 @@ private struct CredentialsMessage: Encodable {
 /// providers it offers once it accepts connections, or `refused` with the reason when it will
 /// not run.
 private struct ServiceEvent: Decodable {
+    let id: String?
     let event: String
     let port: Int?
     let providers: [ModelProvider]?

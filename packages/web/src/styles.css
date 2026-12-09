@@ -529,6 +529,20 @@ body,
   margin: 0;
 }
 
+/*
+ * A phone's shell shows the page edge to edge. The application keeps clear of the status bar, the
+ * home indicator and the screen's corners, while dialogs and menus, which render outside `#root`,
+ * still cover the whole screen. The transform makes `#root` the box that fixed descendants, such
+ * as the library header, are placed in.
+ */
+:root[data-mobile-client] #root {
+  position: fixed;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  height: auto;
+  transform: translateZ(0);
+}
+
 body {
   overflow: hidden;
   overscroll-behavior-x: none;

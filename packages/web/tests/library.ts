@@ -544,6 +544,7 @@ export async function library(
       eventSockets.add(socket);
       socket.onMessage((raw) => {
         const message = JSON.parse(String(raw)) as ClientMessage;
+        if (message.type === "ping") socket.send(JSON.stringify({ type: "pong", id: message.id }));
         if (message.type === "subscribeLayer") {
           sockets.add(socket);
           if (message.after?.epoch === "test")
