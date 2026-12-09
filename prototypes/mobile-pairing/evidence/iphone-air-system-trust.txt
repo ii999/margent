@@ -1,0 +1,82 @@
+# iPhone Air, iOS 27.2.1. The phone clock reports seconds since boot.
+# Each JSON line contains cumulative Mac listener counters after the case.
+
+Default URLSession (temporary root trusted)
+992692.569 default trust control HTTP 200
+HTTP /control case=control tls=replacement credential-present=false
+
+First use / native
+992706.602 Connection unavailable (-999).
+{"handshakes":1,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+992712.954 pair accepted
+992715.352 reader presented
+{"handshakes":20,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / native
+992718.742 reader stream offline; view retained
+992719.274 enrollment check unavailable
+{"handshakes":20,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / navigation
+992725.429 pair accepted
+992725.543 web trust port 57870 matched=false
+992725.574 web trust port 57870 matched=false
+992725.578 navigation failed -999
+{"handshakes":21,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+992731.846 pair accepted
+992732.395 reader presented
+{"handshakes":38,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / navigation
+992734.253 reader stream offline; view retained
+992734.809 reader cleared
+992734.868 web trust port 57870 matched=false
+992734.912 web trust port 57870 matched=false
+992734.916 navigation failed -999
+HTTP reader resource case=navigation tls=replacement credential-present=true
+{"handshakes":41,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+First use / image
+992740.656 pair accepted
+992740.814 case-started
+992740.832 web trust port 57870 matched=false
+{"handshakes":43,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+First use / reader
+992746.272 pair accepted
+992746.783 reader presented
+{"handshakes":60,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+Reconnect / image
+992748.559 reader stream offline; view retained
+992749.119 reader cleared
+992749.218 case-started
+992749.241 web trust port 57870 matched=false
+{"handshakes":64,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+First use / socket
+992755.145 pair accepted
+992755.302 case-started
+992755.326 web trust port 57870 matched=false
+992755.357 socket-error
+{"handshakes":66,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+First use / reader
+992760.915 pair accepted
+992761.425 reader presented
+{"handshakes":83,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+Reconnect / socket
+992763.058 reader stream offline; view retained
+992763.626 reader cleared
+992763.824 case-started
+992763.847 web trust port 57870 matched=false
+992763.937 socket-error
+{"handshakes":88,"resumed":0,"otherSecrets":0,"replacementSecrets":1,"pairedSecretsAfterRotation":0}
+
+After test profile removal, same endpoint and certificate
+992795.201 default trust control failed -1202

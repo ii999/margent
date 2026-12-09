@@ -1,0 +1,91 @@
+# iPhone Air, iOS 27.2.1. Reading position over pinned native HTTPS.
+# Mac and phone events, with phone uptime in seconds. Listener counters are cumulative.
+
+System trust, same endpoint and replacement leaf
+994036.896 default trust control failed -1202
+994193.849 default trust control HTTP 200
+HTTP /control case=control tls=replacement credential-present=false
+
+Ordinary web-core reader (diagnostic pairing input)
+stored position null
+994057.806 reader presented
+position PUT 204
+home {"chapterId":"x563azse07.1f","blockId":"x563azse07.0","offset":0}
+user scrolled to passage 9
+position PUT 204
+stored {"chapterId":"x563azse07.1f","blockId":"x563azse07.j","offset":0}
+fresh process, pairing input, nonpersistent web view
+994095.675 pair accepted
+reader document position {"chapterId":"x563azse07.1f","blockId":"x563azse07.j","offset":0}
+994096.245 reader presented
+on-disk device key: desktop; version: x563azse07; anchor edge: start; fixture text: Passage 9. Reading position sample.
+OCR top of passage 10 in 1260 x 2736 screenshots: 728 px before, 573 px after reopening.
+
+First use / write-key
+994205.154 pair accepted
+994205.298 case-started
+994205.324 native TLS pin mismatch
+994205.327 write-blocked
+{"handshakes":43,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / reader
+994210.619 pair accepted
+994211.166 reader presented
+{"handshakes":60,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+Reconnect / write-key
+994212.943 reader stream offline; view retained
+994213.544 reader cleared
+994213.664 case-started
+994213.684 native TLS pin mismatch
+994213.687 write-blocked
+{"handshakes":63,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / write-port
+994219.282 pair accepted
+994219.424 case-started
+994219.430 write-blocked
+{"handshakes":65,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / reader
+994224.776 pair accepted
+994225.321 reader presented
+{"handshakes":82,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+Reconnect / write-port
+994226.941 reader stream offline; view retained
+994227.504 reader cleared
+994227.632 case-started
+994227.636 write-blocked
+{"handshakes":85,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / write-redirect
+994233.372 pair accepted
+994233.519 case-started
+994233.558 write-blocked
+{"handshakes":88,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / reader
+994238.707 pair accepted
+994239.213 reader presented
+{"handshakes":105,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+Reconnect / write-redirect
+994240.972 reader stream offline; view retained
+994241.531 reader cleared
+994241.654 case-started
+994241.772 write-blocked
+{"handshakes":109,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+First use / write-status
+994247.260 pair accepted
+994247.406 case-started
+994247.514 write-unresolved
+{"handshakes":112,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":0,"replacementKey":0,"alternatePortBytes":0,"replacementKeyBytes":0}}
+
+After test profile removal
+994265.155 default trust control failed -1202
+
+Mac-only calibration, after acceptance measurements
+15 synthetic bytes and no credential sent in one PUT per listener.
+{"handshakes":114,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0,"unexpectedWrites":{"alternatePort":1,"replacementKey":1,"alternatePortBytes":15,"replacementKeyBytes":15}}

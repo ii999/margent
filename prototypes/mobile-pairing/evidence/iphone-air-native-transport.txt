@@ -1,0 +1,163 @@
+# iPhone Air, iOS 27.2.1. Native scheme handler and native WSS transport.
+# Phone timestamps are seconds since boot. Host counters are cumulative.
+
+System URLSession on the selected endpoint
+993203.993 default trust control failed -1202
+993269.184 default trust control HTTP 200
+HTTP /control case=control tls=replacement credential-present=false
+
+First use / navigation
+993279.321 pair accepted
+993279.442 native TLS pin mismatch
+993279.446 navigation failed -999
+{"handshakes":44,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993284.489 pair accepted
+993284.981 reader presented
+{"handshakes":61,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / navigation
+993286.718 reader stream offline; view retained
+993287.275 reader cleared
+993287.376 native TLS pin mismatch
+993287.381 navigation failed -999
+{"handshakes":62,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / image
+993324.767 pair accepted
+993324.911 case-started
+993324.929 native TLS pin mismatch
+{"handshakes":66,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993330.116 pair accepted
+993330.624 reader presented
+{"handshakes":83,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / image
+993332.236 reader stream offline; view retained
+993332.795 reader cleared
+993332.913 case-started
+993332.931 native TLS pin mismatch
+{"handshakes":85,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / socket
+993338.710 pair accepted
+993338.921 case-started
+993338.944 native TLS pin mismatch
+993338.947 socket-error
+{"handshakes":87,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993344.185 pair accepted
+993344.721 reader presented
+{"handshakes":104,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / socket
+993346.326 reader stream offline; view retained
+993346.870 reader cleared
+993346.985 case-started
+993347.002 native TLS pin mismatch
+993347.004 socket-error
+{"handshakes":106,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / native
+993352.731 native TLS pin mismatch
+993352.734 Connection unavailable (-999).
+{"handshakes":106,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993358.141 pair accepted
+993358.654 reader presented
+{"handshakes":123,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / native
+993360.468 reader stream offline; view retained
+993361.000 native TLS pin mismatch
+993361.008 enrollment check unavailable
+{"handshakes":123,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / port
+993366.778 pair accepted
+993366.826 native redirect HTTP 307
+993366.941 case-started
+993366.948 socket-error
+993366.948 image-error
+993366.982 redirect-blocked
+993367.447 navigation outside endpoint cancelled
+{"handshakes":126,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993373.629 pair accepted
+993374.144 reader presented
+{"handshakes":143,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / port
+993375.779 reader stream offline; view retained
+993376.336 reader cleared
+993376.385 native redirect HTTP 307
+993376.474 case-started
+993376.479 image-error
+993376.479 socket-error
+993376.510 redirect-blocked
+993376.978 navigation outside endpoint cancelled
+{"handshakes":146,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993390.417 pair accepted
+993390.913 reader presented
+{"handshakes":163,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / navigation
+993392.533 reader stream offline; view retained
+993393.084 reader cleared
+993393.184 native TLS pin mismatch
+993393.188 navigation failed -999
+{"handshakes":164,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993398.829 pair accepted
+993399.291 reader presented
+{"handshakes":181,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / navigation
+993400.905 reader stream offline; view retained
+993401.460 reader cleared
+993401.561 native TLS pin mismatch
+993401.565 navigation failed -999
+{"handshakes":182,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993407.396 pair accepted
+993407.934 reader presented
+{"handshakes":199,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Reconnect / navigation
+993409.555 reader stream offline; view retained
+993410.104 reader cleared
+993410.226 native TLS pin mismatch
+993410.230 navigation failed -999
+{"handshakes":200,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+First use / reader
+993416.233 pair accepted
+993416.770 reader presented
+{"handshakes":217,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Renewed certificate, original public key
+993446.222 reader stream offline; view retained
+993446.828 reader stream restored in retained view
+993450.729 pair accepted
+993451.208 reader presented
+reader page 200
+authenticated WSS opened
+reader image 200
+{"handshakes":241,"resumed":0,"otherSecrets":0,"replacementSecrets":0,"pairedSecretsAfterRotation":0}
+
+Revocation
+993458.075 reader cleared
+993458.077 revoked
+
+Same endpoint after temporary root profile removal
+993470.109 default trust control failed -1202
