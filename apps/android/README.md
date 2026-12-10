@@ -1,0 +1,50 @@
+# Margent for Android
+
+The Android application is a native Kotlin and Jetpack Compose shell that reads from a Margent desktop on the same network. It holds no library and runs no agent. The paired desktop serves its web core, library, and event stream over the [version 1 mobile protocol](../../docs/mobile-pairing-protocol.md), and the shell hosts that web core in Android System WebView behind an isolated native transport. [Android client implementation plan](../../docs/android-implementation-plan.md) describes the architecture and qualification stages.
+
+## Requirements
+
+- Android 13 or newer (`minSdk = 33`, `compileSdk = 36`, `targetSdk = 36`).
+- JDK 21 and the Android SDK (`platforms/android-36`, `build-tools/36.1.0`).
+- Node.js 22.19 or newer and pnpm at the repository root (used to build the desktop service and web core for protocol integration tests).
+- A Margent desktop (macOS or Windows) with phone access turned on in **Settings › General › Phones**.
+
+## Building and testing
+
+From the repository root, build the workspace service and web core once:
+
+```sh
+pnpm build
+```
+
+Then run the Android JVM unit tests and live-service TLS protocol integration tests, and build the Debug APK:
+
+```sh
+cd apps/android
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows PowerShell, invoke `.\gradlew.bat testDebugUnitTest assembleDebug` from `apps\android`.
+
+To install and run on a connected Android device or emulator:
+
+```sh
+adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n app.margent.android/.MainActivity
+```
+
+Debug builds add a **Paste** button to the pairing scanner that reads a pairing JSON payload from the clipboard. They also accept a pairing payload directly on launch for emulator testing:
+
+```sh
+adb shell am start -S -n app.margent.android/.MainActivity --es pairing_code '<json>'
+```
+
+## What the shell does
+
+- **The application is the reader.** Before any computer is paired, a welcome screen explains where the library lives and offers pairing. Afterwards, every launch opens the last-used computer (or the first one paired) after an authenticated `POST /mobile/session` check, and the web core fills the screen edge to edge with no native top bar. `<meta name="theme-color">` synchronizes the status and navigation bar contrast with Light, Sepia, Dark, and OLED paper themes, and predictive back moves from web dialogs to the library before exiting.
+- **Computers in Settings.** The General tab of the web core's Settings has a **Computers** row whose **Manage…** action opens a native modal bottom sheet listing paired computers, marking the active computer, switching computers, pairing another, renaming, and forgetting. Full-screen connection states (`checking`, `loading`, `unreachable`, `incompatible`, `identityChanged`, `failed`) keep a **Computers** button in the top corner.
+- **Encrypted pairings.** Paired desktops are encrypted with an app-specific `AndroidKeyStore` AES-256-GCM key (fresh 12-byte random IV, 128-bit authentication tag, schema-bound AAD) and written atomically to private `noBackupFilesDir` storage, excluded from cloud backup and device-to-device transfer (`android:allowBackup="false"`, `data_extraction_rules.xml`, and `backup_rules.xml`). Separate unencrypted preferences store only the last desktop pin and opaque `/read/...` route fragments.
+- **Pairing and TLS pinning.** `PairingCode.decode` checks `version` before inspecting v1 fields or making network calls. `PinnedConnection` enforces endpoint confinement before connecting, verifies peer host/port and the leaf certificate's 65-byte uncompressed X9.63 P-256 public-key SHA-256 pin in `X509ExtendedTrustManager`, and rechecks the canonical bare host, peer port, and pin in `HostnameVerifier`. Re-pairing a saved pin at a new address verifies the saved credential via `POST /mobile/session` first and sends it as bearer proof on HTTP 200; scanning an existing address with a different pin asks for explicit confirmation and omits the previous credential.
+- **Isolated reader transport.** WebView loads the synthetic origin `https://reader.margent.internal/` with disk cache, cookies, DOM storage, file access, content access, and multiple windows disabled, and locks down `ServiceWorkerControllerCompat`. `shouldInterceptRequest` never returns `null`: it fulfills only `GET`/`HEAD` requests for `https://reader.margent.internal` over the pinned `OkHttpClient`, sets `Cache-Control: no-store`, rewrites the HTTPS origin in `Content-Security-Policy`, and strips the desktop `wss://` origin completely. `assets/reader-bridge.js` bridges `/api/*` `fetch` calls, `/events` WebSockets, `openExternal`, theme color, and modal/route state over an origin-locked `WebMessageListener` while disabling raw `WebSocket`, `EventSource`, and `navigator.sendBeacon`. SSL errors in WebView are unconditionally fatal.
+- **Recents privacy and lifecycle.** `MainActivity` sets `setRecentsScreenshotEnabled(false)` (native on API 33+), purges WebView data across cold starts and teardowns, flushes reading positions for up to 3 seconds when switching desktops, retires old sessions so late callbacks have no effect, and confirms revocation close code `4001` via HTTPS `POST /mobile/session` before discarding credentials.
+- **Interface copy.** English copy lives in `app/src/main/res/values/strings.xml` and Simplified Chinese copy in `app/src/main/res/values-zh-rCN/strings.xml`. `node scripts/check-messages.mjs` (part of `pnpm lint`) fails when a key or placeholder differs between the two catalogs.

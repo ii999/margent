@@ -17,6 +17,10 @@ const SHELL_CATALOGS = [
     "apps/ios/Margent/Localizable.xcstrings",
     "apps/ios/Margent/InfoPlist.xcstrings",
 ];
+const ANDROID_CATALOGS = {
+    en: "apps/android/app/src/main/res/values/strings.xml",
+    "zh-Hans": "apps/android/app/src/main/res/values-zh-rCN/strings.xml",
+};
 const LANGUAGES = Object.keys(WEB_CATALOGS);
 
 const problems = [];
@@ -66,6 +70,59 @@ for (const catalog of SHELL_CATALOGS) {
             if (typeof unit?.value !== "string" || unit.value === "") {
                 problems.push(`${catalog}: "${key}" has no ${language} translation`);
             }
+        }
+    }
+}
+
+function readAndroidStrings(xml) {
+    const withoutComments = xml.replace(/<!--[\s\S]*?-->/gu, "");
+    const entries = new Map();
+    const pattern = /<string\s+([^>]*)>([\s\S]*?)<\/string>/gu;
+    for (const match of withoutComments.matchAll(pattern)) {
+        const attrs = match[1] ?? "";
+        const value = (match[2] ?? "").trim();
+        const name = /\bname="([^"]+)"/u.exec(attrs)?.[1];
+        if (!name || /\btranslatable="false"/u.test(attrs)) continue;
+        entries.set(name, value);
+    }
+    return entries;
+}
+
+function androidPlaceholders(message) {
+    const cleaned = message.replace(/%%/gu, "");
+    return [...cleaned.matchAll(/%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[sdfx]/gu)]
+        .map((match) => match[0])
+        .sort()
+        .join(",");
+}
+
+const androidCatalogs = Object.fromEntries(
+    await Promise.all(
+        LANGUAGES.map(async (language) => [
+            language,
+            readAndroidStrings(
+                await readFile(new URL(ANDROID_CATALOGS[language], `file://${root}`), "utf8"),
+            ),
+        ]),
+    ),
+);
+const allAndroidKeys = new Set(
+    LANGUAGES.flatMap((language) => [...androidCatalogs[language].keys()]),
+);
+for (const key of [...allAndroidKeys].sort()) {
+    const present = LANGUAGES.filter((language) => {
+        const value = androidCatalogs[language].get(key);
+        return typeof value === "string" && value !== "";
+    });
+    for (const language of LANGUAGES.filter((language) => !present.includes(language))) {
+        problems.push(`${ANDROID_CATALOGS[language]}: no string "${key}"`);
+    }
+    if (present.length === LANGUAGES.length) {
+        const [first, ...rest] = present.map((language) =>
+            androidPlaceholders(androidCatalogs[language].get(key)),
+        );
+        if (rest.some((other) => other !== first)) {
+            problems.push(`Android "${key}": the languages use different placeholders`);
         }
     }
 }
