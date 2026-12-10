@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using Windows.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,94 +24,6 @@ internal readonly record struct ThemeColors(
 
 internal static class WindowsPalette
 {
-    private static readonly (string ResourceKey, string BrushKey)[] ControlBrushBindings =
-    [
-        ("TextFillColorPrimaryBrush", "MargentInkBrush"),
-        ("TextFillColorSecondaryBrush", "MargentSecondaryInkBrush"),
-        ("CardBackgroundFillColorDefaultBrush", "MargentSurfaceBrush"),
-        ("CardStrokeColorDefaultBrush", "MargentStrokeBrush"),
-        ("DividerStrokeColorDefaultBrush", "MargentDividerBrush"),
-        ("LayerFillColorDefaultBrush", "MargentPaperBrush"),
-        ("LayerFillColorAltBrush", "MargentPaperBrush"),
-        ("AcrylicInAppFillColorDefaultBrush", "MargentFlyoutBrush"),
-        ("SolidBackgroundFillColorBaseBrush", "MargentPaperBrush"),
-        ("SurfaceStrokeColorFlyoutBrush", "MargentStrokeBrush"),
-        ("SmokeFillColorDefaultBrush", "MargentScrimBrush"),
-        ("ControlAltFillColorSecondaryBrush", "MargentChromeBrush"),
-
-        ("TextControlBackground", "MargentSurfaceBrush"),
-        ("TextControlBackgroundPointerOver", "MargentSurfaceBrush"),
-        ("TextControlBackgroundFocused", "MargentSurfaceBrush"),
-        ("TextControlForeground", "MargentInkBrush"),
-        ("TextControlForegroundPointerOver", "MargentInkBrush"),
-        ("TextControlForegroundFocused", "MargentInkBrush"),
-        ("TextControlHeaderForeground", "MargentInkBrush"),
-        ("TextControlPlaceholderForeground", "MargentSecondaryInkBrush"),
-        ("TextControlPlaceholderForegroundPointerOver", "MargentSecondaryInkBrush"),
-        ("TextControlPlaceholderForegroundFocused", "MargentSecondaryInkBrush"),
-        ("TextControlBorderBrush", "MargentStrokeBrush"),
-        ("TextControlBorderBrushPointerOver", "MargentSecondaryInkBrush"),
-        ("TextControlBorderBrushFocused", "MargentAccentLineBrush"),
-        ("TextControlElevationBorderBrush", "MargentStrokeBrush"),
-        ("TextControlElevationBorderFocusedBrush", "MargentAccentLineBrush"),
-        ("ControlElevationBorderBrush", "MargentStrokeBrush"),
-
-        ("ComboBoxBackground", "MargentSurfaceBrush"),
-        ("ComboBoxBackgroundPointerOver", "MargentChromeBrush"),
-        ("ComboBoxBackgroundPressed", "MargentChromeBrush"),
-        ("ComboBoxForeground", "MargentInkBrush"),
-        ("ComboBoxForegroundPointerOver", "MargentInkBrush"),
-        ("ComboBoxForegroundPressed", "MargentInkBrush"),
-        ("ComboBoxHeaderForeground", "MargentInkBrush"),
-        ("ComboBoxBorderBrush", "MargentStrokeBrush"),
-        ("ComboBoxBorderBrushPointerOver", "MargentSecondaryInkBrush"),
-        ("ComboBoxBorderBrushPressed", "MargentStrokeBrush"),
-        ("ComboBoxDropDownGlyphForeground", "MargentSecondaryInkBrush"),
-        ("ComboBoxDropDownGlyphForegroundPointerOver", "MargentInkBrush"),
-        ("ComboBoxDropDownGlyphForegroundPressed", "MargentAccentBrush"),
-        ("ComboBoxDropDownBackground", "MargentFlyoutBrush"),
-        ("ComboBoxDropDownBorderBrush", "MargentStrokeBrush"),
-        ("ComboBoxItemBackgroundPointerOver", "MargentChromeBrush"),
-        ("ComboBoxItemBackgroundPressed", "MargentChromeBrush"),
-        ("ComboBoxItemBackgroundSelected", "MargentAccentTintBrush"),
-        ("ComboBoxItemBackgroundSelectedPointerOver", "MargentAccentTintBrush"),
-        ("ComboBoxItemBackgroundSelectedPressed", "MargentAccentTintBrush"),
-        ("ComboBoxItemForeground", "MargentInkBrush"),
-        ("ComboBoxItemForegroundPointerOver", "MargentInkBrush"),
-        ("ComboBoxItemForegroundPressed", "MargentInkBrush"),
-        ("ComboBoxItemForegroundSelected", "MargentInkBrush"),
-        ("ComboBoxItemForegroundSelectedPointerOver", "MargentInkBrush"),
-        ("ComboBoxItemForegroundSelectedPressed", "MargentInkBrush"),
-        ("ComboBoxItemPillFillBrush", "MargentAccentBrush"),
-
-        ("MenuFlyoutPresenterBackground", "MargentFlyoutBrush"),
-        ("MenuFlyoutPresenterBorderBrush", "MargentStrokeBrush"),
-        ("MenuFlyoutItemBackgroundPointerOver", "MargentChromeBrush"),
-        ("MenuFlyoutItemBackgroundPressed", "MargentChromeBrush"),
-        ("MenuFlyoutItemForeground", "MargentInkBrush"),
-        ("MenuFlyoutItemForegroundPointerOver", "MargentInkBrush"),
-        ("MenuFlyoutItemForegroundPressed", "MargentInkBrush"),
-        ("MenuFlyoutItemKeyboardAcceleratorTextForeground", "MargentSecondaryInkBrush"),
-        ("MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver", "MargentSecondaryInkBrush"),
-        ("MenuFlyoutSeparatorBackground", "MargentDividerBrush"),
-        ("RadioMenuFlyoutItemBackgroundPointerOver", "MargentChromeBrush"),
-        ("RadioMenuFlyoutItemBackgroundPressed", "MargentChromeBrush"),
-        ("RadioMenuFlyoutItemForeground", "MargentInkBrush"),
-        ("RadioMenuFlyoutItemForegroundPointerOver", "MargentInkBrush"),
-        ("RadioMenuFlyoutItemCheckGlyphForeground", "MargentAccentBrush"),
-        ("RadioMenuFlyoutItemCheckGlyphForegroundPointerOver", "MargentAccentBrush"),
-
-        ("ToggleButtonBackgroundChecked", "MargentAccentBrush"),
-        ("ToggleButtonBackgroundCheckedPointerOver", "MargentAccentLineBrush"),
-        ("ToggleButtonBackgroundCheckedPressed", "MargentAccentLineBrush"),
-        ("ToggleButtonForegroundChecked", "MargentAccentForegroundBrush"),
-        ("ToggleButtonForegroundCheckedPointerOver", "MargentAccentForegroundBrush"),
-        ("ToggleButtonForegroundCheckedPressed", "MargentAccentForegroundBrush"),
-        ("ToggleButtonBorderBrushChecked", "MargentAccentLineBrush"),
-        ("ToggleButtonBorderBrushCheckedPointerOver", "MargentAccentLineBrush"),
-        ("ToggleButtonBorderBrushCheckedPressed", "MargentAccentLineBrush"),
-    ];
-
     private static readonly (string ResourceKey, string BrushKey)[] DialogOnlyBrushBindings =
     [
         ("ContentDialogBackground", "MargentPaperBrush"),
@@ -121,87 +32,7 @@ internal static class WindowsPalette
         ("ContentDialogSeparatorBorderBrush", "MargentDividerBrush"),
         ("ContentDialogForeground", "MargentInkBrush"),
         ("ContentDialogSmokeFill", "MargentScrimBrush"),
-
-        ("ButtonBackground", "MargentSurfaceBrush"),
-        ("ButtonBackgroundPointerOver", "MargentChromeBrush"),
-        ("ButtonBackgroundPressed", "MargentChromeBrush"),
-        ("ButtonForeground", "MargentInkBrush"),
-        ("ButtonForegroundPointerOver", "MargentInkBrush"),
-        ("ButtonForegroundPressed", "MargentInkBrush"),
-        ("ButtonBorderBrush", "MargentStrokeBrush"),
-        ("ButtonBorderBrushPointerOver", "MargentStrokeBrush"),
-        ("ButtonBorderBrushPressed", "MargentStrokeBrush"),
-
-        ("AccentButtonBackground", "MargentAccentBrush"),
-        ("AccentButtonBackgroundPointerOver", "MargentAccentLineBrush"),
-        ("AccentButtonBackgroundPressed", "MargentAccentLineBrush"),
-        ("AccentButtonForeground", "MargentAccentForegroundBrush"),
-        ("AccentButtonForegroundPointerOver", "MargentAccentForegroundBrush"),
-        ("AccentButtonForegroundPressed", "MargentAccentForegroundBrush"),
-        ("AccentButtonBorderBrush", "MargentAccentLineBrush"),
-        ("AccentButtonBorderBrushPointerOver", "MargentAccentLineBrush"),
-        ("AccentButtonBorderBrushPressed", "MargentAccentLineBrush"),
     ];
-
-    public static void ApplyControlThemeResources(ResourceDictionary target, bool highContrast)
-    {
-        var appResources = Application.Current.Resources;
-        foreach (var (key, brushKey) in ControlBrushBindings)
-        {
-            if (highContrast)
-            {
-                TryRemoveResource(target, key);
-            }
-            else if (!target.ContainsKey(key) && appResources.TryGetValue(brushKey, out var brush))
-            {
-                TrySetResource(target, key, brush);
-            }
-        }
-        if (highContrast)
-        {
-            TryRemoveResource(target, "TextControlBorderThemeThickness");
-            TryRemoveResource(target, "TextControlBorderThemeThicknessFocused");
-        }
-        else
-        {
-            if (!target.ContainsKey("TextControlBorderThemeThickness"))
-            {
-                TrySetResource(target, "TextControlBorderThemeThickness", new Thickness(1));
-            }
-            if (!target.ContainsKey("TextControlBorderThemeThicknessFocused"))
-            {
-                TrySetResource(target, "TextControlBorderThemeThicknessFocused", new Thickness(1));
-            }
-        }
-    }
-
-    private static void TrySetResource(ResourceDictionary target, string key, object value)
-    {
-        try
-        {
-            target[key] = value;
-        }
-        catch (COMException)
-        {
-            // WinUI 3 freezes ResourceDictionary entries once resolved by the live visual tree;
-            // our SolidColorBrush instances are mutated in-place via SolidColorBrush.Color.
-        }
-    }
-
-    private static void TryRemoveResource(ResourceDictionary target, string key)
-    {
-        if (!target.ContainsKey(key))
-        {
-            return;
-        }
-        try
-        {
-            target.Remove(key);
-        }
-        catch (COMException)
-        {
-        }
-    }
 
     public static void StyleDialog(ContentDialog dialog, ElementTheme theme, bool highContrast = false)
     {
@@ -211,8 +42,11 @@ internal static class WindowsPalette
         {
             return;
         }
+        dialog.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("ms-appx:///ControlResources.xaml"),
+        });
         var appResources = Application.Current.Resources;
-        ApplyControlThemeResources(dialog.Resources, highContrast: false);
         foreach (var (key, brushKey) in DialogOnlyBrushBindings)
         {
             if (appResources.TryGetValue(brushKey, out var brush))

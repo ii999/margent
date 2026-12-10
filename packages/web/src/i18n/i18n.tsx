@@ -79,3 +79,11 @@ export function TranslatorProvider({
 export function useT(): Translator {
   return useContext(TranslatorContext);
 }
+
+/**
+ * Strips a trailing dialog-opener ellipsis (`…` or `...`) when rendering button or label copy in
+ * the Windows shell, where Fluent UI conventions omit menu-style ellipses.
+ */
+export function actionLabel(text: string, stripEllipsis: boolean): string {
+  return stripEllipsis ? text.replace(/(?:…|\.{3})$/u, "") : text;
+}

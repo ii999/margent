@@ -26,6 +26,12 @@ This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private 
 4. Open the EPUB, navigate from **Contents**, switch between **Scroll** and **Pages**, and use the page buttons. Open the mixed Chinese and English Markdown fixture, change its typeface and size in **Appearance**, and resize the window. Select **Dark** and jump to a heading. After the position is saved, stop only the service PID in the log. Confirm a new PID and an authenticated events connection, the same passage reopens, and the dark appearance is restored.
 5. Close the window with Alt+F4 and check that the last logged service PID has exited. Relaunch and reopen the same document to verify the saved passage. Preserve the log and let the Debug profile sit separately from your installed library. Release builds store data in `%LOCALAPPDATA%\Margent`.
 
+### Checking phone access
+
+1. Open **Settings › General › Phones › Manage** in the Debug app. Choose a LAN address and port, enable access, and display a pairing QR code. Scan the code in Margent on a phone connected to the same network. Confirm that the code disappears after redemption and that the paired phone appears in the list.
+2. Close the desktop window while access is enabled. The phone should keep its connection and the service PID should stay the same. Choose **Open Margent** from the notification-area icon or launch Margent again. Both actions should restore the same window.
+3. Revoke the phone and verify that it returns to pairing. Choose **Quit Margent** from the notification-area icon while the window is hidden, then verify that the service PID exits and releases the mobile port. On relaunch, turn off access in **Phones** and confirm that closing the window exits the app.
+
 ### Building the installer
 
 Install Inno Setup 6.3 or newer, then run:

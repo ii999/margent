@@ -43,6 +43,7 @@ The documents are listed in a suggested reading order.
 | [Implementation plan](implementation-plan.md) | The repository layout, the modules and what each owns, the structural choices left to implementation, the decisions each milestone depends on, the milestones of stage 1 with their completion conditions, the work after stage 1, the verification approach, and the risks. |
 | [Windows desktop implementation plan](windows-implementation-plan.md) | Windows 11 x64 support, the division between WinUI 3 and the Fluent web reader, theme synchronization, and acceptance criteria from the first installed window to the signed EXE release. |
 | [Windows development checks](windows-development.md) | Local build, service, and reader verification on Windows. |
+| [Android client implementation plan](android-implementation-plan.md) | Android 13+ native shell, isolated WebView transport and TLS pinning, Keystore credential storage, emulator and physical qualification phases, and APK distribution. |
 
 ## Terms
 

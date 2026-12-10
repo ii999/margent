@@ -38,7 +38,8 @@ public sealed class SlimScrollBar : Grid
     private bool _scrollVisible;
     private bool _hovered;
     private bool _railPointerInside;
-    private bool _dragging;
+    private uint? _dragPointerId;
+    private bool Dragging => _dragPointerId.HasValue;
     private double _grabOffset;
 
     private readonly record struct ScrollMetrics(
@@ -94,7 +95,7 @@ public sealed class SlimScrollBar : Grid
         _hideTimer.IsRepeating = false;
         _hideTimer.Tick += (_, _) =>
         {
-            if (!_hovered && !_dragging)
+            if (!_hovered && !Dragging)
             {
                 _scrollVisible = false;
                 UpdateVisualState();
@@ -109,8 +110,8 @@ public sealed class SlimScrollBar : Grid
         PointerPressed += HandleRailPointerPressed;
         PointerMoved += HandleRailPointerMoved;
         PointerReleased += HandleRailPointerReleased;
-        PointerCanceled += HandleRailPointerCanceled;
-        PointerCaptureLost += HandleRailPointerCaptureLost;
+        PointerCanceled += (_, e) => FinishDrag(e);
+        PointerCaptureLost += (_, e) => FinishDrag(e);
         ActualThemeChanged += (_, _) => ApplyThemeBrushes();
         SizeChanged += (_, _) => SyncMetrics();
     }
@@ -173,7 +174,7 @@ public sealed class SlimScrollBar : Grid
     private void HandleHostUnloaded(object sender, RoutedEventArgs e)
     {
         _hideTimer.Stop();
-        _dragging = false;
+        _dragPointerId = null;
         _hovered = false;
         _railPointerInside = false;
         _scrollVisible = false;
@@ -198,7 +199,7 @@ public sealed class SlimScrollBar : Grid
         if (_host.Visibility != Visibility.Visible)
         {
             _hideTimer.Stop();
-            _dragging = false;
+            _dragPointerId = null;
             _hovered = false;
             _railPointerInside = false;
             _scrollVisible = false;
@@ -293,7 +294,7 @@ public sealed class SlimScrollBar : Grid
         {
             _scrollVisible = true;
             UpdateVisualState();
-            if (!_hovered && !_dragging)
+            if (!_hovered && !Dragging)
             {
                 ScheduleHide();
             }
@@ -302,7 +303,7 @@ public sealed class SlimScrollBar : Grid
 
     private void HandleHostPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragging || _host is null || _host.Visibility != Visibility.Visible)
+        if (Dragging || _host is null || _host.Visibility != Visibility.Visible)
         {
             return;
         }
@@ -340,7 +341,9 @@ public sealed class SlimScrollBar : Grid
 
     private void HandleHostPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragging || _railPointerInside || !_hovered)
+        var position = e.GetCurrentPoint(this).Position;
+        if (Dragging || _railPointerInside || !_hovered ||
+            (position.X >= 0 && position.X < ActualWidth && position.Y >= 0 && position.Y < ActualHeight))
         {
             return;
         }
@@ -361,7 +364,7 @@ public sealed class SlimScrollBar : Grid
     private void HandleRailPointerExited(object sender, PointerRoutedEventArgs e)
     {
         _railPointerInside = false;
-        if (!_dragging)
+        if (!Dragging)
         {
             _hovered = false;
             UpdateVisualState();
@@ -372,20 +375,19 @@ public sealed class SlimScrollBar : Grid
     private void HandleRailPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         var currentPoint = e.GetCurrentPoint(this);
-        if (!currentPoint.Properties.IsLeftButtonPressed)
+        if (Dragging || !currentPoint.Properties.IsLeftButtonPressed)
         {
             return;
         }
         var metrics = SyncMetrics();
-        if (!metrics.Scrollable)
+        if (!metrics.Scrollable || !CapturePointer(e.Pointer))
         {
             return;
         }
 
         e.Handled = true;
-        CapturePointer(e.Pointer);
         _hideTimer.Stop();
-        _dragging = true;
+        _dragPointerId = e.Pointer.PointerId;
         _scrollVisible = true;
 
         var localY = currentPoint.Position.Y;
@@ -408,7 +410,7 @@ public sealed class SlimScrollBar : Grid
 
     private void HandleRailPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_dragging)
+        if (_dragPointerId != e.Pointer.PointerId)
         {
             return;
         }
@@ -419,24 +421,20 @@ public sealed class SlimScrollBar : Grid
 
     private void HandleRailPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_dragPointerId != e.Pointer.PointerId) return;
         e.Handled = true;
+        FinishDrag(e);
         ReleasePointerCapture(e.Pointer);
-        FinishDrag();
     }
 
-    private void HandleRailPointerCanceled(object sender, PointerRoutedEventArgs e) =>
-        FinishDrag();
-
-    private void HandleRailPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
-        FinishDrag();
-
-    private void FinishDrag()
+    private void FinishDrag(PointerRoutedEventArgs e)
     {
-        if (!_dragging)
-        {
-            return;
-        }
-        _dragging = false;
+        if (_dragPointerId != e.Pointer.PointerId) return;
+        _dragPointerId = null;
+        var position = e.GetCurrentPoint(this).Position;
+        _railPointerInside = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && position.X >= 0 && position.X < ActualWidth && position.Y >= 0 && position.Y < ActualHeight;
+        _hovered = _railPointerInside;
         UpdateVisualState();
         if (!_hovered)
         {
@@ -511,7 +509,7 @@ public sealed class SlimScrollBar : Grid
         {
             _hideTimer.Stop();
             _scrollVisible = false;
-            if (!_dragging)
+            if (!Dragging)
             {
                 _hovered = false;
             }
@@ -538,23 +536,23 @@ public sealed class SlimScrollBar : Grid
     private void UpdateThumbAppearance()
     {
         var resources = Application.Current.Resources;
-        var brushKey = _dragging ? "MargentInkBrush" : "MargentSecondaryInkBrush";
+        var brushKey = Dragging ? "MargentInkBrush" : "MargentSecondaryInkBrush";
         if (resources.TryGetValue(brushKey, out var found) && found is Brush brush)
         {
             _thumb.Background = brush;
         }
 
-        var width = _dragging ? DragThumbWidth : _hovered ? HoverThumbWidth : SlimThumbWidth;
+        var width = Dragging ? DragThumbWidth : _hovered ? HoverThumbWidth : SlimThumbWidth;
         _thumb.Width = width;
         _thumb.CornerRadius = new CornerRadius(width / 2.0);
-        _thumb.Opacity = _dragging ? 0.84 : _hovered ? 0.82 : 0.56;
+        _thumb.Opacity = Dragging ? 0.84 : _hovered ? 0.82 : 0.56;
     }
 
     private void UpdateVisualState(bool? scrollable = null)
     {
         var canScroll = scrollable ?? ComputeMetrics().Scrollable;
-        var shown = canScroll && (_scrollVisible || _hovered || _dragging);
-        var expanded = canScroll && (_hovered || _dragging);
+        var shown = canScroll && (_scrollVisible || _hovered || Dragging);
+        var expanded = canScroll && (_hovered || Dragging);
 
         UpdateThumbAppearance();
         _track.Opacity = expanded ? 0.72 : 0.0;

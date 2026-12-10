@@ -69,7 +69,7 @@ export function SegmentedControl<T extends string>({
             disabled={itemDisabled}
             className="segmented-item"
             onClick={() => {
-              if (!itemDisabled) onValueChange(option.value);
+              if (!itemDisabled && !selected) onValueChange(option.value);
             }}
             onKeyDown={(event) => {
               if (enabledIndices.length <= 1) return;
@@ -91,7 +91,7 @@ export function SegmentedControl<T extends string>({
               if (targetIndex === undefined) return;
               const targetOption = options[targetIndex];
               if (targetOption !== undefined) {
-                onValueChange(targetOption.value);
+                if (targetOption.value !== value) onValueChange(targetOption.value);
                 itemRefs.current[targetIndex]?.focus();
               }
             }}

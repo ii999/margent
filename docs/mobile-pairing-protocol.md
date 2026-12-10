@@ -27,7 +27,7 @@ These routes are available through the authenticated desktop loopback listener. 
 
 | Loopback request | Effect |
 | --- | --- |
-| `GET /api/mobile` | Returns enabled state, selected endpoint, online state, available addresses, enrolled device IDs and display names, and any startup or binding problem. |
+| `GET /api/mobile` | Returns enabled state, selected endpoint, online state, available addresses, enrolled device IDs and display names, and any startup or binding problem. `pairingCodeActive` reports whether an unexpired code is still available for redemption without returning its secret. |
 | `PUT /api/mobile` | A JSON object with `address` and `port` selects and enables that endpoint. JSON `null` disables mobile access and retains the selection and enrollment records. A bind conflict returns 409 and leaves desktop access available. |
 | `POST /api/mobile/code` | Returns a fresh QR payload while the mobile listener is online. |
 | `DELETE /api/mobile/devices/:deviceId` | Revokes one enrollment and retires its active HTTP responses and event streams. |

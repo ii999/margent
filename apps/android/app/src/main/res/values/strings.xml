@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Margent</string>
+
+    <string name="action_cancel">Cancel</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_done">Done</string>
+    <string name="action_ok">OK</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_retry">Try Again</string>
+    <string name="action_save">Save</string>
+
+    <string name="desktop_default_name">Computer at %1$s</string>
+    <string name="desktops_current">Reading from this computer</string>
+    <string name="desktops_footer">The phone reads from a computer while Margent runs there and both are on the same network.</string>
+    <string name="desktops_forget">Forget</string>
+    <string name="desktops_forget_body">This phone forgets “%1$s” and needs a new pairing code to read from it again. To remove the phone from the computer as well, remove it in Margent Settings there.</string>
+    <string name="desktops_forget_title">Forget this computer?</string>
+    <string name="desktops_more_actions">More actions</string>
+    <string name="desktops_pair">Pair a Computer</string>
+    <string name="desktops_rename">Rename</string>
+    <string name="desktops_rename_placeholder">Name</string>
+    <string name="desktops_rename_title">Rename Computer</string>
+    <string name="desktops_title">Computers</string>
+
+    <string name="network_denied">Margent needs Local Network access to reach your computer. Allow local network access for Margent in Settings, then return here.</string>
+
+    <string name="notice_position_unconfirmed">Your last reading position on “%1$s” could not be confirmed. It opens at the last position it stored.</string>
+    <string name="notice_position_unconfirmed_title">Reading position not confirmed</string>
+    <string name="notice_revoked">“%1$s” removed this phone. Pair again to keep reading from it.</string>
+    <string name="notice_revoked_title">Computer removed this phone</string>
+    <string name="notice_storage">Margent couldn’t read or save pairings in secure storage on this phone.</string>
+    <string name="notice_storage_title">Pairings unavailable</string>
+
+    <string name="pair_identity_body">The computer at this address no longer has the identity of “%1$s”. This happens after Margent is reinstalled or its pairing key is reset. Pair with it as a new computer?</string>
+    <string name="pair_identity_confirm">Pair as New Computer</string>
+    <string name="pair_identity_title">New computer identity</string>
+    <string name="pair_in_progress">Pairing…</string>
+    <string name="pair_problem_identity">The computer at this address didn’t prove the identity in the code. Show a new code on the computer and scan it again.</string>
+    <string name="pair_problem_invalid">This isn’t a Margent pairing code. Show the code in Margent Settings on your computer.</string>
+    <string name="pair_problem_refused">The code has expired or was already used. Show a new code on the computer and scan it.</string>
+    <string name="pair_problem_title">Couldn’t pair</string>
+    <string name="pair_problem_unreachable">Couldn’t reach the computer. Make sure Margent is running there with phone access on, and that both devices are on the same network.</string>
+    <string name="pair_scan_again">Scan a New Code</string>
+
+    <string name="reader_connecting">Connecting to “%1$s”…</string>
+    <string name="reader_failed_body">Margent couldn’t prepare the reader on this phone. Update Android System WebView and try again.</string>
+    <string name="reader_failed_title">The reader couldn’t start</string>
+    <string name="reader_identity_body">The computer at %1$s presented a different identity, so Margent stopped before sending anything. If you reinstalled Margent there, scan a new pairing code.</string>
+    <string name="reader_identity_title">Computer identity changed</string>
+    <string name="reader_unreachable_body">Make sure Margent is running on the computer with phone access on, and that both devices are on the same network. Margent keeps trying.</string>
+    <string name="reader_unreachable_title">Can’t reach “%1$s”</string>
+
+    <string name="scan_camera_denied">Allow Margent to use the camera in Settings to scan the pairing code.</string>
+    <string name="scan_camera_title">Camera unavailable</string>
+    <string name="scan_camera_unsupported">This device can’t scan codes with its camera.</string>
+    <string name="scan_help">Point the camera at the code in Margent Settings › Phones on your computer.</string>
+    <string name="scan_paste">Paste</string>
+    <string name="scan_title">Scan Pairing Code</string>
+
+    <string name="update_both">Update Margent on both this phone and the computer. Your pairing is kept.</string>
+    <string name="update_check">Check Again</string>
+    <string name="update_desktop">Update Margent on the computer to read from it on this phone. Your pairing is kept.</string>
+    <string name="update_phone">Update Margent on this phone to read from this computer. Your pairing is kept.</string>
+    <string name="update_title">Update required</string>
+
+    <string name="welcome_body">Read your library on this phone. Your books and documents stay on your Mac or PC, and Margent reads them from there over your network.</string>
+    <string name="welcome_footer">On the computer, open Margent Settings › Phones, turn on phone access, and show a pairing code.</string>
+</resources>

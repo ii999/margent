@@ -37,7 +37,7 @@ import {
 import { GlassPill } from "../components/ui/glass.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { Switch } from "../components/ui/switch.js";
-import { useT, type Translator } from "../i18n/i18n.js";
+import { actionLabel, useT, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { isBookKind } from "../reader/view-mode.js";
 import {
@@ -130,7 +130,8 @@ const EAGER_COVER_COUNT: Readonly<Record<LibraryLayout, Readonly<Record<LibraryS
   list: { small: 12, medium: 8, large: 6 },
 };
 
-export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: boolean }) {
+export function LibraryScreen({ app }: { app: AppContext }) {
+  const { findOpen } = app;
   const t = useT();
   const { setNotice } = app;
   const [sources, setSources] = useState<SourceSummary[] | undefined>(undefined);
@@ -147,14 +148,17 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
   const size: LibrarySize = app.preferences.librarySize ?? "medium";
   const sort: LibrarySort = app.preferences.librarySort ?? "recent";
 
+  const libraryRequest = useRef(0);
   const load = useCallback(() => {
+    const request = ++libraryRequest.current;
     call("library", {}, null).then(
       (response) => {
+        if (request !== libraryRequest.current) return;
         setSources(response?.sources ?? []);
         setLoadFailed(false);
       },
       () => {
-        setLoadFailed(true);
+        if (request === libraryRequest.current) setLoadFailed(true);
       },
     );
   }, []);
@@ -699,7 +703,14 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
       />
       {windows && details !== undefined && (
         <WindowsSourceDetailsDialog
+          key={details.id}
           source={details}
+          onSaved={(updated) => {
+            setSources((current) =>
+              current?.map((item) => (item.id === updated.id ? updated : item)),
+            );
+            load();
+          }}
           onClose={() => {
             setDetailsId(undefined);
           }}
@@ -728,10 +739,12 @@ export function LibraryScreen({ app, findOpen }: { app: AppContext; findOpen: bo
 /** Purpose-built Fluent 2 side-sheet inspector for a library source on Windows. */
 function WindowsSourceDetailsDialog({
   source,
+  onSaved,
   onClose,
   onRemove,
 }: {
   source: SourceSummary;
+  onSaved: (source: SourceSummary) => void;
   onClose: () => void;
   onRemove: (source: SourceSummary) => void;
 }) {
@@ -740,6 +753,25 @@ function WindowsSourceDetailsDialog({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [failedCoverSrc, setFailedCoverSrc] = useState<string | undefined>();
   const [inlineNotice, setInlineNotice] = useState<CardFeedback | undefined>();
+
+  const [pending, setPending] = useState<{ field: "trust" | "fiction"; checked: boolean }>();
+  const saveFlag = async (field: "trust" | "fiction", checked: boolean): Promise<void> => {
+    setPending({ field, checked });
+    setInlineNotice(undefined);
+    try {
+      const params = { sourceId: source.id };
+      const result =
+        field === "fiction"
+          ? await call("setSourceFiction", params, { fiction: checked })
+          : await call("setSourceTrust", params, { trust: checked ? "ownWriting" : "untrusted" });
+      if (result) onSaved(result.source);
+      else setInlineNotice({ kind: "error", text: t("library.detailsSaveFailed") });
+    } catch {
+      setInlineNotice({ kind: "error", text: t("library.detailsSaveFailed") });
+    } finally {
+      setPending(undefined);
+    }
+  };
 
   const own = source.trust === "ownWriting";
   const scanLabel = own ? undefined : describeScanStatus(t, source.scan);
@@ -899,26 +931,18 @@ function WindowsSourceDetailsDialog({
             <span className="text-[13px] font-medium text-ink">{t("trust.ownWriting")}</span>
             <Switch
               aria-label={t("trust.ownWriting")}
-              checked={own}
-              onCheckedChange={(checked) => {
-                void call(
-                  "setSourceTrust",
-                  { sourceId: source.id },
-                  {
-                    trust: checked ? "ownWriting" : "untrusted",
-                  },
-                );
-              }}
+              checked={pending?.field === "trust" ? pending.checked : own}
+              disabled={pending !== undefined}
+              onCheckedChange={(checked) => void saveFlag("trust", checked)}
             />
           </div>
           <div className="settings-row">
             <span className="text-[13px] font-medium text-ink">{t("fiction.label")}</span>
             <Switch
               aria-label={t("fiction.label")}
-              checked={source.fiction}
-              onCheckedChange={(fiction) => {
-                void call("setSourceFiction", { sourceId: source.id }, { fiction });
-              }}
+              checked={pending?.field === "fiction" ? pending.checked : source.fiction}
+              disabled={pending !== undefined}
+              onCheckedChange={(checked) => void saveFlag("fiction", checked)}
             />
           </div>
         </div>
@@ -932,7 +956,7 @@ function WindowsSourceDetailsDialog({
             }}
           >
             <Trash2Icon className="size-3.5" />
-            {t("library.remove")}
+            {actionLabel(t("library.remove"), true)}
           </Button>
         </div>
       </DialogContent>

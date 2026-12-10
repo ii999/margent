@@ -18,6 +18,9 @@
             <Grid>
                 <ScrollViewer x:Name="AppearanceScroll" MaxHeight="520" VerticalScrollBarVisibility="Hidden">
                     <StackPanel x:Name="AppearanceFlyoutRoot" Width="316" Spacing="14" Padding="2,2,8,2">
+                        <StackPanel.Resources>
+                            <ResourceDictionary Source="ControlResources.xaml" />
+                        </StackPanel.Resources>
                     <!-- Header + Reset -->
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -48,16 +51,11 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <Button x:Name="ThemeLightButton" Tag="light" Click="SelectThemeSwatch"
+                            <local:SegmentPillButton x:Name="ThemeLightButton" Tag="light" Click="SelectThemeSwatch"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
-                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
-                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                    Padding="2" CornerRadius="8" Background="Transparent" BorderThickness="0">
                                 <Border Padding="4,8" CornerRadius="8" Background="#FAF8F3"
                                         BorderBrush="#281E1C19" BorderThickness="1">
-                                    <Border.ScaleTransition>
-                                        <Vector3Transition Duration="0:0:0.12" />
-                                    </Border.ScaleTransition>
                                     <StackPanel Spacing="2" HorizontalAlignment="Center">
                                         <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
                                                    FontWeight="SemiBold" Foreground="#1E1C19"
@@ -66,18 +64,13 @@
                                                    Foreground="#5F5A52" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                            </Button>
+                            </local:SegmentPillButton>
 
-                            <Button x:Name="ThemeSepiaButton" Grid.Column="1" Tag="sepia" Click="SelectThemeSwatch"
+                            <local:SegmentPillButton x:Name="ThemeSepiaButton" Grid.Column="1" Tag="sepia" Click="SelectThemeSwatch"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
-                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
-                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                    Padding="2" CornerRadius="8" Background="Transparent" BorderThickness="0">
                                 <Border Padding="4,8" CornerRadius="8" Background="#F4ECDC"
                                         BorderBrush="#32342A1E" BorderThickness="1">
-                                    <Border.ScaleTransition>
-                                        <Vector3Transition Duration="0:0:0.12" />
-                                    </Border.ScaleTransition>
                                     <StackPanel Spacing="2" HorizontalAlignment="Center">
                                         <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
                                                    FontWeight="SemiBold" Foreground="#342A1E"
@@ -86,18 +79,13 @@
                                                    Foreground="#6D5E4B" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                            </Button>
+                            </local:SegmentPillButton>
 
-                            <Button x:Name="ThemeDarkButton" Grid.Column="2" Tag="dark" Click="SelectThemeSwatch"
+                            <local:SegmentPillButton x:Name="ThemeDarkButton" Grid.Column="2" Tag="dark" Click="SelectThemeSwatch"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
-                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
-                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                    Padding="2" CornerRadius="8" Background="Transparent" BorderThickness="0">
                                 <Border Padding="4,8" CornerRadius="8" Background="#181715"
                                         BorderBrush="#38EAE5DC" BorderThickness="1">
-                                    <Border.ScaleTransition>
-                                        <Vector3Transition Duration="0:0:0.12" />
-                                    </Border.ScaleTransition>
                                     <StackPanel Spacing="2" HorizontalAlignment="Center">
                                         <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
                                                    FontWeight="SemiBold" Foreground="#EAE5DC"
@@ -106,18 +94,13 @@
                                                    Foreground="#A9A398" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                            </Button>
+                            </local:SegmentPillButton>
 
-                            <Button x:Name="ThemeOledButton" Grid.Column="3" Tag="oled" Click="SelectThemeSwatch"
+                            <local:SegmentPillButton x:Name="ThemeOledButton" Grid.Column="3" Tag="oled" Click="SelectThemeSwatch"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    Padding="0" CornerRadius="8" Background="Transparent" BorderThickness="0"
-                                    PointerPressed="SwatchPointerPressed" PointerReleased="SwatchPointerReleased"
-                                    PointerCanceled="SwatchPointerReleased" PointerExited="SwatchPointerReleased">
+                                    Padding="2" CornerRadius="8" Background="Transparent" BorderThickness="0">
                                 <Border Padding="4,8" CornerRadius="8" Background="#000000"
                                         BorderBrush="#42FFFFFF" BorderThickness="1">
-                                    <Border.ScaleTransition>
-                                        <Vector3Transition Duration="0:0:0.12" />
-                                    </Border.ScaleTransition>
                                     <StackPanel Spacing="2" HorizontalAlignment="Center">
                                         <TextBlock Text="Aa" FontFamily="Cambria, Georgia" FontSize="15"
                                                    FontWeight="SemiBold" Foreground="#E5E1D8"
@@ -126,7 +109,7 @@
                                                    Foreground="#A39D92" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                            </Button>
+                            </local:SegmentPillButton>
                         </Grid>
                     </StackPanel>
 

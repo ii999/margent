@@ -36,7 +36,7 @@ function SwatchDot({
       aria-checked={selected}
       aria-label={label}
       title={label}
-      onClick={onSelect}
+      onClick={selected ? undefined : onSelect}
       className={cn(
         "color-swatch group relative flex cursor-pointer items-center justify-center rounded-full border border-ink/18 transition-[transform,box-shadow] duration-130 ease-[var(--ease-out)] hover:scale-[1.07] active:scale-[0.93] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         compact ? "size-6" : "size-7",

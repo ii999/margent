@@ -47,10 +47,10 @@ internal sealed class WindowsStrings
     // Library header & controls
     public string LibraryTitle => IsChinese ? "书库" : "Library";
     public string Import => IsChinese ? "导入" : "Import";
-    public string ImportFirst => IsChinese ? "导入书籍或文档…" : "Import books or documents…";
-    public string ImportFiles => IsChinese ? "文件…" : "Files…";
-    public string ImportFolder => IsChinese ? "Markdown 文件夹…" : "Markdown folder…";
-    public string ImportWebPage => IsChinese ? "网页…" : "Web page…";
+    public string ImportFirst => IsChinese ? "导入书籍或文档" : "Import books or documents";
+    public string ImportFiles => IsChinese ? "文件" : "Files";
+    public string ImportFolder => IsChinese ? "Markdown 文件夹" : "Markdown folder";
+    public string ImportWebPage => IsChinese ? "网页" : "Web page";
     public string ImportWebDialogTitle => IsChinese ? "导入网页" : "Import a web page";
     public string ImportWebDialogBody => IsChinese
         ? "Margent 会获取网页正文与图片副本，离线保存在本地书库中。"
@@ -60,6 +60,61 @@ internal sealed class WindowsStrings
     public string FindPassagesTooltip => IsChinese ? "在书库中查找段落 (Ctrl+F)" : "Find passages in library (Ctrl+F)";
     public string Settings => IsChinese ? "设置" : "Settings";
     public string SettingsTooltip => IsChinese ? "设置 (Ctrl+,)" : "Settings (Ctrl+,)";
+
+    // Mobile access
+    public string Phones => IsChinese ? "手机" : "Phones";
+    public string PhoneAccess => IsChinese ? "手机访问" : "Phone access";
+    public string PhoneAccessHint => IsChinese
+        ? "让同一网络上的配对手机读取这台电脑的书库。关闭窗口后，Margent 会留在系统托盘。"
+        : "Let paired phones on the same network read this computer’s library. Margent stays in the notification area when you close the window.";
+    public string PhoneAddress => IsChinese ? "监听地址" : "Listen address";
+    public string PhonePort => IsChinese ? "端口" : "Port";
+    public string PhonePortHint => IsChinese ? "请输入 1024 到 65535 之间的端口号。" : "Enter a port between 1024 and 65535.";
+    public string PhoneAccessOff => IsChinese ? "访问已关闭" : "Access is off";
+    public string PhoneAccessOnline => IsChinese ? "可以连接" : "Ready to connect";
+    public string PhoneAccessOffline => IsChinese ? "暂时无法连接" : "Unavailable";
+    public string PhoneAccessLoading => IsChinese ? "正在获取手机访问状态…" : "Checking phone access…";
+    public string PhoneAccessUnavailable => IsChinese ? "暂时无法获取手机访问状态。" : "Phone access status is temporarily unavailable.";
+    public string PhoneAddressesEmpty => IsChinese ? "未找到可用的网络地址。" : "No network addresses available.";
+    public string PhoneAccessEnable => IsChinese ? "启用访问" : "Enable access";
+    public string PhoneAccessDisable => IsChinese ? "关闭访问" : "Turn off access";
+    public string PhoneEndpointApply => IsChinese ? "应用地址和端口" : "Apply address and port";
+    public string PhoneAccessChangeFailed => IsChinese ? "无法更改手机访问设置。" : "Could not change phone access.";
+    public string PhonePairing => IsChinese ? "配对手机" : "Pair a phone";
+    public string PhonePairingHint => IsChinese
+        ? "用手机上的 Margent 扫描二维码。二维码有效期为两分钟，只能使用一次。"
+        : "Scan in Margent on your phone. The QR code lasts two minutes and can be used once.";
+    public string PhonePairingShow => IsChinese ? "显示配对二维码" : "Show pairing QR code";
+    public string PhonePairingRenew => IsChinese ? "生成新二维码" : "Generate new QR code";
+    public string PhonePairingCode => IsChinese ? "手机配对二维码" : "Phone pairing QR code";
+    public string PhonePairingFailed => IsChinese ? "无法生成配对二维码。" : "Could not generate a pairing code.";
+    public string PairedPhones => IsChinese ? "已配对手机" : "Paired phones";
+    public string PairedPhonesEmpty => IsChinese ? "还没有配对手机。" : "No phones paired yet.";
+    public string RevokePhone => IsChinese ? "撤销" : "Revoke";
+    public string RevokePhonePrompt(string name) => IsChinese
+        ? $"撤销“{name}”的访问权限？这部手机需要重新配对。"
+        : $"Revoke access for “{name}”? This phone will need to pair again.";
+    public string RevokePhoneFailed => IsChinese ? "无法撤销这部手机的访问权限。" : "Could not revoke access for this phone.";
+    public string TrayOpen => IsChinese ? "打开 Margent" : "Open Margent";
+    public string TrayQuit => IsChinese ? "退出 Margent" : "Quit Margent";
+
+    public string? PhoneAccessProblem(string? problem) => problem switch
+    {
+        null => null,
+        "Selected port is already in use." => IsChinese
+            ? "所选端口已被占用或被 Windows 系统保留，请尝试其他端口。"
+            : "The selected port is already in use or reserved by Windows. Try another port.",
+        "Selected address is unavailable." => IsChinese ? "所选地址当前不可用。" : "The selected address is unavailable.",
+        "Cannot inspect network addresses." => IsChinese ? "无法读取网络地址。" : "Could not read network addresses.",
+        "Invalid desktop TLS identity." or "Desktop TLS identity is unavailable." => IsChinese
+            ? "无法从 Windows 凭据管理器加载手机配对身份。"
+            : "Could not load the pairing identity from Windows Credential Manager.",
+        "Cannot read mobile access settings." or "Cannot commit mobile access settings." => IsChinese
+            ? "无法读取或保存手机访问设置。"
+            : "Could not read or save phone access settings.",
+        _ => IsChinese ? "无法启动手机访问。" : "Could not start phone access.",
+    };
+
     public string SearchLibraryPlaceholder => IsChinese ? "搜索书名、作者或来源…" : "Search title, author, or origin…";
     public string ClearSearch => IsChinese ? "清除搜索" : "Clear search";
     public string FilterSources => IsChinese ? "筛选来源" : "Filter sources";
@@ -89,7 +144,7 @@ internal sealed class WindowsStrings
 
     // Context menu
     public string OpenSource => IsChinese ? "打开" : "Open";
-    public string SourceDetails => IsChinese ? "来源详情与操作…" : "Source details…";
+    public string SourceDetails => IsChinese ? "来源详情与操作" : "Source details";
     public string MoreActions => IsChinese ? "更多操作" : "More actions";
 
     // Reader toolbar
@@ -171,12 +226,12 @@ internal sealed class WindowsStrings
     public string HasApiKey => IsChinese ? "已添加 API 密钥" : "API key saved";
     public string NoApiKey => IsChinese ? "未配置密钥" : "No API key";
     public string EndpointNeedsConsent => IsChinese ? "需确认发送地址授权" : "Address consent required";
-    public string AddKeyButton => IsChinese ? "添加密钥…" : "Add key…";
-    public string UpdateKeyButton => IsChinese ? "更新…" : "Update…";
+    public string AddKeyButton => IsChinese ? "添加密钥" : "Add key";
+    public string UpdateKeyButton => IsChinese ? "更新" : "Update";
     public string RemoveKeyButton => IsChinese ? "移除密钥" : "Remove key";
     public string RemoveButton => IsChinese ? "移除" : "Remove";
-    public string EditButton => IsChinese ? "编辑…" : "Edit…";
-    public string AddEndpointButton => IsChinese ? "添加 OpenAI 兼容端点…" : "Add OpenAI-compatible endpoint…";
+    public string EditButton => IsChinese ? "编辑" : "Edit";
+    public string AddEndpointButton => IsChinese ? "添加 OpenAI 兼容端点" : "Add OpenAI-compatible endpoint";
     public string DoneButton => IsChinese ? "完成" : "Done";
 
     public string AddKeyForTitle(string providerName) =>

@@ -112,8 +112,8 @@ export function decorateChapter(
     original.removeAttribute("data-leaf");
     original.dataset["len"] = "0";
     original.hidden = true;
-    const badge = button(t("patch.origin"), () => {
-      if (held) return;
+    const badge = button(t("patch.origin"), (event) => {
+      if (event.detail !== 0 && held) return;
       comparison.hidden = !comparison.hidden;
       if (!comparison.hidden) view.measure?.(patch, "compare");
     });
@@ -158,6 +158,8 @@ export function decorateChapter(
     );
     let held = false;
     let timer = 0;
+    let pressPointer: number | undefined;
+    let altPeek = false;
     // The control of a failed verification keeps the source shown until it is pressed again.
     let sourceShown = false;
     const show = (on: boolean): void => {
@@ -167,41 +169,56 @@ export function decorateChapter(
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
         (on ? original : element).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140 });
     };
-    const peek = (on: boolean): void => {
-      if (on && original.hidden) view.measure?.(patch, "peek");
-      show(on || sourceShown);
+    const updatePeek = (): void => {
+      const peeking = (pressPointer !== undefined && held) || altPeek;
+      if (peeking && original.hidden) view.measure?.(patch, "peek");
+      show(peeking || sourceShown);
     };
     badge.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || pressPointer !== undefined) return;
       held = false;
+      pressPointer = event.pointerId;
       badge.setPointerCapture(event.pointerId);
       timer = window.setTimeout(() => {
         held = true;
-        peek(true);
+        updatePeek();
       }, 180);
     });
-    for (const event of ["pointerup", "pointercancel", "lostpointercapture"])
-      badge.addEventListener(event, () => {
-        clearTimeout(timer);
-        peek(false);
-      });
+    const endPress = (event: PointerEvent): void => {
+      if (event.pointerId !== pressPointer) return;
+      clearTimeout(timer);
+      pressPointer = undefined;
+      updatePeek();
+    };
+    badge.addEventListener("pointerup", endPress);
+    badge.addEventListener("pointercancel", endPress);
+    badge.addEventListener("lostpointercapture", endPress);
+    const setAltPeek = (active: boolean): void => {
+      altPeek = active;
+      updatePeek();
+    };
     wrapper.addEventListener("pointermove", (event) => {
-      peek(event.altKey);
+      setAltPeek(event.altKey);
     });
     wrapper.addEventListener("pointerleave", () => {
-      peek(false);
+      setAltPeek(false);
     });
     wrapper.addEventListener("keydown", (event) => {
-      if (event.key === "Alt") peek(true);
+      if (event.key === "Alt") setAltPeek(true);
     });
-    const release = (event: KeyboardEvent): void => {
-      if (event.key === "Alt") peek(false);
-    };
-    // Abort listeners when this rendered subtree is removed by the next layer update.
-    window.addEventListener("keyup", release, { signal: lifecycle.signal });
+    window.addEventListener(
+      "keyup",
+      (event) => {
+        if (event.key === "Alt") setAltPeek(false);
+      },
+      { signal: lifecycle.signal },
+    );
     window.addEventListener(
       "blur",
       () => {
-        peek(false);
+        clearTimeout(timer);
+        pressPointer = undefined;
+        setAltPeek(false);
       },
       { signal: lifecycle.signal },
     );
@@ -212,7 +229,7 @@ export function decorateChapter(
     if (patch.operation === "rewrite" && patch.verification !== undefined)
       showVerification(patch.verification, header, element, t, (control) => {
         sourceShown = !sourceShown;
-        show(sourceShown);
+        updatePeek();
         control.textContent = t(
           sourceShown ? "verification.showRewrite" : "verification.showSource",
         );
@@ -655,7 +672,7 @@ function margin(element: HTMLElement): HTMLElement {
   }
   return column;
 }
-function button(text: string, action: () => void): HTMLButtonElement {
+function button(text: string, action: (event: MouseEvent) => void): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";
   element.textContent = text;

@@ -1,0 +1,102 @@
+package app.margent.android.ui
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.margent.android.reader.ReaderSession
+import kotlin.math.ceil
+
+@Composable
+fun ReaderScreen(
+  session: ReaderSession,
+  onOpenSettings: () -> Unit,
+  onShowComputers: () -> Unit,
+) {
+  val state by session.state.collectAsStateWithLifecycle()
+  val activityContext = LocalContext.current
+  val density = LocalDensity.current
+  val layoutDirection = LocalLayoutDirection.current
+  val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  val topPx = insets.getTop(density)
+  val bottomPx = insets.getBottom(density)
+  val leftPx = insets.getLeft(density, layoutDirection)
+  val rightPx = insets.getRight(density, layoutDirection)
+
+  DisposableEffect(session, activityContext, state.webView) {
+    session.attachActivityContext(activityContext)
+    onDispose {
+      session.detachActivityContext()
+    }
+  }
+
+  LaunchedEffect(session, topPx, rightPx, bottomPx, leftPx, state.phase) {
+    val scale = density.density.coerceAtLeast(1f)
+    session.updateSafeAreaInsets(
+      topPx = ceil(topPx / scale).toInt(),
+      rightPx = ceil(rightPx / scale).toInt(),
+      bottomPx = ceil(bottomPx / scale).toInt(),
+      leftPx = ceil(leftPx / scale).toInt(),
+    )
+  }
+
+  val paperColor = if (state.phase == ReaderSession.Phase.Live && state.pageColor != null) {
+    Color(state.pageColor!!)
+  } else {
+    MaterialTheme.colorScheme.background
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(paperColor),
+  ) {
+    AndroidView(
+      modifier = Modifier.fillMaxSize(),
+      factory = { context -> FrameLayout(context) },
+      update = { container ->
+        val webView = state.webView
+        if (webView == null) {
+          container.removeAllViews()
+        } else if (webView.parent !== container) {
+          (webView.parent as? ViewGroup)?.removeView(webView)
+          container.removeAllViews()
+          container.addView(
+            webView,
+            FrameLayout.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+          )
+        }
+      },
+    )
+
+    ConnectionStateOverlay(
+      desktopName = session.desktop.name,
+      displayHost = session.desktop.displayHost,
+      phase = state.phase,
+      localNetworkDenied = state.localNetworkDenied,
+      onRetry = { session.retry() },
+      onOpenSettings = onOpenSettings,
+      onShowComputers = onShowComputers,
+    )
+  }
+}

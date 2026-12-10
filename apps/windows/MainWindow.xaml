@@ -12,7 +12,12 @@
     <Grid x:Name="Root" Background="{StaticResource MargentPaperBrush}"
           SizeChanged="WindowSizeChanged" KeyDown="RootKeyDown">
         <Grid.Resources>
-            <ThemeShadow x:Name="FloatingShadow" />
+            <ResourceDictionary>
+                <ResourceDictionary.MergedDictionaries>
+                    <ResourceDictionary Source="ControlResources.xaml" />
+                </ResourceDictionary.MergedDictionaries>
+                <ThemeShadow x:Name="FloatingShadow" />
+            </ResourceDictionary>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -27,7 +32,6 @@
 
         <!-- Reading & Side-Sheet Workspace (sits below the 48px Titlebar so sheets never collide with caption buttons) -->
         <SplitView x:Name="ReadingArea" Grid.Row="1" DisplayMode="Overlay" OpenPaneLength="328"
-                   PaneClosed="ContentsClosed"
                    PaneBackground="{StaticResource MargentFlyoutBrush}">
             <SplitView.Pane>
                 <Border BorderThickness="0,0,1,0"
@@ -121,10 +125,7 @@
                 <Grid x:Name="Pagination" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                       Height="52" Margin="0,0,0,2"
                       Background="Transparent"
-                      Opacity="0" IsHitTestVisible="False">
-                    <Grid.OpacityTransition>
-                        <ScalarTransition Duration="0:0:0.15" />
-                    </Grid.OpacityTransition>
+                      Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Button x:Name="PreviousPage" Tag="-1" Click="TurnPage"
                                 Width="30" Height="28" Padding="0" CornerRadius="6"
@@ -200,8 +201,7 @@
                         TextWrapping="Wrap" />
                     <Button x:Name="RetryButton" Content="Retry" Click="Retry"
                             Margin="0,6,0,0" Padding="20,7" CornerRadius="8"
-                            Background="{StaticResource MargentAccentBrush}"
-                            Foreground="{StaticResource MargentAccentForegroundBrush}"
+                            Style="{StaticResource AccentButtonStyle}"
                             FontWeight="SemiBold" HorizontalAlignment="Center"
                             Visibility="Collapsed" />
                 </StackPanel>

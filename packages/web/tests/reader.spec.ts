@@ -37,8 +37,11 @@ test("reopening a saved passage shows the whole paragraph below the floating too
   await expect(paragraph).toBeInViewport();
   await settle(page);
   const bounds = await paragraph.evaluate((element) => {
-    const toolbar = document.querySelector("header")!;
-    const viewport = element.closest(".reader-scroll")!;
+    const toolbar = document.querySelector("header");
+    const viewport = element.closest(".reader-scroll");
+    if (toolbar === null || viewport === null) {
+      throw new Error("Missing reader toolbar or scroll container");
+    }
     return {
       top: element.getBoundingClientRect().top,
       bottom: element.getBoundingClientRect().bottom,
@@ -222,9 +225,14 @@ test("peek restores the exact source, comparison remains open, and every author 
   if (source === undefined || !isLeafBlock(source)) throw new Error("Missing source fixture");
   await expect(block.locator(".original-version")).toHaveText(blockText(source));
   await expect(block.locator('[data-block="p2"]')).toBeHidden();
+  const bounds = await badge.boundingBox();
+  if (!bounds) throw new Error("Missing origin badge");
+  await page.mouse.move(bounds.x + 2, bounds.y + 2);
+  await expect(block.locator(".original-version")).toBeVisible();
   await page.mouse.up();
   await expect(block.locator('[data-block="p2"]')).toBeVisible();
-  await badge.click();
+  await expect(block.locator(".patch-comparison")).toBeHidden();
+  await badge.press("Enter");
   await expect(block.locator(".patch-comparison")).toBeVisible();
   await block.getByRole("button", { name: "Switch off", exact: true }).click();
   await expect(page.locator('[data-block="p2"]')).toHaveText(blockText(source));

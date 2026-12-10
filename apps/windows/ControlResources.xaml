@@ -1,0 +1,114 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <StaticResource x:Key="TextFillColorPrimaryBrush" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="TextFillColorSecondaryBrush" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="CardBackgroundFillColorDefaultBrush" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="CardStrokeColorDefaultBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="DividerStrokeColorDefaultBrush" ResourceKey="MargentDividerBrush" />
+            <StaticResource x:Key="LayerFillColorDefaultBrush" ResourceKey="MargentPaperBrush" />
+            <StaticResource x:Key="LayerFillColorAltBrush" ResourceKey="MargentPaperBrush" />
+            <StaticResource x:Key="AcrylicInAppFillColorDefaultBrush" ResourceKey="MargentFlyoutBrush" />
+            <StaticResource x:Key="SolidBackgroundFillColorBaseBrush" ResourceKey="MargentPaperBrush" />
+            <StaticResource x:Key="SurfaceStrokeColorFlyoutBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="SmokeFillColorDefaultBrush" ResourceKey="MargentScrimBrush" />
+            <StaticResource x:Key="ControlAltFillColorSecondaryBrush" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="TextControlBackground" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="TextControlForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="TextControlHeaderForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="TextControlElevationBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="TextControlElevationBorderFocusedBrush" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="ControlElevationBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ComboBoxBackground" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="ComboBoxForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxForegroundPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxHeaderForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ComboBoxDropDownGlyphForeground" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="ComboBoxDropDownGlyphForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxDropDownGlyphForegroundPressed" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="MargentFlyoutBrush" />
+            <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="MargentAccentTintBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="MargentAccentTintBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="MargentAccentTintBrush" />
+            <StaticResource x:Key="ComboBoxItemForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemForegroundPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemForegroundSelected" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemForegroundSelectedPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemForegroundSelectedPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="MargentFlyoutBrush" />
+            <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MargentSecondaryInkBrush" />
+            <StaticResource x:Key="MenuFlyoutSeparatorBackground" ResourceKey="MargentDividerBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemCheckGlyphForeground" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="RadioMenuFlyoutItemCheckGlyphForegroundPointerOver" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="ButtonBackground" ResourceKey="MargentSurfaceBrush" />
+            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="ButtonForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="MargentStrokeBrush" />
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="MargentAccentHoverBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="MargentAccentPressedBrush" />
+            <StaticResource x:Key="AccentButtonForeground" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="MargentChromeBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="MargentPressedBrush" />
+            <StaticResource x:Key="ToggleButtonForeground" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="MargentInkBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="MargentAccentBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="MargentAccentHoverBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="MargentAccentPressedBrush" />
+            <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="MargentAccentForegroundBrush" />
+            <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="MargentAccentLineBrush" />
+            <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="MargentAccentLineBrush" />
+            <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast" />
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

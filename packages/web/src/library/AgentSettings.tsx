@@ -10,21 +10,25 @@
 
 import type { AgentStatus } from "@margent/protocol";
 import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { call } from "../api.js";
-import type { AppContext } from "../App.js";
+import type { Connection } from "../connection.js";
 import { Button } from "../components/ui/button.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
-import { useT } from "../i18n/i18n.js";
+import { actionLabel, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
 
 /** The value of `openCredentials` that opens the shell's form for a new endpoint. */
 const NEW_ENDPOINT = "endpoint";
 
-export function AgentSettings({ app, open }: { app: AppContext; open: boolean }) {
-  const t = useT();
-  const windows = shell.usesWindowsChrome;
+export interface AgentStatusState {
+  readonly status: AgentStatus | undefined;
+  readonly setStatus: Dispatch<SetStateAction<AgentStatus | undefined>>;
+}
+
+/** Prefetches and keeps the agent provider/model status warm while Settings is open. */
+export function useAgentStatus(connection: Connection, open: boolean): AgentStatusState {
   const [status, setStatus] = useState<AgentStatus | undefined>();
   const load = useCallback(() => {
     void call("agent", {}, null).then(
@@ -37,13 +41,19 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
   useEffect(() => {
     if (open) load();
   }, [open, load]);
-  useEffect(
-    () =>
-      app.connection.onMessage((message) => {
-        if (message.type === "agentChanged") load();
-      }),
-    [app.connection, load],
-  );
+  useEffect(() => {
+    if (!open) return;
+    return connection.onMessage((message) => {
+      if (message.type === "agentChanged") load();
+    });
+  }, [connection, load, open]);
+  return { status, setStatus };
+}
+
+export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
+  const t = useT();
+  const windows = shell.usesWindowsChrome;
+  const { status, setStatus } = agent;
 
   const setModel = (value: string): void => {
     const [provider, ...rest] = value.split("/");
@@ -84,82 +94,55 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
           </p>
         </div>
 
-        <ul className="settings-group m-0 list-none p-0">
-          {status?.providers.map((provider) => {
-            const needsConsent = provider.endpoint !== undefined && !provider.agreed;
-            return (
-              <li key={provider.id} className="settings-row">
-                <span className="min-w-0 flex-1 text-xs">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        needsConsent
-                          ? "bg-reader-line"
-                          : provider.hasCredential
-                            ? "bg-accent"
-                            : "bg-ink3/40",
-                      )}
-                    />
-                    <span className="text-[13px] font-medium text-ink">{provider.name}</span>
-                    <span aria-hidden="true" className="text-ink3">
-                      ·
+        {status !== undefined && status.providers.length > 0 && (
+          <ul className="settings-group m-0 list-none p-0">
+            {status.providers.map((provider) => {
+              const needsConsent = provider.endpoint !== undefined && !provider.agreed;
+              return (
+                <li key={provider.id} className="settings-row">
+                  <span className="min-w-0 flex-1 text-xs">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-2 shrink-0 rounded-full",
+                          needsConsent
+                            ? "bg-reader-line"
+                            : provider.hasCredential
+                              ? "bg-accent"
+                              : "bg-ink3/40",
+                        )}
+                      />
+                      <span className="text-[13px] font-medium text-ink">{provider.name}</span>
+                      <span aria-hidden="true" className="text-ink3">
+                        ·
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[12px]",
+                          needsConsent
+                            ? "text-warn"
+                            : provider.hasCredential
+                              ? "font-medium text-accent"
+                              : "text-ink3",
+                        )}
+                      >
+                        {t(
+                          provider.hasCredential
+                            ? "settings.agent.hasKey"
+                            : needsConsent
+                              ? "settings.agent.endpointUnagreed"
+                              : "settings.agent.noKey",
+                        )}
+                      </span>
                     </span>
-                    <span
-                      className={cn(
-                        "text-[12px]",
-                        needsConsent
-                          ? "text-warn"
-                          : provider.hasCredential
-                            ? "font-medium text-accent"
-                            : "text-ink3",
-                      )}
-                    >
-                      {t(
-                        provider.hasCredential
-                          ? "settings.agent.hasKey"
-                          : needsConsent
-                            ? "settings.agent.endpointUnagreed"
-                            : "settings.agent.noKey",
-                      )}
-                    </span>
+                    {provider.endpoint !== undefined && (
+                      <span className="mt-0.5 block truncate pl-4 font-mono text-[11.5px] text-ink3">
+                        {provider.endpoint.baseUrl}
+                      </span>
+                    )}
                   </span>
-                  {provider.endpoint !== undefined && (
-                    <span className="mt-0.5 block truncate pl-4 font-mono text-[11.5px] text-ink3">
-                      {provider.endpoint.baseUrl}
-                    </span>
-                  )}
-                </span>
-                {shell.canOpenCredentials && provider.endpoint !== undefined && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="rounded-full"
-                    onClick={() => {
-                      shell.openCredentials(provider.id);
-                    }}
-                  >
-                    {t("settings.agent.editEndpoint")}
-                  </Button>
-                )}
-                {shell.canOpenCredentials &&
-                  provider.endpoint === undefined &&
-                  provider.hasCredential && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={() => {
-                        shell.openCredentials(provider.id);
-                      }}
-                    >
-                      {t("settings.agent.editEndpoint")}
-                    </Button>
-                  )}
-                {shell.canOpenCredentials &&
-                  provider.endpoint === undefined &&
-                  !provider.hasCredential && (
+                  {shell.canOpenCredentials && provider.endpoint !== undefined && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -168,13 +151,42 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                         shell.openCredentials(provider.id);
                       }}
                     >
-                      {t("settings.agent.add")}
+                      {actionLabel(t("settings.agent.editEndpoint"), windows)}
                     </Button>
                   )}
-              </li>
-            );
-          })}
-        </ul>
+                  {shell.canOpenCredentials &&
+                    provider.endpoint === undefined &&
+                    provider.hasCredential && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="rounded-full"
+                        onClick={() => {
+                          shell.openCredentials(provider.id);
+                        }}
+                      >
+                        {actionLabel(t("settings.agent.editEndpoint"), windows)}
+                      </Button>
+                    )}
+                  {shell.canOpenCredentials &&
+                    provider.endpoint === undefined &&
+                    !provider.hasCredential && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full"
+                        onClick={() => {
+                          shell.openCredentials(provider.id);
+                        }}
+                      >
+                        {actionLabel(t("settings.agent.add"), windows)}
+                      </Button>
+                    )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         {status?.refusedEndpoints.map((refused, index) => (
           <p
@@ -197,7 +209,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
                   if (refused.id !== null) shell.openCredentials(refused.id);
                 }}
               >
-                {t("settings.agent.editEndpoint")}
+                {actionLabel(t("settings.agent.editEndpoint"), windows)}
               </Button>
             )}
           </p>
@@ -214,7 +226,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
               }}
             >
               <KeyRoundIcon className="size-3.5" />
-              {t("settings.agent.manage")}
+              {actionLabel(t("settings.agent.manage"), windows)}
             </Button>
             <Button
               variant="outline"
@@ -225,7 +237,7 @@ export function AgentSettings({ app, open }: { app: AppContext; open: boolean })
               }}
             >
               <PlusIcon className="size-3.5" />
-              {t("settings.agent.addEndpoint")}
+              {actionLabel(t("settings.agent.addEndpoint"), windows)}
             </Button>
           </div>
         ) : (

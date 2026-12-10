@@ -135,10 +135,18 @@ function EntryForm({
 
 type Removal = { kind: "profile" | "record"; id: string; text: string } | { kind: "clear" };
 
-export function MemorySettings({ connection }: { connection: Connection }) {
+/** Prefetches and keeps reader profile and history warm while Settings is open. */
+export function useMemoryData(connection: Connection, open: boolean) {
+  const profile = useReaderMemory(connection, "profile", readProfile, open);
+  const history = useReaderMemory(connection, "history", readHistory, open);
+  return { profile, history };
+}
+
+export type MemoryData = ReturnType<typeof useMemoryData>;
+
+export function MemorySettings({ data }: { readonly data: MemoryData }) {
   const t = useT();
-  const profile = useReaderMemory(connection, "profile", readProfile);
-  const history = useReaderMemory(connection, "history", readHistory);
+  const { profile, history } = data;
   const [editing, setEditing] = useState<string>();
   const [removal, setRemoval] = useState<Removal>();
   const [busy, setBusy] = useState(false);

@@ -12,7 +12,7 @@
         <ThemeShadow x:Name="CoverShadow" />
         <MenuFlyout x:Key="ImportMenu" Placement="BottomEdgeAlignedRight"
                     MenuFlyoutPresenterStyle="{StaticResource MargentMenuFlyoutPresenterStyle}">
-            <MenuFlyoutItem x:Name="ImportFilesItem" Text="Files…" Tag="file" Click="ImportFiles">
+            <MenuFlyoutItem x:Name="ImportFilesItem" Text="Files" Tag="file" Click="ImportFiles">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE8A5;" />
                 </MenuFlyoutItem.Icon>
@@ -20,13 +20,13 @@
                     <KeyboardAccelerator Key="I" Modifiers="Control" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
-            <MenuFlyoutItem x:Name="ImportFolderItem" Text="Markdown folder…" Tag="folder" Click="ImportFiles">
+            <MenuFlyoutItem x:Name="ImportFolderItem" Text="Markdown folder" Tag="folder" Click="ImportFiles">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE8B7;" />
                 </MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator />
-            <MenuFlyoutItem x:Name="ImportWebItem" Text="Web page…" Click="ImportAddress">
+            <MenuFlyoutItem x:Name="ImportWebItem" Text="Web page" Click="ImportAddress">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE774;" />
                 </MenuFlyoutItem.Icon>
@@ -36,6 +36,9 @@
         <Flyout x:Key="DisplayFlyout" Placement="BottomEdgeAlignedRight"
                 FlyoutPresenterStyle="{StaticResource MargentFlyoutPresenterStyle}">
             <StackPanel x:Name="DisplayFlyoutRoot" Width="252" Spacing="14" Padding="2">
+                <StackPanel.Resources>
+                    <ResourceDictionary Source="ControlResources.xaml" />
+                </StackPanel.Resources>
                 <TextBlock x:Name="DisplayFlyoutTitle" Text="Display options"
                            Style="{StaticResource BodyStrongTextBlockStyle}" />
 
@@ -137,9 +140,11 @@
                 <Button x:Name="FindPassagesButton" Click="FindInLibrary"
                         Style="{StaticResource MargentToolbarIconButtonStyle}"
                         AutomationProperties.Name="Find passages">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE721;" FontSize="13.5" />
-                        <TextBlock x:Name="FindPassagesLabel" Text="Find passages" FontSize="12.5" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE721;" FontSize="13.5"
+                                  VerticalAlignment="Center" Margin="0,1,0,0" />
+                        <TextBlock x:Name="FindPassagesLabel" Text="Find passages" FontSize="12.5"
+                                   VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
 
@@ -147,7 +152,8 @@
                         Style="{StaticResource MargentToolbarIconButtonStyle}"
                         AutomationProperties.Name="Library view">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <FontIcon x:Name="DisplayIcon" Glyph="&#xF0E2;" FontSize="13.5" />
+                        <FontIcon x:Name="DisplayIcon" Glyph="&#xF0E2;" FontSize="13.5"
+                                  VerticalAlignment="Center" Margin="0,1,0,0" />
                         <TextBlock x:Name="DisplayLabel" Text="View" FontSize="12.5" VerticalAlignment="Center" />
                         <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.72"
                                   VerticalAlignment="Center" Margin="1,1,0,0" />
@@ -156,14 +162,14 @@
 
                 <Button x:Name="ImportButton" Flyout="{StaticResource ImportMenu}"
                         CornerRadius="6" Padding="11,5" MinHeight="32" VerticalAlignment="Center"
-                        Background="{StaticResource MargentAccentBrush}"
-                        Foreground="{StaticResource MargentAccentForegroundBrush}"
-                        BorderBrush="{StaticResource MargentAccentLineBrush}" BorderThickness="1"
+                        Style="{StaticResource AccentButtonStyle}"
                         AutomationProperties.Name="Import">
                     <StackPanel Orientation="Horizontal" Spacing="5.5" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE710;" FontSize="12" />
+                        <FontIcon Glyph="&#xE710;" FontSize="12"
+                                  VerticalAlignment="Center" Margin="0,2,0,0" />
                         <TextBlock x:Name="ImportLabel" Text="Import" FontSize="12.5"
-                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                                   FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Margin="0,-1.5,0,1.5" />
                         <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.88"
                                   VerticalAlignment="Center" Margin="1,1,0,0" />
                     </StackPanel>
@@ -282,9 +288,6 @@
                         <DataTemplate x:DataType="local:LibraryRow">
                             <Grid Width="{x:Bind TileWidth}" Height="{x:Bind TileHeight}" Padding="10,10,10,8"
                                   CornerRadius="10" Background="Transparent"
-                                  PointerEntered="CardPointerEntered" PointerExited="CardPointerExited"
-                                  PointerPressed="CardPointerPressed" PointerReleased="CardPointerReleased"
-                                  PointerCanceled="CardPointerExited"
                                   AutomationProperties.Name="{x:Bind Title}">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
@@ -293,18 +296,11 @@
 
                                 <!-- Book Cover Stage -->
                                 <Grid Height="{x:Bind ShelfHeight}" VerticalAlignment="Bottom">
-                                    <Grid x:Name="CoverFrame"
-                                          Width="{x:Bind CoverWidth}" Height="{x:Bind CoverHeight}"
+                                    <Grid Width="{x:Bind CoverWidth}" Height="{x:Bind CoverHeight}"
                                           HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                           CornerRadius="3,8,8,3"
                                           Shadow="{StaticResource CoverShadow}"
                                           Translation="0,0,12">
-                                        <Grid.TranslationTransition>
-                                            <Vector3Transition Duration="0:0:0.18" />
-                                        </Grid.TranslationTransition>
-                                        <Grid.ScaleTransition>
-                                            <Vector3Transition Duration="0:0:0.15" />
-                                        </Grid.ScaleTransition>
 
                                         <!-- Editorial Fallback Cover -->
                                         <Border CornerRadius="3,8,8,3">
@@ -364,7 +360,7 @@
                                     </Grid>
                                 </Grid>
 
-                                <!-- Title, Author & Hover Overflow Menu -->
+                                <!-- Title, Author & Overflow Menu -->
                                 <Grid Grid.Row="1" Margin="4,8,2,0" ColumnSpacing="4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -380,12 +376,9 @@
                                     </StackPanel>
                                     <Button x:Name="MoreButton" Grid.Column="1" VerticalAlignment="Top"
                                             Width="26" Height="26" Padding="0" CornerRadius="6"
-                                            Opacity="0.0" Background="Transparent" BorderThickness="0"
+                                            Background="Transparent" BorderThickness="0"
                                             Click="OpenItemMenuButton"
                                             AutomationProperties.Name="{x:Bind Title}">
-                                        <Button.OpacityTransition>
-                                            <ScalarTransition Duration="0:0:0.14" />
-                                        </Button.OpacityTransition>
                                         <FontIcon Glyph="&#xE712;" FontSize="13"
                                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
                                     </Button>
@@ -411,7 +404,6 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:LibraryRow">
                             <Grid Padding="8,8" ColumnSpacing="16" Background="Transparent"
-                                  PointerEntered="RowPointerEntered" PointerExited="RowPointerExited"
                                   AutomationProperties.Name="{x:Bind Title}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -458,11 +450,9 @@
 
                                 <Button x:Name="RowMoreButton" Grid.Column="2" VerticalAlignment="Center"
                                         Width="30" Height="30" Padding="0" CornerRadius="6"
-                                        Opacity="0.55" Background="Transparent" BorderThickness="0"
-                                        Click="OpenItemMenuButton">
-                                    <Button.OpacityTransition>
-                                        <ScalarTransition Duration="0:0:0.14" />
-                                    </Button.OpacityTransition>
+                                        Background="Transparent" BorderThickness="0"
+                                        Click="OpenItemMenuButton"
+                                        AutomationProperties.Name="{x:Bind Title}">
                                     <FontIcon Glyph="&#xE712;" FontSize="14"
                                               Foreground="{StaticResource MargentSecondaryInkBrush}" />
                                 </Button>
@@ -493,12 +483,10 @@
                         <Button x:Name="FirstImport"
                                 Flyout="{StaticResource ImportMenu}"
                                 Margin="0,6,0,0" Padding="18,8" CornerRadius="8"
-                                Background="{StaticResource MargentAccentBrush}"
-                                Foreground="{StaticResource MargentAccentForegroundBrush}"
-                                BorderBrush="{StaticResource MargentAccentLineBrush}" BorderThickness="1"
+                                Style="{StaticResource AccentButtonStyle}"
                                 HorizontalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <TextBlock x:Name="FirstImportLabel" Text="Import books or documents…"
+                                <TextBlock x:Name="FirstImportLabel" Text="Import books or documents"
                                            FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <FontIcon Glyph="&#xE70D;" FontSize="10" Opacity="0.88"
                                           VerticalAlignment="Center" Margin="0,1,0,0" />

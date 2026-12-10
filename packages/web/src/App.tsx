@@ -70,6 +70,7 @@ export interface VersionUpdate {
 }
 
 export interface AppContext {
+  readonly findOpen: boolean;
   readonly openFind: (query?: string) => void;
   readonly findTarget: ReadingSearchHit | undefined;
   readonly clearFindTarget: () => void;
@@ -226,6 +227,7 @@ export function App() {
     return null;
   }
   const context: AppContext = {
+    findOpen: initialFindQuery !== undefined,
     openFind,
     findTarget,
     clearFindTarget,
@@ -245,7 +247,7 @@ export function App() {
       )}
       {shell.usesWindowsChrome && <OverlayScrollbars />}
       {route.screen === "library" ? (
-        <LibraryScreen app={context} findOpen={initialFindQuery !== undefined} />
+        <LibraryScreen app={context} />
       ) : (
         <SourceReader
           key={route.sourceId}

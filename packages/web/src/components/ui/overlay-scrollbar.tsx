@@ -41,7 +41,8 @@ interface ScrollbarInstance {
   metrics: AxisMetrics;
   scrollVisible: boolean;
   hovered: boolean;
-  dragging: boolean;
+  dragPointerId: number | undefined;
+  readonly dragging: boolean;
   grabOffset: number;
   hideTimer: number | undefined;
   resizeObserver: ResizeObserver;
@@ -435,7 +436,10 @@ export function OverlayScrollbars() {
         metrics: initialMetrics,
         scrollVisible: false,
         hovered: false,
-        dragging: false,
+        dragPointerId: undefined,
+        get dragging() {
+          return this.dragPointerId !== undefined;
+        },
         grabOffset: 0,
         hideTimer: undefined,
         resizeObserver,
@@ -481,7 +485,7 @@ export function OverlayScrollbars() {
 
       const onPointerDown = (event: PointerEvent): void => {
         event.stopPropagation();
-        if (event.button !== 0) return;
+        if (event.button !== 0 || instance.dragging) return;
         const live = computeAxisMetrics(instance.target, instance.axis);
         if (live === null) return;
         instance.metrics = live;
@@ -489,7 +493,7 @@ export function OverlayScrollbars() {
         event.preventDefault();
         rail.setPointerCapture(event.pointerId);
         clearHideTimer(instance);
-        instance.dragging = true;
+        instance.dragPointerId = event.pointerId;
         instance.scrollVisible = true;
 
         const railRect = rail.getBoundingClientRect();
@@ -509,7 +513,7 @@ export function OverlayScrollbars() {
       };
 
       const onPointerMove = (event: PointerEvent): void => {
-        if (!instance.dragging) return;
+        if (!instance.dragging || !rail.hasPointerCapture(event.pointerId)) return;
         event.stopPropagation();
         const railRect = rail.getBoundingClientRect();
         const localCoord =
@@ -517,15 +521,11 @@ export function OverlayScrollbars() {
         scrollToOffset(localCoord - instance.grabOffset);
       };
 
-      const finishDrag = (event?: PointerEvent): void => {
-        if (event !== undefined) {
-          event.stopPropagation();
-          if (rail.hasPointerCapture(event.pointerId)) {
-            rail.releasePointerCapture(event.pointerId);
-          }
-        }
-        if (!instance.dragging) return;
-        instance.dragging = false;
+      const finishDrag = (event: PointerEvent): void => {
+        if (instance.dragPointerId !== event.pointerId) return;
+        event.stopPropagation();
+        instance.dragPointerId = undefined;
+        if (rail.hasPointerCapture(event.pointerId)) rail.releasePointerCapture(event.pointerId);
         renderInstance(instance);
         if (!instance.hovered) {
           scheduleHide(instance);
@@ -538,9 +538,7 @@ export function OverlayScrollbars() {
       rail.addEventListener("pointermove", onPointerMove);
       rail.addEventListener("pointerup", finishDrag);
       rail.addEventListener("pointercancel", finishDrag);
-      rail.addEventListener("lostpointercapture", () => {
-        finishDrag();
-      });
+      rail.addEventListener("lostpointercapture", finishDrag);
       rail.addEventListener("mousedown", stopBubble);
       rail.addEventListener("mouseup", stopBubble);
       rail.addEventListener("click", stopBubble);
@@ -552,6 +550,7 @@ export function OverlayScrollbars() {
         rail.removeEventListener("pointermove", onPointerMove);
         rail.removeEventListener("pointerup", finishDrag);
         rail.removeEventListener("pointercancel", finishDrag);
+        rail.removeEventListener("lostpointercapture", finishDrag);
         rail.removeEventListener("mousedown", stopBubble);
         rail.removeEventListener("mouseup", stopBubble);
         rail.removeEventListener("click", stopBubble);

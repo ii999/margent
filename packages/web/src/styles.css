@@ -2162,6 +2162,19 @@ body {
   overscroll-behavior: contain;
 }
 
+.margent-dialog-content:has(> [role="tabpanel"]) {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+  overflow-y: hidden;
+}
+
+.margent-dialog-content > [role="tabpanel"] {
+  align-content: start;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 @keyframes margent-pop-in {
   from {
     opacity: 0;
@@ -2293,7 +2306,7 @@ body {
     background-color 160ms ease;
 }
 
-.toggle-switch:active:not(:disabled)::after {
+:where(:root:not([data-windows-reader])) .toggle-switch:active:not(:disabled)::after {
   width: 22px;
   background: rgb(255 255 255 / 78%);
   box-shadow:
@@ -2310,7 +2323,8 @@ body {
   transform: translateX(17px);
 }
 
-.toggle-switch[aria-checked="true"]:active:not(:disabled)::after {
+:where(:root:not([data-windows-reader]))
+  .toggle-switch[aria-checked="true"]:active:not(:disabled)::after {
   transform: translateX(12px);
 }
 

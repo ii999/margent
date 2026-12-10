@@ -12,6 +12,9 @@ internal sealed class ReaderHost
 {
     private static readonly Regex RasterCoverPath = new(
         @"\A/api/sources/[a-z0-9]{10}/versions/[a-z0-9]{10}/assets/[a-f0-9]{32}\.(png|jpg|gif|webp|avif)\z");
+    private static readonly Regex CoverAssetPath = new(
+        @"\A/api/sources/[a-z0-9]{10}/versions/[a-z0-9]{10}/assets/[a-f0-9]{32}\.(png|jpg|gif|webp|avif|svg)\z");
+    private static readonly TimeSpan RasterizeTimeout = TimeSpan.FromSeconds(8);
     private static readonly HttpClient Covers = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -28,6 +31,36 @@ internal sealed class ReaderHost
           const channel = window.chrome.webview;
           let nextId = 0;
           const pending = new Map();
+          const rasterizeCover = async (path, width, height) => {
+            const img = new Image();
+            img.decoding = "sync";
+            const loaded = new Promise((resolve, reject) => {
+              img.onload = () => resolve();
+              img.onerror = () => reject(new Error("load"));
+            });
+            img.src = path;
+            await loaded;
+            if (typeof img.decode === "function") {
+              await img.decode().catch(() => {});
+            }
+            const nw = img.naturalWidth || width;
+            const nh = img.naturalHeight || height;
+            if (nw <= 0 || nh <= 0) return null;
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return null;
+            const scale = Math.max(width / nw, height / nh);
+            const drawW = nw * scale;
+            const drawH = nh * scale;
+            ctx.drawImage(img, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+            const dataUrl = canvas.toDataURL("image/png");
+            const comma = dataUrl.indexOf(",");
+            if (comma === -1) return null;
+            const base64 = dataUrl.slice(comma + 1);
+            return base64.length <= 3_500_000 ? base64 : null;
+          };
           channel.addEventListener("message", ({ data }) => {
             if (data.type === "preferencesChanged") {
               window.margent?.preferencesChanged(data.preferences);
@@ -35,6 +68,14 @@ internal sealed class ReaderHost
             }
             if (data.type === "action") {
               window.margent?.dispatchAction(data.action);
+              return;
+            }
+            if (data.type === "rasterizeCover") {
+              rasterizeCover(data.path, data.width, data.height)
+                .then((pngBase64) =>
+                  channel.postMessage({ type: "rasterizeCoverResult", requestId: data.requestId, pngBase64 }))
+                .catch(() =>
+                  channel.postMessage({ type: "rasterizeCoverResult", requestId: data.requestId, pngBase64: null }));
               return;
             }
             const resolve = pending.get(data.id);
@@ -59,10 +100,12 @@ internal sealed class ReaderHost
     private readonly WebView2 _view;
     private readonly AppWindow _window;
     private readonly ReaderPreferences _preferences;
+    private readonly Dictionary<int, TaskCompletionSource<byte[]?>> _pendingRasterizations = new();
     private CoreWebView2 _core = null!;
     private Uri? _origin;
     private ServiceProcess? _service;
     private TaskCompletionSource? _ready;
+    private int _nextRasterizeId;
     private string _route = "";
     private bool _closing;
 
@@ -153,6 +196,11 @@ internal sealed class ReaderHost
         _origin = null;
         _service = null;
         _ready = null;
+        foreach (var pending in _pendingRasterizations.Values)
+        {
+            pending.TrySetResult(null);
+        }
+        _pendingRasterizations.Clear();
         _core.CookieManager.DeleteCookiesWithDomainAndPath("margent_secret", "127.0.0.1", "/");
     }
 
@@ -194,6 +242,41 @@ internal sealed class ReaderHost
         return await response.Content.ReadAsByteArrayAsync();
     }
 
+    public async Task<byte[]?> RasterizeCoverAsync(string path, int width, int height)
+    {
+        var service = _service;
+        if (_closing || service is null || _origin is null || !CoverAssetPath.IsMatch(path))
+        {
+            return null;
+        }
+        var clampedWidth = Math.Clamp(width, 48, 640);
+        var clampedHeight = Math.Clamp(height, 48, 960);
+        var requestId = ++_nextRasterizeId;
+        var completion = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingRasterizations[requestId] = completion;
+        try
+        {
+            Send(new
+            {
+                type = "rasterizeCover",
+                requestId,
+                path,
+                width = clampedWidth,
+                height = clampedHeight,
+            });
+            var bytes = await completion.Task.WaitAsync(RasterizeTimeout);
+            return ReferenceEquals(service, _service) ? bytes : null;
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        finally
+        {
+            _pendingRasterizations.Remove(requestId);
+        }
+    }
+
     public void ChangePreference(string key, string value) =>
         ChangePreferences(JsonSerializer.SerializeToElement(new Dictionary<string, string> { [key] = value }));
 
@@ -201,13 +284,14 @@ internal sealed class ReaderHost
     {
         try
         {
-            _preferences.Merge(changes);
+            if (!_preferences.Merge(changes)) return;
         }
         catch (IOException error)
         {
             Trace.WriteLine(error.Message, "Margent preferences");
         }
         PreferencesChanged?.Invoke();
+        SendPreferences();
     }
 
     public async Task SavePositionAsync()
@@ -238,6 +322,14 @@ internal sealed class ReaderHost
         var navigation = _ready;
         using var document = JsonDocument.Parse(args.WebMessageAsJson);
         var envelope = document.RootElement;
+        if (envelope.ValueKind == JsonValueKind.Object
+            && envelope.TryGetProperty("type", out var messageType)
+            && messageType.ValueKind == JsonValueKind.String
+            && messageType.GetString() == "rasterizeCoverResult")
+        {
+            CompleteRasterizeCover(envelope, args.WebMessageAsJson.Length <= MaximumMessageLength);
+            return;
+        }
         if (envelope.ValueKind != JsonValueKind.Object
             || !envelope.TryGetProperty("id", out var requestId)
             || requestId.ValueKind != JsonValueKind.Number || !requestId.TryGetInt32(out var id)
@@ -261,6 +353,7 @@ internal sealed class ReaderHost
                     "updateWindowsChrome" => UpdateWindowsChrome(message),
                     "toggleWindowsContents" => ToggleWindowsContents(),
                     "openCredentials" => OpenCredentials(StringProperty(message, "provider")),
+                    "openPhoneSettings" => OpenPhoneSettings(),
                     "chooseFiles" => await ChooseFilesAsync(),
                     "chooseFolder" => await ChooseFolderAsync(),
                     "openExternal" => OpenExternal(StringProperty(message, "url")),
@@ -282,14 +375,39 @@ internal sealed class ReaderHost
 
     private void Send<T>(T message) => _core.PostWebMessageAsJson(JsonSerializer.Serialize(message));
 
+    private void CompleteRasterizeCover(JsonElement envelope, bool withinLimit)
+    {
+        if (!envelope.TryGetProperty("requestId", out var idElement)
+            || idElement.ValueKind != JsonValueKind.Number
+            || !idElement.TryGetInt32(out var requestId)
+            || !_pendingRasterizations.Remove(requestId, out var completion))
+        {
+            return;
+        }
+        if (withinLimit
+            && envelope.TryGetProperty("pngBase64", out var dataElement)
+            && dataElement.ValueKind == JsonValueKind.String
+            && dataElement.GetString() is { Length: > 0 } base64)
+        {
+            try
+            {
+                completion.TrySetResult(Convert.FromBase64String(base64));
+                return;
+            }
+            catch (FormatException)
+            {
+            }
+        }
+        completion.TrySetResult(null);
+    }
+
     private bool SetPreferences(JsonElement message)
     {
         if (!message.TryGetProperty("preferences", out var changes) || changes.ValueKind != JsonValueKind.Object)
         {
             return false;
         }
-        _preferences.Merge(changes);
-        PreferencesChanged?.Invoke();
+        if (_preferences.Merge(changes)) PreferencesChanged?.Invoke();
         return true;
     }
 
@@ -297,10 +415,17 @@ internal sealed class ReaderHost
     public event Action<JsonElement>? ChromeChanged;
     public event Action? ContentsRequested;
     public event Action<string?>? CredentialsRequested;
+    public event Action? PhoneSettingsRequested;
 
     private bool OpenCredentials(string? provider)
     {
         CredentialsRequested?.Invoke(provider);
+        return true;
+    }
+
+    private bool OpenPhoneSettings()
+    {
+        PhoneSettingsRequested?.Invoke();
         return true;
     }
 
