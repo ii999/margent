@@ -969,7 +969,8 @@ public sealed partial class MainWindow : Window
             if (_closing) return;
             if (_mobileClient is { } mobile) await RefreshMobileHostingAsync(mobile, _shutdown.Token);
             if (_closing) return;
-            if (_mobileHosting && _tray.SetVisible(true))
+            // Without a running service there is nothing to host, so closing quits.
+            if (_mobileClient is not null && _mobileHosting && _tray.SetVisible(true))
             {
                 SaveCurrentWindowBounds();
                 AppWindow.Hide();

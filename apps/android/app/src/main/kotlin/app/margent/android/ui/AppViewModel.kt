@@ -301,10 +301,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
   private fun handleRevoked(revoked: ReaderSession) {
     if (_uiState.value.session !== revoked) return
     val desktop = revoked.desktop
-    runCatching { desktopStore.remove(desktop.pin) }
+    val removed = try {
+      desktopStore.remove(desktop.pin)
+      true
+    } catch (_: StorageException) {
+      false
+    }
     reloadDesktops()
-    _uiState.update { it.copy(notice = Notice.Revoked(desktop.name), session = null) }
-    restore()
+    _uiState.update {
+      it.copy(
+        notice = if (removed) Notice.Revoked(desktop.name) else Notice.StorageFailed,
+        session = null,
+      )
+    }
+    // A record that could not be removed would reopen the revoked desktop and repeat the revocation.
+    if (removed) restore()
   }
 
   override fun onCleared() {

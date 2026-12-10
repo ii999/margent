@@ -187,8 +187,23 @@ class ReaderSession(
   }
 
   private suspend fun checkBeforeLoad() {
-    val result = client.checkSession(desktop.credential)
-    if (retired) return
+    while (true) {
+      val result = client.checkSession(desktop.credential)
+      if (retired) return
+      if (result is HostClient.Check.Unreachable) {
+        if (_state.value.webView != null) return
+        _state.update { it.copy(phase = Phase.Unreachable) }
+        delay(RETRY_DELAY_MS)
+        // A backgrounded app stops polling; `onForegroundChanged(true)` retries on return.
+        if (retired || _state.value.phase != Phase.Unreachable || !isInForeground()) return
+        continue
+      }
+      applyCheck(result)
+      return
+    }
+  }
+
+  private fun applyCheck(result: HostClient.Check) {
     when (result) {
       HostClient.Check.Ready -> {
         _state.update { it.copy(localNetworkDenied = false) }
@@ -207,14 +222,7 @@ class ReaderSession(
         _state.value.webView?.visibility = View.INVISIBLE
         _state.update { it.copy(phase = Phase.IdentityChanged) }
       }
-      is HostClient.Check.Unreachable -> {
-        if (_state.value.webView != null) return
-        _state.update { it.copy(phase = Phase.Unreachable) }
-        delay(RETRY_DELAY_MS)
-        if (!retired && _state.value.phase == Phase.Unreachable) {
-          checkBeforeLoad()
-        }
-      }
+      is HostClient.Check.Unreachable -> Unit
     }
   }
 

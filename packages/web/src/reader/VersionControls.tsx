@@ -43,25 +43,20 @@ export function useVersions(
 export function VersionsTab({
   source,
   shownVersion,
-  versions: prefetchedVersions,
+  versions,
   onChecked,
   onNavigate,
 }: {
   readonly source: SourceSummary;
   /** The version the window shows. */
   readonly shownVersion: string | undefined;
-  readonly versions?: readonly VersionSummary[] | undefined;
+  /** The source's versions, fetched by the Folio while it is open; undefined while loading. */
+  readonly versions: readonly VersionSummary[] | undefined;
   readonly onChecked: (notice: string) => void;
   readonly onNavigate: () => void;
 }) {
   const t = useT();
   const [checking, setChecking] = useState(false);
-  const fetchedVersions = useVersions(
-    source.id,
-    source.versionId,
-    prefetchedVersions === undefined,
-  );
-  const versions = prefetchedVersions ?? fetchedVersions;
 
   return (
     <div className="grid gap-3.5">
