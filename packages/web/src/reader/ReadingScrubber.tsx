@@ -176,6 +176,7 @@ export function ReadingScrubber({
 }) {
   const t = useT();
   const trackRef = useRef<HTMLDivElement>(null);
+  const dragPointer = useRef<number | undefined>(undefined);
   const pendingJumpRef = useRef<PendingJump | undefined>(undefined);
   const [progress, setProgress] = useState(0);
   const [overflows, setOverflows] = useState(false);
@@ -244,7 +245,16 @@ export function ReadingScrubber({
   const shown = visible && overflows;
 
   useEffect(() => {
-    if (!shown) return;
+    if (!shown) {
+      dragPointer.current = undefined;
+      pendingJumpRef.current = undefined;
+      setDragging(false);
+      setHovered(false);
+      setFocused(false);
+      setHoverRatio(undefined);
+      setPreviewChapter(undefined);
+      return;
+    }
     const track = trackRef.current;
     if (track === null) return;
     const syncHeight = (): void => {
@@ -292,6 +302,16 @@ export function ReadingScrubber({
     [activeMarkers],
   );
 
+  const finishDrag = (pointerId: number): void => {
+    if (dragPointer.current !== pointerId) return;
+    dragPointer.current = undefined;
+    pendingJumpRef.current = undefined;
+    setDragging(false);
+    setHovered(false);
+    setHoverRatio(undefined);
+    setPreviewChapter(undefined);
+  };
+
   if (!shown) return null;
 
   const active = hovered || dragging || focused;
@@ -323,13 +343,19 @@ export function ReadingScrubber({
         dragging ? "cursor-grabbing" : "cursor-pointer",
       )}
       onPointerEnter={(event) => {
+        if (
+          event.pointerType === "touch" ||
+          (dragPointer.current !== undefined && dragPointer.current !== event.pointerId)
+        )
+          return;
         setHovered(true);
         const { ratio, height } = ratioForClientY(event.clientY);
         if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setHoverRatio(ratio);
         setPreviewChapter(chapterAtRatio(ratio));
       }}
-      onPointerLeave={() => {
+      onPointerLeave={(event) => {
+        if (dragPointer.current !== undefined && dragPointer.current !== event.pointerId) return;
         setHovered(false);
         if (!dragging && pendingJumpRef.current === undefined) {
           setHoverRatio(undefined);
@@ -337,7 +363,8 @@ export function ReadingScrubber({
         }
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || dragPointer.current !== undefined) return;
+        dragPointer.current = event.pointerId;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         const { ratio, height } = ratioForClientY(event.clientY);
@@ -353,6 +380,7 @@ export function ReadingScrubber({
         scrollToRatio(ratio);
       }}
       onPointerMove={(event) => {
+        if (dragPointer.current !== undefined && dragPointer.current !== event.pointerId) return;
         const { ratio, height } = ratioForClientY(event.clientY);
         if (height > 0 && height !== trackHeight) setTrackHeight(height);
         setHoverRatio(ratio);
@@ -372,23 +400,28 @@ export function ReadingScrubber({
         }
       }}
       onPointerUp={(event) => {
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
+        if (dragPointer.current !== event.pointerId) return;
         const pending = pendingJumpRef.current;
-        pendingJumpRef.current = undefined;
-        setDragging(false);
-        if (pending !== undefined) {
-          onJumpToBlock?.(pending.blockId);
+        const rect = event.currentTarget.getBoundingClientRect();
+        const inside =
+          event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom;
+        finishDrag(event.pointerId);
+        if (inside && event.pointerType !== "touch") {
+          const { ratio } = ratioForClientY(event.clientY);
+          setHovered(true);
+          setHoverRatio(ratio);
+          setPreviewChapter(chapterAtRatio(ratio));
         }
+        if (inside && pending !== undefined) onJumpToBlock?.(pending.blockId);
       }}
-      onPointerCancel={() => {
-        pendingJumpRef.current = undefined;
-        setDragging(false);
+      onPointerCancel={(event) => {
+        finishDrag(event.pointerId);
       }}
-      onLostPointerCapture={() => {
-        pendingJumpRef.current = undefined;
-        setDragging(false);
+      onLostPointerCapture={(event) => {
+        finishDrag(event.pointerId);
       }}
       onFocus={(event) => {
         if (!event.currentTarget.matches(":focus-visible")) return;

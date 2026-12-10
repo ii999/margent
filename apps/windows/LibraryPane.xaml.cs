@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Numerics;
 using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -18,15 +17,13 @@ public sealed partial class LibraryPane : UserControl
     private readonly ObservableCollection<LibraryRow> _items = [];
     private readonly Dictionary<string, byte[]> _coverCache = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _coverOrder = new();
+    private readonly Dictionary<string, Task<byte[]?>> _inFlightCovers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<byte[]?>> _inFlightRasterizations = new(StringComparer.Ordinal);
     private readonly ObservableCollection<LibraryNotice> _noticeItems = [];
-    private FrameworkElement? _menuOpenContainer;
+    private int _coverCacheGeneration;
     private bool _applying;
-    private string _filter = "all";
-    private string _layout = "grid";
-    private string _size = "medium";
     private WindowsStrings _strings = WindowsStrings.English;
-    private bool _animationsEnabled = true;
-    private bool _highContrast;
+    internal bool HighContrast { get; set; }
 
     public LibraryPane()
     {
@@ -50,6 +47,7 @@ public sealed partial class LibraryPane : UserControl
     internal event Action<object>? ActionRequested;
     internal event Action<string, string>? PreferenceRequested;
     internal Func<string, Task<byte[]?>>? GetCoverAsync { get; set; }
+    internal Func<string, int, int, Task<byte[]?>>? RasterizeCoverAsync { get; set; }
 
     internal void SetTitleBarRightInset(double logicalRightInset) =>
         HeaderBar.Padding = new Thickness(16, 0, Math.Max(140, logicalRightInset + 12), 0);
@@ -87,17 +85,6 @@ public sealed partial class LibraryPane : UserControl
         }
     }
 
-    internal void SetDialogShielded(bool shielded)
-    {
-        HeaderActions.IsHitTestVisible = !shielded;
-        HeaderActions.Opacity = shielded ? 0.45 : 1.0;
-        foreach (var control in HeaderActions.Children.OfType<Control>())
-        {
-            control.IsEnabled = !shielded;
-        }
-        BookshelfSurface.IsHitTestVisible = !shielded;
-    }
-
     internal void FocusSearch()
     {
         Search.Focus(FocusState.Programmatic);
@@ -106,20 +93,16 @@ public sealed partial class LibraryPane : UserControl
 
     internal void ClearCoverCache()
     {
+        _coverCacheGeneration++;
         _coverCache.Clear();
         _coverOrder.Clear();
+        _inFlightCovers.Clear();
+        _inFlightRasterizations.Clear();
     }
 
-    internal void ApplyThemeResources(bool highContrast)
-    {
-        _highContrast = highContrast;
-        WindowsPalette.ApplyControlThemeResources(DisplayFlyoutRoot.Resources, highContrast);
-    }
-
-    internal void ApplyLocalization(WindowsStrings strings, bool animationsEnabled)
+    internal void ApplyLocalization(WindowsStrings strings)
     {
         _strings = strings;
-        _animationsEnabled = animationsEnabled;
 
         HeaderTitle.Text = strings.LibraryTitle;
         FindPassagesLabel.Text = strings.FindPassages;
@@ -184,15 +167,12 @@ public sealed partial class LibraryPane : UserControl
             }
             ClearSearchButton.Visibility = Search.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            _filter = state.Filter;
             SyncFilterPills(state.Filter);
 
-            _layout = state.Layout;
             LayoutGridButton.IsChecked = state.Layout == "grid";
             LayoutListButton.IsChecked = state.Layout == "list";
             DisplayIcon.Glyph = state.Layout == "list" ? "\uE8FD" : "\uF0E2";
 
-            _size = state.Size;
             SizeSmallButton.IsChecked = state.Size == "small";
             SizeMediumButton.IsChecked = state.Size == "medium";
             SizeLargeButton.IsChecked = state.Size == "large";
@@ -301,12 +281,7 @@ public sealed partial class LibraryPane : UserControl
     {
         if (sender is ToggleButton { Tag: string filter })
         {
-            SyncFilterPills(filter);
-            if (!_applying && filter != _filter)
-            {
-                _filter = filter;
-                ActionRequested?.Invoke(new { type = "setLibraryFilter", filter });
-            }
+            ActionRequested?.Invoke(new { type = "setLibraryFilter", filter });
         }
     }
 
@@ -314,13 +289,7 @@ public sealed partial class LibraryPane : UserControl
     {
         if (sender is ToggleButton { Tag: string layout })
         {
-            LayoutGridButton.IsChecked = layout == "grid";
-            LayoutListButton.IsChecked = layout == "list";
-            if (!_applying && layout != _layout)
-            {
-                _layout = layout;
-                PreferenceRequested?.Invoke("libraryLayout", layout);
-            }
+            PreferenceRequested?.Invoke("libraryLayout", layout);
         }
     }
 
@@ -328,14 +297,7 @@ public sealed partial class LibraryPane : UserControl
     {
         if (sender is ToggleButton { Tag: string size })
         {
-            SizeSmallButton.IsChecked = size == "small";
-            SizeMediumButton.IsChecked = size == "medium";
-            SizeLargeButton.IsChecked = size == "large";
-            if (!_applying && size != _size)
-            {
-                _size = size;
-                PreferenceRequested?.Invoke("librarySize", size);
-            }
+            PreferenceRequested?.Invoke("librarySize", size);
         }
     }
 
@@ -399,7 +361,7 @@ public sealed partial class LibraryPane : UserControl
             DefaultButton = ContentDialogButton.Primary,
             IsPrimaryButtonEnabled = false,
         };
-        WindowsPalette.StyleDialog(dialog, ActualTheme, _highContrast);
+        WindowsPalette.StyleDialog(dialog, ActualTheme, HighContrast);
         input.TextChanged += (_, _) =>
             dialog.IsPrimaryButtonEnabled = Uri.TryCreate(input.Text.Trim(), UriKind.Absolute, out var url)
                 && url.Scheme is "http" or "https";
@@ -452,7 +414,7 @@ public sealed partial class LibraryPane : UserControl
         detailsItem.Click += (_, _) => ActionRequested?.Invoke(new { type = "showSourceDetails", sourceId = source.Id });
 
         var menu = new MenuFlyout();
-        if (!_highContrast
+        if (!HighContrast
             && Application.Current.Resources.TryGetValue("MargentMenuFlyoutPresenterStyle", out var style)
             && style is Style presenterStyle)
         {
@@ -462,32 +424,6 @@ public sealed partial class LibraryPane : UserControl
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(detailsItem);
 
-        var hostContainer = FindCardOrRowContainer(anchor);
-        _menuOpenContainer = hostContainer;
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_menuOpenContainer, hostContainer))
-            {
-                _menuOpenContainer = null;
-                if (hostContainer is Grid container)
-                {
-                    if (container.FindName("MoreButton") is Button cardMore)
-                    {
-                        cardMore.Opacity = 0.0;
-                    }
-                    if (container.FindName("RowMoreButton") is Button rowMore)
-                    {
-                        rowMore.Opacity = 0.55;
-                    }
-                    if (container.FindName("CoverFrame") is Grid cover)
-                    {
-                        cover.Translation = new Vector3(0f, 0f, 12f);
-                        cover.Scale = Vector3.One;
-                    }
-                }
-            }
-        };
-
         if (position is { } pt)
         {
             menu.ShowAt(anchor, pt);
@@ -495,93 +431,6 @@ public sealed partial class LibraryPane : UserControl
         else
         {
             menu.ShowAt(anchor);
-        }
-    }
-
-    private static FrameworkElement? FindCardOrRowContainer(DependencyObject? element)
-    {
-        var cursor = element;
-        while (cursor is not null)
-        {
-            if (cursor is Grid grid && (grid.FindName("MoreButton") is not null || grid.FindName("RowMoreButton") is not null))
-            {
-                return grid;
-            }
-            cursor = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cursor);
-        }
-        return null;
-    }
-
-    private void CardPointerEntered(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Grid card)
-        {
-            if (card.FindName("MoreButton") is Button more)
-            {
-                more.Opacity = 1.0;
-            }
-            if (_animationsEnabled && card.FindName("CoverFrame") is Grid cover)
-            {
-                cover.CenterPoint = new Vector3((float)(cover.ActualWidth / 2), (float)(cover.ActualHeight / 2), 0f);
-                cover.Translation = new Vector3(0f, -3f, 18f);
-            }
-        }
-    }
-
-    private void CardPointerExited(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Grid card)
-        {
-            if (ReferenceEquals(card, _menuOpenContainer))
-            {
-                if (card.FindName("CoverFrame") is Grid openCover)
-                {
-                    openCover.Scale = Vector3.One;
-                }
-                return;
-            }
-            if (card.FindName("MoreButton") is Button more)
-            {
-                more.Opacity = 0.0;
-            }
-            if (card.FindName("CoverFrame") is Grid cover)
-            {
-                cover.Translation = new Vector3(0f, 0f, 12f);
-                cover.Scale = Vector3.One;
-            }
-        }
-    }
-
-    private void CardPointerPressed(object sender, PointerRoutedEventArgs args)
-    {
-        if (_animationsEnabled && sender is Grid card && card.FindName("CoverFrame") is Grid cover)
-        {
-            cover.CenterPoint = new Vector3((float)(cover.ActualWidth / 2), (float)(cover.ActualHeight / 2), 0f);
-            cover.Scale = new Vector3(0.98f, 0.98f, 1f);
-        }
-    }
-
-    private void CardPointerReleased(object sender, PointerRoutedEventArgs args)
-    {
-        if (_animationsEnabled && sender is Grid card && card.FindName("CoverFrame") is Grid cover)
-        {
-            cover.Scale = Vector3.One;
-        }
-    }
-
-    private void RowPointerEntered(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Grid row && row.FindName("RowMoreButton") is Button more)
-        {
-            more.Opacity = 1.0;
-        }
-    }
-
-    private void RowPointerExited(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Grid row && !ReferenceEquals(row, _menuOpenContainer) && row.FindName("RowMoreButton") is Button more)
-        {
-            more.Opacity = 0.55;
         }
     }
 
@@ -619,17 +468,18 @@ public sealed partial class LibraryPane : UserControl
 
     private async Task SetCoverAsync(Image image, bool thumbnail)
     {
-        if (image.DataContext is not LibraryRow { CoverPath: { Length: > 0 } path } row || GetCoverAsync is null)
+        if (image.DataContext is not LibraryRow { CoverPath: { Length: > 0 } path } row
+            || (GetCoverAsync is null && RasterizeCoverAsync is null))
         {
-            image.Tag = null;
-            image.Opacity = 0;
-            image.Source = null;
+            ClearCoverImage(image);
             return;
         }
 
         var scale = XamlRoot?.RasterizationScale ?? 1.0;
         var logicalWidth = thumbnail ? row.ThumbnailWidth : row.CoverWidth;
         var decodeWidth = Math.Max(48, (int)Math.Ceiling(logicalWidth * scale));
+        var renderWidth = Math.Clamp(Math.Max(decodeWidth, (int)Math.Ceiling(160 * scale)), 320, 512);
+        var renderHeight = (int)Math.Ceiling(renderWidth * 1.5);
         var key = new CoverKey(path, decodeWidth);
 
         if (image.Source is not null && image.Tag is CoverKey currentKey && currentKey == key)
@@ -638,42 +488,138 @@ public sealed partial class LibraryPane : UserControl
             return;
         }
 
+        var generation = _coverCacheGeneration;
+        var isSvg = IsSvgPath(path);
         try
         {
             if (!_coverCache.TryGetValue(path, out var content))
             {
-                image.Tag = null;
-                image.Opacity = 0;
-                image.Source = null;
-                content = await GetCoverAsync(path);
-                if (content is { Length: > 0 })
+                ClearCoverImage(image);
+                content = isSvg
+                    ? await LoadRasterizedCoverAsync(path, renderWidth, renderHeight, generation)
+                    : await LoadCoverBytesAsync(path, generation);
+            }
+
+            if (content is not { Length: > 0 } || !ReferenceEquals(image.DataContext, row))
+            {
+                if (ReferenceEquals(image.DataContext, row))
                 {
-                    CacheCover(path, content);
+                    ClearCoverImage(image);
+                }
+                return;
+            }
+
+            BitmapImage? bitmap = null;
+            try
+            {
+                bitmap = await DecodeBitmapAsync(content, decodeWidth);
+            }
+            catch (Exception error) when (!isSvg && RasterizeCoverAsync is not null)
+            {
+                System.Diagnostics.Trace.WriteLine(error.GetType().Name, "Margent cover decode fallback");
+                var rasterized = await LoadRasterizedCoverAsync(path, renderWidth, renderHeight, generation);
+                if (rasterized is { Length: > 0 } && ReferenceEquals(image.DataContext, row))
+                {
+                    bitmap = await DecodeBitmapAsync(rasterized, decodeWidth);
                 }
             }
 
-            if (content is { Length: > 0 } && ReferenceEquals(image.DataContext, row))
+            if (bitmap is not null && ReferenceEquals(image.DataContext, row))
             {
-                var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
-                using var stream = new MemoryStream(content);
-                await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
-                if (ReferenceEquals(image.DataContext, row))
-                {
-                    image.Tag = key;
-                    image.Source = bitmap;
-                    image.Opacity = 1;
-                }
+                image.Tag = key;
+                image.Source = bitmap;
+                image.Opacity = 1;
             }
             else if (ReferenceEquals(image.DataContext, row))
             {
-                image.Tag = null;
-                image.Opacity = 0;
-                image.Source = null;
+                ClearCoverImage(image);
             }
         }
         catch (Exception error)
         {
             System.Diagnostics.Trace.WriteLine(error.GetType().Name, "Margent cover");
+            if (ReferenceEquals(image.DataContext, row))
+            {
+                ClearCoverImage(image);
+            }
+        }
+    }
+
+    private static bool IsSvgPath(string path) =>
+        path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+
+    private static void ClearCoverImage(Image image)
+    {
+        image.Tag = null;
+        image.Opacity = 0;
+        image.Source = null;
+    }
+
+    private static async Task<BitmapImage> DecodeBitmapAsync(byte[] content, int decodeWidth)
+    {
+        var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
+        using var stream = new MemoryStream(content);
+        await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+        return bitmap;
+    }
+
+    private async Task<byte[]?> LoadCoverBytesAsync(string path, int generation)
+    {
+        var fetch = GetCoverAsync;
+        if (fetch is null)
+        {
+            return null;
+        }
+        if (!_inFlightCovers.TryGetValue(path, out var task))
+        {
+            task = fetch(path);
+            _inFlightCovers[path] = task;
+        }
+        try
+        {
+            var bytes = await task;
+            if (bytes is { Length: > 0 } && generation == _coverCacheGeneration)
+            {
+                CacheCover(path, bytes);
+            }
+            return bytes;
+        }
+        finally
+        {
+            if (_inFlightCovers.TryGetValue(path, out var current) && ReferenceEquals(current, task))
+            {
+                _inFlightCovers.Remove(path);
+            }
+        }
+    }
+
+    private async Task<byte[]?> LoadRasterizedCoverAsync(string path, int width, int height, int generation)
+    {
+        var rasterize = RasterizeCoverAsync;
+        if (rasterize is null)
+        {
+            return null;
+        }
+        if (!_inFlightRasterizations.TryGetValue(path, out var task))
+        {
+            task = rasterize(path, width, height);
+            _inFlightRasterizations[path] = task;
+        }
+        try
+        {
+            var bytes = await task;
+            if (bytes is { Length: > 0 } && generation == _coverCacheGeneration)
+            {
+                CacheCover(path, bytes);
+            }
+            return bytes;
+        }
+        finally
+        {
+            if (_inFlightRasterizations.TryGetValue(path, out var current) && ReferenceEquals(current, task))
+            {
+                _inFlightRasterizations.Remove(path);
+            }
         }
     }
 
@@ -681,6 +627,7 @@ public sealed partial class LibraryPane : UserControl
     {
         if (_coverCache.ContainsKey(path))
         {
+            _coverCache[path] = bytes;
             return;
         }
         while (_coverCache.Count >= MaxCachedCovers && _coverOrder.First is { } oldest)

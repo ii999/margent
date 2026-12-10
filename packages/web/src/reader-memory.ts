@@ -7,6 +7,7 @@ export function useReaderMemory<T>(
   connection: Connection,
   part: ReaderMemoryEvent["part"],
   read: () => Promise<T>,
+  enabled = true,
 ) {
   const [value, setValue] = useState<T>();
   const [failed, setFailed] = useState(false);
@@ -14,19 +15,19 @@ export function useReaderMemory<T>(
   const refresh = useCallback(() => {
     setRevision((previous) => previous + 1);
   }, []);
-  useEffect(
-    () =>
-      connection.onMessage((message) => {
-        if (
-          message.type === "hello" ||
-          (message.type === "readerMemoryChanged" && message.part === part) ||
-          (part === "profile" && message.type === "libraryChanged")
-        )
-          refresh();
-      }),
-    [connection, part, refresh],
-  );
   useEffect(() => {
+    if (!enabled) return;
+    return connection.onMessage((message) => {
+      if (
+        message.type === "hello" ||
+        (message.type === "readerMemoryChanged" && message.part === part) ||
+        (part === "profile" && message.type === "libraryChanged")
+      )
+        refresh();
+    });
+  }, [connection, enabled, part, refresh]);
+  useEffect(() => {
+    if (!enabled) return;
     let current = true;
     void read().then(
       (result) => {
@@ -46,6 +47,6 @@ export function useReaderMemory<T>(
     return () => {
       current = false;
     };
-  }, [read, revision]);
+  }, [enabled, read, revision]);
   return { value, failed, refresh };
 }

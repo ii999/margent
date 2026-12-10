@@ -122,8 +122,8 @@ test("Windows native library and reader receive snapshots and drive the shared r
   expect(await settings.boundingBox()).toMatchObject({ x: 0, y: 0 });
   await settings.getByRole("tab", { name: "Models" }).click();
   await expect(settings.getByText(/Windows Credential Manager/u)).toBeVisible();
-  await settings.getByRole("button", { name: "Manage keys…" }).click();
-  await settings.getByRole("button", { name: "Add OpenAI-compatible endpoint…" }).click();
+  await settings.getByRole("button", { name: "Manage keys" }).click();
+  await settings.getByRole("button", { name: "Add OpenAI-compatible endpoint" }).click();
   await expect
     .poll(() => page.evaluate(() => window.testWindowsCredentialCalls))
     .toEqual([null, "endpoint"]);
@@ -155,7 +155,37 @@ test("Windows native library and reader receive snapshots and drive the shared r
   const inspector = page.getByRole("dialog", { name: "A fixed chapter" });
   await expect(inspector).toBeVisible();
   await expect(inspector.getByRole("switch", { name: "My writing" })).toBeVisible();
-  await expect(inspector.getByRole("switch", { name: "Fiction" })).toBeVisible();
+  const fiction = inspector.getByRole("switch", { name: "Fiction" });
+  await fiction.hover();
+  const checked = await fiction.getAttribute("aria-checked");
+  await page.mouse.down();
+  await expect(fiction).toHaveAttribute("aria-checked", checked ?? "false");
+  expect(await fiction.evaluate((el) => getComputedStyle(el, "::after").width)).toBe("12px");
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  await expect(fiction).toHaveAttribute("aria-checked", checked ?? "false");
+  let failWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => {
+    failWrite = resolve;
+  });
+  await page.route(
+    "**/api/sources/*/fiction",
+    async (route) => {
+      await pendingWrite;
+      await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+    },
+    { times: 1 },
+  );
+  await fiction.click();
+  await expect(fiction).toBeChecked();
+  await expect(fiction).toBeDisabled();
+  failWrite();
+  await expect(fiction).not.toBeChecked();
+  await expect(fiction).toBeEnabled();
+  await expect(inspector.getByRole("alert")).toHaveText("Could not save the change. Try again.");
+  await fiction.click();
+  await expect(fiction).toBeEnabled();
+  await expect(fiction).toBeChecked();
   await inspector.getByRole("button", { name: "Open", exact: true }).click();
   await expect.poll(snapshot).toMatchObject({
     screen: "reader",
@@ -169,6 +199,18 @@ test("Windows native library and reader receive snapshots and drive the shared r
   await page.evaluate(() => window.margent?.dispatchAction({ type: "setView", view: "pages" }));
   await expect.poll(snapshot).toMatchObject({ view: "pages", page: { canTurnForward: true } });
   await expect(page.locator(".page-foot")).toHaveCount(0);
+  await page.keyboard.press("Control+f");
+  await expect.poll(snapshot).toMatchObject({ overlayOpen: true });
+  await page.keyboard.press("Escape");
+  await expect.poll(snapshot).toMatchObject({ overlayOpen: false });
+  await page.keyboard.down("Control");
+  await page.keyboard.down("k");
+  await page.keyboard.down("k");
+  await page.keyboard.up("k");
+  await page.keyboard.up("Control");
+  await expect.poll(snapshot).toMatchObject({ overlayOpen: true });
+  await page.keyboard.press("Escape");
+  await expect.poll(snapshot).toMatchObject({ overlayOpen: false });
   await page.evaluate(() => window.margent?.dispatchAction({ type: "turnPage", direction: 1 }));
   await expect.poll(snapshot).toMatchObject({ page: { canTurnBack: true } });
   await page.evaluate(() =>

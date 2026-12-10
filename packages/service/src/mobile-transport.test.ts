@@ -483,8 +483,17 @@ it("binds only the selected endpoint, redeems once, isolates device state and su
   const moved = { address: "::1", port: await unusedPort("::1") };
   expect((await call(local, MOBILE_ADMIN_PATH, "PUT", moved)).status).toBe(204);
   origin = mobileOrigin(moved);
-  const movedReply = await redeem(await code(), "B", b);
+  const movedCode = await code();
+  expect(JSON.parse((await call(local, MOBILE_ADMIN_PATH)).text)).toMatchObject({
+    pairingCodeActive: true,
+    devices: [{ id: b.deviceId, name: "B" }],
+  });
+  const movedReply = await redeem(movedCode, "B", b);
   expect(JSON.parse(movedReply.text)).toMatchObject(b);
+  expect(JSON.parse((await call(local, MOBILE_ADMIN_PATH)).text)).toMatchObject({
+    pairingCodeActive: false,
+    devices: [{ id: b.deviceId, name: "B" }],
+  });
   expect(
     (JSON.parse((await call(origin, source, "GET", undefined, auth(b))).text) as DocumentResponse)
       .position,
@@ -504,6 +513,9 @@ it("binds only the selected endpoint, redeems once, isolates device state and su
   const expired = await code();
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + MOBILE_CODE_TTL_MS + 1);
   try {
+    expect(JSON.parse((await call(local, MOBILE_ADMIN_PATH)).text)).toMatchObject({
+      pairingCodeActive: false,
+    });
     expect((await redeem(expired, "Late")).status).toBe(403);
   } finally {
     clock.mockRestore();

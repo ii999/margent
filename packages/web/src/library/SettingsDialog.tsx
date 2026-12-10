@@ -15,7 +15,14 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
@@ -25,7 +32,7 @@ import { Input } from "../components/ui/input.js";
 import { PreferenceChoice } from "../components/ui/preference-select.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { Switch } from "../components/ui/switch.js";
-import { LANGUAGES, useT } from "../i18n/i18n.js";
+import { actionLabel, LANGUAGES, useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import { shell, type Language, type SettingsTab } from "../shell.js";
@@ -45,9 +52,9 @@ import {
   TEXT_SIZES,
   WINDOWS_FONT_STACKS,
 } from "../typography.js";
-import { AgentSettings } from "./AgentSettings.js";
-import { MeasurementSettings, UpdateSettings } from "./MeasurementSettings.js";
-import { MemorySettings } from "./MemorySettings.js";
+import { AgentSettings, useAgentStatus } from "./AgentSettings.js";
+import { MeasurementSettings, UpdateSettings, useMeasurementData } from "./MeasurementSettings.js";
+import { MemorySettings, useMemoryData } from "./MemorySettings.js";
 
 const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
   en: "English",
@@ -77,6 +84,10 @@ export function SettingsDialog({
   const [typedPath, setTypedPath] = useState("");
   const shown = useRef<ClientSettings | undefined>(undefined);
   const saves = useRef({ pending: 0, queue: Promise.resolve() });
+  const tabpanelRef = useRef<HTMLDivElement>(null);
+  const agent = useAgentStatus(app.connection, open);
+  const memory = useMemoryData(app.connection, open);
+  const measurement = useMeasurementData(open);
 
   useEffect(() => {
     if (open) {
@@ -84,18 +95,29 @@ export function SettingsDialog({
     }
   }, [open, initialTab]);
 
+  useLayoutEffect(() => {
+    if (tabpanelRef.current !== null) {
+      tabpanelRef.current.scrollTop = 0;
+    }
+  }, [open, tab]);
+
   const show = useCallback((value: ClientSettings | undefined) => {
     shown.current = value;
     setSettings(value);
   }, []);
+  const settingsRequest = useRef(0);
   const load = useCallback(() => {
+    const request = ++settingsRequest.current;
     void call("settings", {}, null).then((value) => {
-      if (saves.current.pending === 0) {
+      if (request === settingsRequest.current && saves.current.pending === 0) {
         show(value ?? undefined);
       }
     });
   }, [show]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
   useEffect(() => {
     if (open) {
       load();
@@ -124,6 +146,7 @@ export function SettingsDialog({
         (value) => value ?? undefined,
         () => undefined,
       );
+      ++settingsRequest.current;
       state.pending -= 1;
       if (state.pending === 0) {
         if (saved === undefined) {
@@ -200,7 +223,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" closeLabel={t("action.close")} className="gap-5">
+      <DialogContent size="xl" closeLabel={t("action.close")} className="h-[min(680px,85vh)] gap-5">
         <div className="grid gap-3.5 pr-8">
           <DialogTitle>{t("settings.title")}</DialogTitle>
           <div className="overflow-x-auto pb-0.5">
@@ -220,19 +243,23 @@ export function SettingsDialog({
           </div>
         </div>
 
-        <div role="tabpanel" className="grid gap-5">
+        <div ref={tabpanelRef} role="tabpanel" className="grid gap-5">
           {tab === "general" && (
             <>
-              {shell.isMobileClient && (
+              {(shell.isMobileClient || windows) && (
                 <section className="grid gap-2">
                   <div className="settings-group">
                     <div className="settings-row">
                       <span className="grid gap-0.5">
                         <span className="text-[13px] font-medium text-ink">
-                          {t("settings.computers")}
+                          {t(windows ? "settings.phones" : "settings.computers")}
                         </span>
                         <span className="text-[12px] text-ink2">
-                          {t("settings.computers.description")}
+                          {t(
+                            windows
+                              ? "settings.phones.description"
+                              : "settings.computers.description",
+                          )}
                         </span>
                       </span>
                       <Button
@@ -241,10 +268,11 @@ export function SettingsDialog({
                         className="h-8 shrink-0 rounded-full px-3"
                         onClick={() => {
                           onOpenChange(false);
-                          shell.showComputers();
+                          if (windows) shell.openPhoneSettings();
+                          else shell.showComputers();
                         }}
                       >
-                        {t("settings.computers.manage")}
+                        {actionLabel(t("settings.computers.manage"), windows)}
                       </Button>
                     </div>
                   </div>
@@ -305,7 +333,7 @@ export function SettingsDialog({
                           border: `1px solid ${swatch.border}`,
                         }}
                         onClick={() => {
-                          app.setPreferences({ theme: swatch.value });
+                          if (!selected) app.setPreferences({ theme: swatch.value });
                         }}
                       >
                         {selected && <CheckIcon className="size-3.5 shrink-0" />}
@@ -378,7 +406,7 @@ export function SettingsDialog({
                                   : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
                             )}
                             onClick={() => {
-                              app.setPreferences({ fontFamily: family });
+                              if (!selected) app.setPreferences({ fontFamily: family });
                             }}
                           >
                             <span
@@ -591,9 +619,9 @@ export function SettingsDialog({
             </>
           )}
 
-          {tab === "models" && <AgentSettings app={app} open={open} />}
+          {tab === "models" && <AgentSettings agent={agent} />}
 
-          {tab === "memory" && open && <MemorySettings connection={app.connection} />}
+          {tab === "memory" && open && <MemorySettings data={memory} />}
 
           {tab === "safety" && (
             <>
@@ -801,7 +829,7 @@ export function SettingsDialog({
                           onClick={() => void addFolders()}
                         >
                           <FolderPlusIcon className="size-3.5" />
-                          {t("settings.ownWriting.add")}
+                          {actionLabel(t("settings.ownWriting.add"), windows)}
                         </Button>
                       </div>
                     ) : (
@@ -829,7 +857,7 @@ export function SettingsDialog({
             </>
           )}
 
-          {tab === "insights" && open && <MeasurementSettings />}
+          {tab === "insights" && open && <MeasurementSettings data={measurement} />}
         </div>
       </DialogContent>
     </Dialog>

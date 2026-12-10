@@ -635,7 +635,9 @@ button.preference-select[data-state="open"] .preference-select-chevron {
 @media (hover: hover) and (pointer: fine) {
   [data-windows-reader]
     :is(.preference-select, .margent-dialog-content select, .fluent-flyout select):hover:not(
-      :disabled
+      :disabled,
+      :focus-visible,
+      [data-state="open"]
     ) {
     background-color: var(--control-fill-hover);
     border-color: var(--flyout-stroke-strong);
@@ -746,11 +748,7 @@ button.preference-select[data-state="open"] .preference-select-chevron {
     background-color 120ms ease,
     border-color 120ms ease,
     color 120ms ease,
-    transform 120ms var(--ease-out);
-}
-
-[data-windows-reader] .margent-button:active:not(:disabled) {
-  transform: scale(0.97);
+    scale 120ms var(--ease-out);
 }
 
 /* Fluent 2 SelectorBar / Segmented Tabs. */
@@ -762,15 +760,11 @@ button.preference-select[data-state="open"] .preference-select-chevron {
 [data-windows-reader] .segmented-item {
   position: relative;
   min-height: 32px;
-  font: 400 13.5px/20px var(--font-sans);
+  font: 500 13.5px/20px var(--font-sans);
   padding: 5px 11px;
 }
 
-[data-windows-reader] .segmented-item[data-active="true"] {
-  font-weight: 600;
-}
-
-[data-windows-reader] .segmented-item[data-active="true"]:active:not(:disabled) {
+[data-windows-reader] .segmented-item:active:not(:disabled) {
   transform: none;
 }
 
@@ -783,15 +777,10 @@ button.preference-select[data-state="open"] .preference-select-chevron {
   border-radius: 999px;
   background: var(--accent);
   opacity: 0;
-  transform: scaleX(0.45);
-  transition:
-    opacity 140ms ease,
-    transform 160ms var(--ease-out);
 }
 
 [data-windows-reader] .segmented-item[data-active="true"]::after {
   opacity: 1;
-  transform: scaleX(1);
 }
 
 [data-windows-reader] .segmented[role="tablist"] {
@@ -810,7 +799,9 @@ button.preference-select[data-state="open"] .preference-select-chevron {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  [data-windows-reader] [role="tablist"] .segmented-item:hover:not(:disabled) {
+  [data-windows-reader]
+    [role="tablist"]
+    .segmented-item:hover:not(:disabled, [data-active="true"]) {
     background: color-mix(in srgb, var(--ink) 4.5%, transparent);
   }
 }
@@ -820,11 +811,12 @@ button.preference-select[data-state="open"] .preference-select-chevron {
   box-shadow: none;
 }
 
-/* Authentic Fluent 2 ToggleSwitch physics (fixes macOS thumb active width/offset conflict). */
+/* Keep the checked position independent of pointer feedback. */
 [data-windows-reader] .toggle-switch {
+  --thumb-offset: 0px;
+  --thumb-scale: 1;
   width: 40px;
   height: 20px;
-  border-radius: 999px;
   border: 1px solid var(--flyout-secondary);
   background: transparent;
 }
@@ -836,49 +828,27 @@ button.preference-select[data-state="open"] .preference-select-chevron {
   left: 3px;
   background: var(--flyout-secondary);
   box-shadow: none;
-  transition:
-    transform 150ms var(--ease-out),
-    width 130ms var(--ease-out),
-    height 130ms var(--ease-out),
-    top 130ms var(--ease-out),
-    left 130ms var(--ease-out),
-    background-color 130ms ease;
+  transform: translateX(var(--thumb-offset)) scale(var(--thumb-scale));
+  transition: transform 150ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  [data-windows-reader] .toggle-switch:hover:not(:disabled)::after {
-    width: 14px;
-    height: 14px;
-    top: 2px;
-    left: 2px;
-  }
-
-  [data-windows-reader] .toggle-switch[aria-checked="true"]:hover:not(:disabled)::after {
-    transform: translateX(20px);
+  [data-windows-reader] .toggle-switch:hover:not(:disabled) {
+    --thumb-scale: 1.15;
   }
 }
 
-[data-windows-reader] .toggle-switch:active:not(:disabled)::after {
-  width: 17px;
-  height: 14px;
-  top: 2px;
-  left: 2px;
-  background: var(--flyout-secondary);
-  box-shadow: none;
+[data-windows-reader] .toggle-switch:active:not(:disabled) {
+  --thumb-scale: 1.25;
 }
 
 [data-windows-reader] .toggle-switch[aria-checked="true"] {
+  --thumb-offset: 20px;
   background: var(--accent);
   border-color: var(--accent);
 }
 
 [data-windows-reader] .toggle-switch[aria-checked="true"]::after {
-  transform: translateX(20px);
-  background: var(--accent-fg);
-}
-
-[data-windows-reader] .toggle-switch[aria-checked="true"]:active:not(:disabled)::after {
-  transform: translateX(17px);
   background: var(--accent-fg);
 }
 
@@ -887,13 +857,19 @@ button.preference-select[data-state="open"] .preference-select-chevron {
     :is(
       .margent-button,
       .segmented-item,
-      .segmented-item::after,
+      .toggle-switch,
+      .preference-select-chevron,
       .selection-actions,
       .patch-popover,
       .chat-panel
     ),
   [data-windows-reader] .toggle-switch::after {
     transition: none;
+  }
+
+  [data-windows-reader]
+    :is(.margent-button, .color-swatch, button[role="radio"]):is(:hover, :active) {
+    scale: none;
   }
 }
 

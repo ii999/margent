@@ -26,6 +26,11 @@ public sealed partial class MainWindow : Window
     private ReaderPreferences? _preferences;
     private ModelCredentialsStore? _credentialsStore;
     private CredentialsDialog? _credentialsDialog;
+    private PhoneSettingsDialog? _phoneSettings;
+    private MobileAccessClient? _mobileClient;
+    private bool _mobileHosting;
+    private bool _checkingClose;
+    private readonly HostingTrayIcon _tray;
     private WindowsStrings _strings = WindowsStrings.ForLanguage("system");
     private bool _closing;
     private string? _screen;
@@ -55,6 +60,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         OutlineScrollBar.Attach(Outline);
+        ReadingArea.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty,
+            (_, _) => Toolbar.SetContentsOpen(ReadingArea.IsPaneOpen));
         _dataFolder = dataFolder;
 
         _sideSheetCleanupTimer = DispatcherQueue.CreateTimer();
@@ -82,8 +89,10 @@ public sealed partial class MainWindow : Window
         };
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Margent.ico"));
+        _tray = new HostingTrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this),
+            DispatcherQueue, () => _strings, BringToFront, () => _ = QuitAsync());
         ConfigureCustomTitleBar();
-        ApplyLocalization(_strings, animationsEnabled: true);
+        ApplyLocalization(_strings);
 
         Library.ActionRequested += action => _host?.SendAction(action);
         Library.PreferenceRequested += ChangePreference;
@@ -208,6 +217,8 @@ public sealed partial class MainWindow : Window
 
     public void BringToFront()
     {
+        if (_closing) return;
+        if (!AppWindow.IsVisible) AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
         {
             presenter.Restore();
@@ -236,11 +247,17 @@ public sealed partial class MainWindow : Window
                 }
                 _host = host;
                 Library.GetCoverAsync = host.GetCoverAsync;
+                Library.RasterizeCoverAsync = host.RasterizeCoverAsync;
                 host.PreferencesChanged += ApplyAppearance;
                 host.ChromeChanged += ApplyChrome;
                 host.ContentsRequested += ToggleContents;
                 host.CredentialsRequested += OpenCredentialsDialog;
-                preferences.SystemChanged += () => DispatcherQueue.TryEnqueue(ApplyAppearance);
+                host.PhoneSettingsRequested += OpenPhoneSettings;
+                preferences.SystemChanged += () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    ApplyAppearance();
+                    host.SendPreferences();
+                });
                 ApplyAppearance();
             }
             catch (Exception error) when (error.HResult == unchecked((int)0x80070002))
@@ -269,11 +286,16 @@ public sealed partial class MainWindow : Window
                 }
                 var initialHandover = _credentialsStore!.BuildServiceHandover();
                 await using var child = await ServiceProcess.StartAsync(_dataFolder, initialHandover, stopping);
+                var mobile = new MobileAccessClient(child);
+                _mobileClient = mobile;
+                mobile.HostingChanged += enabled => UpdateMobileHosting(mobile, enabled);
                 try
                 {
                     Trace.WriteLine($"Started service PID {child.Id} at {child.Origin}", "Margent");
+                    var mobileReady = RefreshMobileHostingAsync(mobile, stopping);
                     Library.ClearCoverCache();
                     await _host!.ConnectAsync(child, stopping);
+                    await mobileReady;
                     ShowReader();
                     var lifetime = Stopwatch.StartNew();
                     await child.WaitForExitAsync(stopping);
@@ -286,6 +308,7 @@ public sealed partial class MainWindow : Window
                 }
                 finally
                 {
+                    _mobileClient = null;
                     _host!.Disconnect();
                 }
             }
@@ -306,10 +329,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ApplyLocalization(WindowsStrings strings, bool animationsEnabled)
+    private void ApplyLocalization(WindowsStrings strings)
     {
         _strings = strings;
-        Library.ApplyLocalization(strings, animationsEnabled);
+        Library.ApplyLocalization(strings);
         Toolbar.ApplyLocalization(strings);
         ContentsPaneTitle.Text = strings.Contents;
         AutomationProperties.SetName(Outline, strings.Contents);
@@ -331,14 +354,17 @@ public sealed partial class MainWindow : Window
         }
 
         var colors = _preferences.ResolvedColors;
-        var animations = _preferences.AnimationsEnabled;
         var highContrast = _preferences.HighContrast;
-        ApplyLocalization(_preferences.Strings, animations);
+        if (_preferences.Strings != _strings) ApplyLocalization(_preferences.Strings);
 
         UpdateResourceBrush("MargentAccentBrush", colors.Accent);
         UpdateResourceBrush("MargentAccentForegroundBrush", colors.AccentForeground);
         UpdateResourceBrush("MargentAccentTintBrush", colors.AccentTint);
         UpdateResourceBrush("MargentAccentLineBrush", colors.AccentLine);
+        var accentShade = colors.AccentForeground.R > 128 ? Colors.Black : Colors.White;
+        UpdateResourceBrush("MargentAccentHoverBrush", WindowsPalette.Mix(colors.Accent, accentShade, 0.92));
+        UpdateResourceBrush("MargentAccentPressedBrush", WindowsPalette.Mix(colors.Accent, accentShade, 0.82));
+        UpdateResourceBrush("MargentPressedBrush", WindowsPalette.Mix(colors.Chrome, colors.Ink, 0.90));
         UpdateResourceBrush("MargentPaperBrush", colors.Paper);
         UpdateResourceBrush("MargentSurfaceBrush", colors.Surface);
         UpdateResourceBrush("MargentChromeBrush", colors.Chrome);
@@ -352,10 +378,7 @@ public sealed partial class MainWindow : Window
         Root.Background = highContrast
             ? null
             : (Brush)Application.Current.Resources["MargentPaperBrush"];
-        WindowsPalette.ApplyControlThemeResources(Application.Current.Resources, highContrast);
-        WindowsPalette.ApplyControlThemeResources(Root.Resources, highContrast);
-        Library.ApplyThemeResources(highContrast);
-        Toolbar.ApplyThemeResources(highContrast);
+        Library.HighContrast = highContrast;
 
         // Eliminate any white WebView2 flash during startup, resize, or theme switches.
         Reader.DefaultBackgroundColor = highContrast ? Colors.Transparent : colors.Paper;
@@ -382,9 +405,7 @@ public sealed partial class MainWindow : Window
                 : Color.FromArgb(30, 0, 0, 0);
         }
 
-        var accentBrush = (Brush)Application.Current.Resources["MargentAccentBrush"];
-        Toolbar.ApplyPreferences(_preferences.Snapshot(), accentBrush);
-        _host?.SendPreferences();
+        Toolbar.ApplyPreferences(_preferences.Snapshot());
     }
 
     private static void UpdateResourceBrush(string key, Color color)
@@ -412,6 +433,49 @@ public sealed partial class MainWindow : Window
             () => _host.OfferedProviders,
             () => _host.PushCredentialsAsync(_credentialsStore.BuildServiceHandover()));
         _ = _credentialsDialog.ShowAsync(provider);
+    }
+
+    private async void OpenPhoneSettings()
+    {
+        if (_closing || _checkingClose || _phoneSettings is not null || Root.XamlRoot is null) return;
+        try
+        {
+            _phoneSettings = new PhoneSettingsDialog(Root, _strings, _preferences?.HighContrast == true, () => _mobileClient);
+            await _phoneSettings.ShowAsync();
+        }
+        catch (Exception error)
+        {
+            Trace.WriteLine(error.GetType().Name, "Margent phone settings");
+        }
+        finally
+        {
+            _phoneSettings = null;
+        }
+    }
+
+    private void UpdateMobileHosting(MobileAccessClient client, bool enabled)
+    {
+        if (_closing || !ReferenceEquals(client, _mobileClient)) return;
+        _mobileHosting = enabled;
+        if (!_tray.SetVisible(enabled))
+        {
+            Trace.WriteLine("Could not show the notification-area icon.", "Margent");
+        }
+        if (!enabled && !AppWindow.IsVisible) BringToFront();
+    }
+
+    private static async Task RefreshMobileHostingAsync(MobileAccessClient client, CancellationToken stopping)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            await client.GetStatusAsync(deadline.Token);
+        }
+        catch (Exception error) when (PhoneSettingsDialog.RequestFailed(error))
+        {
+            Trace.WriteLine(error.GetType().Name, "Margent mobile access status");
+        }
     }
 
     private void ResetTypography()
@@ -514,18 +578,13 @@ public sealed partial class MainWindow : Window
                 NextPage.IsEnabled = page?.CanTurnForward == true;
                 SetPaginationVisible(reading.Ready && reading.View == "pages" && !reading.OverlayOpen);
                 RefreshChrome(openingSideSheet: false, closingSideSheet: false, enteringReader, enteringLibrary: false);
-                if ((enteringReader || reading.Ready) && _connected && !ReadingArea.IsPaneOpen)
-                {
-                    Reader.Focus(FocusState.Programmatic);
-                }
                 break;
         }
     }
 
     private void SetPaginationVisible(bool visible)
     {
-        Pagination.IsHitTestVisible = visible;
-        Pagination.Opacity = visible ? 1.0 : 0.0;
+        Pagination.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateOutline(ReadingChrome reading)
@@ -597,7 +656,7 @@ public sealed partial class MainWindow : Window
         Library.Visibility = (_screen == "library" || waitingForReaderLoad)
             ? Visibility.Visible
             : Visibility.Collapsed;
-        Library.SetDialogShielded(_showLibraryDialog);
+        Library.IsEnabled = _connected && _screen == "library" && !_showLibraryDialog;
 
         LibraryScrim.IsHitTestVisible = _showLibraryDialog;
         LibraryScrim.Opacity = _showLibraryDialog ? 1.0 : 0.0;
@@ -621,8 +680,13 @@ public sealed partial class MainWindow : Window
 
             Toolbar.Visibility = waitingForReaderLoad ? Visibility.Collapsed : Visibility.Visible;
             var interactive = _connected && !waitingForReaderLoad;
+            var focusOnReveal = interactive && (enteringReader || !Reader.IsTabStop);
             Reader.IsHitTestVisible = interactive;
             Reader.IsTabStop = interactive;
+            if (focusOnReveal && !ReadingArea.IsPaneOpen)
+            {
+                Reader.Focus(FocusState.Programmatic);
+            }
             UpdateActiveTitleBar();
             return;
         }
@@ -631,6 +695,7 @@ public sealed partial class MainWindow : Window
 
         if (_showLibraryDialog)
         {
+            var reversingClose = _sideSheetClosing;
             _sideSheetClosing = false;
             _sideSheetCleanupTimer.Stop();
 
@@ -639,7 +704,7 @@ public sealed partial class MainWindow : Window
             ReaderFrame.CornerRadius = new CornerRadius(10, 0, 0, 0);
             UpdatePaneWidth();
 
-            if (openingSideSheet && animate && _connected)
+            if (openingSideSheet && !reversingClose && animate && _connected)
             {
                 var generation = ++_sideSheetOpenGeneration;
                 ReaderFrame.OpacityTransition = null;
@@ -723,7 +788,6 @@ public sealed partial class MainWindow : Window
             return;
         }
         ReadingArea.IsPaneOpen = !ReadingArea.IsPaneOpen;
-        Toolbar.SetContentsOpen(ReadingArea.IsPaneOpen);
         if (ReadingArea.IsPaneOpen)
         {
             if (Outline.SelectedItem is { } entry)
@@ -737,8 +801,6 @@ public sealed partial class MainWindow : Window
             Reader.Focus(FocusState.Programmatic);
         }
     }
-
-    private void ContentsClosed(SplitView sender, object args) => Toolbar.SetContentsOpen(false);
 
     private void OpenOutlineEntry(object sender, ItemClickEventArgs args)
     {
@@ -825,12 +887,12 @@ public sealed partial class MainWindow : Window
 
         if (ctrl && !alt && !shift && args.Key == VirtualKey.K)
         {
-            SendReadingAction(new { type = "openCommandPalette" }, focusReader: true);
+            if (!args.KeyStatus.WasKeyDown) SendReadingAction(new { type = "openCommandPalette" }, focusReader: true);
             args.Handled = true;
         }
         else if (ctrl && !alt && !shift && args.Key == VirtualKey.J && !_readOnly)
         {
-            SendReadingAction(new { type = "toggleChat" }, focusReader: true);
+            if (!args.KeyStatus.WasKeyDown) SendReadingAction(new { type = "toggleChat" }, focusReader: true);
             args.Handled = true;
         }
         else if (ctrl && !alt && (args.Key == (VirtualKey)187 || args.Key == VirtualKey.Add))
@@ -894,11 +956,39 @@ public sealed partial class MainWindow : Window
     private async void HandleClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         args.Cancel = true;
-        if (_closing)
+        if (_closing || _checkingClose)
         {
             return;
         }
+        _checkingClose = true;
+        try
+        {
+            var phoneSettings = _phoneSettings;
+            phoneSettings?.Hide();
+            if (phoneSettings is not null) await phoneSettings.PendingOperation;
+            if (_closing) return;
+            if (_mobileClient is { } mobile) await RefreshMobileHostingAsync(mobile, _shutdown.Token);
+            if (_closing) return;
+            if (_mobileHosting && _tray.SetVisible(true))
+            {
+                SaveCurrentWindowBounds();
+                AppWindow.Hide();
+                return;
+            }
+            await QuitAsync();
+        }
+        finally
+        {
+            _checkingClose = false;
+        }
+    }
+
+    private async Task QuitAsync()
+    {
+        if (_closing) return;
         _closing = true;
+        _phoneSettings?.Hide();
+        _tray.Dispose();
         SaveCurrentWindowBounds();
         try
         {

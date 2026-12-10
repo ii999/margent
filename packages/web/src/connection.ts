@@ -6,6 +6,7 @@
 import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@margent/protocol";
 import { call, clientId } from "./api.js";
 import { LayerSession } from "./layer-session.js";
+import { mobileHost } from "./shell.js";
 
 type EventSocket = Pick<WebSocket, "readyState" | "send" | "close" | "addEventListener">;
 
@@ -23,8 +24,7 @@ type StateListener = (state: ConnectionState) => void;
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000];
 
 export class Connection {
-  readonly mobileHost =
-    typeof window === "undefined" ? undefined : window.webkit?.messageHandlers?.margentConnection;
+  readonly mobileHost = mobileHost();
   #generation = 0;
   #heartbeat = 0;
   #socket: EventSocket | undefined;

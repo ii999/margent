@@ -229,6 +229,7 @@ type Command =
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
   | { readonly command: "openExternal"; readonly url: string }
   | { readonly command: "openCredentials"; readonly provider?: string }
+  | { readonly command: "openPhoneSettings" }
   | { readonly command: "openSettings"; readonly tab?: SettingsTab }
   | { readonly command: "updateChromeState"; readonly state: ChromeState }
   | {
@@ -258,18 +259,21 @@ interface MessageHandler {
   postMessage(message: Command): Promise<unknown>;
 }
 
+export interface MobileHost {
+  postMessage(event: "authorize" | "offline" | "live" | "revoked" | "computers"): Promise<boolean>;
+  openExternal?(url: string): void;
+}
+
 declare global {
   interface Window {
     webkit?: {
       messageHandlers?: {
         margent?: MessageHandler;
-        margentConnection?: {
-          postMessage(
-            event: "authorize" | "offline" | "live" | "revoked" | "computers",
-          ): Promise<boolean>;
-        };
+        margentConnection?: MobileHost;
       };
     };
+    /** Installed at document start by the Android WebView host. */
+    __margentMobile?: MobileHost;
     /** Installed at document start by the Windows WebView2 host. */
     __margentWindows?: MessageHandler;
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
@@ -320,6 +324,11 @@ export function isEditing(): boolean {
   );
 }
 
+export function mobileHost(): MobileHost | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.__margentMobile ?? window.webkit?.messageHandlers?.margentConnection;
+}
+
 function handler(): MessageHandler | undefined {
   return window.webkit?.messageHandlers?.margent ?? window.__margentWindows;
 }
@@ -329,11 +338,14 @@ let sentReaderReady = false;
 
 export const shell = {
   get isMobileClient(): boolean {
-    return Boolean(window.webkit?.messageHandlers?.margentConnection);
+    return mobileHost() !== undefined;
   },
   /** Opens the mobile shell's list of paired computers, where the reader switches or pairs. */
   showComputers(): void {
-    void window.webkit?.messageHandlers?.margentConnection?.postMessage("computers");
+    void mobileHost()?.postMessage("computers");
+  },
+  openPhoneSettings(): void {
+    void window.__margentWindows?.postMessage({ command: "openPhoneSettings" });
   },
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
@@ -522,6 +534,11 @@ export const shell = {
 
   /** Opens an http, https, or mailto address in the reader's browser or mail application. */
   openExternal(url: string): void {
+    const mobile = mobileHost();
+    if (mobile?.openExternal !== undefined) {
+      mobile.openExternal(url);
+      return;
+    }
     const native = handler();
     if (native === undefined) {
       window.open(url, "_blank", "noopener,noreferrer");

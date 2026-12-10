@@ -436,6 +436,8 @@ export class DocumentSurface {
     if (animate) {
       this.#pageTransition.flushPendingCommit();
     }
+    // A decoded image may already have resized the visible page before the observer's frame.
+    this.#syncPageLayout();
     const pages = this.#pages;
     const page = this.#page;
     if (pages === undefined || page === undefined) {
@@ -905,31 +907,35 @@ export class DocumentSurface {
     if (this.#pageFrame !== 0 || this.#pages === undefined) return;
     this.#pageFrame = requestAnimationFrame(() => {
       this.#pageFrame = 0;
-      const pages = this.#pages;
-      const article = this.#article;
-      if (pages === undefined || article === undefined) return;
-      const height = this.#pageHeight();
-      if (
-        Math.abs(height - pages.height) >= 1 ||
-        article.clientWidth !== this.#width ||
-        this.#options.container.clientWidth !== this.#containerWidth
-      ) {
-        this.#width = article.clientWidth;
-        this.#containerWidth = this.#options.container.clientWidth;
-        this.#relayoutPages();
-      } else if (pages.contentResized) {
-        // An image or a formula on the page took its size after the page was laid out, so the
-        // page's end and the start of the next page are found again from the same start.
-        this.#nextPages.clear();
-        this.#previousPages.clear();
-        this.#lastPages.clear();
-        this.#layoutPage(
-          pages,
-          pages.forward(this.#page?.start ?? this.#firstStart(pages)),
-          "refill",
-        );
-      }
+      this.#syncPageLayout();
     });
+  }
+
+  #syncPageLayout(): void {
+    const pages = this.#pages;
+    const article = this.#article;
+    if (pages === undefined || article === undefined) return;
+    const height = this.#pageHeight();
+    if (
+      Math.abs(height - pages.height) >= 1 ||
+      article.clientWidth !== this.#width ||
+      this.#options.container.clientWidth !== this.#containerWidth
+    ) {
+      this.#width = article.clientWidth;
+      this.#containerWidth = this.#options.container.clientWidth;
+      this.#relayoutPages();
+    } else if (pages.contentResized) {
+      // An image or a formula on the page took its size after the page was laid out, so the
+      // page's end and the start of the next page are found again from the same start.
+      this.#nextPages.clear();
+      this.#previousPages.clear();
+      this.#lastPages.clear();
+      this.#layoutPage(
+        pages,
+        pages.forward(this.#page?.start ?? this.#firstStart(pages)),
+        "refill",
+      );
+    }
   }
 
   /** The height of a page: the view below the top of the chapter, less the page's foot. */

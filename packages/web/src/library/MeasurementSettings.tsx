@@ -1,19 +1,86 @@
 import type { MeasurementReport, Period, Share, UsageSummary } from "@margent/protocol";
 import { DownloadIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { PreferenceChoice } from "../components/ui/preference-select.js";
 import { Switch } from "../components/ui/switch.js";
-import { useT, type MessageKey, type Translator } from "../i18n/i18n.js";
+import { actionLabel, useT, type MessageKey, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type PeriodChoice = "week" | "month" | "all" | "dates";
+interface DateRange {
+  readonly from: string;
+  readonly to: string;
+}
+interface LoadedValue<T> {
+  readonly value?: T;
+  readonly failed?: true;
+}
+
+export interface MeasurementData {
+  readonly choice: PeriodChoice;
+  readonly setChoice: Dispatch<SetStateAction<PeriodChoice>>;
+  readonly dates: DateRange;
+  readonly setDates: Dispatch<SetStateAction<DateRange>>;
+  readonly hasPeriod: boolean;
+  readonly shownReport: LoadedValue<MeasurementReport> | undefined;
+  readonly shownUsage: LoadedValue<UsageSummary> | undefined;
+}
+
+/**
+ * Prefetches and caches the Insights measurement report and usage summary while Settings is open,
+ * committing both endpoints together and keeping the previous period visible during refreshes.
+ */
+export function useMeasurementData(open: boolean): MeasurementData {
+  const [choice, setChoice] = useState<PeriodChoice>("month");
+  const [dates, setDates] = useState<DateRange>({ from: "", to: "" });
+  const [result, setResult] = useState<{
+    readonly report: LoadedValue<MeasurementReport>;
+    readonly usage: LoadedValue<UsageSummary>;
+  }>();
+
+  useEffect(() => {
+    if (!open) return;
+    const period = periodOf(choice, { from: dates.from, to: dates.to });
+    if (period === undefined) return;
+    let current = true;
+    void Promise.allSettled([
+      call("measurementReport", {}, period),
+      call("usageSummary", {}, period),
+    ]).then(([reportOutcome, usageOutcome]) => {
+      if (!current) return;
+      const report: LoadedValue<MeasurementReport> =
+        reportOutcome.status === "fulfilled" && reportOutcome.value !== null
+          ? { value: reportOutcome.value }
+          : { failed: true };
+      const usage: LoadedValue<UsageSummary> =
+        usageOutcome.status === "fulfilled" && usageOutcome.value !== null
+          ? { value: usageOutcome.value }
+          : { failed: true };
+      setResult({ report, usage });
+    });
+    return () => {
+      current = false;
+    };
+  }, [open, choice, dates.from, dates.to]);
+
+  const hasPeriod = hasValidPeriod(choice, dates);
+  return {
+    choice,
+    setChoice,
+    dates,
+    setDates,
+    hasPeriod,
+    shownReport: hasPeriod ? result?.report : undefined,
+    shownUsage: hasPeriod ? result?.usage : undefined,
+  };
+}
 
 /** The switch of the shell's update check. */
 export function UpdateSettings({ app }: { app: AppContext }) {
@@ -43,42 +110,10 @@ export function UpdateSettings({ app }: { app: AppContext }) {
 }
 
 /** The measurement report and the usage summary over one period that the reader chooses. */
-export function MeasurementSettings() {
+export function MeasurementSettings({ data }: { readonly data: MeasurementData }) {
   const t = useT();
-  const [choice, setChoice] = useState<PeriodChoice>("month");
-  const [dates, setDates] = useState({ from: "", to: "" });
-  const key = `${choice}/${dates.from}/${dates.to}`;
-  const [report, setReport] = useState<{ key: string; value?: MeasurementReport; failed?: true }>();
-  const [usage, setUsage] = useState<{ key: string; value?: UsageSummary; failed?: true }>();
+  const { choice, setChoice, dates, setDates, hasPeriod, shownReport, shownUsage } = data;
   const [exported, setExported] = useState<"saved" | "failed">();
-
-  useEffect(() => {
-    const period = periodOf(choice, { from: dates.from, to: dates.to });
-    if (period === undefined) return;
-    let current = true;
-    const requested = `${choice}/${dates.from}/${dates.to}`;
-    call("measurementReport", {}, period).then(
-      (value) => {
-        if (current)
-          setReport(value === null ? { key: requested, failed: true } : { key: requested, value });
-      },
-      () => {
-        if (current) setReport({ key: requested, failed: true });
-      },
-    );
-    call("usageSummary", {}, period).then(
-      (value) => {
-        if (current)
-          setUsage(value === null ? { key: requested, failed: true } : { key: requested, value });
-      },
-      () => {
-        if (current) setUsage({ key: requested, failed: true });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [choice, dates.from, dates.to]);
 
   const exportReport = async (): Promise<void> => {
     const period = periodOf(choice, dates);
@@ -100,11 +135,9 @@ export function MeasurementSettings() {
   };
 
   const windows = shell.usesWindowsChrome;
-  const shownReport = report?.key === key ? report : undefined;
-  const shownUsage = usage?.key === key ? usage : undefined;
   return (
     <>
-      <section className="grid gap-3">
+      <section className="grid min-w-0 gap-3">
         <div className="grid gap-0.5">
           <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
             {t("settings.measurement")}
@@ -156,7 +189,7 @@ export function MeasurementSettings() {
             )}
             <div className="settings-row">
               <span className="text-[13px] font-medium text-ink">
-                {t("settings.measurement.export")}
+                {actionLabel(t("settings.measurement.export"), true)}
               </span>
               <div className="flex items-center gap-2">
                 {exported !== undefined && (
@@ -175,11 +208,11 @@ export function MeasurementSettings() {
                   variant="outline"
                   size="sm"
                   className="rounded-full"
-                  disabled={periodOf(choice, dates) === undefined}
+                  disabled={!hasPeriod}
                   onClick={() => void exportReport()}
                 >
                   <DownloadIcon className="size-3.5" />
-                  {t("settings.measurement.export")}
+                  {actionLabel(t("settings.measurement.export"), true)}
                 </Button>
               </div>
             </div>
@@ -201,7 +234,7 @@ export function MeasurementSettings() {
                   variant="outline"
                   size="sm"
                   className="rounded-full"
-                  disabled={periodOf(choice, dates) === undefined}
+                  disabled={!hasPeriod}
                   onClick={() => void exportReport()}
                 >
                   <DownloadIcon className="size-3.5" />
@@ -257,7 +290,7 @@ export function MeasurementSettings() {
         {shownReport?.value !== undefined && <Report report={shownReport.value} />}
       </section>
 
-      <section className="grid gap-2.5">
+      <section className="grid min-w-0 gap-2.5">
         <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
           {t("settings.usage")}
         </h3>
@@ -282,7 +315,7 @@ function Report({ report }: { report: MeasurementReport }) {
     ["settings.measurement.ready", pace.ready],
   ];
   return (
-    <div className="settings-panel grid gap-2.5 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
+    <div className="settings-panel grid min-w-0 gap-2.5 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
       <p className="m-0 text-ink2">
         {sessions.count === 0
           ? t("settings.measurement.noSessions")
@@ -400,7 +433,7 @@ function Usage({ summary }: { summary: UsageSummary }) {
     </tr>
   );
   return (
-    <div className="settings-panel grid gap-3 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
+    <div className="settings-panel grid min-w-0 gap-3 rounded-[13px] border border-line bg-paper p-3.5 text-xs">
       <p className="m-0 font-medium text-ink tabular-nums">
         {t.plural("settings.usage.total", summary.total.calls, {
           cost: money.format(summary.total.cost),
@@ -460,8 +493,16 @@ function percent(share: number, t: Translator): string {
   );
 }
 
+/** Whether a period choice currently resolves to a valid range. */
+function hasValidPeriod(choice: PeriodChoice, dates: DateRange): boolean {
+  if (choice !== "dates") return true;
+  const from = localDay(dates.from);
+  const to = localDay(dates.to, 1);
+  return from !== undefined && to !== undefined && to > from;
+}
+
 /** The period of a choice; undefined while the chosen dates are incomplete or reversed. */
-function periodOf(choice: PeriodChoice, dates: { from: string; to: string }): Period | undefined {
+function periodOf(choice: PeriodChoice, dates: DateRange): Period | undefined {
   const now = Date.now();
   if (choice === "week") return { from: now - 7 * DAY_MS, to: null };
   if (choice === "month") return { from: now - 28 * DAY_MS, to: null };

@@ -1,6 +1,6 @@
 import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@margent/document";
 import type { Rule, SourceSummary } from "@margent/protocol";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
@@ -8,7 +8,7 @@ import type { FolioTab } from "../shell.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
 import { PatchListTab } from "./PatchControls.js";
 import { DeleteRuleDialog, RuleListBody, type RuleListContentProps } from "./RuleControls.js";
-import { VersionsTab } from "./VersionControls.js";
+import { useVersions, VersionsTab } from "./VersionControls.js";
 
 /**
  * Centered document Folio workbench uniting Patches, Detached patches, Standing Rules, and
@@ -57,9 +57,18 @@ export function FolioDialog({
 }) {
   const t = useT();
   const [deletingRule, setDeletingRule] = useState<Rule>();
+  const tabpanelRef = useRef<HTMLDivElement>(null);
 
+  const open = tab !== undefined;
   const activeTab = tab ?? "patches";
+  const versions = useVersions(sourceId, source?.versionId, open && source !== undefined);
   const ruleCount = ruleProps.session.rules?.length ?? 0;
+
+  useLayoutEffect(() => {
+    if (tabpanelRef.current !== null) {
+      tabpanelRef.current.scrollTop = 0;
+    }
+  }, [open, activeTab]);
 
   const options: SegmentedOption<FolioTab>[] = [
     {
@@ -133,7 +142,7 @@ export function FolioDialog({
         <DialogContent
           size="lg"
           closeLabel={t("action.close")}
-          className="gap-4"
+          className="h-[min(600px,85vh)] gap-4"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus({ preventScroll: true });
@@ -153,7 +162,7 @@ export function FolioDialog({
             </DialogDescription>
           </div>
 
-          <div role="tabpanel" className="grid gap-3">
+          <div ref={tabpanelRef} role="tabpanel" className="grid gap-3">
             {(activeTab === "patches" || activeTab === "detached") && (
               <PatchListTab
                 sourceId={sourceId}
@@ -189,6 +198,7 @@ export function FolioDialog({
               <VersionsTab
                 source={source}
                 shownVersion={shownVersion}
+                versions={versions}
                 onChecked={onVersionChecked}
                 onNavigate={onClose}
               />

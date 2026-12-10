@@ -468,6 +468,7 @@ export class MobileHost {
         enabled: this.#state.enabled,
         endpoint: this.#state.endpoint,
         online: !!this.#server,
+        pairingCodeActive: this.#code !== undefined && this.#code.expires > Date.now(),
         ...(problem ? { problem } : {}),
         addresses,
         devices: this.#state.devices.map(({ id, name }) => ({ id, name })),

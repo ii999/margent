@@ -17,39 +17,51 @@ import { checkForUpdate } from "../library/describe.js";
 export function useVersions(
   sourceId: string,
   revision: unknown,
+  enabled = true,
 ): readonly VersionSummary[] | undefined {
-  const [versions, setVersions] = useState<readonly VersionSummary[]>();
+  const [loaded, setLoaded] = useState<{
+    readonly sourceId: string;
+    readonly versions: readonly VersionSummary[];
+  }>();
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     call("versions", { sourceId }, null).then(
       (response) => {
-        if (!cancelled && response !== null) setVersions(response.versions);
+        if (!cancelled && response !== null) setLoaded({ sourceId, versions: response.versions });
       },
       () => undefined,
     );
     return () => {
       cancelled = true;
     };
-  }, [sourceId, revision]);
-  return versions;
+  }, [sourceId, revision, enabled]);
+  return loaded?.sourceId === sourceId ? loaded.versions : undefined;
 }
 
 /** Versions tab rendered inside the centered Folio workbench. */
 export function VersionsTab({
   source,
   shownVersion,
+  versions: prefetchedVersions,
   onChecked,
   onNavigate,
 }: {
   readonly source: SourceSummary;
   /** The version the window shows. */
   readonly shownVersion: string | undefined;
+  readonly versions?: readonly VersionSummary[] | undefined;
   readonly onChecked: (notice: string) => void;
   readonly onNavigate: () => void;
 }) {
   const t = useT();
   const [checking, setChecking] = useState(false);
-  const versions = useVersions(source.id, source.versionId);
+  const fetchedVersions = useVersions(
+    source.id,
+    source.versionId,
+    prefetchedVersions === undefined,
+  );
+  const versions = prefetchedVersions ?? fetchedVersions;
 
   return (
     <div className="grid gap-3.5">

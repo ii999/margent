@@ -1,11 +1,8 @@
-using System.Numerics;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 
 namespace Margent;
 
@@ -45,9 +42,6 @@ public sealed partial class ReaderToolbar : UserControl
 
     internal void SetTitleBarRightInset(double logicalRightInset) =>
         HeaderBar.Padding = new Thickness(10, 0, Math.Max(140, logicalRightInset + 10), 0);
-
-    internal void ApplyThemeResources(bool highContrast) =>
-        WindowsPalette.ApplyControlThemeResources(AppearanceFlyoutRoot.Resources, highContrast);
 
     internal void ApplyLocalization(WindowsStrings strings)
     {
@@ -147,8 +141,8 @@ public sealed partial class ReaderToolbar : UserControl
 
     internal void Apply(ReadingChrome state, bool hasContents)
     {
-        _ready = state.Ready;
         _view = state.View;
+        _ready = state.Ready;
 
         Title.Text = string.IsNullOrEmpty(state.Title) ? _strings.ReaderFallbackTitle : state.Title;
         ToolTipService.SetToolTip(DragRegion, Title.Text);
@@ -201,7 +195,7 @@ public sealed partial class ReaderToolbar : UserControl
         Conversation.IsChecked = state.ChatOpen;
     }
 
-    internal void ApplyPreferences(JsonObject snapshot, Brush accentBrush)
+    internal void ApplyPreferences(JsonObject snapshot)
     {
         _applying = true;
         try
@@ -210,21 +204,7 @@ public sealed partial class ReaderToolbar : UserControl
                 snapshot[key] is JsonValue stored && stored.TryGetValue<string>(out var choice)
                     ? choice : Defaults[key];
 
-            var activeTheme = GetChoice("theme");
-            foreach (var button in ThemeGrid.Children.OfType<Button>())
-            {
-                var selected = Equals(button.Tag, activeTheme);
-                if (button.Content is Border swatchBorder)
-                {
-                    swatchBorder.BorderThickness = selected ? new Thickness(2) : new Thickness(1);
-                    swatchBorder.BorderBrush = selected
-                        ? accentBrush
-                        : new SolidColorBrush(
-                            Equals(button.Tag, "dark") || Equals(button.Tag, "oled")
-                                ? Windows.UI.Color.FromArgb(64, 255, 255, 255)
-                                : Windows.UI.Color.FromArgb(44, 30, 28, 25));
-                }
-            }
+            SyncToggleGroup(ThemeGrid, GetChoice("theme"));
 
             var activeFont = GetChoice("fontFamily");
             SyncToggleGroup(FontGrid, activeFont);
@@ -331,61 +311,31 @@ public sealed partial class ReaderToolbar : UserControl
     {
         if (sender is ToggleButton { Tag: string view })
         {
-            FlyoutScrollPill.IsChecked = view == "scroll";
-            FlyoutPagesPill.IsChecked = view == "pages";
-            if (!_applying && view != _view)
-            {
-                ActionRequested?.Invoke(new { type = "setView", view }, false);
-            }
+            ActionRequested?.Invoke(new { type = "setView", view }, false);
         }
     }
 
     private void SelectThemeSwatch(object sender, RoutedEventArgs args)
     {
-        if (!_applying && sender is Button { Tag: string theme })
+        if (sender is ToggleButton { IsChecked: false, Tag: string theme })
         {
             PreferenceRequested?.Invoke("theme", theme);
         }
     }
 
-    private void SwatchPointerPressed(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Button { Content: Border swatch })
-        {
-            swatch.CenterPoint = new Vector3((float)(swatch.ActualWidth / 2), (float)(swatch.ActualHeight / 2), 0f);
-            swatch.Scale = new Vector3(0.96f, 0.96f, 1f);
-        }
-    }
-
-    private void SwatchPointerReleased(object sender, PointerRoutedEventArgs args)
-    {
-        if (sender is Button { Content: Border swatch })
-        {
-            swatch.Scale = Vector3.One;
-        }
-    }
-
     private void SelectFontPill(object sender, RoutedEventArgs args)
     {
-        if (sender is ToggleButton { Tag: string font })
+        if (sender is ToggleButton { IsChecked: false, Tag: string font })
         {
-            SyncToggleGroup(FontGrid, font);
-            if (!_applying)
-            {
-                PreferenceRequested?.Invoke("fontFamily", font);
-            }
+            PreferenceRequested?.Invoke("fontFamily", font);
         }
     }
 
     private void SelectSegmentPreference(object sender, RoutedEventArgs args)
     {
-        if (sender is ToggleButton { Tag: string choice, Parent: Panel { Tag: string key } group })
+        if (sender is ToggleButton { IsChecked: false, Tag: string choice, Parent: Panel { Tag: string key } })
         {
-            SyncToggleGroup(group, choice);
-            if (!_applying)
-            {
-                PreferenceRequested?.Invoke(key, choice);
-            }
+            PreferenceRequested?.Invoke(key, choice);
         }
     }
 

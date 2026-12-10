@@ -142,6 +142,7 @@ export interface MobileHostStatus {
   enabled: boolean;
   endpoint: MobileEndpoint | null;
   online: boolean;
+  pairingCodeActive: boolean;
   problem?: string;
   addresses: string[];
   devices: MobileDevice[];

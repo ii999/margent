@@ -249,3 +249,72 @@ test("a library with a document and a model shows no welcome panel", async ({ pa
   await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Welcome to Margent" })).toHaveCount(0);
 });
+
+test("tabbed Settings and Folio dialogs keep stable geometry across tabs and pending period refreshes", async ({
+  page,
+  context,
+}) => {
+  const report: MeasurementReport = {
+    ...emptyReport,
+    sessions: { count: 4, long: 2, medianLength: 12 * 60_000 },
+    started: { operations: 3, conversations: 1, rules: 2 },
+  };
+  await library(context, [], { measurementReport: report });
+
+  // Hold the second period's measurement report so we can observe the in-flight state.
+  let reportCalls = 0;
+  let releasePendingReport!: () => void;
+  const pendingReport = new Promise<void>((resolve) => {
+    releasePendingReport = resolve;
+  });
+  await page.route("**/api/measurements/report", async (route) => {
+    reportCalls += 1;
+    if (reportCalls === 2) {
+      await pendingReport;
+    }
+    await route.fallback();
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await settings.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const initialBox = await settings.boundingBox();
+  if (initialBox === null) throw new Error("Missing Settings dialog box.");
+
+  for (const tabName of ["Models", "Memory", "Budget & Safety", "Insights & Usage", "General"]) {
+    await settings.getByRole("tab", { name: tabName }).click();
+    const box = await settings.boundingBox();
+    expect(box?.y).toBeCloseTo(initialBox.y, 0);
+    expect(box?.height).toBeCloseTo(initialBox.height, 0);
+  }
+
+  await settings.getByRole("tab", { name: "Insights & Usage" }).click();
+  await expect(settings.getByText("4 reading sessions", { exact: false })).toBeVisible();
+  await settings.getByRole("radio", { name: "Everything" }).click();
+  // Previous report stays rendered and dialog height stays steady while the new period loads.
+  await expect(settings.getByText("4 reading sessions", { exact: false })).toBeVisible();
+  const whileLoadingBox = await settings.boundingBox();
+  expect(whileLoadingBox?.y).toBeCloseTo(initialBox.y, 0);
+  expect(whileLoadingBox?.height).toBeCloseTo(initialBox.height, 0);
+  releasePendingReport();
+  await expect(settings.getByText("4 reading sessions", { exact: false })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  await page.getByRole("button", { name: "Versions" }).click();
+  const folio = page.getByRole("dialog");
+  await expect(folio).toBeVisible();
+  await folio.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const folioInitialBox = await folio.boundingBox();
+  if (folioInitialBox === null) throw new Error("Missing Folio dialog box.");
+  for (const tabName of [/Patches/u, /Rules/u, /Versions/u]) {
+    await folio.getByRole("tab", { name: tabName }).click();
+    const box = await folio.boundingBox();
+    expect(box?.y).toBeCloseTo(folioInitialBox.y, 0);
+    expect(box?.height).toBeCloseTo(folioInitialBox.height, 0);
+  }
+});

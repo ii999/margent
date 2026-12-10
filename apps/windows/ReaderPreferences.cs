@@ -94,7 +94,7 @@ internal sealed class ReaderPreferences
         return snapshot;
     }
 
-    public void Merge(JsonElement changes)
+    public bool Merge(JsonElement changes)
     {
         var next = _values.DeepClone().AsObject();
         foreach (var item in changes.EnumerateObject())
@@ -104,10 +104,12 @@ internal sealed class ReaderPreferences
                 next[item.Name] = JsonNode.Parse(item.Value.GetRawText());
             }
         }
+        if (JsonNode.DeepEquals(next, _values)) return false;
         var pending = _file + ".tmp";
         File.WriteAllText(pending, next.ToJsonString());
         File.Move(pending, _file, overwrite: true);
         _values = next;
+        return true;
     }
 
     public SavedWindowBounds? LoadWindowBounds()

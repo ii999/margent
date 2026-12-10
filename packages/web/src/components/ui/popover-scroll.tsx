@@ -57,7 +57,7 @@ export function PopoverScrollArea({
   const railRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
   const hoveredRef = useRef(false);
-  const draggingRef = useRef(false);
+  const dragPointer = useRef<number | undefined>(undefined);
   const grabOffsetRef = useRef(0);
 
   const [metrics, setMetrics] = useState<ScrollMetrics>(EMPTY_METRICS);
@@ -75,7 +75,7 @@ export function PopoverScrollArea({
   const scheduleHide = useCallback(() => {
     clearHideTimer();
     hideTimerRef.current = window.setTimeout(() => {
-      if (!hoveredRef.current && !draggingRef.current) {
+      if (!hoveredRef.current && dragPointer.current === undefined) {
         setScrollVisible(false);
       }
       hideTimerRef.current = undefined;
@@ -96,6 +96,10 @@ export function PopoverScrollArea({
     );
     if (!next.scrollable) {
       clearHideTimer();
+      dragPointer.current = undefined;
+      hoveredRef.current = false;
+      setDragging(false);
+      setHovered(false);
       setScrollVisible(false);
     }
     return next;
@@ -109,9 +113,10 @@ export function PopoverScrollArea({
     const onScroll = (): void => {
       const next = syncMetrics();
       if (!next.scrollable) return;
-      if (performance.now() - mountedAt < INITIAL_SETTLE_MS && !draggingRef.current) return;
+      if (performance.now() - mountedAt < INITIAL_SETTLE_MS && dragPointer.current === undefined)
+        return;
       setScrollVisible(true);
-      if (!hoveredRef.current && !draggingRef.current) {
+      if (!hoveredRef.current && dragPointer.current === undefined) {
         scheduleHide();
       }
     };
@@ -148,6 +153,13 @@ export function PopoverScrollArea({
     [syncMetrics],
   );
 
+  const finishDrag = (pointerId: number): void => {
+    if (dragPointer.current !== pointerId) return;
+    dragPointer.current = undefined;
+    setDragging(false);
+    if (!hoveredRef.current) scheduleHide();
+  };
+
   const shown = metrics.scrollable && (scrollVisible || hovered || dragging);
   const expanded = hovered || dragging;
 
@@ -177,12 +189,12 @@ export function PopoverScrollArea({
           onPointerLeave={() => {
             hoveredRef.current = false;
             setHovered(false);
-            if (!draggingRef.current) {
+            if (dragPointer.current === undefined) {
               scheduleHide();
             }
           }}
           onPointerDown={(event) => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || dragPointer.current !== undefined) return;
             const viewport = viewportRef.current;
             const rail = railRef.current;
             if (viewport === null || rail === null) return;
@@ -192,7 +204,7 @@ export function PopoverScrollArea({
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             clearHideTimer();
-            draggingRef.current = true;
+            dragPointer.current = event.pointerId;
             setDragging(true);
             setScrollVisible(true);
 
@@ -207,7 +219,7 @@ export function PopoverScrollArea({
             }
           }}
           onPointerMove={(event) => {
-            if (!draggingRef.current) return;
+            if (dragPointer.current !== event.pointerId) return;
             const rail = railRef.current;
             if (rail === null) return;
             const localY = event.clientY - rail.getBoundingClientRect().top;
@@ -217,25 +229,13 @@ export function PopoverScrollArea({
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);
             }
-            draggingRef.current = false;
-            setDragging(false);
-            if (!hoveredRef.current) {
-              scheduleHide();
-            }
+            finishDrag(event.pointerId);
           }}
-          onPointerCancel={() => {
-            draggingRef.current = false;
-            setDragging(false);
-            if (!hoveredRef.current) {
-              scheduleHide();
-            }
+          onPointerCancel={(event) => {
+            finishDrag(event.pointerId);
           }}
-          onLostPointerCapture={() => {
-            draggingRef.current = false;
-            setDragging(false);
-            if (!hoveredRef.current) {
-              scheduleHide();
-            }
+          onLostPointerCapture={(event) => {
+            finishDrag(event.pointerId);
           }}
         >
           {expanded && (

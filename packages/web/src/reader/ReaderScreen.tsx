@@ -1521,18 +1521,20 @@ export function ReaderScreen({
     margent.redo = async () => (isEditing() || readOnly ? false : session.redo());
     const onKey = (event: KeyboardEvent): void => {
       const mod = event.metaKey || event.ctrlKey;
-      if (!mod) return;
+      if (!mod || event.defaultPrevented) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !isEditing()) {
         event.preventDefault();
         void (event.shiftKey ? margent.redo() : margent.undo());
       } else if (key === "k" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
+        if (event.repeat) return;
         setTocOpen(false);
         setAppearanceOpen(false);
         setCommandsOpen((open) => !open);
       } else if (key === "o" && event.shiftKey && !isEditing() && !shell.usesNativeChrome) {
         event.preventDefault();
+        if (event.repeat) return;
         if (shell.usesWindowsChrome) {
           shell.toggleWindowsContents();
           return;
@@ -1542,6 +1544,7 @@ export function ReaderScreen({
         setTocOpen((open) => !open);
       } else if (key === "j" && !event.shiftKey && !isEditing() && !readOnly) {
         event.preventDefault();
+        if (event.repeat) return;
         setChatOpen((open) => !open);
       }
     };
@@ -1564,7 +1567,8 @@ export function ReaderScreen({
   const windowsPage = windowsChrome ? page : undefined;
   const windowsOverlayOpen =
     windowsChrome &&
-    (settingsOpen ||
+    (app.findOpen ||
+      settingsOpen ||
       folioTab !== undefined ||
       commandsOpen ||
       inspected !== undefined ||
