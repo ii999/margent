@@ -43,7 +43,7 @@ import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 import { PageTransition, type PageSnapshot } from "./page-transition.js";
-import type { PageTurnAnimation } from "../shell.js";
+import { shell, type PageTurnAnimation } from "../shell.js";
 
 /** A location in the source text of a leaf block of the displayed document. */
 export interface ViewPosition {
@@ -945,7 +945,8 @@ export class DocumentSurface {
       this.#options.host.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    return Math.max(120, Math.floor(container.clientHeight - top - PAGE_FOOT));
+    const foot = shell.usesIOSChrome ? 20 : PAGE_FOOT;
+    return Math.max(120, Math.floor(container.clientHeight - top - foot));
   }
 
   #pageTopPosition(pages: PageView): ViewPosition | undefined {

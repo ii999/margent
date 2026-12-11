@@ -34,10 +34,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
-import { GlassPill } from "../components/ui/glass.js";
+import { BottomSheetGlass, GlassPill, GlassSurface } from "../components/ui/glass.js";
+import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { Switch } from "../components/ui/switch.js";
 import { actionLabel, useT, type Translator } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { isBookKind } from "../reader/view-mode.js";
 import {
@@ -118,11 +120,11 @@ function sortSources(
 
 const GRID_LIST_CLASS: Readonly<Record<LibrarySize, string>> = {
   small:
-    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(124px,1fr))] gap-x-4 gap-y-5 p-0 sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))] sm:gap-x-5 sm:gap-y-6",
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-x-3 gap-y-4 p-0 sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))] sm:gap-x-5 sm:gap-y-6",
   medium:
-    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-5 gap-y-7 p-0 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))] sm:gap-x-6 sm:gap-y-8",
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-x-3.5 gap-y-5 p-0 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))] sm:gap-x-6 sm:gap-y-8",
   large:
-    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-x-6 gap-y-8 p-0 sm:grid-cols-[repeat(auto-fill,minmax(236px,1fr))] sm:gap-x-7 sm:gap-y-9",
+    "mx-auto grid max-w-[1120px] list-none grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-x-4 gap-y-6 p-0 sm:grid-cols-[repeat(auto-fill,minmax(236px,1fr))] sm:gap-x-7 sm:gap-y-9",
 };
 
 const EAGER_COVER_COUNT: Readonly<Record<LibraryLayout, Readonly<Record<LibrarySize, number>>>> = {
@@ -144,6 +146,9 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const [feedback, setFeedback] = useState<CardFeedback | undefined>();
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [search, setSearch] = useState("");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const compact = useCompactLayout();
   const layout: LibraryLayout = app.preferences.libraryLayout ?? "grid";
   const size: LibrarySize = app.preferences.librarySize ?? "medium";
   const sort: LibrarySort = app.preferences.librarySort ?? "recent";
@@ -318,14 +323,27 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   }, [sources, filter, search, sort, t.language]);
 
   const usesNative = shell.usesNativeChrome;
+  const iosChrome = shell.usesIOSChrome;
   const windows = shell.usesWindowsChrome;
   const details = sources?.find((source) => source.id === detailsId);
+  const webDialogOpen =
+    dialog !== undefined || details !== undefined || removing !== undefined || findOpen;
+  useEffect(() => {
+    if (!iosChrome) return;
+    shell.updateIOSChrome({
+      screen: "library",
+      filter,
+      search,
+      totalCount: sources?.length ?? 0,
+      overlayOpen: webDialogOpen,
+      preferences: app.preferences,
+    });
+  }, [iosChrome, filter, search, sources?.length, webDialogOpen, app.preferences]);
   useEffect(() => {
     if (!windows) return;
     shell.updateWindowsChrome({
       screen: "library",
-      showWebDialog:
-        dialog !== undefined || details !== undefined || removing !== undefined || findOpen,
+      showWebDialog: webDialogOpen,
       settingsOpen: dialog === "settings",
       filter,
       search,
@@ -365,10 +383,8 @@ export function LibraryScreen({ app }: { app: AppContext }) {
     });
   }, [
     windows,
+    webDialogOpen,
     dialog,
-    details,
-    removing,
-    findOpen,
     filter,
     search,
     layout,
@@ -388,138 +404,219 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
   return (
     <div className="library-canvas paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
-      {!windows && <div className="top-edge-fade" aria-hidden="true" />}
+      {!windows && !iosChrome && <div className="top-edge-fade" aria-hidden="true" />}
 
-      {!usesNative && !windows && (
-        <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-5 py-2.5 select-none">
-          <div className="pointer-events-auto flex min-w-0 items-center gap-3">
-            <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink max-sm:hidden">
-              {t("library.title")}
-            </h1>
-            {/* On a phone the filters scroll sideways so the actions stay on screen. */}
-            <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">
-              <SegmentedControl
-                ariaLabel={t("library.filter")}
-                value={filter}
-                onValueChange={setFilter}
-                options={[
-                  { value: "all", label: t("library.filter.all") },
-                  { value: "books", label: t("library.filter.books") },
-                  { value: "docs", label: t("library.filter.docs") },
-                  { value: "own", label: t("library.filter.own") },
-                ]}
-              />
+      {!usesNative && !windows && !iosChrome && (
+        <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-2 px-3.5 py-2.5 select-none sm:px-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="pointer-events-auto flex min-w-0 items-center gap-3">
+              <h1 className="m-0 font-serif text-[17px] font-semibold tracking-tight text-ink max-sm:hidden">
+                {t("library.title")}
+              </h1>
+              {compact ? (
+                <PreferenceSelect
+                  ariaLabel={t("library.filter")}
+                  className="preference-select-pill max-w-[172px]"
+                  value={filter}
+                  onValueChange={setFilter}
+                  options={[
+                    { value: "all", label: t("library.filter.all") },
+                    { value: "books", label: t("library.filter.books") },
+                    { value: "docs", label: t("library.filter.docs") },
+                    { value: "own", label: t("library.filter.own") },
+                  ]}
+                />
+              ) : (
+                <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">
+                  <SegmentedControl
+                    ariaLabel={t("library.filter")}
+                    value={filter}
+                    onValueChange={setFilter}
+                    options={[
+                      { value: "all", label: t("library.filter.all") },
+                      { value: "books", label: t("library.filter.books") },
+                      { value: "docs", label: t("library.filter.docs") },
+                      { value: "own", label: t("library.filter.own") },
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <GlassPill className="hidden h-9 w-52 px-3 sm:inline-flex">
+                <SearchIcon className="mr-1.5 size-3.5 shrink-0 text-ink3" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                  }}
+                  placeholder={t("library.search")}
+                  aria-label={t("library.search")}
+                  className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink3"
+                />
+                {search !== "" && (
+                  <button
+                    type="button"
+                    aria-label={t("action.close")}
+                    className="ml-1 flex size-4 items-center justify-center rounded-full text-ink3 hover:text-ink"
+                    onClick={() => {
+                      setSearch("");
+                    }}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                )}
+              </GlassPill>
+
+              <GlassPill interactive className="p-1 sm:hidden">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn(
+                    "size-7 rounded-full text-ink",
+                    (mobileSearchOpen || search !== "") && "bg-ink/10 text-accent",
+                  )}
+                  aria-label={t("library.search")}
+                  aria-expanded={mobileSearchOpen || search !== ""}
+                  onClick={() => {
+                    setDisplayOpen(false);
+                    if (mobileSearchOpen || search !== "") {
+                      setMobileSearchOpen(false);
+                      setSearch("");
+                    } else {
+                      setMobileSearchOpen(true);
+                      requestAnimationFrame(() => {
+                        mobileSearchInputRef.current?.focus();
+                      });
+                    }
+                  }}
+                >
+                  <SearchIcon className="size-4" />
+                </Button>
+              </GlassPill>
+
+              <GlassPill interactive className="p-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn(
+                    "size-7 rounded-full text-ink",
+                    displayOpen && "bg-ink/10 text-accent",
+                  )}
+                  aria-label={t("library.display")}
+                  aria-expanded={displayOpen}
+                  aria-haspopup="dialog"
+                  title={t("library.display")}
+                  onClick={() => {
+                    setDisplayOpen((open) => !open);
+                  }}
+                >
+                  {layout === "list" ? (
+                    <ListIcon className="size-4" />
+                  ) : (
+                    <LayoutGridIcon className="size-4" />
+                  )}
+                </Button>
+              </GlassPill>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="prominent"
+                    size="sm"
+                    className="h-9 rounded-full px-3.5 shadow-sm max-sm:size-9 max-sm:px-0"
+                    aria-label={t("import.menu")}
+                  >
+                    <PlusIcon className="size-4 sm:size-3.5" />
+                    <span className="max-sm:sr-only">{t("import.menu")}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {!shell.isMobileClient && (
+                    <>
+                      <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
+                        <FileIcon />
+                        {t("import.file")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
+                        <FolderIcon />
+                        {t("import.folder")}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setDialog("address");
+                    }}
+                  >
+                    <GlobeIcon />
+                    {t("import.address")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <GlassPill interactive className="p-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 rounded-full text-ink"
+                  aria-label={t("settings.title")}
+                  title={`${t("settings.title")} (⌘,)`}
+                  onClick={() => {
+                    setDisplayOpen(false);
+                    if (!shell.openSettings("general")) {
+                      setDialog("settings");
+                    }
+                  }}
+                >
+                  <SettingsIcon className="size-4" />
+                </Button>
+              </GlassPill>
             </div>
           </div>
 
-          <div className="pointer-events-auto flex shrink-0 items-center gap-2">
-            <GlassPill className="hidden h-9 w-52 px-3 sm:inline-flex">
-              <SearchIcon className="mr-1.5 size-3.5 shrink-0 text-ink3" aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                }}
-                placeholder={t("library.search")}
-                aria-label={t("library.search")}
-                className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink3"
-              />
-              {search !== "" && (
+          {(mobileSearchOpen || search !== "") && (
+            <div className="pointer-events-auto sm:hidden">
+              <GlassPill className="flex h-9 w-full items-center px-3">
+                <SearchIcon className="mr-2 size-3.5 shrink-0 text-ink3" aria-hidden="true" />
+                <input
+                  ref={mobileSearchInputRef}
+                  type="search"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setSearch("");
+                      setMobileSearchOpen(false);
+                    }
+                  }}
+                  placeholder={t("library.search")}
+                  aria-label={t("library.search")}
+                  className="w-full min-w-0 border-0 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink3"
+                />
                 <button
                   type="button"
                   aria-label={t("action.close")}
-                  className="ml-1 flex size-4 items-center justify-center rounded-full text-ink3 hover:text-ink"
+                  className="ml-1 flex size-6 shrink-0 items-center justify-center rounded-full text-ink3 active:bg-ink/8"
                   onClick={() => {
                     setSearch("");
+                    setMobileSearchOpen(false);
                   }}
                 >
-                  <XIcon className="size-3" />
+                  <XIcon className="size-3.5" />
                 </button>
-              )}
-            </GlassPill>
-
-            <GlassPill className="p-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className={cn(
-                  "size-7 rounded-full text-ink",
-                  displayOpen && "bg-ink/10 text-accent",
-                )}
-                aria-label={t("library.display")}
-                aria-expanded={displayOpen}
-                aria-haspopup="dialog"
-                title={t("library.display")}
-                onClick={() => {
-                  setDisplayOpen((open) => !open);
-                }}
-              >
-                {layout === "list" ? (
-                  <ListIcon className="size-4" />
-                ) : (
-                  <LayoutGridIcon className="size-4" />
-                )}
-              </Button>
-            </GlassPill>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="prominent"
-                  size="sm"
-                  className="h-9 rounded-full px-3.5 shadow-sm max-sm:px-2.5"
-                >
-                  <PlusIcon className="size-3.5" />
-                  <span className="max-sm:sr-only">{t("import.menu")}</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {!shell.isMobileClient && (
-                  <>
-                    <DropdownMenuItem onSelect={() => void chooseAndImport("file")}>
-                      <FileIcon />
-                      {t("import.file")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void chooseAndImport("folder")}>
-                      <FolderIcon />
-                      {t("import.folder")}
-                    </DropdownMenuItem>
-                  </>
-                )}
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setDialog("address");
-                  }}
-                >
-                  <GlobeIcon />
-                  {t("import.address")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <GlassPill className="p-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 rounded-full text-ink"
-                aria-label={t("settings.title")}
-                title={`${t("settings.title")} (⌘,)`}
-                onClick={() => {
-                  setDisplayOpen(false);
-                  if (!shell.openSettings("general")) {
-                    setDialog("settings");
-                  }
-                }}
-              >
-                <SettingsIcon className="size-4" />
-              </Button>
-            </GlassPill>
-          </div>
+              </GlassPill>
+            </div>
+          )}
         </header>
       )}
 
-      {!usesNative && !windows && (
+      {!usesNative && !windows && !iosChrome && (
         <LibraryDisplayPopover
           open={displayOpen}
           layout={layout}
@@ -536,9 +633,17 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
       <main
         hidden={windows}
-        className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[74px] pb-14 sm:px-9"
+        className={cn(
+          "relative min-h-0 flex-1 overflow-y-auto px-4 sm:px-9 sm:pt-[74px]",
+          iosChrome
+            ? "pt-[72px] pb-[92px]"
+            : cn(
+                "pb-14",
+                mobileSearchOpen || search !== "" ? "max-sm:pt-[110px]" : "max-sm:pt-[64px]",
+              ),
+        )}
       >
-        {usesNative && <h1 className="sr-only">{t("library.title")}</h1>}
+        {(usesNative || iosChrome) && <h1 className="sr-only">{t("library.title")}</h1>}
 
         <div
           className={
@@ -597,7 +702,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           </div>
         )}
 
-        {(search.trim() !== "" || (!usesNative && sources && sources.length > 0)) && (
+        {(search.trim() !== "" || (!usesNative && !iosChrome && sources && sources.length > 0)) && (
           <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">
             <Button
               size="sm"
@@ -1045,6 +1150,7 @@ function LibraryDisplayPopover({
   readonly onClose: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1059,6 +1165,9 @@ function LibraryDisplayPopover({
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (containerRef.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper], .margent-select-content") !== null) {
+        return;
+      }
       if (target.closest(`button[aria-label="${CSS.escape(t("library.display"))}"]`) !== null) {
         return;
       }
@@ -1074,70 +1183,140 @@ function LibraryDisplayPopover({
 
   if (!open) return null;
 
+  if (compact) {
+    return (
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-label={t("library.display")}
+        className="fixed inset-x-2.5 bottom-2.5 z-40"
+      >
+        <BottomSheetGlass radius={22} onDismiss={onClose} className="p-3.5 pt-2.5">
+          <div className="grid gap-3">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-[13.5px] font-semibold text-ink">{t("library.display")}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 rounded-full text-ink2"
+                aria-label={t("action.close")}
+                onClick={onClose}
+              >
+                <XIcon className="size-4" />
+              </Button>
+            </div>
+            <div className="settings-group">
+              <div className="settings-row">
+                <span className="text-[13px] font-medium text-ink">{t("library.layout")}</span>
+                <PreferenceSelect
+                  ariaLabel={t("library.layout")}
+                  value={layout}
+                  onValueChange={(libraryLayout) => {
+                    onChange({ libraryLayout });
+                  }}
+                  options={[
+                    { value: "grid", label: t("library.layout.grid") },
+                    { value: "list", label: t("library.layout.list") },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <span className="text-[13px] font-medium text-ink">{t("library.size")}</span>
+                <PreferenceSelect
+                  ariaLabel={t("library.size")}
+                  value={size}
+                  onValueChange={(librarySize) => {
+                    onChange({ librarySize });
+                  }}
+                  options={[
+                    { value: "small", label: t("library.size.small") },
+                    { value: "medium", label: t("library.size.medium") },
+                    { value: "large", label: t("library.size.large") },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <span className="text-[13px] font-medium text-ink">{t("library.sort")}</span>
+                <PreferenceSelect
+                  ariaLabel={t("library.sort")}
+                  value={sort}
+                  onValueChange={(librarySort) => {
+                    onChange({ librarySort });
+                  }}
+                  options={[
+                    { value: "recent", label: t("library.sort.recent") },
+                    { value: "title", label: t("library.sort.title") },
+                    { value: "author", label: t("library.sort.author") },
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+        </BottomSheetGlass>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={containerRef}
       role="dialog"
       aria-label={t("library.display")}
-      className="fixed top-[56px] right-5 z-40 w-[min(336px,calc(100vw-28px))]"
+      className="margent-popover-panel margent-popover-panel-right fixed top-[56px] right-5 z-40 w-[min(336px,calc(100vw-28px))]"
     >
-      <div className="margent-menu-content grid gap-3.5 rounded-[18px] border border-[var(--glass-border)] p-3.5 text-ink shadow-[var(--glass-shadow)]">
-        <div className="grid gap-1.5">
-          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-            {t("library.layout")}
-          </span>
-          <SegmentedControl
-            ariaLabel={t("library.layout")}
-            fullWidth
-            value={layout}
-            onValueChange={(libraryLayout) => {
-              onChange({ libraryLayout });
-            }}
-            options={[
-              { value: "grid", label: t("library.layout.grid") },
-              { value: "list", label: t("library.layout.list") },
-            ]}
-          />
-        </div>
+      <GlassSurface radius={20} className="block w-full p-3.5">
+        <div className="grid gap-3.5">
+          <div className="grid gap-1.5">
+            <span className="text-[12px] font-medium text-ink2">{t("library.layout")}</span>
+            <SegmentedControl
+              ariaLabel={t("library.layout")}
+              fullWidth
+              value={layout}
+              onValueChange={(libraryLayout) => {
+                onChange({ libraryLayout });
+              }}
+              options={[
+                { value: "grid", label: t("library.layout.grid") },
+                { value: "list", label: t("library.layout.list") },
+              ]}
+            />
+          </div>
 
-        <div className="grid gap-1.5">
-          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-            {t("library.size")}
-          </span>
-          <SegmentedControl
-            ariaLabel={t("library.size")}
-            fullWidth
-            value={size}
-            onValueChange={(librarySize) => {
-              onChange({ librarySize });
-            }}
-            options={[
-              { value: "small", label: t("library.size.small") },
-              { value: "medium", label: t("library.size.medium") },
-              { value: "large", label: t("library.size.large") },
-            ]}
-          />
-        </div>
+          <div className="grid gap-1.5">
+            <span className="text-[12px] font-medium text-ink2">{t("library.size")}</span>
+            <SegmentedControl
+              ariaLabel={t("library.size")}
+              fullWidth
+              value={size}
+              onValueChange={(librarySize) => {
+                onChange({ librarySize });
+              }}
+              options={[
+                { value: "small", label: t("library.size.small") },
+                { value: "medium", label: t("library.size.medium") },
+                { value: "large", label: t("library.size.large") },
+              ]}
+            />
+          </div>
 
-        <div className="grid gap-1.5">
-          <span className="text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-            {t("library.sort")}
-          </span>
-          <SegmentedControl
-            ariaLabel={t("library.sort")}
-            fullWidth
-            value={sort}
-            onValueChange={(librarySort) => {
-              onChange({ librarySort });
-            }}
-            options={[
-              { value: "recent", label: t("library.sort.recent") },
-              { value: "title", label: t("library.sort.title") },
-              { value: "author", label: t("library.sort.author") },
-            ]}
-          />
+          <div className="grid gap-1.5">
+            <span className="text-[12px] font-medium text-ink2">{t("library.sort")}</span>
+            <SegmentedControl
+              ariaLabel={t("library.sort")}
+              fullWidth
+              value={sort}
+              onValueChange={(librarySort) => {
+                onChange({ librarySort });
+              }}
+              options={[
+                { value: "recent", label: t("library.sort.recent") },
+                { value: "title", label: t("library.sort.title") },
+                { value: "author", label: t("library.sort.author") },
+              ]}
+            />
+          </div>
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }

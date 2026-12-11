@@ -20,8 +20,10 @@ import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { shell } from "../shell.js";
-import { GlassSurface } from "../components/ui/glass.js";
+import { BottomSheetGlass, GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
+import { cn } from "../lib/utils.js";
 import {
   describeRuleError,
   GLOSS_SUBJECTS,
@@ -106,6 +108,8 @@ function RuleForm({
   const t = useT();
   const id = useId();
   const windows = shell.usesWindowsChrome;
+  const compact = useCompactLayout();
+  const useSelectControls = windows || compact;
   const kinds = KINDS.filter((kind) => offered(options, kind));
   const [kind, setKind] = useState<Kind | undefined>(kinds[0]);
   const [language, setLanguage] = useState<CodeLanguage | undefined>(options.codeTranslation[0]);
@@ -156,9 +160,10 @@ function RuleForm({
     >
       <fieldset className="grid gap-1.5">
         <legend className="mb-1 text-xs font-semibold text-ink2">{t("rules.kind")}</legend>
-        {windows && (
+        {useSelectControls && (
           <PreferenceSelect
             ariaLabel={t("rules.kind")}
+            fullWidth={compact}
             value={kind}
             disabled={busy}
             options={kinds.map((value) => ({ value, label: t(`rules.kind.${value}`) }))}
@@ -166,10 +171,10 @@ function RuleForm({
           />
         )}
         {kinds
-          .filter((option) => !windows || option === kind)
+          .filter((option) => !useSelectControls || option === kind)
           .map((option) => (
             <div key={option} className="grid gap-1.5">
-              {!windows && (
+              {!useSelectControls && (
                 <label className="rule-option">
                   <input
                     type="radio"
@@ -186,7 +191,7 @@ function RuleForm({
               {kind === option && option === "codeTranslation" && (
                 <div className="rule-parameter">
                   <label htmlFor={`${id}-language`}>{t("rules.parameter.codeLanguage")}</label>
-                  {windows ? (
+                  {useSelectControls ? (
                     <PreferenceSelect
                       id={`${id}-language`}
                       ariaLabel={t("rules.parameter.codeLanguage")}
@@ -245,12 +250,13 @@ function RuleForm({
               )}
               {kind === option && option === "alongside" && (
                 <fieldset className="rule-parameter">
-                  <legend className={windows ? "mb-1" : "sr-only"}>
+                  <legend className={useSelectControls ? "mb-1" : "sr-only"}>
                     {t("rules.parameter.alongside")}
                   </legend>
-                  {windows ? (
+                  {useSelectControls ? (
                     <PreferenceSelect
                       ariaLabel={t("rules.parameter.alongside")}
+                      fullWidth={compact}
                       value={mode}
                       disabled={busy}
                       options={(["translation", "paraphrase"] as const).map((value) => ({
@@ -280,7 +286,7 @@ function RuleForm({
                       <label htmlFor={`${id}-target`}>
                         {t("rules.parameter.translationLanguage")}
                       </label>
-                      {windows ? (
+                      {useSelectControls ? (
                         <PreferenceSelect
                           id={`${id}-target`}
                           ariaLabel={t("rules.parameter.translationLanguage")}
@@ -320,9 +326,10 @@ function RuleForm({
       {scopeChoice === true && (
         <fieldset className="grid gap-1.5">
           <legend className="mb-1 text-xs font-semibold text-ink2">{t("rules.scope")}</legend>
-          {windows ? (
+          {useSelectControls ? (
             <PreferenceSelect
               ariaLabel={t("rules.scope")}
+              fullWidth={compact}
               value={scope}
               disabled={busy}
               options={(["chapter", "document"] as const).map((value) => ({
@@ -419,25 +426,40 @@ export function MakeRulePanel({
   onClose: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
+  const body = (
+    <div className="grid w-full gap-2.5">
+      <strong className="px-0.5 text-[13.5px] font-semibold text-ink">{t("rules.make")}</strong>
+      <div className="max-h-[min(64dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-152px),500px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
+        <RuleForm
+          options={options}
+          submitLabel={t("rules.preview")}
+          onSubmit={(parameters, wording) => onSubmit(parameters, wording)}
+          onCancel={onClose}
+        />
+      </div>
+    </div>
+  );
   return (
     <div
-      className="selection-actions rule-draft fixed bottom-6 left-1/2 z-45 -translate-x-1/2"
+      className={cn(
+        "selection-actions rule-draft fixed z-45",
+        compact
+          ? "inset-x-2.5 bottom-2.5"
+          : "margent-selection-pill bottom-6 left-1/2 -translate-x-1/2",
+      )}
       role="dialog"
       aria-label={t("rules.make")}
     >
-      <GlassSurface radius={20} className="block w-[min(456px,calc(100vw-28px))] p-3.5">
-        <div className="grid w-full gap-2.5">
-          <strong className="px-0.5 text-[13.5px] font-semibold text-ink">{t("rules.make")}</strong>
-          <div className="max-h-[min(68vh,500px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
-            <RuleForm
-              options={options}
-              submitLabel={t("rules.preview")}
-              onSubmit={(parameters, wording) => onSubmit(parameters, wording)}
-              onCancel={onClose}
-            />
-          </div>
-        </div>
-      </GlassSurface>
+      {compact ? (
+        <BottomSheetGlass radius={22} onDismiss={onClose} className="p-3.5 pt-2.5">
+          {body}
+        </BottomSheetGlass>
+      ) : (
+        <GlassSurface radius={20} className="block w-[min(456px,calc(100vw-28px))] p-3.5">
+          {body}
+        </GlassSurface>
+      )}
     </div>
   );
 }
@@ -672,6 +694,7 @@ function RuleEntry({
   onDelete: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
   const { session } = list;
   const title = ruleTitle(t, rule);
   const count =
@@ -751,7 +774,7 @@ function RuleEntry({
         >
           {t(rule.state === "active" ? "rules.pause" : "rules.resume")}
         </Button>
-        {shell.usesWindowsChrome ? (
+        {shell.usesWindowsChrome || compact ? (
           <PreferenceSelect
             ariaLabel={t("rules.scope")}
             value={scopes.find((entry) => entry.current)?.key}

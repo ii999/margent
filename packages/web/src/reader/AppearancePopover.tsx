@@ -1,12 +1,14 @@
-import { CheckIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { CheckIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { MAX_TEXT_SIZE, MIN_TEXT_SIZE } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
-import { GlassInset, GlassSurface } from "../components/ui/glass.js";
+import { BottomSheetGlass, GlassInset, GlassSurface } from "../components/ui/glass.js";
 import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
+import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import type { Preferences } from "../shell.js";
@@ -50,6 +52,7 @@ export function AppearancePopover({
   readonly onClose: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,6 +67,9 @@ export function AppearancePopover({
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (containerRef.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper], .margent-select-content") !== null) {
+        return;
+      }
       if (target.closest(`button[aria-label="${CSS.escape(t("reader.theme"))}"]`) !== null) {
         return;
       }
@@ -86,12 +92,308 @@ export function AppearancePopover({
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
 
+  if (compact) {
+    return (
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-label={t("reader.theme")}
+        className="fixed inset-x-2.5 bottom-2.5 z-40"
+      >
+        <BottomSheetGlass radius={22} onDismiss={onClose} className="p-3.5 pt-2.5">
+          <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
+            <span className="text-[13.5px] font-semibold text-ink">{t("reader.theme")}</span>
+            <div className="flex items-center gap-1">
+              {!typographyDefault && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-full px-2.5 text-[12px]"
+                  onClick={() => {
+                    onSetPreferences(DEFAULT_TYPOGRAPHY_PREFERENCES);
+                  }}
+                >
+                  <RotateCcwIcon className="size-3" aria-hidden="true" />
+                  <span>{t("appearance.resetTypography")}</span>
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 rounded-full text-ink2"
+                aria-label={t("action.close")}
+                onClick={onClose}
+              >
+                <XIcon className="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          <PopoverScrollArea
+            viewportClassName="max-h-[min(65dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-148px))] w-full"
+            railClassName="-right-2.5"
+          >
+            <div className="grid w-full gap-3 pb-0.5">
+              <div
+                role="radiogroup"
+                aria-label={t("reader.theme")}
+                className="grid grid-cols-4 gap-1.5 max-[340px]:grid-cols-2"
+              >
+                {PAPER_SWATCHES.map((swatch) => {
+                  const selected = theme === swatch.value;
+                  return (
+                    <button
+                      key={swatch.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={cn(
+                        "color-swatch flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-[12px] px-1.5 py-2 text-[11.5px] font-medium transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                        selected ? "ring-2 ring-accent ring-offset-1 ring-offset-transparent" : "",
+                      )}
+                      style={{
+                        backgroundColor: swatch.bg,
+                        color: swatch.ink,
+                        border: `1px solid ${swatch.border}`,
+                      }}
+                      onClick={() => {
+                        onSetPreferences({ theme: swatch.value });
+                      }}
+                    >
+                      <span className="flex h-5 items-center justify-center font-serif text-[15px] leading-none">
+                        {selected ? <CheckIcon className="size-4" /> : "Aa"}
+                      </span>
+                      <span className="max-w-full truncate">{t(`theme.${swatch.value}`)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <GlassInset className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-full p-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 rounded-full text-ink"
+                  aria-label={t("reader.smallerText")}
+                  title={t("reader.smallerText")}
+                  disabled={textSize <= MIN_TEXT_SIZE}
+                  onClick={() => {
+                    onStepTextSize(-1);
+                  }}
+                >
+                  <MinusIcon className="size-3.5" />
+                  <span className="font-serif text-[12.5px]">A</span>
+                </Button>
+                <span className="min-w-12 px-1 text-center text-[12px] font-medium text-ink2 tabular-nums">
+                  {String(textSize)} px
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 rounded-full text-ink"
+                  aria-label={t("reader.largerText")}
+                  title={t("reader.largerText")}
+                  disabled={textSize >= MAX_TEXT_SIZE}
+                  onClick={() => {
+                    onStepTextSize(1);
+                  }}
+                >
+                  <span className="font-serif text-[15.5px]">A</span>
+                  <PlusIcon className="size-3.5" />
+                </Button>
+              </GlassInset>
+
+              <SegmentedControl
+                ariaLabel={t("reader.view")}
+                fullWidth
+                value={view}
+                onValueChange={(next) => {
+                  onSetView(next);
+                }}
+                options={[
+                  { value: "scroll", label: t("reader.view.scroll") },
+                  { value: "pages", label: t("reader.view.pages") },
+                ]}
+              />
+
+              <div className="settings-group">
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">{t("appearance.font")}</span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.font")}
+                    value={typography.fontFamily}
+                    onValueChange={(fontFamily) => {
+                      onSetPreferences({ fontFamily });
+                    }}
+                    options={FONT_FAMILIES.map((family) => ({
+                      value: family,
+                      label: t(`appearance.font.${family}`),
+                    }))}
+                  />
+                </div>
+                {view === "pages" && (
+                  <div className="settings-row">
+                    <span className="text-[13px] font-medium text-ink">
+                      {t("reader.pageTurnAnimation")}
+                    </span>
+                    <PreferenceSelect
+                      ariaLabel={t("reader.pageTurnAnimation")}
+                      value={pageTurnAnimation}
+                      onValueChange={(next) => {
+                        onSetPreferences({ pageTurnAnimation: next });
+                      }}
+                      options={PAGE_TURN_ANIMATIONS.map((option) => ({
+                        value: option,
+                        label: t(`reader.pageTurnAnimation.${option}`),
+                      }))}
+                    />
+                  </div>
+                )}
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("appearance.lineHeight")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.lineHeight")}
+                    value={typography.lineHeight}
+                    onValueChange={(lineHeight) => {
+                      onSetPreferences({ lineHeight });
+                    }}
+                    options={LINE_HEIGHT_PRESETS.map((preset) => ({
+                      value: preset,
+                      label: t(`appearance.lineHeight.${preset}`),
+                    }))}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("appearance.paragraphSpacing")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.paragraphSpacing")}
+                    value={typography.paragraphSpacing}
+                    onValueChange={(paragraphSpacing) => {
+                      onSetPreferences({ paragraphSpacing });
+                    }}
+                    options={PARAGRAPH_SPACING_PRESETS.map((preset) => ({
+                      value: preset,
+                      label: t(`appearance.paragraphSpacing.${preset}`),
+                    }))}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("appearance.letterSpacing")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.letterSpacing")}
+                    value={typography.letterSpacing}
+                    onValueChange={(letterSpacing) => {
+                      onSetPreferences({ letterSpacing });
+                    }}
+                    options={LETTER_SPACING_PRESETS.map((preset) => ({
+                      value: preset,
+                      label: t(`appearance.letterSpacing.${preset}`),
+                    }))}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("appearance.contentWidth")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.contentWidth")}
+                    value={typography.contentWidth}
+                    onValueChange={(contentWidth) => {
+                      onSetPreferences({ contentWidth });
+                    }}
+                    options={CONTENT_WIDTH_PRESETS.map((preset) => ({
+                      value: preset,
+                      label: t(`appearance.contentWidth.${preset}`),
+                    }))}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("appearance.textAlign")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("appearance.textAlign")}
+                    value={typography.textAlign}
+                    onValueChange={(textAlign) => {
+                      onSetPreferences({ textAlign });
+                    }}
+                    options={TEXT_ALIGN_PRESETS.map((preset) => ({
+                      value: preset,
+                      label: t(`appearance.textAlign.${preset}`),
+                    }))}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">
+                    {t("patch.insertedStyle")}
+                  </span>
+                  <PreferenceSelect
+                    ariaLabel={t("patch.insertedStyle")}
+                    value={insertedStyle}
+                    onValueChange={(next) => {
+                      onSetPreferences({ insertedBlockStyle: next });
+                    }}
+                    options={[
+                      { value: "rule", label: t("patch.style.rule") },
+                      { value: "sheet", label: t("patch.style.sheet") },
+                      { value: "indented", label: t("patch.style.indented") },
+                    ]}
+                  />
+                </div>
+                <div className="settings-row">
+                  <span className="text-[13px] font-medium text-ink">{t("patch.noteStyle")}</span>
+                  <PreferenceSelect
+                    ariaLabel={t("patch.noteStyle")}
+                    value={noteStyle}
+                    onValueChange={(next) => {
+                      onSetPreferences({ marginNoteStyle: next });
+                    }}
+                    options={[
+                      { value: "rule", label: t("patch.style.rule") },
+                      { value: "card", label: t("patch.style.card") },
+                      { value: "plain", label: t("patch.style.plain") },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="settings-group">
+                <div className="p-3">
+                  <AccentColorPicker
+                    preferences={preferences}
+                    onChange={(accent) => {
+                      onSetPreferences({ accent });
+                    }}
+                  />
+                </div>
+                <div className="border-t border-line p-3">
+                  <AgentColorPicker
+                    preferences={preferences}
+                    onChange={(agentColor) => {
+                      onSetPreferences({ agentColor });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </PopoverScrollArea>
+        </BottomSheetGlass>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={containerRef}
       role="dialog"
       aria-label={t("reader.theme")}
-      className="fixed top-[56px] left-3.5 z-40 w-[min(412px,calc(100vw-28px))] sm:left-[124px]"
+      className="margent-popover-panel margent-popover-panel-left fixed top-[56px] left-3.5 z-40 w-[min(412px,calc(100vw-28px))] sm:left-[124px]"
     >
       <GlassSurface radius={20} className="block w-full p-3.5">
         <PopoverScrollArea

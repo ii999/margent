@@ -16,6 +16,7 @@ import type { Connection } from "../connection.js";
 import { Button } from "../components/ui/button.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { actionLabel, useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
 
@@ -53,6 +54,7 @@ export function useAgentStatus(connection: Connection, open: boolean): AgentStat
 export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
   const t = useT();
   const windows = shell.usesWindowsChrome;
+  const compact = useCompactLayout();
   const { status, setStatus } = agent;
 
   const setModel = (value: string): void => {
@@ -249,7 +251,7 @@ export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
             <span className="text-[13px] font-medium text-ink">{t("settings.agent.model")}</span>
             {status === undefined || status.models.length === 0 ? (
               <span className="text-ink3">{t("settings.agent.noModel")}</span>
-            ) : windows ? (
+            ) : windows || compact ? (
               <PreferenceSelect
                 ariaLabel={t("settings.agent.model")}
                 fullWidth

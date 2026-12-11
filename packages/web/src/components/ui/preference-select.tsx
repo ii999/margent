@@ -1,9 +1,10 @@
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
+import { safeViewportBounds, useCompactLayout } from "../../lib/compact.js";
 import { cn } from "../../lib/utils.js";
 import { shell } from "../../shell.js";
 import { isOverlayScrollbarTarget } from "./overlay-scrollbar.js";
-import { SegmentedControl } from "./segmented.js";
+import { SegmentedControl, type SegmentedOption } from "./segmented.js";
 
 const EMPTY_OPTION_VALUE = "__margent_empty_option__";
 
@@ -13,6 +14,28 @@ function encodeSelectValue(value: string): string {
 
 function decodeSelectValue(value: string): string {
   return value === EMPTY_OPTION_VALUE ? "" : value;
+}
+
+/**
+ * Collision padding for Radix Portals rendered into `document.body` outside `#root`, ensuring
+ * floating menus stay clear of the status bar, Dynamic Island, home indicator, and rounded corners.
+ */
+export function portalCollisionPadding(base = 10): {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+} {
+  if (typeof window === "undefined") {
+    return { top: base, right: base, bottom: base, left: base };
+  }
+  const safe = safeViewportBounds();
+  return {
+    top: Math.max(base, Math.ceil(safe.top + 8)),
+    right: Math.max(base, Math.ceil(window.innerWidth - safe.right + 8)),
+    bottom: Math.max(base, Math.ceil(window.innerHeight - safe.bottom + 8)),
+    left: Math.max(base, Math.ceil(safe.left + 8)),
+  };
 }
 
 export interface ChoiceProps<T extends string> {
@@ -72,7 +95,7 @@ export function PreferenceSelect<T extends string>({
         <SelectPrimitive.Content
           position="popper"
           sideOffset={5}
-          collisionPadding={10}
+          collisionPadding={portalCollisionPadding(10)}
           className="margent-select-content z-[70]"
           onPointerDownOutside={(event) => {
             if (isOverlayScrollbarTarget(event.detail.originalEvent.target)) {
@@ -110,9 +133,61 @@ export function PreferenceSelect<T extends string>({
 }
 
 export function PreferenceChoice<T extends string>(props: ChoiceProps<T>) {
-  return shell.usesWindowsChrome ? (
+  const compact = useCompactLayout();
+  return shell.usesWindowsChrome || compact ? (
     <PreferenceSelect {...props} />
   ) : (
     <SegmentedControl {...props} />
+  );
+}
+
+export interface ResponsiveTabOption<T extends string> extends SegmentedOption<T> {
+  /** Plain-text label shown in the compact dropdown switcher (including any count). */
+  readonly selectLabel: string;
+}
+
+/**
+ * Renders a horizontal segmented tab bar on roomy viewports and collapses into a full-width
+ * dropdown section switcher on narrow phone screens (`<= 560px`).
+ */
+export function ResponsiveTabBar<T extends string>({
+  value,
+  onValueChange,
+  options,
+  ariaLabel,
+  className,
+}: {
+  readonly value: T;
+  readonly onValueChange: (value: T) => void;
+  readonly options: readonly ResponsiveTabOption<T>[];
+  readonly ariaLabel: string;
+  readonly className?: string;
+}) {
+  const compact = useCompactLayout();
+  if (!shell.usesWindowsChrome && compact) {
+    return (
+      <PreferenceSelect
+        ariaLabel={ariaLabel}
+        fullWidth
+        {...(className === undefined ? {} : { className })}
+        value={value}
+        onValueChange={onValueChange}
+        options={options.map((option) => ({
+          value: option.value,
+          label: option.selectLabel,
+          ...(option.disabled === true ? { disabled: true } : {}),
+        }))}
+      />
+    );
+  }
+  return (
+    <SegmentedControl
+      mode="tabs"
+      ariaLabel={ariaLabel}
+      value={value}
+      onValueChange={onValueChange}
+      options={options}
+      {...(className === undefined ? {} : { className })}
+    />
   );
 }

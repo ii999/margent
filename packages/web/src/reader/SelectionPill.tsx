@@ -1,18 +1,34 @@
 import type { Anchor } from "@margent/document";
-import type { Action, ConversationSeed } from "@margent/protocol";
+import { SELECTION_ACTIONS, type Action, type ConversationSeed } from "@margent/protocol";
 import {
+  ChevronDownIcon,
   HighlighterIcon,
   MessageSquarePlusIcon,
+  MoreHorizontalIcon,
   SlidersHorizontalIcon,
   StickyNoteIcon,
   XIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu.js";
 import { GlassPill, GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { fixedContainingBounds, useCompactLayout } from "../lib/compact.js";
 import { shell } from "../shell.js";
-import { SelectionActions, type AgentSelection } from "./AgentControls.js";
+import {
+  actionLabel,
+  CODE_LANGUAGES,
+  SelectionActions,
+  type AgentSelection,
+} from "./AgentControls.js";
 import { Composer } from "./Conversations.js";
 
 export interface AnchorBox {
@@ -34,25 +50,30 @@ function clampPosition(
   element: HTMLElement,
   anchor: AnchorBox | undefined,
 ): { readonly left: number; readonly top: number } {
+  const bounds = fixedContainingBounds(element);
   const width = element.offsetWidth;
   const height = element.offsetHeight;
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-  const margin = 12;
-  const topClearance = shell.usesWindowsChrome ? margin : 64;
+  const margin = 10;
+  const topClearance = shell.usesWindowsChrome ? margin : 58;
+  const maxLeft = Math.max(margin, bounds.width - width - margin);
+  const maxTop = Math.max(topClearance, bounds.height - height - margin);
   if (anchor === undefined) {
     return {
-      left: Math.max(margin, Math.round((viewportWidth - width) / 2)),
-      top: Math.max(topClearance, viewportHeight - height - 24),
+      left: Math.max(margin, Math.min(Math.round((bounds.width - width) / 2), maxLeft)),
+      top: Math.max(topClearance, bounds.height - height - 20),
     };
   }
-  const centerX = (anchor.left + anchor.right) / 2;
-  const left = Math.max(margin, Math.min(centerX - width / 2, viewportWidth - width - margin));
-  const above = anchor.top - height - 10;
-  const below = anchor.bottom + 10;
+  const localLeft = anchor.left - bounds.originLeft;
+  const localRight = anchor.right - bounds.originLeft;
+  const localTop = anchor.top - bounds.originTop;
+  const localBottom = anchor.bottom - bounds.originTop;
+  const centerX = (localLeft + localRight) / 2;
+  const left = Math.max(margin, Math.min(centerX - width / 2, maxLeft));
+  const above = localTop - height - 10;
+  const below = localBottom + 10;
   const preferred =
-    above >= topClearance ? above : below + height + margin <= viewportHeight ? below : above;
-  const top = Math.max(topClearance, Math.min(preferred, viewportHeight - height - margin));
+    above >= topClearance ? above : below + height + margin <= bounds.height ? below : above;
+  const top = Math.max(topClearance, Math.min(preferred, maxTop));
   return { left: Math.round(left), top: Math.round(top) };
 }
 
@@ -100,6 +121,8 @@ export function SelectionPill({
   readonly onClearSelection: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
+  const [moreOpen, setMoreOpen] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
   const lastBoxRef = useRef<AnchorBox | undefined>(undefined);
   if (anchorBox !== undefined) lastBoxRef.current = anchorBox;
@@ -154,7 +177,7 @@ export function SelectionPill({
       <div
         ref={overlayRef}
         key={JSON.stringify(draft)}
-        className="selection-actions chat-question fixed z-45 w-[min(448px,calc(100vw-24px))]"
+        className="selection-actions chat-question margent-selection-pill fixed z-45 w-[min(448px,calc(100%-20px))]"
         style={style}
       >
         <GlassSurface radius={20} className="block w-full p-3">
@@ -188,7 +211,7 @@ export function SelectionPill({
     return (
       <div
         ref={overlayRef}
-        className="selection-actions fixed z-40"
+        className="selection-actions margent-selection-pill fixed z-40"
         role="toolbar"
         aria-label={t("patch.selection")}
         style={style}
@@ -196,7 +219,7 @@ export function SelectionPill({
           event.preventDefault();
         }}
       >
-        <GlassPill className="p-1.5">
+        <GlassPill interactive className="p-1.5">
           <Button
             variant="prominent"
             size="sm"
@@ -212,17 +235,26 @@ export function SelectionPill({
     );
   }
 
+  const selectionActions = selection === undefined ? undefined : SELECTION_ACTIONS[selection.kind];
+  const hasCompactOverflow =
+    selection !== undefined &&
+    selectionActions !== undefined &&
+    (selectionActions.further.length > 0 || hasRuleOption);
+
   return (
     <div
       ref={overlayRef}
-      className="selection-actions fixed z-40 max-w-[calc(100vw-24px)]"
+      className="selection-actions margent-selection-pill fixed z-40 max-w-[calc(100%-20px)]"
       role="toolbar"
       aria-label={t("patch.selection")}
       style={style}
       onBlur={(event) => {
+        if (moreOpen) return;
         if (
           !event.currentTarget.contains(event.relatedTarget) &&
-          !event.relatedTarget?.closest(".explanation-card") &&
+          !event.relatedTarget?.closest(
+            ".explanation-card, [data-radix-popper-content-wrapper], [role='menu']",
+          ) &&
           window.getSelection()?.isCollapsed
         ) {
           onClearSelection();
@@ -261,32 +293,146 @@ export function SelectionPill({
 
             <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
 
-            <SelectionActions selection={selection} onAction={onAgentAction} />
+            {compact && selectionActions !== undefined ? (
+              <>
+                {selectionActions.default === "translation" ? (
+                  <DropdownMenu onOpenChange={setMoreOpen}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="prominent"
+                        size="sm"
+                        className="group h-8 rounded-full px-2.5 text-[12.5px]"
+                      >
+                        {actionLabel(t, selectionActions.default)}
+                        <ChevronDownIcon className="size-3.5 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" aria-label={t("agent.translateInto")}>
+                      {CODE_LANGUAGES.map((language) => (
+                        <DropdownMenuItem
+                          key={language}
+                          onSelect={() => {
+                            onAgentAction("translation", language);
+                          }}
+                        >
+                          {language}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <Button
+                    variant="prominent"
+                    size="sm"
+                    className="h-8 rounded-full px-2.5 text-[12.5px]"
+                    onClick={() => {
+                      onAgentAction(selectionActions.default);
+                    }}
+                  >
+                    {actionLabel(t, selectionActions.default)}
+                  </Button>
+                )}
 
-            <Button
-              variant="inset"
-              size="sm"
-              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
-              onClick={() => {
-                onOpenAsk(selection.anchor);
-              }}
-            >
-              <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
-              {t("chat.ask")}
-            </Button>
+                <Button
+                  variant="inset"
+                  size="sm"
+                  className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                  onClick={() => {
+                    onOpenAsk(selection.anchor);
+                  }}
+                >
+                  <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
+                  {t("chat.ask")}
+                </Button>
 
-            {hasRuleOption && (
-              <Button
-                variant="inset"
-                size="sm"
-                className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
-                onClick={() => {
-                  onOpenRule(selection.anchor.blockId);
-                }}
-              >
-                <SlidersHorizontalIcon className="size-3.5 text-agent" aria-hidden="true" />
-                {t("rules.make")}
-              </Button>
+                {hasCompactOverflow && (
+                  <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="inset"
+                        size="icon"
+                        className="size-8 rounded-full text-ink"
+                        aria-label={t("patch.moreActions")}
+                        title={t("patch.moreActions")}
+                      >
+                        <MoreHorizontalIcon className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-48">
+                      {selectionActions.further.map((action) =>
+                        action === "translation" ? (
+                          <div key={action}>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuLabel>{t("agent.translateInto")}</DropdownMenuLabel>
+                            {CODE_LANGUAGES.map((language) => (
+                              <DropdownMenuItem
+                                key={language}
+                                onSelect={() => {
+                                  onAgentAction(action, language);
+                                }}
+                              >
+                                {language}
+                              </DropdownMenuItem>
+                            ))}
+                          </div>
+                        ) : (
+                          <DropdownMenuItem
+                            key={action}
+                            onSelect={() => {
+                              onAgentAction(action);
+                            }}
+                          >
+                            {actionLabel(t, action)}
+                          </DropdownMenuItem>
+                        ),
+                      )}
+                      {hasRuleOption && (
+                        <>
+                          {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              onOpenRule(selection.anchor.blockId);
+                            }}
+                          >
+                            <SlidersHorizontalIcon className="text-agent" />
+                            {t("rules.make")}
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </>
+            ) : (
+              <>
+                <SelectionActions selection={selection} onAction={onAgentAction} />
+
+                <Button
+                  variant="inset"
+                  size="sm"
+                  className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                  onClick={() => {
+                    onOpenAsk(selection.anchor);
+                  }}
+                >
+                  <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
+                  {t("chat.ask")}
+                </Button>
+
+                {hasRuleOption && (
+                  <Button
+                    variant="inset"
+                    size="sm"
+                    className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                    onClick={() => {
+                      onOpenRule(selection.anchor.blockId);
+                    }}
+                  >
+                    <SlidersHorizontalIcon className="size-3.5 text-agent" aria-hidden="true" />
+                    {t("rules.make")}
+                  </Button>
+                )}
+              </>
             )}
           </>
         )}

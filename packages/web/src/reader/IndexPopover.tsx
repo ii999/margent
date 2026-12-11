@@ -11,9 +11,11 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { GlassInset, GlassSurface } from "../components/ui/glass.js";
+import { Button } from "../components/ui/button.js";
+import { BottomSheetGlass, GlassInset, GlassSurface } from "../components/ui/glass.js";
 import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
 import { useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import {
   buildOutlineTree,
@@ -46,6 +48,7 @@ export function IndexPopover({
   readonly onClose: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
   const [query, setQuery] = useState("");
   const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const containerRef = useRef<HTMLDivElement>(null);
@@ -77,7 +80,9 @@ export function IndexPopover({
       return;
     }
     setExpandedFolders(defaultExpandedFolders(fullTree, chapters.length));
-    inputRef.current?.focus({ preventScroll: true });
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
     const scrollFrame = requestAnimationFrame(() => {
       activeButtonRef.current?.scrollIntoView({ block: "nearest" });
     });
@@ -145,7 +150,8 @@ export function IndexPopover({
           title={entry.path ?? entry.title}
           aria-current={isCurrent ? "page" : undefined}
           className={cn(
-            "flex w-full cursor-pointer items-center gap-2 rounded-[9px] py-1.5 pr-2.5 text-left text-[13px] leading-snug text-ink2 transition-colors hover:bg-ink/6 hover:text-ink",
+            "flex w-full cursor-pointer items-center gap-2 rounded-[9px] pr-2.5 text-left text-[13px] leading-snug text-ink2 transition-colors hover:bg-ink/6 hover:text-ink",
+            compact ? "py-2" : "py-1.5",
             isCurrent && "bg-accent-tint/70 font-semibold text-ink",
           )}
           style={{ paddingLeft: `${String(indentPx)}px` }}
@@ -184,7 +190,10 @@ export function IndexPopover({
               <li key={heading.blockId}>
                 <button
                   type="button"
-                  className="block w-full cursor-pointer truncate rounded-[8px] py-1 pr-2.5 text-left text-[12px] text-ink2 transition-colors hover:bg-ink/6 hover:text-ink"
+                  className={cn(
+                    "block w-full cursor-pointer truncate rounded-[8px] pr-2.5 text-left text-[12px] text-ink2 transition-colors hover:bg-ink/6 hover:text-ink",
+                    compact ? "py-1.5" : "py-1",
+                  )}
                   style={{
                     paddingLeft: `${String(indentPx + 14 + (heading.level - 1) * 10)}px`,
                   }}
@@ -256,85 +265,117 @@ export function IndexPopover({
   const filterPlaceholder = fileMode ? t("reader.filesFilter") : t("reader.contentsFilter");
   const emptyText = fileMode ? t("reader.filesEmpty") : t("reader.contentsEmpty");
 
+  const navContent = (
+    <nav aria-label={t("reader.contents")} className="flex w-full flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5">
+        <h2 className="m-0 text-[12.5px] font-semibold tracking-[-0.01em] text-ink2">
+          {headingLabel}
+        </h2>
+        <div className="flex items-center gap-1.5">
+          {fullTree.hasFolders && !isFiltering && (
+            <button
+              type="button"
+              aria-label={allExpanded ? t("reader.collapseFolders") : t("reader.expandFolders")}
+              title={allExpanded ? t("reader.collapseFolders") : t("reader.expandFolders")}
+              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-ink3 transition-colors hover:bg-ink/6 hover:text-ink"
+              onClick={toggleAllFolders}
+            >
+              {allExpanded ? (
+                <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronsUpDownIcon className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <span className="text-[11.5px] text-ink3 tabular-nums">
+            {isFiltering
+              ? `${String(tree.matchedFiles)} / ${String(chapters.length)}`
+              : chapters.length}
+          </span>
+          {compact && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-mr-1 size-7 rounded-full text-ink2"
+              aria-label={t("action.close")}
+              onClick={onClose}
+            >
+              <XIcon className="size-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <GlassInset className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5">
+        <SearchIcon className="size-3.5 shrink-0 text-ink3" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+          placeholder={filterPlaceholder}
+          aria-label={filterPlaceholder}
+          className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink3"
+        />
+        {query !== "" && (
+          <button
+            type="button"
+            aria-label={t("action.close")}
+            className="flex size-5 items-center justify-center rounded-full text-ink3 hover:text-ink"
+            onClick={() => {
+              setQuery("");
+              inputRef.current?.focus();
+            }}
+          >
+            <XIcon className="size-3" />
+          </button>
+        )}
+      </GlassInset>
+
+      <PopoverScrollArea
+        className="rounded-[12px] bg-surface/92 shadow-[inset_0_0_0_1px_var(--line)]"
+        viewportClassName={cn(
+          "p-1.5",
+          compact
+            ? "max-h-[min(60dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-184px))]"
+            : "max-h-[min(74dvh,calc(100dvh-176px),620px)]",
+        )}
+      >
+        {tree.nodes.length === 0 ? (
+          <p className="m-0 px-2.5 py-4 text-center text-[12.5px] text-ink3">{emptyText}</p>
+        ) : (
+          <ol className="m-0 list-none p-0">{tree.nodes.map((node) => renderNode(node, 0))}</ol>
+        )}
+      </PopoverScrollArea>
+    </nav>
+  );
+
   return (
     <div
       ref={containerRef}
       className={cn(
-        "fixed top-[56px] z-40",
-        fileMode ? "w-[min(460px,calc(100vw-28px))]" : "w-[min(412px,calc(100vw-28px))]",
-        anchor === "center" ? "left-1/2 -translate-x-1/2" : "left-3.5",
+        "fixed z-40",
+        compact
+          ? "inset-x-2.5 bottom-2.5"
+          : [
+              "margent-popover-panel top-[56px]",
+              anchor !== "center" && "margent-popover-panel-left",
+              fileMode ? "w-[min(460px,calc(100vw-28px))]" : "w-[min(412px,calc(100vw-28px))]",
+              anchor === "center" ? "left-1/2 -translate-x-1/2" : "left-3.5",
+            ],
       )}
     >
-      <GlassSurface radius={20} className="block w-full p-3">
-        <nav aria-label={t("reader.contents")} className="flex w-full flex-col gap-2">
-          <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5">
-            <h2 className="m-0 text-[11px] font-semibold tracking-wider text-ink3 uppercase">
-              {headingLabel}
-            </h2>
-            <div className="flex items-center gap-1.5">
-              {fullTree.hasFolders && !isFiltering && (
-                <button
-                  type="button"
-                  aria-label={allExpanded ? t("reader.collapseFolders") : t("reader.expandFolders")}
-                  title={allExpanded ? t("reader.collapseFolders") : t("reader.expandFolders")}
-                  className="flex size-5 cursor-pointer items-center justify-center rounded-md text-ink3 transition-colors hover:bg-ink/6 hover:text-ink"
-                  onClick={toggleAllFolders}
-                >
-                  {allExpanded ? (
-                    <ChevronsDownUpIcon className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronsUpDownIcon className="size-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-              <span className="text-[11px] text-ink3 tabular-nums">
-                {isFiltering
-                  ? `${String(tree.matchedFiles)} / ${String(chapters.length)}`
-                  : chapters.length}
-              </span>
-            </div>
-          </div>
-
-          <GlassInset className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5">
-            <SearchIcon className="size-3.5 shrink-0 text-ink3" aria-hidden="true" />
-            <input
-              ref={inputRef}
-              type="search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-              }}
-              placeholder={filterPlaceholder}
-              aria-label={filterPlaceholder}
-              className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink3"
-            />
-            {query !== "" && (
-              <button
-                type="button"
-                aria-label={t("action.close")}
-                className="flex size-4 items-center justify-center rounded-full text-ink3 hover:text-ink"
-                onClick={() => {
-                  setQuery("");
-                  inputRef.current?.focus();
-                }}
-              >
-                <XIcon className="size-3" />
-              </button>
-            )}
-          </GlassInset>
-
-          <PopoverScrollArea
-            className="rounded-[12px] bg-surface/92 shadow-[inset_0_0_0_1px_var(--line)]"
-            viewportClassName="max-h-[min(74dvh,calc(100dvh-176px),620px)] p-1.5"
-          >
-            {tree.nodes.length === 0 ? (
-              <p className="m-0 px-2.5 py-4 text-center text-[12.5px] text-ink3">{emptyText}</p>
-            ) : (
-              <ol className="m-0 list-none p-0">{tree.nodes.map((node) => renderNode(node, 0))}</ol>
-            )}
-          </PopoverScrollArea>
-        </nav>
-      </GlassSurface>
+      {compact ? (
+        <BottomSheetGlass radius={22} onDismiss={onClose} className="p-3 pt-2.5">
+          {navContent}
+        </BottomSheetGlass>
+      ) : (
+        <GlassSurface radius={20} className="block w-full p-3">
+          {navContent}
+        </GlassSurface>
+      )}
     </div>
   );
 }

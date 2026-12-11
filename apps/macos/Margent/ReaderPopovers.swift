@@ -326,6 +326,7 @@ private enum OutlineTreeBuilder {
 /// applies automatically with zero nested glass.
 struct IndexPopoverView: View {
     @Bindable var model: IndexPopoverModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = model.languageRevision
@@ -374,20 +375,21 @@ struct IndexPopoverView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(verbatim: Localized.string(fileMode ? "index.files" : "toolbar.contents"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
                 Spacer(minLength: 4)
                 if fullTree.hasFolders && !isFiltering {
                     Button {
-                        model.expandedFolders = allExpanded ? [] : Set(fullTree.allFolderPaths)
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            model.expandedFolders = allExpanded ? [] : Set(fullTree.allFolderPaths)
+                        }
                     } label: {
                         Image(systemName: allExpanded
                             ? "rectangle.compress.vertical"
                             : "rectangle.expand.vertical")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -397,7 +399,7 @@ struct IndexPopoverView: View {
                 Text(verbatim: isFiltering
                     ? "\(tree.matchedFiles) / \(model.chapters.count)"
                     : "\(model.chapters.count)")
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)
@@ -414,19 +416,23 @@ struct IndexPopoverView: View {
                 .font(.system(size: 13))
                 if !model.query.isEmpty {
                     Button {
-                        model.query = ""
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                            model.query = ""
+                        }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel(Localized.string("action.clear"))
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(.quaternary.opacity(0.55), in: Capsule(style: .continuous))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.query.isEmpty)
 
             if rows.isEmpty {
                 ContentUnavailableView {
@@ -455,6 +461,7 @@ struct IndexPopoverView: View {
                         .padding(.vertical, 2)
                     }
                     .scrollIndicators(.never)
+                    .liquidGlassScrollEdge(.vertical)
                     .slimAutoHideScrollbar(
                         resetTrigger: model.openRevision,
                         trailingInset: 2,
@@ -533,17 +540,20 @@ struct IndexPopoverView: View {
         switch row {
         case .folder(let path, let name, let depth, let fileCount, let containsCurrent, let isExpanded):
             Button {
-                if model.expandedFolders.contains(path) {
-                    model.expandedFolders.remove(path)
-                } else {
-                    model.expandedFolders.insert(path)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    if model.expandedFolders.contains(path) {
+                        model.expandedFolders.remove(path)
+                    } else {
+                        model.expandedFolders.insert(path)
+                    }
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     Image(systemName: isExpanded ? "folder.fill" : "folder")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -704,6 +714,7 @@ final class AppearancePopoverModel {
 /// color, reading typeface and spacing controls, view form, and inline patch styles.
 struct AppearancePopoverView: View {
     @Bindable var model: AppearancePopoverModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = model.languageRevision
@@ -782,13 +793,15 @@ struct AppearancePopoverView: View {
                         Spacer()
                         if !model.isDefaultTypography {
                             Button {
-                                model.fontFamily = .serif
-                                model.textSize = DevicePreferences.defaultTextSize
-                                model.lineHeight = "standard"
-                                model.paragraphSpacing = "standard"
-                                model.letterSpacing = "normal"
-                                model.contentWidth = "standard"
-                                model.textAlign = "start"
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                    model.fontFamily = .serif
+                                    model.textSize = DevicePreferences.defaultTextSize
+                                    model.lineHeight = "standard"
+                                    model.paragraphSpacing = "standard"
+                                    model.letterSpacing = "normal"
+                                    model.contentWidth = "standard"
+                                    model.textAlign = "start"
+                                }
                                 model.onApply?(DevicePreferences.defaultTypographyPreferences())
                             } label: {
                                 Label(
@@ -797,10 +810,13 @@ struct AppearancePopoverView: View {
                                 )
                                 .font(.caption2.weight(.medium))
                             }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
+                            .liquidGlassButton()
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                     }
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: model.isDefaultTypography)
 
                     ReaderFontPickerRow(
                         theme: model.theme,
@@ -817,37 +833,42 @@ struct AppearancePopoverView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        HStack(spacing: 4) {
-                            Button {
-                                let next = DevicePreferences.steppedTextSize(direction: -1)
-                                model.textSize = next
-                                model.onApply?(["textSize": next])
-                            } label: {
-                                Text(verbatim: "A−")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .frame(width: 30, height: 24)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(model.textSize <= minSize)
-                            .accessibilityLabel(Localized.string("menu.smallerText"))
+                        AdaptiveGlassContainer(spacing: 6) {
+                            HStack(spacing: 4) {
+                                Button {
+                                    let next = DevicePreferences.steppedTextSize(direction: -1)
+                                    model.textSize = next
+                                    model.onApply?(["textSize": next])
+                                } label: {
+                                    Text(verbatim: "A−")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .frame(width: 30, height: 24)
+                                }
+                                .liquidGlassButton()
+                                .buttonBorderShape(.capsule)
+                                .disabled(model.textSize <= minSize)
+                                .accessibilityLabel(Localized.string("menu.smallerText"))
 
-                            Text(verbatim: "\(model.textSize) px")
-                                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                .frame(minWidth: 46)
-                                .multilineTextAlignment(.center)
+                                Text(verbatim: "\(model.textSize) px")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .frame(minWidth: 46)
+                                    .multilineTextAlignment(.center)
+                                    .contentTransition(.numericText())
 
-                            Button {
-                                let next = DevicePreferences.steppedTextSize(direction: 1)
-                                model.textSize = next
-                                model.onApply?(["textSize": next])
-                            } label: {
-                                Text(verbatim: "A+")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .frame(width: 30, height: 24)
+                                Button {
+                                    let next = DevicePreferences.steppedTextSize(direction: 1)
+                                    model.textSize = next
+                                    model.onApply?(["textSize": next])
+                                } label: {
+                                    Text(verbatim: "A+")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .frame(width: 30, height: 24)
+                                }
+                                .liquidGlassButton()
+                                .buttonBorderShape(.capsule)
+                                .disabled(model.textSize >= maxSize)
+                                .accessibilityLabel(Localized.string("menu.largerText"))
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(model.textSize >= maxSize)
-                            .accessibilityLabel(Localized.string("menu.largerText"))
                         }
                     }
 
@@ -961,7 +982,9 @@ struct AppearancePopoverView: View {
                     Picker("", selection: Binding(
                         get: { model.view },
                         set: { value in
-                            model.view = value
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                model.view = value
+                            }
                             if let onSetView = model.onSetView {
                                 onSetView(value)
                             } else {
@@ -998,6 +1021,7 @@ struct AppearancePopoverView: View {
                         .pickerStyle(.segmented)
                         .frame(maxWidth: .infinity)
                     }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -1044,6 +1068,7 @@ struct AppearancePopoverView: View {
             .padding(14)
         }
         .scrollIndicators(.never)
+        .liquidGlassScrollEdge(.vertical)
         .slimAutoHideScrollbar(
             resetTrigger: model.openRevision,
             trailingInset: 3,
@@ -1325,6 +1350,8 @@ private struct ColorSwatchDot: View {
                 Circle()
                     .strokeBorder(selected ? ringColor : Color.clear, lineWidth: 2)
             )
+            .scaleEffect(selected ? 1.04 : 1.0)
+            .animation(.snappy(duration: 0.18), value: selected)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1582,5 +1609,68 @@ private extension View {
             trailingInset: trailingInset,
             verticalInset: verticalInset
         ))
+    }
+}
+
+// MARK: - Shared macOS 26+ Liquid Glass Adaptation Helpers
+
+struct AdaptiveGlassContainer<Content: View>: View {
+    var spacing: CGFloat?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func liquidGlassButton(prominent: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                buttonStyle(.glassProminent)
+            } else {
+                buttonStyle(.glass)
+            }
+        } else {
+            if prominent {
+                buttonStyle(.borderedProminent)
+            } else {
+                buttonStyle(.bordered)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassScrollEdge(_ edges: Edge.Set = .vertical) -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassCard(cornerRadius: CGFloat = 12, tint: Color? = nil) -> some View {
+        if #available(macOS 26.0, *) {
+            let glass: Glass = if let tint {
+                .regular.tint(tint)
+            } else {
+                .regular
+            }
+            glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
+                .glassEffectTransition(.materialize)
+        } else {
+            background(
+                (tint ?? Color.secondary).opacity(0.10),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        }
     }
 }

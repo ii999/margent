@@ -171,6 +171,35 @@ type WindowsReaderState = Extract<ChromeState, { screen: "reader" }> & {
   };
 };
 
+export interface IOSLibraryState {
+  readonly screen: "library";
+  readonly filter: LibraryFilter;
+  readonly search: string;
+  readonly totalCount: number;
+  readonly overlayOpen: boolean;
+  readonly preferences: Preferences;
+}
+
+export type IOSReaderState = Extract<ChromeState, { screen: "reader" }> & {
+  readonly ready: boolean;
+  readonly overlayOpen: boolean;
+  readonly preferences: Preferences;
+  readonly page?: {
+    readonly number: number;
+    readonly count: number;
+    readonly label: string;
+    readonly canTurnBack: boolean;
+    readonly canTurnForward: boolean;
+  };
+};
+
+export type IOSChromeState = IOSLibraryState | IOSReaderState;
+
+export type IOSChromeMessage =
+  | IOSChromeState
+  | { readonly event: "toggleReaderChrome" }
+  | { readonly event: "hideReaderChrome" };
+
 /** Commands sent from a desktop toolbar, popover, or menu to the web core. */
 export type ShellAction =
   | { readonly type: "navigateLibrary" }
@@ -264,12 +293,17 @@ export interface MobileHost {
   openExternal?(url: string): void;
 }
 
+interface IOSChromeHandler {
+  postMessage(message: IOSChromeMessage): Promise<unknown>;
+}
+
 declare global {
   interface Window {
     webkit?: {
       messageHandlers?: {
         margent?: MessageHandler;
         margentConnection?: MobileHost;
+        margentIOS?: IOSChromeHandler;
       };
     };
     /** Installed at document start by the Android WebView host. */
@@ -278,6 +312,8 @@ declare global {
     __margentWindows?: MessageHandler;
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
     __margentNativeChrome?: boolean;
+    /** Injected at document start by the iOS 26+ shell when native Liquid Glass chrome is active. */
+    __margentIOSChrome?: boolean;
     /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
     __margentNativeWheel?: boolean;
     /** Called by the shell before the application quits or the service stops. */
@@ -290,6 +326,10 @@ const actionListeners = new Set<(action: ShellAction) => void>();
 export const margent = {
   prepareToClose: (): Promise<void> => Promise.resolve(),
   preferencesChanged: (preferences: Preferences): void => {
+    memoryPreferences = { ...memoryPreferences, ...preferences };
+  },
+  /** Called by native mobile chrome sheets to apply reading or library display preferences. */
+  applyPreferences: (preferences: Preferences): void => {
     memoryPreferences = { ...memoryPreferences, ...preferences };
   },
   undo: (): Promise<boolean> => Promise.resolve(false),
@@ -350,6 +390,15 @@ export const shell = {
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {
     return handler() !== undefined && window.__margentNativeChrome === true;
+  },
+
+  /** Whether the host renders native iOS 26+ Liquid Glass floating toolbars and sheets. */
+  get usesIOSChrome(): boolean {
+    return (
+      typeof window !== "undefined" &&
+      window.__margentIOSChrome === true &&
+      window.webkit?.messageHandlers?.margentIOS !== undefined
+    );
   },
 
   get usesWindowsChrome(): boolean {
@@ -435,6 +484,24 @@ export const shell = {
 
   updateWindowsChrome(state: WindowsLibraryState | WindowsReaderState): void {
     void window.__margentWindows?.postMessage({ command: "updateWindowsChrome", state });
+  },
+
+  /** Pushes current library or reader state and active preferences to native iOS 26+ chrome. */
+  updateIOSChrome(state: IOSChromeState): void {
+    if (!this.usesIOSChrome) return;
+    void window.webkit?.messageHandlers?.margentIOS?.postMessage(state);
+  },
+
+  /** Toggles native iOS reader toolbars when the reader taps neutral prose. */
+  toggleIOSReaderChrome(): void {
+    if (!this.usesIOSChrome) return;
+    void window.webkit?.messageHandlers?.margentIOS?.postMessage({ event: "toggleReaderChrome" });
+  },
+
+  /** Hides native iOS reader toolbars when scrolling or turning pages on the canvas. */
+  hideIOSReaderChrome(): void {
+    if (!this.usesIOSChrome) return;
+    void window.webkit?.messageHandlers?.margentIOS?.postMessage({ event: "hideReaderChrome" });
   },
 
   toggleWindowsContents(): void {

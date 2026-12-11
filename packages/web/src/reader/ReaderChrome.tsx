@@ -8,13 +8,23 @@ import {
   LayersIcon,
   ListIcon,
   MessageSquareIcon,
+  MoreHorizontalIcon,
+  SearchIcon,
   SlidersHorizontalIcon,
   Undo2Icon,
 } from "lucide-react";
 import type { RefObject } from "react";
 import { Button } from "../components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { shell, type FolioTab } from "../shell.js";
 
@@ -43,6 +53,7 @@ export interface ReaderChromeProps {
   readonly onOpenFolio: (tab: FolioTab) => void;
   readonly onToggleChat: () => void;
   readonly onOpenCommands: () => void;
+  readonly onOpenFind?: () => void;
 }
 
 /**
@@ -77,10 +88,12 @@ export function ReaderChrome({
   onOpenFolio,
   onToggleChat,
   onOpenCommands,
+  onOpenFind,
 }: ReaderChromeProps) {
   const t = useT();
+  const compact = useCompactLayout();
 
-  if (shell.usesWindowsChrome) return null;
+  if (shell.usesWindowsChrome || shell.usesIOSChrome) return null;
   if (shell.usesNativeChrome) {
     return <div className="top-edge-fade" aria-hidden="true" />;
   }
@@ -101,6 +114,257 @@ export function ReaderChrome({
         ? authors.join(", ")
         : undefined;
 
+  if (compact) {
+    const primaryFolioTab: FolioTab = detachedCount > 0 ? "detached" : "patches";
+    return (
+      <>
+        <div className="top-edge-fade" aria-hidden="true" />
+        <header
+          ref={toolbarRef}
+          className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-1.5 px-2.5 py-2 select-none"
+        >
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <GlassPill interactive className="p-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 rounded-full text-ink"
+                aria-label={t("library.title")}
+                title={t("library.title")}
+                onClick={onBackToLibrary}
+              >
+                <ChevronLeftIcon className="size-4" />
+              </Button>
+            </GlassPill>
+
+            {canGoBack && (
+              <GlassPill interactive className="p-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 rounded-full text-ink"
+                  aria-label={t("chat.back")}
+                  title={t("chat.back")}
+                  onClick={onGoBack}
+                >
+                  <Undo2Icon className="size-3.5" />
+                </Button>
+              </GlassPill>
+            )}
+
+            <GlassPill interactive className="gap-0.5 p-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-toc-trigger=""
+                className={cn(
+                  "size-8 rounded-full text-ink",
+                  tocOpen && "bg-[var(--glass-inset)] text-ink",
+                )}
+                aria-label={t("reader.contents")}
+                title={isFileSet ? t("reader.files") : t("reader.contents")}
+                aria-expanded={tocOpen}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onToggleToc("left");
+                }}
+              >
+                {isFileSet ? (
+                  <FolderTreeIcon className="size-4" />
+                ) : (
+                  <ListIcon className="size-4" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  "size-8 rounded-full text-ink",
+                  appearanceOpen && "bg-[var(--glass-inset)] text-ink",
+                )}
+                aria-label={t("reader.theme")}
+                title={t("reader.theme")}
+                aria-expanded={appearanceOpen}
+                aria-haspopup="dialog"
+                onClick={onToggleAppearance}
+              >
+                <span className="font-serif text-[14px] leading-none font-semibold tracking-tight">
+                  Aa
+                </span>
+              </Button>
+            </GlassPill>
+          </div>
+
+          {showFilePicker && (
+            <div className="pointer-events-auto flex min-w-0 flex-1 justify-center">
+              <button
+                type="button"
+                data-toc-trigger=""
+                aria-label={t("reader.switchFile")}
+                aria-expanded={tocOpen}
+                aria-haspopup="dialog"
+                title={chapterPath ?? filePrimaryTitle}
+                className={cn(
+                  "group flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-center text-[12px] leading-tight font-medium text-ink transition-colors active:bg-ink/8",
+                  tocOpen && "bg-ink/8",
+                  quiet && !tocOpen ? "opacity-60" : "opacity-95",
+                )}
+                onClick={() => {
+                  onToggleToc("center");
+                }}
+              >
+                <span className="truncate">{filePrimaryTitle}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "size-3.5 shrink-0 text-ink3 transition-transform",
+                    tocOpen && "rotate-180 text-ink",
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          )}
+
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <GlassPill interactive className="gap-0.5 p-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  "relative size-8 rounded-full text-ink",
+                  detachedCount > 0 && "text-reader",
+                )}
+                aria-label={
+                  detachedCount > 0
+                    ? t("patch.detached", { count: detachedCount })
+                    : t("reader.folio")
+                }
+                title={t("reader.folio")}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onOpenFolio(primaryFolioTab);
+                }}
+              >
+                {detachedCount > 0 ? (
+                  <AlertTriangleIcon className="size-4 text-reader" />
+                ) : (
+                  <LayersIcon className="size-4" />
+                )}
+                {detachedCount > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-reader-line px-1 text-[9px] leading-none font-semibold text-paper tabular-nums"
+                  >
+                    {detachedCount}
+                  </span>
+                ) : ruleCount > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-accent-fg tabular-nums"
+                  >
+                    {ruleCount}
+                  </span>
+                ) : patchCount > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-reader-line"
+                  />
+                ) : null}
+              </Button>
+
+              {!readOnly && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn(
+                    "size-8 rounded-full text-ink",
+                    chatOpen && "bg-accent-tint text-accent hover:bg-accent-tint hover:text-accent",
+                  )}
+                  aria-label={t("chat.panel")}
+                  title={t("chat.panel")}
+                  aria-pressed={chatOpen}
+                  onClick={onToggleChat}
+                >
+                  <MessageSquareIcon className="size-4" />
+                </Button>
+              )}
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 rounded-full text-ink"
+                    aria-label={t("reader.moreTools")}
+                    title={t("reader.moreTools")}
+                  >
+                    <MoreHorizontalIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-52">
+                  {onOpenFind !== undefined && (
+                    <>
+                      <DropdownMenuItem onSelect={onOpenFind}>
+                        <SearchIcon />
+                        {t("find.book")}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  {detachedCount > 0 && (
+                    <DropdownMenuItem
+                      className="text-reader [&_svg]:text-reader"
+                      onSelect={() => {
+                        onOpenFolio("detached");
+                      }}
+                    >
+                      <AlertTriangleIcon />
+                      {t("patch.detached", { count: detachedCount })}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      onOpenFolio("patches");
+                    }}
+                  >
+                    <LayersIcon />
+                    <span className="flex-1">{t("patch.layer")}</span>
+                    {patchCount > 0 && (
+                      <span className="text-xs text-ink3 tabular-nums">{patchCount}</span>
+                    )}
+                  </DropdownMenuItem>
+                  {!readOnly && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        onOpenFolio("rules");
+                      }}
+                    >
+                      <SlidersHorizontalIcon />
+                      {t("rules.button", { count: ruleCount })}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      onOpenFolio("versions");
+                    }}
+                  >
+                    <HistoryIcon />
+                    {t("versions.menu")}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={onOpenCommands}>
+                    <CommandIcon />
+                    {t("reader.commands")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </GlassPill>
+          </div>
+        </header>
+      </>
+    );
+  }
+
   return (
     <>
       <div className="top-edge-fade" aria-hidden="true" />
@@ -109,7 +373,7 @@ export function ReaderChrome({
         className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3.5 py-2.5 select-none"
       >
         <div className="pointer-events-auto flex items-center gap-2">
-          <GlassPill className="p-1">
+          <GlassPill interactive className="p-1">
             <Button
               variant="ghost"
               size="sm"
@@ -122,7 +386,7 @@ export function ReaderChrome({
           </GlassPill>
 
           {canGoBack && (
-            <GlassPill className="p-1">
+            <GlassPill interactive className="p-1">
               <Button
                 variant="ghost"
                 size="sm"
@@ -135,7 +399,7 @@ export function ReaderChrome({
             </GlassPill>
           )}
 
-          <GlassPill className="gap-0.5 p-1">
+          <GlassPill interactive className="gap-0.5 p-1">
             <Button
               variant="ghost"
               size="icon"
@@ -229,7 +493,7 @@ export function ReaderChrome({
 
         <div className="pointer-events-auto flex items-center gap-2">
           {detachedCount > 0 && (
-            <GlassPill className="p-1">
+            <GlassPill interactive className="p-1">
               <Button
                 variant="ghost"
                 size="sm"
@@ -244,7 +508,7 @@ export function ReaderChrome({
             </GlassPill>
           )}
 
-          <GlassPill className="gap-0.5 p-1">
+          <GlassPill interactive className="gap-0.5 p-1">
             <Button
               variant="ghost"
               size="icon"

@@ -67,7 +67,7 @@ export function ReadingFindDialog({
       ref={dialog}
       popover="auto"
       aria-labelledby={titleId}
-      className="fixed inset-auto top-14 right-3 z-50 m-0 max-h-[min(72vh,560px)] w-[min(430px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)] [&:is(:popover-open,[open])]:flex [&:is(:popover-open,[open])]:flex-col"
+      className="margent-find-dialog fixed inset-auto top-[max(3.75rem,calc(env(safe-area-inset-top,0px)+3.5rem))] right-[max(1rem,calc(env(safe-area-inset-right,0px)+1rem))] z-50 m-0 max-h-[min(72dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5rem),560px)] overflow-hidden rounded-[20px] border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)] max-sm:left-[max(1rem,calc(env(safe-area-inset-left,0px)+1rem))] max-sm:w-auto sm:w-[min(430px,calc(100vw-24px))] [&:is(:popover-open,[open])]:flex [&:is(:popover-open,[open])]:flex-col"
       onToggle={(event) => {
         if (event.newState === "closed") onClose();
       }}
@@ -79,7 +79,7 @@ export function ReadingFindDialog({
         }
       }}
     >
-      <div className="find-dialog-header z-10 grid shrink-0 gap-2 border-b border-line bg-surface px-3.5 py-3">
+      <div className="find-dialog-header z-10 grid shrink-0 gap-2.5 border-b border-line bg-surface px-4 py-3.5">
         <div className="flex items-center justify-between">
           <h2 id={titleId} className="m-0 text-sm font-semibold">
             {t(scope.sourceId ? "find.book" : "find.library")}
@@ -87,7 +87,7 @@ export function ReadingFindDialog({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            className="relative size-7 after:absolute after:-inset-1.5 after:content-['']"
             aria-label={t("action.close")}
             onClick={onClose}
           >

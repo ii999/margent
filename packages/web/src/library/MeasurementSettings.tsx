@@ -8,6 +8,7 @@ import { Input } from "../components/ui/input.js";
 import { PreferenceChoice } from "../components/ui/preference-select.js";
 import { Switch } from "../components/ui/switch.js";
 import { actionLabel, useT, type MessageKey, type Translator } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
 
@@ -135,6 +136,7 @@ export function MeasurementSettings({ data }: { readonly data: MeasurementData }
   };
 
   const windows = shell.usesWindowsChrome;
+  const compact = useCompactLayout();
   return (
     <>
       <section className="grid min-w-0 gap-3">
@@ -145,7 +147,7 @@ export function MeasurementSettings({ data }: { readonly data: MeasurementData }
           <p className="m-0 text-xs text-ink2">{t("settings.measurement.description")}</p>
         </div>
 
-        {windows ? (
+        {windows || compact ? (
           <div className="settings-group">
             <div className="settings-row">
               <span className="text-[13px] font-medium text-ink">
@@ -163,22 +165,22 @@ export function MeasurementSettings({ data }: { readonly data: MeasurementData }
             </div>
             {choice === "dates" && (
               <div className="settings-row flex-wrap">
-                <label className="flex items-center gap-2 text-xs font-medium text-ink2">
-                  {t("settings.measurement.from")}
+                <label className="flex min-w-0 flex-1 basis-44 items-center justify-between gap-2 text-xs font-medium text-ink2">
+                  <span className="shrink-0">{t("settings.measurement.from")}</span>
                   <Input
                     type="date"
-                    className="h-8 w-38"
+                    className="h-8 min-w-0 flex-1 sm:w-38 sm:flex-none"
                     value={dates.from}
                     onChange={(event) => {
                       setDates((current) => ({ ...current, from: event.target.value }));
                     }}
                   />
                 </label>
-                <label className="flex items-center gap-2 text-xs font-medium text-ink2">
-                  {t("settings.measurement.to")}
+                <label className="flex min-w-0 flex-1 basis-44 items-center justify-between gap-2 text-xs font-medium text-ink2">
+                  <span className="shrink-0">{t("settings.measurement.to")}</span>
                   <Input
                     type="date"
-                    className="h-8 w-38"
+                    className="h-8 min-w-0 flex-1 sm:w-38 sm:flex-none"
                     value={dates.to}
                     onChange={(event) => {
                       setDates((current) => ({ ...current, to: event.target.value }));
@@ -212,7 +214,7 @@ export function MeasurementSettings({ data }: { readonly data: MeasurementData }
                   onClick={() => void exportReport()}
                 >
                   <DownloadIcon className="size-3.5" />
-                  {actionLabel(t("settings.measurement.export"), true)}
+                  {actionLabel(t("settings.measurement.export"), windows)}
                 </Button>
               </div>
             </div>
@@ -329,17 +331,21 @@ function Report({ report }: { report: MeasurementReport }) {
           rules: started.rules,
         })}
       </p>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse">
-          <tbody>
+      <div className="insights-table-wrap overflow-x-auto">
+        <table role="table" className="measurement-share-table w-full border-collapse">
+          <tbody role="rowgroup">
             {rows.map(([label, share]) => {
               const ratio = share.of > 0 ? share.count / share.of : undefined;
               const met =
                 ratio !== undefined &&
                 (share.bound === "atLeast" ? ratio >= share.threshold : ratio <= share.threshold);
               return (
-                <tr key={label} className="border-t border-line">
-                  <th scope="row" className="py-2 pr-3 text-left font-normal text-ink">
+                <tr key={label} role="row" className="border-t border-line">
+                  <th
+                    scope="row"
+                    role="rowheader"
+                    className="py-2 pr-3 text-left font-normal text-ink"
+                  >
                     <div>{t(label)}</div>
                     {ratio !== undefined && (
                       <div
@@ -360,7 +366,10 @@ function Report({ report }: { report: MeasurementReport }) {
                       </div>
                     )}
                   </th>
-                  <td className="py-2 pr-3 text-right align-top whitespace-nowrap tabular-nums">
+                  <td
+                    role="cell"
+                    className="py-2 pr-3 text-right align-top whitespace-nowrap tabular-nums"
+                  >
                     {share.of === 0
                       ? t("settings.measurement.noData")
                       : t("settings.measurement.share", {
@@ -369,7 +378,7 @@ function Report({ report }: { report: MeasurementReport }) {
                           percent: percent(share.count / share.of, t),
                         })}
                   </td>
-                  <td className="py-2 text-right align-top whitespace-nowrap text-ink2">
+                  <td role="cell" className="py-2 text-right align-top whitespace-nowrap text-ink2">
                     {t(
                       share.bound === "atLeast"
                         ? "settings.measurement.atLeast"
@@ -410,24 +419,28 @@ function Usage({ summary }: { summary: UsageSummary }) {
     label: string,
     totals: { calls: number; input: number; output: number; cost: number },
   ) => (
-    <tr key={key} className="border-t border-line">
+    <tr key={key} role="row" className="border-t border-line">
       <th
         scope="row"
+        role="rowheader"
         className="w-full max-w-0 truncate py-2 pr-3 text-left font-normal"
         title={label}
       >
         {label}
       </th>
-      <td className="w-px py-2 pr-3 text-right whitespace-nowrap tabular-nums">
+      <td role="cell" className="w-px py-2 pr-3 text-right whitespace-nowrap tabular-nums">
         {t.plural("settings.usage.calls", totals.calls)}
       </td>
-      <td className="w-px py-2 pr-3 text-right whitespace-nowrap text-ink2 tabular-nums">
+      <td
+        role="cell"
+        className="w-px py-2 pr-3 text-right whitespace-nowrap text-ink2 tabular-nums"
+      >
         {t("settings.usage.tokens", {
           input: tokens.format(totals.input),
           output: tokens.format(totals.output),
         })}
       </td>
-      <td className="w-px py-2 text-right font-medium whitespace-nowrap tabular-nums">
+      <td role="cell" className="w-px py-2 text-right font-medium whitespace-nowrap tabular-nums">
         {money.format(totals.cost)}
       </td>
     </tr>
@@ -439,24 +452,32 @@ function Usage({ summary }: { summary: UsageSummary }) {
           cost: money.format(summary.total.cost),
         })}
       </p>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse" aria-label={t("settings.usage.byOperation")}>
+      <div className="insights-table-wrap overflow-x-auto">
+        <table
+          role="table"
+          className="usage-breakdown-table w-full border-collapse"
+          aria-label={t("settings.usage.byOperation")}
+        >
           <caption className="pb-1.5 text-left text-[11px] font-semibold tracking-wide text-ink2 uppercase">
             {t("settings.usage.byOperation")}
           </caption>
-          <tbody>
+          <tbody role="rowgroup">
             {summary.byOperation.map((entry) =>
               row(entry.operation, operationLabel(entry.operation, t), entry),
             )}
           </tbody>
         </table>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse" aria-label={t("settings.usage.bySource")}>
+      <div className="insights-table-wrap overflow-x-auto">
+        <table
+          role="table"
+          className="usage-breakdown-table w-full border-collapse"
+          aria-label={t("settings.usage.bySource")}
+        >
           <caption className="pb-1.5 text-left text-[11px] font-semibold tracking-wide text-ink2 uppercase">
             {t("settings.usage.bySource")}
           </caption>
-          <tbody>
+          <tbody role="rowgroup">
             {summary.bySource.map((entry) =>
               row(entry.sourceId, entry.title ?? t("settings.usage.removed"), entry),
             )}

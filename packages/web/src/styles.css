@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
-@import "@vepando/liquid-glass-react/style.css";
+@import "glisse/styles.css";
 
 /*
  * Two-plane color and material system in four paper themes (light, sepia, dark, oled),
@@ -8,8 +8,8 @@
  * palettes:
  * - Content plane: warm paper or true-black OLED surfaces (`--paper`, `--surface`, `--chrome`)
  *   with zero glass over prose.
- * - Control plane: Liquid Glass surfaces harmonized with macOS 27 native NSGlassEffectView and
- *   @vepando/liquid-glass-react (`--glass-*`, `--lg-*`).
+ * - Control plane: Liquid Glass surfaces harmonized with Apple's native NSGlassEffectView /
+ *   UIGlassEffect and `glisse` (`--glass-*`, `--lg-*`).
  */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -38,19 +38,20 @@
   --code-bg: #f1ede4;
   --link: #1c5e8a;
   --shadow: 0 14px 36px rgb(34 26 12 / 14%), 0 2px 6px rgb(34 26 12 / 8%);
-  --glass-bg: rgb(252 250 245 / 70%);
-  --menu-bg: rgb(253 252 248 / 93%);
-  --glass-inset: rgb(30 28 25 / 5.5%);
-  --glass-rim: rgb(255 255 255 / 92%);
-  --glass-rim-bottom: rgb(30 28 25 / 12%);
+  --glass-bg: rgb(255 254 250 / 52%);
+  --menu-bg: rgb(253 252 248 / 76%);
+  --glass-inset: rgb(30 28 25 / 6%);
+  --glass-rim: rgb(255 255 255 / 95%);
+  --glass-rim-bottom: rgb(30 28 25 / 13%);
   --glass-border: rgb(30 28 25 / 11%);
+  --glass-drop-shadow: 0 12px 30px rgb(34 26 12 / 12%), 0 2px 6px rgb(34 26 12 / 6%);
   --glass-shadow:
-    0 12px 32px rgb(34 26 12 / 11%), 0 2px 6px rgb(34 26 12 / 5%), inset 0 1px 0 var(--glass-rim),
+    var(--glass-drop-shadow), inset 0 1px 0 var(--glass-rim),
     inset 0 -0.5px 0 var(--glass-rim-bottom);
   --glass-inner-glow: linear-gradient(
     155deg,
-    rgb(255 255 255 / 62%) 0%,
-    rgb(255 255 255 / 8%) 42%,
+    rgb(255 255 255 / 68%) 0%,
+    rgb(255 255 255 / 10%) 44%,
     rgb(255 255 255 / 0%) 100%
   );
   --card-shadow: 0 2px 10px rgb(34 26 12 / 5%), 0 1px 2px rgb(34 26 12 / 4%);
@@ -61,8 +62,8 @@
   --scrim: rgb(28 24 18 / 24%);
   --edge-fade: linear-gradient(
     180deg,
-    #faf8f3 0%,
-    rgb(250 248 243 / 88%) 46%,
+    rgb(250 248 243 / 74%) 0%,
+    rgb(250 248 243 / 30%) 52%,
     rgb(250 248 243 / 0%) 100%
   );
   --page-turn-shadow: linear-gradient(
@@ -78,6 +79,59 @@
   --doc-tracking: 0;
   --doc-width: 680px;
   --doc-align: start;
+  /* Glisse Liquid Glass theme tokens (light warm paper). */
+  --lg-corner-shape: squircle;
+  --lg-foreground: var(--ink);
+  --lg-muted: var(--ink2);
+  --lg-glass: var(--glass-bg);
+  --lg-sidebar-glass: rgb(241 237 228 / 72%);
+  --lg-glass-active: rgb(242 238 229 / 88%);
+  --lg-glass-clear: rgb(255 253 248 / 18%);
+  --lg-glass-clear-active: rgb(255 253 248 / 32%);
+  --lg-edge: var(--glass-border);
+  --lg-drop: rgb(34 26 12 / 8%);
+  --lg-selection: rgb(30 28 25 / 10%);
+  --lg-tab-selection: rgb(30 28 25 / 9%);
+  --lg-tab-well: transparent;
+  --lg-tab-vivid: #000 8%;
+  --lg-lens: rgb(30 28 25 / 3.5%);
+  --lg-lens-drop: rgb(34 26 12 / 13%);
+  --lg-segment-track: rgb(30 28 25 / 7.5%);
+  --lg-segment-thumb: #ffffff;
+  --lg-segment-label: var(--ink);
+  --lg-segment-lens: rgb(30 28 25 / 3.5%);
+  --lg-surface: var(--menu-bg);
+  --lg-surface-edge: var(--glass-border);
+  --lg-shadow: rgb(34 26 12 / 14%);
+  --lg-highlight: rgb(30 28 25 / 8%);
+  --lg-hover: rgb(30 28 25 / 5.5%);
+  --lg-separator: var(--line);
+  --lg-destructive: var(--warn);
+  --lg-track: rgb(30 28 25 / 22%);
+  --lg-rail: rgb(30 28 25 / 10%);
+  --lg-within: rgb(30 28 25 / 6%);
+  --lg-within-active: rgb(30 28 25 / 11%);
+  --lg-dialog-action: rgb(30 28 25 / 9%);
+  --lg-dialog-action-active: rgb(30 28 25 / 16%);
+  --lg-on: var(--accent);
+  --lg-fill: var(--accent);
+  --lg-ring: color-mix(in oklab, var(--accent) 76%, transparent);
+  --lg-lens-shine: -1.5;
+  --lg-rim-shine: 0.56;
+  --lg-ease: var(--ease-out);
+  --lg-field-glass: rgb(253 251 247 / 58%);
+  --lg-field-glass-active: rgb(242 238 229 / 84%);
+  --lg-field-saturate: 1.9;
+  --lg-field-gain: 1;
+  --lg-field-shine: 0.48;
+  --lg-field-outline: rgb(30 28 25 / 8%);
+  --lg-field-shade: rgb(30 28 25 / 7%);
+  --lg-field-inner: rgb(30 28 25 / 2%);
+  --lg-placeholder: var(--ink3);
+  --lg-input-clear: var(--ink2);
+  --lg-vibrant: rgb(128 124 118);
+  --lg-vibrant-blend: plus-darker;
+  --lg-vibrant-icon: 0.75;
   color-scheme: light;
   accent-color: var(--accent);
 }
@@ -106,19 +160,20 @@
   --code-bg: #ebe1cd;
   --link: #4f447f;
   --shadow: 0 14px 36px rgb(52 38 14 / 16%), 0 2px 6px rgb(52 38 14 / 9%);
-  --glass-bg: rgb(246 239 224 / 74%);
-  --menu-bg: rgb(250 244 231 / 94%);
+  --glass-bg: rgb(250 243 229 / 56%);
+  --menu-bg: rgb(250 244 231 / 78%);
   --glass-inset: rgb(52 42 30 / 7%);
-  --glass-rim: rgb(255 250 238 / 82%);
+  --glass-rim: rgb(255 250 238 / 88%);
   --glass-rim-bottom: rgb(52 42 30 / 14%);
   --glass-border: rgb(52 42 30 / 13%);
+  --glass-drop-shadow: 0 12px 30px rgb(52 38 14 / 15%), 0 2px 6px rgb(52 38 14 / 7%);
   --glass-shadow:
-    0 12px 32px rgb(52 38 14 / 14%), 0 2px 6px rgb(52 38 14 / 7%), inset 0 1px 0 var(--glass-rim),
+    var(--glass-drop-shadow), inset 0 1px 0 var(--glass-rim),
     inset 0 -0.5px 0 var(--glass-rim-bottom);
   --glass-inner-glow: linear-gradient(
     155deg,
-    rgb(255 250 238 / 52%) 0%,
-    rgb(255 250 238 / 6%) 42%,
+    rgb(255 250 238 / 58%) 0%,
+    rgb(255 250 238 / 8%) 44%,
     rgb(255 250 238 / 0%) 100%
   );
   --card-shadow: 0 2px 10px rgb(52 38 14 / 7%), 0 1px 2px rgb(52 38 14 / 5%);
@@ -129,8 +184,8 @@
   --scrim: rgb(42 32 18 / 28%);
   --edge-fade: linear-gradient(
     180deg,
-    #f4ecdc 0%,
-    rgb(244 236 220 / 88%) 46%,
+    rgb(244 236 220 / 74%) 0%,
+    rgb(244 236 220 / 30%) 52%,
     rgb(244 236 220 / 0%) 100%
   );
   --page-turn-shadow: linear-gradient(
@@ -140,6 +195,57 @@
     rgb(52 38 14 / 0%) 100%
   );
   --grain-opacity: 0.03;
+  /* Explicit Glisse sepia tokens so OS dark mode never mis-colors sepia. */
+  --lg-foreground: var(--ink);
+  --lg-muted: var(--ink2);
+  --lg-glass: var(--glass-bg);
+  --lg-sidebar-glass: rgb(234 224 204 / 74%);
+  --lg-glass-active: rgb(236 227 209 / 88%);
+  --lg-glass-clear: rgb(255 250 238 / 18%);
+  --lg-glass-clear-active: rgb(255 250 238 / 32%);
+  --lg-edge: var(--glass-border);
+  --lg-drop: rgb(52 38 14 / 10%);
+  --lg-selection: rgb(52 42 30 / 11%);
+  --lg-tab-selection: rgb(52 42 30 / 10%);
+  --lg-tab-well: transparent;
+  --lg-tab-vivid: #22180c 10%;
+  --lg-lens: rgb(52 42 30 / 4%);
+  --lg-lens-drop: rgb(52 38 14 / 15%);
+  --lg-segment-track: rgb(52 42 30 / 8.5%);
+  --lg-segment-thumb: var(--surface);
+  --lg-segment-label: var(--ink);
+  --lg-segment-lens: rgb(52 42 30 / 4%);
+  --lg-surface: var(--menu-bg);
+  --lg-surface-edge: var(--glass-border);
+  --lg-shadow: rgb(52 38 14 / 16%);
+  --lg-highlight: rgb(52 42 30 / 9%);
+  --lg-hover: rgb(52 42 30 / 6%);
+  --lg-separator: var(--line);
+  --lg-destructive: var(--warn);
+  --lg-track: rgb(52 42 30 / 24%);
+  --lg-rail: rgb(52 42 30 / 12%);
+  --lg-within: rgb(52 42 30 / 7%);
+  --lg-within-active: rgb(52 42 30 / 13%);
+  --lg-dialog-action: rgb(52 42 30 / 10%);
+  --lg-dialog-action-active: rgb(52 42 30 / 17%);
+  --lg-on: var(--accent);
+  --lg-fill: var(--accent);
+  --lg-ring: color-mix(in oklab, var(--accent) 76%, transparent);
+  --lg-lens-shine: -1.5;
+  --lg-rim-shine: 0.46;
+  --lg-field-glass: rgb(250 243 229 / 62%);
+  --lg-field-glass-active: rgb(238 228 210 / 86%);
+  --lg-field-saturate: 1.75;
+  --lg-field-gain: 1;
+  --lg-field-shine: 0.42;
+  --lg-field-outline: rgb(52 42 30 / 10%);
+  --lg-field-shade: rgb(52 42 30 / 9%);
+  --lg-field-inner: rgb(52 42 30 / 2.5%);
+  --lg-placeholder: var(--ink3);
+  --lg-input-clear: var(--ink2);
+  --lg-vibrant: rgb(132 118 98);
+  --lg-vibrant-blend: plus-darker;
+  --lg-vibrant-icon: 0.75;
   color-scheme: light;
 }
 
@@ -167,19 +273,20 @@
   --code-bg: #23221f;
   --link: #8ec1e6;
   --shadow: 0 18px 44px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 7%);
-  --glass-bg: rgb(38 36 33 / 72%);
-  --menu-bg: rgb(38 36 33 / 93%);
+  --glass-bg: rgb(42 40 36 / 56%);
+  --menu-bg: rgb(36 34 31 / 76%);
   --glass-inset: rgb(255 255 255 / 9%);
-  --glass-rim: rgb(255 255 255 / 18%);
+  --glass-rim: rgb(255 255 255 / 22%);
   --glass-rim-bottom: rgb(0 0 0 / 35%);
-  --glass-border: rgb(255 255 255 / 12%);
+  --glass-border: rgb(255 255 255 / 13%);
+  --glass-drop-shadow: 0 16px 40px rgb(0 0 0 / 54%), 0 2px 8px rgb(0 0 0 / 35%);
   --glass-shadow:
-    0 16px 40px rgb(0 0 0 / 54%), 0 2px 8px rgb(0 0 0 / 35%), inset 0 1px 0 var(--glass-rim),
+    var(--glass-drop-shadow), inset 0 1px 0 var(--glass-rim),
     inset 0 -0.5px 0 var(--glass-rim-bottom);
   --glass-inner-glow: linear-gradient(
     155deg,
-    rgb(255 255 255 / 11%) 0%,
-    rgb(255 255 255 / 2%) 42%,
+    rgb(255 255 255 / 14%) 0%,
+    rgb(255 255 255 / 3%) 44%,
     rgb(255 255 255 / 0%) 100%
   );
   --card-shadow: 0 2px 10px rgb(0 0 0 / 28%);
@@ -190,8 +297,8 @@
   --scrim: rgb(0 0 0 / 54%);
   --edge-fade: linear-gradient(
     180deg,
-    #181715 0%,
-    rgb(24 23 21 / 88%) 46%,
+    rgb(24 23 21 / 74%) 0%,
+    rgb(24 23 21 / 30%) 52%,
     rgb(24 23 21 / 0%) 100%
   );
   --page-turn-shadow: linear-gradient(
@@ -201,6 +308,56 @@
     rgb(0 0 0 / 0%) 100%
   );
   --grain-opacity: 0.016;
+  --lg-foreground: var(--ink);
+  --lg-muted: var(--ink2);
+  --lg-glass: var(--glass-bg);
+  --lg-sidebar-glass: rgb(24 23 21 / 70%);
+  --lg-glass-active: rgb(62 59 54 / 76%);
+  --lg-glass-clear: rgb(255 255 255 / 12%);
+  --lg-glass-clear-active: rgb(255 255 255 / 24%);
+  --lg-edge: var(--glass-border);
+  --lg-drop: transparent;
+  --lg-selection: rgb(255 255 255 / 14%);
+  --lg-tab-selection: transparent;
+  --lg-tab-well: rgb(0 0 0 / 28%);
+  --lg-tab-vivid: #fff 18%;
+  --lg-lens: rgb(255 255 255 / 6%);
+  --lg-lens-drop: transparent;
+  --lg-segment-track: rgb(255 255 255 / 4.5%);
+  --lg-segment-thumb: rgb(234 229 220 / 24%);
+  --lg-segment-label: var(--ink);
+  --lg-segment-lens: transparent;
+  --lg-surface: var(--menu-bg);
+  --lg-surface-edge: var(--glass-border);
+  --lg-shadow: rgb(0 0 0 / 54%);
+  --lg-highlight: rgb(234 229 220 / 13%);
+  --lg-hover: rgb(255 255 255 / 9%);
+  --lg-separator: var(--line);
+  --lg-destructive: var(--warn);
+  --lg-track: rgb(234 229 220 / 26%);
+  --lg-rail: rgb(255 255 255 / 10%);
+  --lg-within: rgb(255 255 255 / 9%);
+  --lg-within-active: rgb(255 255 255 / 17%);
+  --lg-dialog-action: rgb(255 255 255 / 14%);
+  --lg-dialog-action-active: rgb(255 255 255 / 23%);
+  --lg-on: var(--accent);
+  --lg-fill: var(--accent);
+  --lg-ring: color-mix(in oklab, var(--accent) 80%, transparent);
+  --lg-lens-shine: 1;
+  --lg-rim-shine: 0.24;
+  --lg-field-glass: rgb(82 78 72 / 36%);
+  --lg-field-glass-active: rgb(116 111 102 / 44%);
+  --lg-field-saturate: 1.68;
+  --lg-field-gain: 1.08;
+  --lg-field-shine: 0.25;
+  --lg-field-outline: rgb(0 0 0 / 24%);
+  --lg-field-shade: rgb(0 0 0 / 22%);
+  --lg-field-inner: transparent;
+  --lg-placeholder: var(--ink3);
+  --lg-input-clear: var(--ink2);
+  --lg-vibrant: rgb(124 120 114);
+  --lg-vibrant-blend: plus-lighter;
+  --lg-vibrant-icon: 0.65;
   color-scheme: dark;
 }
 
@@ -228,19 +385,20 @@
   --code-bg: #111110;
   --link: #8ec1e6;
   --shadow: 0 18px 44px rgb(0 0 0 / 78%), 0 0 0 1px rgb(255 255 255 / 11%);
-  --glass-bg: rgb(18 18 16 / 78%);
-  --menu-bg: rgb(22 22 20 / 94%);
+  --glass-bg: rgb(24 24 22 / 60%);
+  --menu-bg: rgb(18 18 16 / 80%);
   --glass-inset: rgb(255 255 255 / 9%);
-  --glass-rim: rgb(255 255 255 / 18%);
+  --glass-rim: rgb(255 255 255 / 22%);
   --glass-rim-bottom: rgb(0 0 0 / 48%);
   --glass-border: rgb(255 255 255 / 16%);
+  --glass-drop-shadow: 0 16px 40px rgb(0 0 0 / 72%), 0 2px 8px rgb(0 0 0 / 50%);
   --glass-shadow:
-    0 16px 40px rgb(0 0 0 / 72%), 0 2px 8px rgb(0 0 0 / 50%), inset 0 1px 0 var(--glass-rim),
+    var(--glass-drop-shadow), inset 0 1px 0 var(--glass-rim),
     inset 0 -0.5px 0 var(--glass-rim-bottom);
   --glass-inner-glow: linear-gradient(
     155deg,
-    rgb(255 255 255 / 10%) 0%,
-    rgb(255 255 255 / 2%) 42%,
+    rgb(255 255 255 / 13%) 0%,
+    rgb(255 255 255 / 2.5%) 44%,
     rgb(255 255 255 / 0%) 100%
   );
   --card-shadow: 0 0 0 1px rgb(255 255 255 / 8%);
@@ -249,7 +407,12 @@
   --cover-shadow-hover: 0 14px 30px rgb(0 0 0 / 85%), 0 0 0 1px rgb(255 255 255 / 22%);
   --cover-border: rgb(255 255 255 / 14%);
   --scrim: rgb(0 0 0 / 70%);
-  --edge-fade: linear-gradient(180deg, #000000 0%, rgb(0 0 0 / 90%) 46%, rgb(0 0 0 / 0%) 100%);
+  --edge-fade: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 76%) 0%,
+    rgb(0 0 0 / 32%) 52%,
+    rgb(0 0 0 / 0%) 100%
+  );
   --page-turn-shadow: linear-gradient(
     90deg,
     rgb(255 255 255 / 9%) 0%,
@@ -257,6 +420,57 @@
     rgb(255 255 255 / 0%) 70%
   );
   --grain-opacity: 0;
+  /* Explicit Glisse OLED tokens so OS light mode never mis-colors OLED. */
+  --lg-foreground: var(--ink);
+  --lg-muted: var(--ink2);
+  --lg-glass: var(--glass-bg);
+  --lg-sidebar-glass: rgb(12 12 11 / 78%);
+  --lg-glass-active: rgb(42 42 38 / 84%);
+  --lg-glass-clear: rgb(255 255 255 / 12%);
+  --lg-glass-clear-active: rgb(255 255 255 / 24%);
+  --lg-edge: var(--glass-border);
+  --lg-drop: transparent;
+  --lg-selection: rgb(255 255 255 / 15%);
+  --lg-tab-selection: transparent;
+  --lg-tab-well: rgb(0 0 0 / 36%);
+  --lg-tab-vivid: #fff 18%;
+  --lg-lens: rgb(255 255 255 / 6.5%);
+  --lg-lens-drop: transparent;
+  --lg-segment-track: rgb(255 255 255 / 5.5%);
+  --lg-segment-thumb: rgb(229 225 216 / 24%);
+  --lg-segment-label: var(--ink);
+  --lg-segment-lens: transparent;
+  --lg-surface: var(--menu-bg);
+  --lg-surface-edge: var(--glass-border);
+  --lg-shadow: rgb(0 0 0 / 74%);
+  --lg-highlight: rgb(229 225 216 / 14%);
+  --lg-hover: rgb(255 255 255 / 10%);
+  --lg-separator: var(--line);
+  --lg-destructive: var(--warn);
+  --lg-track: rgb(229 225 216 / 28%);
+  --lg-rail: rgb(255 255 255 / 12%);
+  --lg-within: rgb(255 255 255 / 10%);
+  --lg-within-active: rgb(255 255 255 / 18%);
+  --lg-dialog-action: rgb(255 255 255 / 15%);
+  --lg-dialog-action-active: rgb(255 255 255 / 24%);
+  --lg-on: var(--accent);
+  --lg-fill: var(--accent);
+  --lg-ring: color-mix(in oklab, var(--accent) 82%, transparent);
+  --lg-lens-shine: 1;
+  --lg-rim-shine: 0.26;
+  --lg-field-glass: rgb(52 52 48 / 46%);
+  --lg-field-glass-active: rgb(84 84 78 / 54%);
+  --lg-field-saturate: 1.6;
+  --lg-field-gain: 1.06;
+  --lg-field-shine: 0.28;
+  --lg-field-outline: rgb(0 0 0 / 35%);
+  --lg-field-shade: rgb(0 0 0 / 30%);
+  --lg-field-inner: transparent;
+  --lg-placeholder: var(--ink3);
+  --lg-input-clear: var(--ink2);
+  --lg-vibrant: rgb(124 120 114);
+  --lg-vibrant-blend: plus-lighter;
+  --lg-vibrant-icon: 0.65;
   color-scheme: dark;
 }
 
@@ -520,6 +734,11 @@
   --color-warn: var(--warn);
   --color-warn-tint: var(--warn-tint);
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
 }
 
 html,
@@ -979,12 +1198,18 @@ body {
   background: transparent;
   cursor: pointer;
 }
-.page-edge:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .page-edge:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+  }
 }
 .page-edge:disabled {
   cursor: default;
   pointer-events: none;
+}
+:root[data-ios-chrome] .page-edge {
+  bottom: 0;
+  width: 44px;
 }
 .page-foot {
   position: absolute;
@@ -1171,10 +1396,12 @@ body {
     color 150ms ease,
     transform 120ms var(--ease-out);
 }
-.doc button:not(.origin-badge, .chat-send-button):hover,
-.patch-popover button:hover {
-  border-color: var(--line-strong);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .doc button:not(.origin-badge, .chat-send-button):hover,
+  .patch-popover button:hover {
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
 }
 .doc button:not(.origin-badge, .chat-send-button):active,
 .patch-popover button:active {
@@ -1588,11 +1815,16 @@ body {
   padding: 15px 16px;
   border: 1px solid
     color-mix(in oklab, var(--author-line, var(--glass-border)) 28%, var(--glass-border));
-  border-radius: 16px;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(22px) saturate(1.45);
-  backdrop-filter: blur(22px) saturate(1.45);
+  border-radius: 18px;
+  background: var(--glass-inner-glow), var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.72);
+  backdrop-filter: blur(24px) saturate(1.72);
   box-shadow: var(--glass-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .patch-popover {
+    animation: margent-pop-in 150ms var(--ease-out) both;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   .patch-popover {
@@ -1627,6 +1859,11 @@ body {
     grid-column: 2;
   }
 }
+@container reader (max-width: 979px) {
+  .patch-row > .patch-margin {
+    margin-top: 8px;
+  }
+}
 @container reader (max-width: 600px) {
   .reader-page {
     padding-inline: 32px 20px;
@@ -1639,6 +1876,15 @@ body {
   }
   .patch-comparison > :nth-child(2) {
     grid-row: 3;
+  }
+}
+@container reader (max-width: 440px) {
+  .reader-page {
+    padding-inline: 20px;
+  }
+  .doc [data-leaf].rule-applying::before,
+  .doc [data-leaf].rule-preview-applying::before {
+    left: -12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2007,7 +2253,7 @@ body {
 }
 
 /* ============================================================================
- * Liquid Glass and Warm Paper Primitives (@vepando/liquid-glass-react aligned)
+ * Liquid Glass and Warm Paper Primitives (`glisse` aligned)
  * ============================================================================ */
 
 /* Subtle paper fiber texture on the outer canvas only, never over text layers. */
@@ -2029,59 +2275,61 @@ body {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
-/* Calibrate @vepando/liquid-glass-react to the three Margent paper themes. */
-.lg.margent-glass-pill,
-.lg.margent-glass-surface {
-  --lg-tint: var(--glass-bg);
-  --lg-shadow: var(--glass-shadow);
-  --lg-inner-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -0.5px 0 var(--glass-rim-bottom);
-  --lg-solid: var(--surface);
-  --lg-solid-contrast: var(--surface);
-  --lg-preset-blur: 18px;
-  --lg-preset-saturation: 1.78;
-  --lg-preset-brightness: 1.03;
-  --lg-preset-specular: 0.45;
+/* Calibrate `glisse` GlassPill and GlassSurface to Margent's four paper themes. */
+.lg-glass.margent-glass-pill,
+.lg-glass.margent-glass-surface {
+  --lg-blur: 24px;
+  --lg-saturate: 1.95;
+  --lg-gain: 1.04;
   color: var(--ink);
-  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
 }
 
-.lg.margent-glass-pill {
-  border-radius: 999px;
+/* When Glisse paints its specular normal-vector rim, keep only the outer drop shadow so the
+   painted rim light is never occluded by an inset shadow. */
+.lg-glass.margent-glass-pill[data-rim],
+.lg-glass.margent-glass-surface[data-rim] {
+  box-shadow: var(--glass-drop-shadow);
 }
 
-.lg.margent-glass-surface {
-  border-radius: 20px;
+@layer components {
+  .lg-glass.margent-glass-pill {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+  }
+
+  .lg-glass.margent-glass-surface {
+    border-radius: 20px;
+  }
 }
 
-.lg.margent-glass-pill > .lg__content {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: inherit;
-  gap: inherit;
-  height: auto;
-  width: 100%;
+:root[data-theme="sepia"] :is(.lg-glass.margent-glass-pill, .lg-glass.margent-glass-surface) {
+  --lg-saturate: 1.65;
+  --lg-gain: 1.01;
 }
 
-.lg.margent-glass-surface > .lg__content {
-  height: auto;
-  width: 100%;
+:root[data-theme="dark"] :is(.lg-glass.margent-glass-pill, .lg-glass.margent-glass-surface),
+:root[data-theme="oled"] :is(.lg-glass.margent-glass-pill, .lg-glass.margent-glass-surface) {
+  --lg-blur: 22px;
+  --lg-saturate: 1.55;
+  --lg-gain: 0.96;
 }
 
-:root[data-theme="sepia"] .lg.margent-glass-pill,
-:root[data-theme="sepia"] .lg.margent-glass-surface {
-  --lg-preset-saturation: 1.65;
-  --lg-preset-brightness: 1.01;
+/* Refine Glisse SegmentedControl and TabBar typography for Margent's UI scale. */
+.margent-glisse-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  font-size: 12px;
+  font-weight: 500;
 }
 
-:root[data-theme="dark"] .lg.margent-glass-pill,
-:root[data-theme="dark"] .lg.margent-glass-surface,
-:root[data-theme="oled"] .lg.margent-glass-pill,
-:root[data-theme="oled"] .lg.margent-glass-surface {
-  --lg-preset-blur: 20px;
-  --lg-preset-saturation: 1.55;
-  --lg-preset-brightness: 0.88;
-  --lg-preset-specular: 0.14;
-  color: var(--ink);
+.margent-glisse-tabs.lg-tab-bar {
+  --lg-tab-height: 30px;
+  --lg-tab-inset: 3px;
+}
+
+.margent-glisse-tabs.lg-tab-bar :is(.lg-tab, .lg-tab-copy) {
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 /* CSS fallback glass classes for Radix portals and lightweight menus. */
@@ -2102,8 +2350,22 @@ body {
 
 .margent-menu-content {
   background: var(--glass-inner-glow), var(--menu-bg);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+
+:where(:root:not([data-windows-reader])) .margent-dialog-content,
+:where(:root:not([data-windows-reader])) .margent-find-dialog {
+  border-color: var(--glass-border);
+  background: var(--glass-inner-glow), var(--menu-bg);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  box-shadow: var(--glass-shadow);
+}
+
+:where(:root:not([data-windows-reader])) .margent-find-dialog .find-dialog-header {
+  background: transparent;
+  border-bottom-color: var(--line);
 }
 
 /* No glass on glass: controls seated inside glass never stack a second backdrop-filter. */
@@ -2116,16 +2378,27 @@ body {
   -webkit-backdrop-filter: none;
 }
 
+/* Luminous Liquid Glass droplet thumb on the reading scrubber when active. */
+.scrubber-glass-thumb {
+  background:
+    radial-gradient(circle at 34% 28%, rgb(255 255 255 / 72%) 0%, rgb(255 255 255 / 0%) 55%),
+    var(--accent);
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 28%),
+    inset 0 1px 0.5px rgb(255 255 255 / 78%),
+    0 0 0 1.5px var(--paper);
+}
+
 .top-edge-fade {
   position: fixed;
   inset: 0 0 auto 0;
-  height: 76px;
+  height: 54px;
   background: var(--edge-fade);
   pointer-events: none;
   z-index: 20;
 }
 
-/* Origin-aware Radix dropdown menu animation. */
+/* Origin-aware Radix dropdown menu and Liquid Glass popover materialize animations. */
 .margent-menu-content {
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
 }
@@ -2142,12 +2415,43 @@ body {
   .margent-dialog-overlay[data-state="open"] {
     animation: margent-fade-in 170ms ease-out both;
   }
+
+  :where(:root:not([data-windows-reader])) .margent-popover-panel {
+    transform-origin: top center;
+    animation: margent-pop-in 165ms var(--ease-out) both;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-popover-panel-left {
+    transform-origin: top left;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-popover-panel-right {
+    transform-origin: top right;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-selection-pill {
+    transform-origin: bottom center;
+    animation: margent-pill-in 145ms var(--ease-out) both;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-chat-sheet {
+    transform-origin: bottom right;
+    animation: margent-pop-in 175ms var(--ease-out) both;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-bottom-sheet {
+    animation: margent-sheet-in 210ms var(--ease-drawer) both;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .margent-dialog-content[data-state="open"],
-  .margent-dialog-overlay[data-state="open"] {
-    animation: margent-fade-in 140ms ease-out both;
+  .margent-dialog-overlay[data-state="open"],
+  .margent-popover-panel,
+  .margent-selection-pill,
+  .margent-chat-sheet,
+  .margent-bottom-sheet {
+    animation: margent-fade-in 130ms ease-out both;
   }
 }
 
@@ -2171,6 +2475,10 @@ body {
 .margent-dialog-content > [role="tabpanel"] {
   align-content: start;
   min-height: 0;
+  margin-inline: -4px;
+  padding-inline: 4px;
+  padding-top: 2px;
+  padding-bottom: 4px;
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -2178,7 +2486,24 @@ body {
 @keyframes margent-pop-in {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.955) translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes margent-pill-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
   }
 }
 
@@ -2242,8 +2567,10 @@ body {
     transform 120ms var(--ease-out);
 }
 
-.segmented-item:hover:not(:disabled) {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .segmented-item:hover:not(:disabled) {
+    color: var(--ink);
+  }
 }
 
 .segmented-item:active:not(:disabled) {
@@ -2340,7 +2667,7 @@ body {
 
 /* Grouped inset rows for Settings and Folio panels. */
 .settings-group {
-  border-radius: 13px;
+  border-radius: 15px;
   background: var(--paper);
   border: 1px solid var(--line);
   overflow: hidden;
@@ -2351,7 +2678,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 14px;
+  padding: 13px 16px;
 }
 
 .settings-row + .settings-row,
@@ -2365,7 +2692,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 14px;
+  padding: 13px 16px;
   cursor: pointer;
   user-select: none;
 }
@@ -2381,8 +2708,8 @@ body {
 
 .settings-disclosure-body {
   display: grid;
-  gap: 10px;
-  padding: 0 14px 12px;
+  gap: 12px;
+  padding: 2px 16px 14px;
 }
 
 /* Library bookshelf cover cards: stretched primary link, independent overflow menu. */
@@ -2423,8 +2750,10 @@ body {
   outline-offset: 3px;
 }
 
-.source-card:has(.source-card-link:hover) .source-cover {
-  box-shadow: var(--cover-shadow-hover);
+@media (hover: hover) and (pointer: fine) {
+  .source-card:has(.source-card-link:hover) .source-cover {
+    box-shadow: var(--cover-shadow-hover);
+  }
 }
 
 .source-row {
@@ -2432,8 +2761,10 @@ body {
   transition: background-color 140ms ease;
 }
 
-.source-row:has(.source-card-link:hover) {
-  background: color-mix(in oklab, var(--ink) 4%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .source-row:has(.source-card-link:hover) {
+    background: color-mix(in oklab, var(--ink) 4%, transparent);
+  }
 }
 
 .source-row:has(.source-card-link:focus-visible) {
@@ -2450,8 +2781,10 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .source-card:not(.source-row):has(.source-card-link:hover) .source-cover {
-    transform: translateY(-2px);
+  @media (hover: hover) and (pointer: fine) {
+    .source-card:not(.source-row):has(.source-card-link:hover) .source-cover {
+      transform: translateY(-2px);
+    }
   }
 
   .source-card:not(.source-row):has(.source-card-link:active) .source-cover {
@@ -2486,15 +2819,285 @@ body {
   }
 }
 
+/* Liquid Glass select trigger, dropdown surface, and small-screen mobile adaptations. */
+:root:not([data-windows-reader]) button.preference-select {
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface);
+  font: 500 13px/1.35 var(--font-sans);
+  box-shadow: 0 1px 2px rgb(34 26 12 / 4%);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 120ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root:not([data-windows-reader])
+    button.preference-select:hover:not(:disabled, [data-state="open"]) {
+    border-color: color-mix(in oklab, var(--ink) 32%, var(--line-strong));
+    background-color: color-mix(in oklab, var(--surface) 92%, var(--chrome));
+  }
+}
+
+:root:not([data-windows-reader]) button.preference-select:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+:root:not([data-windows-reader]) button.preference-select:focus-visible {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 22%, transparent);
+}
+
+:root:not([data-windows-reader]) button.preference-select.preference-select-pill {
+  height: 36px;
+  padding-inline: 13px 10px;
+  border-radius: 999px;
+  border-color: var(--glass-border);
+  background: var(--glass-inner-glow), var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(180%) brightness(1.03);
+  -webkit-backdrop-filter: blur(20px) saturate(180%) brightness(1.03);
+  box-shadow: var(--glass-shadow);
+}
+
+:root:not([data-windows-reader]) .margent-select-content {
+  border-radius: 16px;
+  border-color: var(--glass-border);
+  background: var(--glass-inner-glow), var(--menu-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: var(--glass-shadow);
+}
+
+:root:not([data-windows-reader]) .margent-select-item {
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+@media (pointer: coarse) {
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS WebKit focus auto-zoom on form fields (< 16px triggers page zoom). */
+  :where(:root:not([data-windows-reader]))
+    :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    font-size: 16px;
+  }
+
+  :root:not([data-windows-reader]) button.preference-select {
+    height: 40px;
+    padding-inline: 14px 12px;
+    border-radius: 12px;
+  }
+
+  :root:not([data-windows-reader]) .margent-select-item,
+  :root:not([data-windows-reader]) .margent-menu-content [role^="menuitem"] {
+    min-height: 40px;
+    padding-block: 8px;
+  }
+}
+
+@keyframes margent-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Small-screen docked bottom-sheet dialogs and two-column compact settings rows. */
+@media (max-width: 560px) {
+  :where(:root:not([data-windows-reader])) .margent-dialog-content {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(52px, calc(env(safe-area-inset-top, 0px) + 10px)));
+    padding-top: 20px;
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(20px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(26px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+    gap: 16px;
+    border-radius: 28px 28px 0 0;
+    border-bottom-width: 0;
+    border-inline-width: 0;
+    --tw-translate-x: 0px;
+    --tw-translate-y: 0px;
+    translate: none;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-dialog-content:has(> [role="tabpanel"]) {
+    padding-bottom: 0;
+  }
+
+  :where(:root:not([data-windows-reader])) .margent-dialog-content > [role="tabpanel"] {
+    padding-bottom: max(28px, calc(env(safe-area-inset-bottom, 0px) + 18px));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(:root:not([data-windows-reader])) .margent-dialog-content[data-state="open"] {
+      animation: margent-sheet-in 210ms var(--ease-drawer) both;
+    }
+  }
+
+  :where(:root:not([data-windows-reader])) .settings-row {
+    gap: 12px;
+    padding: 13px 15px;
+  }
+
+  :where(:root:not([data-windows-reader])) .settings-disclosure-summary {
+    gap: 12px;
+    padding: 13px 15px;
+  }
+
+  :where(:root:not([data-windows-reader])) .settings-disclosure-body {
+    padding: 2px 15px 14px;
+  }
+
+  :where(:root:not([data-windows-reader]))
+    .settings-row:has(> .preference-select, > select):not(
+      :has(> :is(.preference-select, select):only-child)
+    ) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 54%);
+    align-items: center;
+  }
+
+  :where(:root:not([data-windows-reader]))
+    .settings-row:has(> .preference-select, > select)
+    > :is(.preference-select, select) {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  :where(:root:not([data-windows-reader])) .rule-parameter {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 350px) {
+  :where(:root:not([data-windows-reader])) .margent-dialog-content {
+    padding-inline: max(14px, env(safe-area-inset-left, 0px))
+      max(14px, env(safe-area-inset-right, 0px));
+  }
+
+  :where(:root:not([data-windows-reader])) .settings-row,
+  :where(:root:not([data-windows-reader])) .settings-disclosure-summary {
+    gap: 10px;
+    padding: 11px 12px;
+  }
+
+  :where(:root:not([data-windows-reader])) .settings-disclosure-body {
+    padding: 0 12px 12px;
+  }
+}
+
+/* Usage and measurement tables stack cleanly when their container narrows on phones. */
+.insights-table-wrap {
+  container-type: inline-size;
+}
+
+@container (max-width: 460px) {
+  .usage-breakdown-table,
+  .usage-breakdown-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .usage-breakdown-table caption {
+    display: block;
+    width: 100%;
+  }
+
+  .usage-breakdown-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 10px;
+    padding-block: 7px;
+  }
+
+  .usage-breakdown-table th[scope="row"] {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    padding: 0;
+    font-weight: 500;
+    color: var(--ink);
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .usage-breakdown-table td {
+    width: auto;
+    padding: 0;
+    text-align: left;
+  }
+
+  .usage-breakdown-table td:last-child {
+    margin-inline-start: auto;
+    text-align: right;
+  }
+
+  .measurement-share-table,
+  .measurement-share-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .measurement-share-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 10px;
+    padding-block: 8px;
+  }
+
+  .measurement-share-table th[scope="row"] {
+    flex: 1 1 100%;
+    padding: 0;
+  }
+
+  .measurement-share-table td {
+    padding: 0;
+    text-align: left;
+  }
+
+  .measurement-share-table td:last-child {
+    margin-inline-start: auto;
+    text-align: right;
+  }
+}
+
 /* Accessibility: reduced transparency, increased contrast, forced colors. */
 @media (prefers-reduced-transparency: reduce) {
+  .lg-glass.margent-glass-pill,
+  .lg-glass.margent-glass-surface,
   .glass-pill,
   .glass-surface,
-  .margent-menu-content {
+  .margent-menu-content,
+  :where(:root:not([data-windows-reader])) .margent-dialog-content,
+  :where(:root:not([data-windows-reader])) .margent-find-dialog,
+  :where(:root:not([data-windows-reader])) .margent-select-content,
+  :where(:root:not([data-windows-reader])) button.preference-select.preference-select-pill {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: var(--surface);
-    border-color: var(--line-strong);
+    border: 1px solid var(--line-strong);
   }
 
   .margent-dialog-overlay {
@@ -2514,13 +3117,20 @@ body {
   :root[data-theme="oled"] {
     --line: var(--line-strong);
     --glass-border: var(--line-strong);
+    --lg-edge: var(--line-strong);
+    --lg-surface-edge: var(--line-strong);
   }
 }
 
 @media (forced-colors: active) {
+  .lg-glass.margent-glass-pill,
+  .lg-glass.margent-glass-surface,
   .glass-pill,
   .glass-surface,
   .margent-menu-content,
+  .margent-dialog-content,
+  .margent-find-dialog,
+  .margent-select-content,
   .settings-group {
     border: 1px solid CanvasText;
     background: Canvas;
