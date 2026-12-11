@@ -331,7 +331,9 @@ private struct IOSLibraryChromeView: View {
             searchText = library.search
         }
         .onChange(of: library.search) { _, external in
-            if external != searchText {
+            // While the field has focus it owns the query; a late echo of an earlier keystroke
+            // from the web core would otherwise overwrite newer input.
+            if !searchFocused, external != searchText {
                 searchText = external
             }
         }

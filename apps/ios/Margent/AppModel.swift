@@ -154,9 +154,6 @@ final class AppModel {
         return white < 0.5 ? .lightContent : .darkContent
     }
 
-    /// The home indicator fades while the reader reads.
-    var readerIsLive: Bool { session?.phase == .live }
-
     // MARK: Pairing
 
     func scanned(_ payload: Data) async {

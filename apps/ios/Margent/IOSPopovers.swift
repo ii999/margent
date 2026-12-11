@@ -677,7 +677,8 @@ struct IOSAppearanceSheet: View {
                                 Picker("", selection: Binding(
                                     get: { currentView },
                                     set: { next in
-                                        session.applyPreferences(["view": next])
+                                        // The web core decides whether this changes the book-wide
+                                        // preference or only the open document's view.
                                         session.dispatchAction(["type": "setView", "view": next])
                                     }
                                 )) {

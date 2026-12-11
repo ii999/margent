@@ -340,7 +340,7 @@ importers:
         specifier: 2.1.1
         version: 2.1.1
       glisse:
-        specifier: ^1.0.2
+        specifier: 1.0.2
         version: 1.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       katex:
         specifier: 0.19.1

@@ -60,17 +60,14 @@ private final class RootHostingController: UIHostingController<RootView> {
     required init?(coder: NSCoder) { fatalError("RootHostingController is created in code") }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { model.statusBarStyle }
-    override var prefersHomeIndicatorAutoHidden: Bool { false }
 
     private func followModel() {
         withObservationTracking {
             _ = model.statusBarStyle
-            _ = model.readerIsLive
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.setNeedsStatusBarAppearanceUpdate()
-                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 self.followModel()
             }
         }

@@ -383,7 +383,6 @@ export function ReaderScreen({
   }, [composed, viewLayer, source, chapterOf]);
   const documentBlockIds = useMemo(() => [...chapterOf.keys()], [chapterOf]);
   const documentOptions = useMemo((): KindOptions => {
-    // Publish document navigation state to the desktop or native mobile shell.
     const chapters = document_?.chapters ?? [];
     const gloss = chapters.some((chapter) => chapter.gloss);
     return {
