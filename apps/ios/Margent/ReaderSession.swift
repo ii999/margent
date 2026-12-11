@@ -36,6 +36,12 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     private(set) var webView: WKWebView?
     /// The page's `theme-color`, its paper, which the safe areas around the web view take on.
     private(set) var pageColor: UIColor?
+    /// Live library or reader navigation state pushed by the web core for iOS 26+ native chrome.
+    private(set) var chromeState: IOSChromeState?
+    /// Active reading and library display preferences synchronized with the web core.
+    private(set) var preferences = IOSPreferences()
+    /// Whether floating reader toolbars and the bottom pagination capsule are currently shown.
+    private(set) var readerChromeVisible = true
     /// Called once when the desktop confirms that this phone's enrollment is gone.
     @ObservationIgnored var onRevoked: ((ReaderSession) -> Void)?
     /// Called when the web core's Settings asks for the paired computers.
@@ -46,6 +52,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     @ObservationIgnored private var retired = false
     @ObservationIgnored private var checkTask: Task<Void, Never>?
     @ObservationIgnored private var startupTask: Task<Void, Never>?
+    @ObservationIgnored private var chromeAutoHideTask: Task<Void, Never>?
+    @ObservationIgnored private var activeReaderKey: String?
     @ObservationIgnored private var routeObservation: NSKeyValueObservation?
     @ObservationIgnored private var colorObservation: NSKeyValueObservation?
     @ObservationIgnored private var pathCheck: NWConnection?
@@ -114,6 +122,14 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         let content = configuration.userContentController
         content.addScriptMessageHandler(transport, contentWorld: .page, name: "readerSocket")
         content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentConnection")
+        if #available(iOS 26.0, *) {
+            content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentIOS")
+            content.addUserScript(WKUserScript(
+                source: "window.__margentIOSChrome = true;",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         let rules: WKContentRuleList
         do {
             rules = try await Self.blockNetworkRules()
@@ -206,8 +222,13 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
 
     private func tearDownWebView() {
         startupTask?.cancel()
+        chromeAutoHideTask?.cancel()
+        chromeAutoHideTask = nil
+        activeReaderKey = nil
+        readerChromeVisible = true
         routeObservation = nil
         colorObservation = nil
+        chromeState = nil
         transport?.invalidate()
         transport = nil
         guard let webView else { return }
@@ -235,6 +256,55 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
               let frame = message.frameInfo.request.url, ReaderTransport.isLocal(frame)
         else {
             replyHandler(false, nil)
+            return
+        }
+        if message.name == "margentIOS" {
+            guard let dict = message.body as? [String: Any] else {
+                replyHandler(false, nil)
+                return
+            }
+            if let event = dict["event"] as? String {
+                switch event {
+                case "toggleReaderChrome":
+                    toggleReaderChrome()
+                    replyHandler(true, nil)
+                case "hideReaderChrome":
+                    hideReaderChrome()
+                    replyHandler(true, nil)
+                default:
+                    replyHandler(false, nil)
+                }
+                return
+            }
+            if let nextState = IOSChromeState(message: dict) {
+                if let prefDict = dict["preferences"] as? [String: Any] {
+                    preferences.apply(prefDict)
+                }
+                switch nextState {
+                case .library:
+                    chromeAutoHideTask?.cancel()
+                    chromeAutoHideTask = nil
+                    activeReaderKey = nil
+                    readerChromeVisible = true
+                case .reader(let reader):
+                    if reader.overlayOpen {
+                        chromeAutoHideTask?.cancel()
+                        chromeAutoHideTask = nil
+                    } else if reader.ready {
+                        let routeKey = webView.url?.fragment(percentEncoded: false) ?? reader.title
+                        let key = routeKey.isEmpty ? "__ready__" : routeKey
+                        if activeReaderKey != key {
+                            activeReaderKey = key
+                            readerChromeVisible = true
+                            scheduleReaderChromeAutoHide(after: .milliseconds(1500))
+                        }
+                    }
+                }
+                chromeState = nextState
+                replyHandler(true, nil)
+            } else {
+                replyHandler(false, nil)
+            }
             return
         }
         switch message.body as? String {
@@ -288,6 +358,67 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     /// a stray close code cannot discard a credential.
     private func confirmRevocation() async {
         if await client.checkSession(credential: desktop.credential) == .revoked { revoke() }
+    }
+
+    // MARK: Native iOS chrome commands
+
+    func toggleReaderChrome() {
+        chromeAutoHideTask?.cancel()
+        chromeAutoHideTask = nil
+        if readerChromeVisible {
+            readerChromeVisible = false
+        } else {
+            readerChromeVisible = true
+            scheduleReaderChromeAutoHide(after: .milliseconds(5500))
+        }
+    }
+
+    func hideReaderChrome() {
+        chromeAutoHideTask?.cancel()
+        chromeAutoHideTask = nil
+        if readerChromeVisible {
+            readerChromeVisible = false
+        }
+    }
+
+    func keepReaderChromeAlive(after delay: Duration = .milliseconds(5500)) {
+        readerChromeVisible = true
+        scheduleReaderChromeAutoHide(after: delay)
+    }
+
+    func cancelReaderChromeAutoHide() {
+        chromeAutoHideTask?.cancel()
+        chromeAutoHideTask = nil
+    }
+
+    private func scheduleReaderChromeAutoHide(after delay: Duration) {
+        chromeAutoHideTask?.cancel()
+        chromeAutoHideTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, !self.retired else { return }
+            if case .reader(let reader) = self.chromeState, !reader.overlayOpen {
+                self.readerChromeVisible = false
+            }
+        }
+    }
+
+    func dispatchAction(_ action: [String: Any]) {
+        guard !retired, let webView,
+              JSONSerialization.isValidJSONObject(action),
+              let data = try? JSONSerialization.data(withJSONObject: action),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.margent?.dispatchAction?.(\(json))") { _, _ in }
+    }
+
+    func applyPreferences(_ changes: [String: Any]) {
+        preferences.apply(changes)
+        guard !retired, let webView,
+              JSONSerialization.isValidJSONObject(changes),
+              let data = try? JSONSerialization.data(withJSONObject: changes),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.margent?.applyPreferences?.(\(json))") { _, _ in }
     }
 
     // MARK: Navigation

@@ -383,6 +383,7 @@ export function ReaderScreen({
   }, [composed, viewLayer, source, chapterOf]);
   const documentBlockIds = useMemo(() => [...chapterOf.keys()], [chapterOf]);
   const documentOptions = useMemo((): KindOptions => {
+    // Publish document navigation state to the desktop or native mobile shell.
     const chapters = document_?.chapters ?? [];
     const gloss = chapters.some((chapter) => chapter.gloss);
     return {
@@ -1217,7 +1218,10 @@ export function ReaderScreen({
       const dx = event.clientX - swipe.x;
       const dy = event.clientY - swipe.y;
       swipe = undefined;
-      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turnPage(dx < 0 ? 1 : -1);
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        shell.hideIOSReaderChrome();
+        turnPage(dx < 0 ? 1 : -1);
+      }
     };
     const usesNativeWheel = shell.usesNativeWheel;
     window.addEventListener("keydown", onKey);
@@ -1559,18 +1563,153 @@ export function ReaderScreen({
     };
   }, [flushPosition, session, readOnly, measurement]);
 
-  // Publish document navigation state to the desktop shell.
+  const windowsChrome = shell.usesWindowsChrome;
+  const iosChrome = shell.usesIOSChrome;
+
+  // Immersive iOS reader chrome: auto-hide on scroll, toggle only on deliberate tap on neutral prose.
+  useEffect(() => {
+    if (!iosChrome) return;
+    const container = containerRef.current;
+    if (container === null) return;
+
+    const interactiveSelector = [
+      "a",
+      "button",
+      "summary",
+      "details",
+      "input",
+      "textarea",
+      "select",
+      "label",
+      "[role='button']",
+      "[role='link']",
+      "[role='dialog']",
+      "[role='menu']",
+      "[role='listbox']",
+      "[role='toolbar']",
+      "[popover]",
+      ".page-edge",
+      ".page-foot",
+      ".patch-mark",
+      ".patch-margin",
+      ".patch-popover",
+      ".inserted-block-actions",
+      ".origin-badge",
+      ".gloss-short",
+      ".verification-mark",
+      ".blocked-chip",
+      ".flagged-mark",
+      ".chat-panel",
+      ".answer-popover",
+      ".explanation-card",
+      ".location-preview",
+      "[data-reader-status-stack]",
+    ].join(", ");
+
+    let scrollAnchor = container.scrollTop;
+    const onScroll = (): void => {
+      if (viewForm !== "scroll") return;
+      if (Math.abs(container.scrollTop - scrollAnchor) > 12) {
+        scrollAnchor = container.scrollTop;
+        shell.hideIOSReaderChrome();
+      }
+    };
+
+    let tap:
+      | {
+          id: number;
+          x: number;
+          y: number;
+          time: number;
+          scrollTop: number;
+          blocked: boolean;
+        }
+      | undefined;
+    let verifyTimer = 0;
+
+    const hasActiveOverlayOrPopover = (): boolean =>
+      document.querySelector(
+        [
+          "[popover]:popover-open",
+          "dialog[open]",
+          "[role='dialog']:not([popover]):not(dialog)",
+          ".answer-popover:not([popover])",
+          ".explanation-card:not([popover])",
+          ".selection-actions",
+          "[role='menu']:not([popover])",
+          "[role='listbox']:not([popover])",
+        ].join(", "),
+      ) !== null;
+
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!event.isPrimary || event.button !== 0) {
+        tap = undefined;
+        return;
+      }
+      const hadSelection = !(window.getSelection()?.isCollapsed ?? true);
+      const targetElement =
+        event.target instanceof Element
+          ? event.target
+          : event.target instanceof Node
+            ? event.target.parentElement
+            : null;
+      const hitInteractive =
+        targetElement !== null && targetElement.closest(interactiveSelector) !== null;
+      tap = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        time: performance.now(),
+        scrollTop: container.scrollTop,
+        blocked: hadSelection || hitInteractive || hasActiveOverlayOrPopover(),
+      };
+    };
+
+    const onPointerUp = (event: PointerEvent): void => {
+      const started = tap;
+      if (started?.id !== event.pointerId) return;
+      tap = undefined;
+      if (started.blocked) return;
+      const elapsed = performance.now() - started.time;
+      const moved = Math.hypot(event.clientX - started.x, event.clientY - started.y);
+      const scrolled = Math.abs(container.scrollTop - started.scrollTop);
+      if (elapsed > 320 || moved >= 10 || scrolled >= 6) return;
+      window.clearTimeout(verifyTimer);
+      verifyTimer = window.setTimeout(() => {
+        if (!(window.getSelection()?.isCollapsed ?? true) || hasActiveOverlayOrPopover()) return;
+        shell.toggleIOSReaderChrome();
+      }, 0);
+    };
+
+    const onPointerCancel = (): void => {
+      tap = undefined;
+    };
+
+    container.addEventListener("scroll", onScroll, { passive: true });
+    container.addEventListener("pointerdown", onPointerDown, { passive: true });
+    container.addEventListener("pointerup", onPointerUp, { passive: true });
+    container.addEventListener("pointercancel", onPointerCancel, { passive: true });
+    return () => {
+      window.clearTimeout(verifyTimer);
+      container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("pointerdown", onPointerDown);
+      container.removeEventListener("pointerup", onPointerUp);
+      container.removeEventListener("pointercancel", onPointerCancel);
+    };
+  }, [iosChrome, viewForm]);
+  // Publish document navigation state to the desktop or native mobile shell.
   const chapters = document_?.chapters ?? [];
   const ruleCount = rules.rules?.length ?? 0;
-  const windowsChrome = shell.usesWindowsChrome;
-  const windowsReaderState = windowsChrome ? state : undefined;
-  const windowsPage = windowsChrome ? page : undefined;
-  const windowsOverlayOpen =
-    windowsChrome &&
+  const hostReaderState = windowsChrome || iosChrome ? state : undefined;
+  const hostPage = windowsChrome || iosChrome ? page : undefined;
+  const iosPreferences = iosChrome ? app.preferences : undefined;
+  const hostOverlayOpen =
+    (windowsChrome || iosChrome) &&
     (app.findOpen ||
       settingsOpen ||
       folioTab !== undefined ||
       commandsOpen ||
+      (iosChrome && ((chatOpen && !readOnly) || draft !== undefined)) ||
       inspected !== undefined ||
       noteEditor !== undefined ||
       wordingRule !== undefined ||
@@ -1602,15 +1741,34 @@ export function ReaderScreen({
       const current = chapters.findIndex((chapter) => chapter.id === chapterId);
       shell.updateWindowsChrome({
         ...chrome,
-        ready: windowsReaderState === "ready",
-        overlayOpen: windowsOverlayOpen,
-        ...(viewForm !== "pages" || windowsPage === undefined || current < 0
+        ready: hostReaderState === "ready",
+        overlayOpen: hostOverlayOpen,
+        ...(viewForm !== "pages" || hostPage === undefined || current < 0
           ? {}
           : {
               page: {
-                label: t("reader.pageOf", { number: windowsPage.number, count: windowsPage.count }),
-                canTurnBack: !windowsPage.first || current > 0,
-                canTurnForward: !windowsPage.last || current < chapters.length - 1,
+                label: t("reader.pageOf", { number: hostPage.number, count: hostPage.count }),
+                canTurnBack: !hostPage.first || current > 0,
+                canTurnForward: !hostPage.last || current < chapters.length - 1,
+              },
+            }),
+      });
+    } else if (iosChrome) {
+      const current = chapters.findIndex((chapter) => chapter.id === chapterId);
+      shell.updateIOSChrome({
+        ...chrome,
+        ready: hostReaderState === "ready",
+        overlayOpen: hostOverlayOpen,
+        preferences: iosPreferences ?? {},
+        ...(viewForm !== "pages" || hostPage === undefined || current < 0
+          ? {}
+          : {
+              page: {
+                number: hostPage.number,
+                count: hostPage.count,
+                label: t("reader.pageOf", { number: hostPage.number, count: hostPage.count }),
+                canTurnBack: !hostPage.first || current > 0,
+                canTurnForward: !hostPage.last || current < chapters.length - 1,
               },
             }),
       });
@@ -1632,9 +1790,11 @@ export function ReaderScreen({
     bookSource,
     fileSetSource,
     windowsChrome,
-    windowsReaderState,
-    windowsOverlayOpen,
-    windowsPage,
+    iosChrome,
+    hostReaderState,
+    hostOverlayOpen,
+    hostPage,
+    iosPreferences,
     t,
   ]);
 
@@ -2395,6 +2555,11 @@ export function ReaderScreen({
           setAppearanceOpen(false);
           setCommandsOpen(true);
         }}
+        onOpenFind={() => {
+          setTocOpen(false);
+          setAppearanceOpen(false);
+          app.openFind();
+        }}
       />
 
       {!shell.usesNativeChrome && !windowsChrome && (
@@ -2515,11 +2680,11 @@ export function ReaderScreen({
         <div
           className={
             viewForm === "pages"
-              ? hasTopBanner || windowsChrome
+              ? hasTopBanner || windowsChrome || iosChrome
                 ? "reader-page pt-5"
                 : "reader-page pt-[88px]"
-              : hasTopBanner || windowsChrome
-                ? "reader-page pt-5 pb-40"
+              : hasTopBanner || windowsChrome || iosChrome
+                ? "reader-page pt-6 pb-40"
                 : "reader-page pt-[88px] pb-40"
           }
           style={{ "--doc-width": `${String(typography.contentWidthPx)}px` } as CSSProperties}
@@ -2790,7 +2955,7 @@ export function ReaderScreen({
 
       <FloatingChat
         open={chatOpen && !readOnly}
-        abovePageFoot={viewForm === "pages"}
+        abovePageFoot={viewForm === "pages" && !iosChrome}
         newChat={newChat}
         activeChat={activeChat}
         entries={chats.entries}
@@ -3061,6 +3226,7 @@ function PageControls({
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
+          shell.hideIOSReaderChrome();
           onTurn(-1);
         }}
       />
@@ -3072,10 +3238,11 @@ function PageControls({
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
+          shell.hideIOSReaderChrome();
           onTurn(1);
         }}
       />
-      {!shell.usesWindowsChrome && (
+      {!shell.usesWindowsChrome && !shell.usesIOSChrome && (
         <div className="page-foot">
           <div className="page-foot-pill" data-page-foot-pill="">
             <GlassPill className="gap-1 px-1.5 py-1">

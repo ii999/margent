@@ -556,7 +556,7 @@ button.preference-select[data-state="open"] .preference-select-chevron {
   background-color: color-mix(in srgb, var(--accent) 17%, transparent);
 }
 
-.margent-select-item[data-state="checked"]::before {
+[data-windows-reader] .margent-select-item[data-state="checked"]::before {
   content: "";
   position: absolute;
   inset-inline-start: 4px;

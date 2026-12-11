@@ -29,10 +29,14 @@ import { Button } from "../components/ui/button.js";
 import { AccentColorPicker, AgentColorPicker } from "../components/ui/color-swatches.js";
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
-import { PreferenceChoice } from "../components/ui/preference-select.js";
-import { SegmentedControl } from "../components/ui/segmented.js";
+import {
+  PreferenceChoice,
+  PreferenceSelect,
+  ResponsiveTabBar,
+} from "../components/ui/preference-select.js";
 import { Switch } from "../components/ui/switch.js";
 import { actionLabel, LANGUAGES, useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
 import { shell, type Language, type SettingsTab } from "../shell.js";
@@ -203,6 +207,7 @@ export function SettingsDialog({
   const language = app.preferences.language ?? "system";
   const theme = resolveTheme(app.preferences.theme);
   const windows = shell.usesWindowsChrome;
+  const compact = useCompactLayout();
   const typography = resolveTypography(app.preferences, windows);
   const typographyDefault = isDefaultTypography(app.preferences);
   const stepTextSize = (direction: 1 | -1): void => {
@@ -223,38 +228,65 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" closeLabel={t("action.close")} className="h-[min(680px,85vh)] gap-5">
-        <div className="grid gap-3.5 pr-8">
+      <DialogContent
+        size="xl"
+        closeLabel={t("action.close")}
+        className="h-[min(680px,85dvh)] max-[560px]:h-[min(740px,88dvh)] gap-4 sm:gap-5"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+        }}
+      >
+        <div className="grid gap-3.5">
           <DialogTitle>{t("settings.title")}</DialogTitle>
-          <div className="overflow-x-auto pb-0.5">
-            <SegmentedControl
-              mode="tabs"
+          <div className={compact && !windows ? "" : "overflow-x-auto pb-0.5"}>
+            <ResponsiveTabBar
               ariaLabel={t("settings.tabs")}
               value={tab}
               onValueChange={setTab}
               options={[
-                { value: "general", label: t("settings.tab.general") },
-                { value: "models", label: t("settings.tab.models") },
-                { value: "memory", label: t("settings.tab.memory") },
-                { value: "safety", label: t("settings.tab.safety") },
-                { value: "insights", label: t("settings.tab.insights") },
+                {
+                  value: "general",
+                  label: t("settings.tab.general"),
+                  selectLabel: t("settings.tab.general"),
+                },
+                {
+                  value: "models",
+                  label: t("settings.tab.models"),
+                  selectLabel: t("settings.tab.models"),
+                },
+                {
+                  value: "memory",
+                  label: t("settings.tab.memory"),
+                  selectLabel: t("settings.tab.memory"),
+                },
+                {
+                  value: "safety",
+                  label: t("settings.tab.safety"),
+                  selectLabel: t("settings.tab.safety"),
+                },
+                {
+                  value: "insights",
+                  label: t("settings.tab.insights"),
+                  selectLabel: t("settings.tab.insights"),
+                },
               ]}
             />
           </div>
         </div>
 
-        <div ref={tabpanelRef} role="tabpanel" className="grid gap-5">
+        <div ref={tabpanelRef} role="tabpanel" className="grid gap-5 max-[560px]:gap-6">
           {tab === "general" && (
             <>
               {(shell.isMobileClient || windows) && (
                 <section className="grid gap-2">
                   <div className="settings-group">
                     <div className="settings-row">
-                      <span className="grid gap-0.5">
-                        <span className="text-[13px] font-medium text-ink">
+                      <span className="grid gap-1">
+                        <span className="text-[13.5px] font-medium text-ink">
                           {t(windows ? "settings.phones" : "settings.computers")}
                         </span>
-                        <span className="text-[12px] text-ink2">
+                        <span className="text-[12px] leading-relaxed text-ink2">
                           {t(
                             windows
                               ? "settings.phones.description"
@@ -265,7 +297,7 @@ export function SettingsDialog({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 shrink-0 rounded-full px-3"
+                        className="h-8 shrink-0 rounded-full px-3.5"
                         onClick={() => {
                           onOpenChange(false);
                           if (windows) shell.openPhoneSettings();
@@ -302,14 +334,14 @@ export function SettingsDialog({
                 </div>
               </section>
 
-              <section className="grid gap-2.5">
-                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+              <section className="grid gap-3">
+                <h3 className="m-0 px-1 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                   {t("reader.theme")}
                 </h3>
                 <div
                   role="radiogroup"
                   aria-label={t("reader.theme")}
-                  className="grid grid-cols-4 gap-2 max-[420px]:grid-cols-2"
+                  className="grid grid-cols-4 gap-2.5 max-[420px]:grid-cols-2"
                 >
                   {PAPER_SWATCHES.map((swatch) => {
                     const selected = theme === swatch.value;
@@ -320,17 +352,17 @@ export function SettingsDialog({
                         role="radio"
                         aria-checked={selected}
                         className={cn(
-                          "color-swatch flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[13px] px-2.5 py-3 text-[13px] font-medium transition-[transform,box-shadow,filter] duration-130 ease-[var(--ease-out)] hover:brightness-[0.98] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                          "color-swatch flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[14px] px-3 py-3 text-[13px] font-medium transition-[transform,box-shadow,filter] duration-130 ease-[var(--ease-out)] hover:brightness-[0.98] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                           selected
-                            ? windows
-                              ? "ring-2 ring-accent ring-offset-2 ring-offset-paper hover:brightness-100"
-                              : "ring-2 ring-accent ring-offset-2 ring-offset-surface hover:brightness-100"
+                            ? "font-semibold shadow-[inset_0_0_0_2px_var(--accent)] hover:brightness-100"
                             : "hover:shadow-xs",
                         )}
                         style={{
                           backgroundColor: swatch.bg,
                           color: swatch.ink,
-                          border: `1px solid ${swatch.border}`,
+                          border: selected
+                            ? "1px solid var(--accent)"
+                            : `1px solid ${swatch.border}`,
                         }}
                         onClick={() => {
                           if (!selected) app.setPreferences({ theme: swatch.value });
@@ -343,7 +375,7 @@ export function SettingsDialog({
                   })}
                 </div>
                 <div className="settings-group">
-                  <div className="p-3.5">
+                  <div className="p-4 max-[350px]:p-3.5">
                     <AccentColorPicker
                       preferences={app.preferences}
                       onChange={(accent) => {
@@ -351,7 +383,7 @@ export function SettingsDialog({
                       }}
                     />
                   </div>
-                  <div className="border-t border-line p-3.5">
+                  <div className="border-t border-line p-4 max-[350px]:p-3.5">
                     <AgentColorPicker
                       preferences={app.preferences}
                       onChange={(agentColor) => {
@@ -362,8 +394,8 @@ export function SettingsDialog({
                 </div>
               </section>
 
-              <section className="grid gap-2.5">
-                <div className="flex items-center justify-between">
+              <section className="grid gap-3">
+                <div className="flex items-center justify-between px-1">
                   <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                     {t("appearance.typography")}
                   </h3>
@@ -382,54 +414,68 @@ export function SettingsDialog({
                   )}
                 </div>
                 <div className="settings-group typography-settings">
-                  <div className="settings-row flex-wrap">
+                  <div className={cn("settings-row", (!compact || windows) && "flex-wrap")}>
                     <span className="text-[13px] font-medium text-ink">{t("appearance.font")}</span>
-                    <div
-                      role="radiogroup"
-                      aria-label={t("appearance.font")}
-                      className="grid max-w-full grid-cols-5 gap-1.5 max-[460px]:w-full max-[460px]:grid-cols-3"
-                    >
-                      {FONT_FAMILIES.map((family) => {
-                        const selected = typography.fontFamily === family;
-                        return (
-                          <button
-                            key={family}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            className={cn(
-                              "flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-2 py-1.5 transition-[transform,background-color,border-color,color] duration-130 ease-[var(--ease-out)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:min-w-[60px]",
-                              selected
-                                ? "border-accent bg-accent-tint/70 text-ink active:scale-100"
-                                : windows
-                                  ? "border-line bg-paper/70 text-ink2 hover:border-line-strong hover:bg-paper hover:text-ink"
-                                  : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
-                            )}
-                            onClick={() => {
-                              if (!selected) app.setPreferences({ fontFamily: family });
-                            }}
-                          >
-                            <span
-                              className="text-[15px] leading-tight"
-                              style={{
-                                fontFamily: windows
-                                  ? WINDOWS_FONT_STACKS[family]
-                                  : FONT_STACKS[family],
+                    {compact && !windows ? (
+                      <PreferenceSelect
+                        ariaLabel={t("appearance.font")}
+                        value={typography.fontFamily}
+                        onValueChange={(fontFamily) => {
+                          app.setPreferences({ fontFamily });
+                        }}
+                        options={FONT_FAMILIES.map((family) => ({
+                          value: family,
+                          label: t(`appearance.font.${family}`),
+                        }))}
+                      />
+                    ) : (
+                      <div
+                        role="radiogroup"
+                        aria-label={t("appearance.font")}
+                        className="grid max-w-full grid-cols-5 gap-1.5 max-[460px]:w-full max-[460px]:grid-cols-3"
+                      >
+                        {FONT_FAMILIES.map((family) => {
+                          const selected = typography.fontFamily === family;
+                          return (
+                            <button
+                              key={family}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              className={cn(
+                                "flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-[10px] border px-2 py-1.5 transition-[transform,background-color,border-color,color] duration-130 ease-[var(--ease-out)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:min-w-[60px]",
+                                selected
+                                  ? "border-accent bg-accent-tint/70 text-ink active:scale-100"
+                                  : windows
+                                    ? "border-line bg-paper/70 text-ink2 hover:border-line-strong hover:bg-paper hover:text-ink"
+                                    : "border-line bg-surface text-ink2 hover:border-line-strong hover:text-ink",
+                              )}
+                              onClick={() => {
+                                if (!selected) app.setPreferences({ fontFamily: family });
                               }}
                             >
-                              {t("appearance.fontPreview")}
-                            </span>
-                            <span className="max-w-full truncate text-[11px] font-medium">
-                              {t(
-                                windows
-                                  ? `appearance.windowsFont.${family}`
-                                  : `appearance.font.${family}`,
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                              <span
+                                className="text-[15px] leading-tight"
+                                style={{
+                                  fontFamily: windows
+                                    ? WINDOWS_FONT_STACKS[family]
+                                    : FONT_STACKS[family],
+                                }}
+                              >
+                                {t("appearance.fontPreview")}
+                              </span>
+                              <span className="max-w-full truncate text-[11px] font-medium">
+                                {t(
+                                  windows
+                                    ? `appearance.windowsFont.${family}`
+                                    : `appearance.font.${family}`,
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <div className="settings-row">
                     <span className="text-[13px] font-medium text-ink">{t("reader.textSize")}</span>
@@ -548,8 +594,8 @@ export function SettingsDialog({
 
               <UpdateSettings app={app} />
 
-              <section className="grid gap-2">
-                <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+              <section className="grid gap-3">
+                <h3 className="m-0 px-1 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                   {t(windows ? "library.title" : "settings.library")}
                 </h3>
                 <div className="settings-group">
@@ -625,24 +671,24 @@ export function SettingsDialog({
 
           {tab === "safety" && (
             <>
-              <section className="grid gap-2.5">
-                <div className="grid gap-0.5">
+              <section className="grid gap-3">
+                <div className="grid gap-1 px-1">
                   <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
                     {t("settings.budget")}
                   </h3>
-                  <p id="budget-mode-description" className="m-0 text-xs text-ink2">
+                  <p id="budget-mode-description" className="m-0 text-xs leading-relaxed text-ink2">
                     {t("settings.budget.description")}
                   </p>
                 </div>
                 <div className="settings-group">
                   <div className="settings-row">
-                    {windows && (
+                    {(windows || compact) && (
                       <span className="text-[13px] font-medium text-ink">
                         {t("settings.budget")}
                       </span>
                     )}
                     <PreferenceChoice
-                      fullWidth={!windows}
+                      fullWidth={!windows && !compact}
                       ariaLabel={t("settings.budget")}
                       ariaDescribedBy="budget-mode-description"
                       value={settings?.budget.mode}
@@ -717,13 +763,14 @@ export function SettingsDialog({
                       </span>
                     </summary>
                     <div className="settings-disclosure-body">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(7rem,54%)] items-center gap-3 sm:flex sm:flex-wrap sm:justify-between">
                         <span className="text-[13px] font-medium text-ink">
                           {t("settings.budget.tokenTier")}
                         </span>
                         <PreferenceChoice
                           ariaLabel={t("settings.budget.tokenTier")}
                           ariaDescribedBy="settings-token-budget-description"
+                          className="max-sm:w-full"
                           value={tokenBudget}
                           disabled={settings === undefined}
                           onValueChange={(tier) => {

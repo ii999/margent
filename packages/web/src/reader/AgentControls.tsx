@@ -18,6 +18,7 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
+import { fixedContainingBounds } from "../lib/compact.js";
 import { shell } from "../shell.js";
 import {
   readBlockedChip,
@@ -28,7 +29,7 @@ import {
 import type { OperationTracker, PopoverState, Report } from "./operations.js";
 
 /** The languages offered for the translation of code. */
-const CODE_LANGUAGES = [
+export const CODE_LANGUAGES = [
   "Python",
   "JavaScript",
   "TypeScript",
@@ -408,17 +409,21 @@ export function placeCard(
   element: HTMLElement,
   rect: PopoverState["rect"],
 ): { left: number; top: number } {
+  const bounds = fixedContainingBounds(element);
   const width = element.offsetWidth;
   const height = element.offsetHeight;
-  const left = Math.max(
-    12,
-    Math.min(rect?.left ?? window.innerWidth, window.innerWidth - width - 12),
-  );
-  const below = (rect?.bottom ?? 0) + 8;
-  const above = (rect?.top ?? window.innerHeight) - height - 8;
-  const preferred = below + height + 12 <= window.innerHeight ? below : above;
-  // The card stays within the window, even when the selection has scrolled out of view.
-  const top = Math.max(12, Math.min(preferred, window.innerHeight - height - 12));
+  const margin = 12;
+  const anchorLeft = rect === undefined ? bounds.width : rect.left - bounds.originLeft;
+  const anchorTop = rect === undefined ? bounds.height : rect.top - bounds.originTop;
+  const anchorBottom = rect === undefined ? 0 : rect.bottom - bounds.originTop;
+  const maxLeft = Math.max(margin, bounds.width - width - margin);
+  const left = Math.round(Math.max(margin, Math.min(anchorLeft, maxLeft)));
+  const below = anchorBottom + 8;
+  const above = anchorTop - height - 8;
+  const preferred = below + height + margin <= bounds.height ? below : above;
+  // The card stays within the usable container even when the selection has scrolled out of view.
+  const maxTop = Math.max(margin, bounds.height - height - margin);
+  const top = Math.round(Math.max(margin, Math.min(preferred, maxTop)));
   return { left, top };
 }
 

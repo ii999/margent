@@ -46,8 +46,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// Hosts the root view and lets the reader's page decide the status bar's contrast and whether
-/// the home indicator fades.
+/// Hosts the root view and lets the reader's page decide the status bar's contrast.
 private final class RootHostingController: UIHostingController<RootView> {
     private let model: AppModel
 
@@ -61,7 +60,7 @@ private final class RootHostingController: UIHostingController<RootView> {
     required init?(coder: NSCoder) { fatalError("RootHostingController is created in code") }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { model.statusBarStyle }
-    override var prefersHomeIndicatorAutoHidden: Bool { model.readerIsLive }
+    override var prefersHomeIndicatorAutoHidden: Bool { false }
 
     private func followModel() {
         withObservationTracking {
@@ -82,9 +81,19 @@ private struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
-            Image(systemName: "book.closed")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.secondary)
+            AdaptiveGlassContainer {
+                if #available(iOS 26.0, *) {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 84, height: 84)
+                        .glassEffect(.regular, in: .circle)
+                } else {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

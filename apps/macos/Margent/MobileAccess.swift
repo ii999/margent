@@ -11,6 +11,7 @@ import SwiftUI
 @Observable
 final class MobileAccessModel {
     struct PairingCode: Equatable {
+        let payload: String
         let image: NSImage
         let expires: Date
     }
@@ -22,6 +23,7 @@ final class MobileAccessModel {
     var draftAddress: String?
     var draftPort = String(MobileAccessModel.defaultPort)
     private(set) var code: PairingCode?
+    private(set) var codeCopied = false
     private(set) var busy = false
     var error: String?
     var revoking: MobileHostStatusDTO.Device?
@@ -33,6 +35,8 @@ final class MobileAccessModel {
     private var generation: UInt64 = 0
     private var watchTask: Task<Void, Never>?
     private var deviceCountAtCode: Int?
+    private var copiedChangeCount: Int?
+    private var copiedResetTask: Task<Void, Never>?
 
     var hosting: Bool { status?.enabled == true }
 
@@ -55,7 +59,7 @@ final class MobileAccessModel {
         generation &+= 1
         client = nil
         status = nil
-        code = nil
+        clearCode()
         busy = false
         revoking = nil
     }
@@ -98,11 +102,10 @@ final class MobileAccessModel {
         if draftAddress.map(next.addresses.contains) != true {
             draftAddress = next.addresses.first(where: { !$0.contains(":") }) ?? next.addresses.first
         }
-        if !next.online { code = nil }
+        if !next.online { clearCode() }
         if let count = deviceCountAtCode, next.devices.count > count {
             // A phone redeemed the code, which the service has already invalidated.
-            code = nil
-            deviceCountAtCode = nil
+            clearCode()
         }
         if wasHosting != next.enabled { onHostingChange?(next.enabled) }
     }
@@ -131,7 +134,7 @@ final class MobileAccessModel {
         guard let client, !busy else { return }
         let current = generation
         busy = true
-        code = nil
+        clearCode()
         defer { if current == generation { busy = false } }
         do {
             try await client.setMobileEndpoint(endpoint)
@@ -155,21 +158,63 @@ final class MobileAccessModel {
         do {
             let payload = try await client.mobilePairingCode()
             guard current == generation else { return }
-            guard let image = Self.qrImage(payload) else { throw ServiceClientError.invalidResponse }
-            code = PairingCode(image: image, expires: Date().addingTimeInterval(Self.codeLifetime))
+            guard let text = String(data: payload, encoding: .utf8),
+                  let image = Self.qrImage(payload)
+            else { throw ServiceClientError.invalidResponse }
+            clearCopiedPasteboardIfUnchanged()
+            copiedResetTask?.cancel()
+            copiedResetTask = nil
+            codeCopied = false
+            code = PairingCode(
+                payload: text,
+                image: image,
+                expires: Date().addingTimeInterval(Self.codeLifetime)
+            )
             deviceCountAtCode = status?.devices.count
             error = nil
         } catch {
             guard current == generation else { return }
-            code = nil
+            clearCode()
             self.error = Localized.string("settings.mobile.error.code")
             await refresh()
         }
     }
 
+    func copyCode() {
+        guard let payload = code?.payload else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setString(payload, forType: .string) else { return }
+        copiedChangeCount = pasteboard.changeCount
+        codeCopied = true
+        copiedResetTask?.cancel()
+        copiedResetTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.codeCopied = false
+        }
+    }
+
     func expireCode() {
+        clearCode()
+    }
+
+    private func clearCopiedPasteboardIfUnchanged() {
+        guard let copiedChangeCount else { return }
+        self.copiedChangeCount = nil
+        let pasteboard = NSPasteboard.general
+        if pasteboard.changeCount == copiedChangeCount {
+            pasteboard.clearContents()
+        }
+    }
+
+    private func clearCode() {
         code = nil
         deviceCountAtCode = nil
+        copiedResetTask?.cancel()
+        copiedResetTask = nil
+        codeCopied = false
+        clearCopiedPasteboardIfUnchanged()
     }
 
     func revoke(_ device: MobileHostStatusDTO.Device) async {
@@ -227,6 +272,7 @@ final class MobileAccessModel {
 
 struct MobileSettingsTab: View {
     @Bindable var store: SettingsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var model: MobileAccessModel { store.mobile }
 
@@ -249,6 +295,8 @@ struct MobileSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.code != nil)
         .onAppear { model.watch(true) }
         .onDisappear { model.watch(false) }
         .alert(
@@ -312,6 +360,7 @@ struct MobileSettingsTab: View {
                     Button(Localized.string("settings.mobile.apply")) {
                         Task { await model.applyDraft() }
                     }
+                    .liquidGlassButton(prominent: true)
                     .disabled(model.busy || model.draftEndpoint == nil)
                 }
             }
@@ -362,8 +411,9 @@ struct MobileSettingsTab: View {
                         .interpolation(.none)
                         .resizable()
                         .frame(width: 184, height: 184)
-                        .padding(8)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+                        .padding(10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                         .accessibilityLabel(Text(verbatim: Localized.string("settings.mobile.codeLabel")))
                     VStack(alignment: .leading, spacing: 10) {
                         Text(verbatim: Localized.string("settings.mobile.scanHelp"))
@@ -376,17 +426,39 @@ struct MobileSettingsTab: View {
                             ))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
                             .onChange(of: remaining <= 0) { _, expired in
                                 if expired { model.expireCode() }
                             }
                         }
-                        Button(Localized.string("settings.mobile.newCode")) {
-                            Task { await model.newCode() }
+                        AdaptiveGlassContainer(spacing: 8) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    model.copyCode()
+                                } label: {
+                                    Label(
+                                        Localized.string(
+                                            model.codeCopied
+                                                ? "settings.mobile.copiedCode"
+                                                : "settings.mobile.copyCode"
+                                        ),
+                                        systemImage: model.codeCopied ? "checkmark" : "doc.on.doc"
+                                    )
+                                }
+                                .liquidGlassButton()
+                                .disabled(model.busy || !status.online)
+
+                                Button(Localized.string("settings.mobile.newCode")) {
+                                    Task { await model.newCode() }
+                                }
+                                .liquidGlassButton()
+                                .disabled(model.busy || !status.online)
+                            }
                         }
-                        .disabled(model.busy || !status.online)
                     }
                 }
                 .padding(.vertical, 4)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 HStack {
                     Text(verbatim: Localized.string("settings.mobile.pairHelp"))
@@ -396,6 +468,7 @@ struct MobileSettingsTab: View {
                     Button(Localized.string("settings.mobile.showCode")) {
                         Task { await model.newCode() }
                     }
+                    .liquidGlassButton(prominent: true)
                     .disabled(model.busy || !status.online)
                 }
             }
@@ -418,6 +491,7 @@ struct MobileSettingsTab: View {
                         Button(Localized.string("settings.mobile.revoke")) {
                             model.revoking = device
                         }
+                        .liquidGlassButton()
                     }
                 }
             }

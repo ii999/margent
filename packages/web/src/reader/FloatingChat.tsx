@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { Composer } from "./Conversations.js";
 
@@ -49,6 +50,7 @@ export function FloatingChat({
   readonly onOpenEntry: (entry: ConversationSummary) => Promise<void>;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
 
   if (!open) return null;
 
@@ -56,17 +58,21 @@ export function FloatingChat({
     <aside
       aria-label={t("chat.panel")}
       className={cn(
-        "chat-panel fixed right-4 z-35 w-[min(404px,calc(100vw-32px))]",
-        abovePageFoot ? "bottom-15" : "bottom-4",
+        "chat-panel margent-chat-sheet fixed z-35",
+        compact ? "inset-x-3.5" : "right-4 w-[min(404px,calc(100%-32px))]",
+        abovePageFoot ? "bottom-15" : compact ? "bottom-3.5" : "bottom-4",
       )}
     >
-      <GlassSurface radius={20} className="block w-full p-2.5">
+      <GlassSurface
+        radius={compact ? 24 : 20}
+        className={cn("block w-full", compact ? "p-3.5" : "p-2.5")}
+      >
         <div
           className={cn(
             "flex w-full flex-col",
             abovePageFoot
-              ? "max-h-[min(560px,calc(100vh-144px))]"
-              : "max-h-[min(600px,calc(100vh-104px))]",
+              ? "max-h-[min(560px,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-144px))]"
+              : "max-h-[min(600px,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-104px))]",
           )}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 px-1 pb-2">

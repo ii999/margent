@@ -3,6 +3,7 @@ import { DropdownMenu as MenuPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.js";
 import { isOverlayScrollbarTarget } from "./overlay-scrollbar.js";
+import { portalCollisionPadding } from "./preference-select.js";
 
 export const DropdownMenu = MenuPrimitive.Root;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
@@ -10,6 +11,7 @@ export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export function DropdownMenuContent({
   className,
   sideOffset = 6,
+  collisionPadding,
   onPointerDownOutside,
   onInteractOutside,
   ...props
@@ -18,8 +20,9 @@ export function DropdownMenuContent({
     <MenuPrimitive.Portal>
       <MenuPrimitive.Content
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding ?? portalCollisionPadding(10)}
         className={cn(
-          "margent-menu-content z-[70] min-w-48 rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
+          "margent-menu-content z-[70] min-w-48 max-w-[calc(100vw-24px)] max-h-[var(--radix-dropdown-menu-content-available-height,calc(100dvh-24px))] overflow-y-auto overscroll-contain rounded-[14px] border border-[var(--glass-border)] p-1.5 text-[13px] text-ink shadow-[var(--glass-shadow)]",
           className,
         )}
         onPointerDownOutside={(event) => {

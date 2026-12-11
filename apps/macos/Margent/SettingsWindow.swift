@@ -67,14 +67,21 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
+        var styleMask: NSWindow.StyleMask = [.titled, .closable, .resizable]
+        if #available(macOS 26.0, *) {
+            styleMask.insert(.fullSizeContentView)
+        }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 880, height: 640),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: styleMask,
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
         window.titlebarSeparatorStyle = .none
+        if #available(macOS 26.0, *) {
+            window.titlebarAppearsTransparent = true
+        }
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 840, height: 500)
         window.contentViewController = NSHostingController(rootView: SettingsRootView(store: store))
@@ -749,100 +756,38 @@ final class SettingsStore {
 
 private struct SettingsRootView: View {
     @Bindable var store: SettingsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = store.languageRevision
-        VStack(spacing: 0) {
-            // Top segmented navigation strip (zero sidebar).
-            HStack {
-                Picker("", selection: $store.selectedTab) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        Text(verbatim: tab.localizedTitle).tag(tab)
+        Group {
+            if #available(macOS 26.0, *) {
+                tabContent
+                    .safeAreaBar(edge: .top, spacing: 0) {
+                        VStack(spacing: 8) {
+                            segmentedHeader
+                                .padding(.top, 6)
+                            bannersView
+                                .padding(.horizontal, 16)
+                        }
+                        .padding(.bottom, 8)
                     }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 820)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
-
-            Divider()
-
-            if let warning = store.settingsWarning {
-                let messageKey = switch warning {
-                case .pendingVerification: "settings.error.unconfirmed"
-                case .reviewConfirmed: "settings.error.interrupted"
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(verbatim: Localized.string(messageKey))
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Button(Localized.string("action.dismiss")) {
-                        store.settingsWarning = nil
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.10))
-            }
-
-            if let error = store.error {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                    Text(verbatim: error)
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Button(Localized.string("action.dismiss")) {
-                        store.error = nil
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Color.red.opacity(0.08))
-            } else if let notice = store.statusNotice {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Text(verbatim: notice)
-                        .font(.callout)
-                    Spacer()
-                    Button(Localized.string("action.dismiss")) {
-                        store.statusNotice = nil
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Color.green.opacity(0.08))
-            }
-
-            Group {
-                switch store.selectedTab {
-                case .general:
-                    GeneralSettingsTab(store: store)
-                case .models:
-                    ModelsSettingsTab(store: store)
-                case .memory:
-                    MemorySettingsTab(store: store)
-                case .safety:
-                    SafetySettingsTab(store: store)
-                case .insights:
-                    InsightsSettingsTab(store: store)
-                case .mobile:
-                    MobileSettingsTab(store: store)
+            } else {
+                VStack(spacing: 0) {
+                    segmentedHeader
+                        .padding(.top, 12)
+                        .padding(.bottom, 10)
+                    Divider()
+                    bannersView
+                        .padding(.horizontal, 16)
+                        .padding(.top, hasBanners ? 8 : 0)
+                    tabContent
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.settingsWarning)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.error != nil)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.statusNotice != nil)
         .onChange(of: store.selectedTab) { _, _ in
             Task { await store.reloadCurrentTab() }
         }
@@ -876,6 +821,111 @@ private struct SettingsRootView: View {
             )
         }
         .tint(store.accent.swiftUIColor(for: store.theme))
+    }
+
+    private var hasBanners: Bool {
+        store.settingsWarning != nil || store.error != nil || store.statusNotice != nil
+    }
+
+    private var segmentedHeader: some View {
+        HStack {
+            Picker("", selection: $store.selectedTab) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Text(verbatim: tab.localizedTitle).tag(tab)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 820)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var bannersView: some View {
+        if hasBanners {
+            AdaptiveGlassContainer(spacing: 8) {
+                VStack(spacing: 6) {
+                    if let warning = store.settingsWarning {
+                        let messageKey = switch warning {
+                        case .pendingVerification: "settings.error.unconfirmed"
+                        case .reviewConfirmed: "settings.error.interrupted"
+                        }
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(verbatim: Localized.string(messageKey))
+                                .font(.callout)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button(Localized.string("action.dismiss")) {
+                                store.settingsWarning = nil
+                            }
+                            .liquidGlassButton()
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassCard(cornerRadius: 12, tint: .orange.opacity(0.16))
+                    }
+
+                    if let error = store.error {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text(verbatim: error)
+                                .font(.callout)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button(Localized.string("action.dismiss")) {
+                                store.error = nil
+                            }
+                            .liquidGlassButton()
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassCard(cornerRadius: 12, tint: .red.opacity(0.14))
+                    } else if let notice = store.statusNotice {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Text(verbatim: notice)
+                                .font(.callout)
+                            Spacer()
+                            Button(Localized.string("action.dismiss")) {
+                                store.statusNotice = nil
+                            }
+                            .liquidGlassButton()
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassCard(cornerRadius: 12, tint: .green.opacity(0.14))
+                    }
+                }
+            }
+        }
+    }
+
+    private var tabContent: some View {
+        Group {
+            switch store.selectedTab {
+            case .general:
+                GeneralSettingsTab(store: store)
+            case .models:
+                ModelsSettingsTab(store: store)
+            case .memory:
+                MemorySettingsTab(store: store)
+            case .safety:
+                SafetySettingsTab(store: store)
+            case .insights:
+                InsightsSettingsTab(store: store)
+            case .mobile:
+                MobileSettingsTab(store: store)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

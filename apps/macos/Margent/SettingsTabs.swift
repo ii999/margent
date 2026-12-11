@@ -91,35 +91,40 @@ struct GeneralSettingsTab: View {
                 HStack {
                     Text(verbatim: Localized.string("appearance.textSize"))
                     Spacer()
-                    HStack(spacing: 6) {
-                        Button {
-                            let next = DevicePreferences.steppedTextSize(direction: -1)
-                            store.updateDevicePreferences(["textSize": next])
-                        } label: {
-                            Text(verbatim: "A−")
-                                .font(.system(size: 12, weight: .medium))
-                                .frame(width: 30, height: 22)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(store.textSize <= minSize)
-                        .accessibilityLabel(Localized.string("menu.smallerText"))
+                    AdaptiveGlassContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Button {
+                                let next = DevicePreferences.steppedTextSize(direction: -1)
+                                store.updateDevicePreferences(["textSize": next])
+                            } label: {
+                                Text(verbatim: "A−")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .frame(width: 30, height: 22)
+                            }
+                            .liquidGlassButton()
+                            .buttonBorderShape(.capsule)
+                            .disabled(store.textSize <= minSize)
+                            .accessibilityLabel(Localized.string("menu.smallerText"))
 
-                        Text(verbatim: "\(store.textSize) px")
-                            .font(.system(size: 13, weight: .medium).monospacedDigit())
-                            .frame(minWidth: 48)
-                            .multilineTextAlignment(.center)
+                            Text(verbatim: "\(store.textSize) px")
+                                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                                .frame(minWidth: 48)
+                                .multilineTextAlignment(.center)
+                                .contentTransition(.numericText())
 
-                        Button {
-                            let next = DevicePreferences.steppedTextSize(direction: 1)
-                            store.updateDevicePreferences(["textSize": next])
-                        } label: {
-                            Text(verbatim: "A+")
-                                .font(.system(size: 12, weight: .medium))
-                                .frame(width: 30, height: 22)
+                            Button {
+                                let next = DevicePreferences.steppedTextSize(direction: 1)
+                                store.updateDevicePreferences(["textSize": next])
+                            } label: {
+                                Text(verbatim: "A+")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .frame(width: 30, height: 22)
+                            }
+                            .liquidGlassButton()
+                            .buttonBorderShape(.capsule)
+                            .disabled(store.textSize >= maxSize)
+                            .accessibilityLabel(Localized.string("menu.largerText"))
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(store.textSize >= maxSize)
-                        .accessibilityLabel(Localized.string("menu.largerText"))
                     }
                 }
 
@@ -190,8 +195,9 @@ struct GeneralSettingsTab: View {
                         Button(Localized.string("appearance.resetTypography")) {
                             store.updateDevicePreferences(DevicePreferences.defaultTypographyPreferences())
                         }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
+                        .liquidGlassButton()
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                     }
                 }
             }
@@ -252,6 +258,7 @@ struct GeneralSettingsTab: View {
                             guard libraryPath.hasPrefix("/") else { return }
                             NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: libraryPath)])
                         }
+                        .liquidGlassButton()
                     }
                 } else {
                     Text(verbatim: Localized.string("credentials.serviceStarting"))
@@ -260,6 +267,7 @@ struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
     }
 }
 
@@ -353,13 +361,19 @@ struct ModelsSettingsTab: View {
                                     .foregroundStyle(hasKey ? store.accent.swatchColor(for: store.theme) : Color.secondary)
                             }
                             Spacer()
-                            if hasKey {
-                                Button(Localized.string("credentials.remove")) {
-                                    credentials.remove(provider)
+                            AdaptiveGlassContainer(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    if hasKey {
+                                        Button(Localized.string("credentials.remove")) {
+                                            credentials.remove(provider)
+                                        }
+                                        .liquidGlassButton()
+                                    }
+                                    Button(Localized.string(hasKey ? "credentials.replace" : "credentials.add")) {
+                                        credentials.adding = provider
+                                    }
+                                    .liquidGlassButton(prominent: !hasKey)
                                 }
-                            }
-                            Button(Localized.string(hasKey ? "credentials.replace" : "credentials.add")) {
-                                credentials.adding = provider
                             }
                         }
                     }
@@ -396,11 +410,17 @@ struct ModelsSettingsTab: View {
                                     .truncationMode(.middle)
                             }
                             Spacer()
-                            Button(Localized.string("credentials.remove")) {
-                                credentials.remove(endpoint)
-                            }
-                            Button(Localized.string("credentials.endpoint.edit")) {
-                                credentials.editing = EndpointDraft(endpoint: endpoint)
+                            AdaptiveGlassContainer(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Button(Localized.string("credentials.remove")) {
+                                        credentials.remove(endpoint)
+                                    }
+                                    .liquidGlassButton()
+                                    Button(Localized.string("credentials.endpoint.edit")) {
+                                        credentials.editing = EndpointDraft(endpoint: endpoint)
+                                    }
+                                    .liquidGlassButton()
+                                }
                             }
                         }
                     }
@@ -411,6 +431,7 @@ struct ModelsSettingsTab: View {
                     Button(Localized.string("credentials.endpoint.add")) {
                         credentials.editing = EndpointDraft(endpoint: nil)
                     }
+                    .liquidGlassButton()
                     .disabled(credentials.endpoints.count >= ModelEndpoints.limit)
                 }
             } header: {
@@ -418,6 +439,7 @@ struct ModelsSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
     }
 
     private func endpointStatus(_ endpoint: ModelEndpoint, credentials: CredentialsModel) -> String {
@@ -473,6 +495,7 @@ struct MemorySettingsTab: View {
                             }
                         }
                     }
+                    .liquidGlassButton(prominent: true)
                     .disabled(
                         newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || newText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 500
@@ -514,11 +537,17 @@ struct MemorySettingsTab: View {
                                 }
                             }
                             Spacer()
-                            Button(Localized.string("credentials.endpoint.edit")) {
-                                store.editingProfileEntry = entry
-                            }
-                            Button(Localized.string("credentials.remove")) {
-                                Task { await store.deleteProfileEntry(id: entry.id) }
+                            AdaptiveGlassContainer(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Button(Localized.string("credentials.endpoint.edit")) {
+                                        store.editingProfileEntry = entry
+                                    }
+                                    .liquidGlassButton()
+                                    Button(Localized.string("credentials.remove")) {
+                                        Task { await store.deleteProfileEntry(id: entry.id) }
+                                    }
+                                    .liquidGlassButton()
+                                }
                             }
                         }
                         .padding(.vertical, 2)
@@ -548,6 +577,7 @@ struct MemorySettingsTab: View {
                         Button(Localized.string("settings.memory.clearHistory"), role: .destructive) {
                             Task { await store.confirmAndClearHistory() }
                         }
+                        .liquidGlassButton()
                         .disabled(history.explained.isEmpty && history.passages == 0)
                     }
 
@@ -568,6 +598,7 @@ struct MemorySettingsTab: View {
                                 Button(Localized.string("credentials.remove")) {
                                     Task { await store.deleteHistoryRecord(id: item.id) }
                                 }
+                                .liquidGlassButton()
                             }
                         }
                     }
@@ -578,6 +609,7 @@ struct MemorySettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
     }
 
     static func categoryTitle(_ category: String) -> String {
@@ -629,15 +661,19 @@ struct EditProfileEntrySheet: View {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
                 )
-            HStack {
-                Spacer()
-                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(Localized.string("endpoint.save")) {
-                    onSave(category, trimmed)
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack {
+                    Spacer()
+                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                        .liquidGlassButton()
+                        .keyboardShortcut(.cancelAction)
+                    Button(Localized.string("endpoint.save")) {
+                        onSave(category, trimmed)
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty || trimmed.utf16.count > 500)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(trimmed.isEmpty || trimmed.utf16.count > 500)
             }
         }
         .padding(20)
@@ -787,17 +823,22 @@ struct SafetySettingsTab: View {
                                 Button(Localized.string("credentials.remove")) {
                                     store.enqueueSettingsMutation(.removeOwnWriting(path))
                                 }
+                                .liquidGlassButton()
                             }
                         }
                     }
 
-                    HStack {
-                        Spacer()
-                        Button(Localized.string("settings.safety.ownWriting.addFile")) {
-                            Task { await store.addOwnWriting(directories: false) }
-                        }
-                        Button(Localized.string("settings.safety.ownWriting.addFolder")) {
-                            Task { await store.addOwnWriting(directories: true) }
+                    AdaptiveGlassContainer(spacing: 8) {
+                        HStack {
+                            Spacer()
+                            Button(Localized.string("settings.safety.ownWriting.addFile")) {
+                                Task { await store.addOwnWriting(directories: false) }
+                            }
+                            .liquidGlassButton()
+                            Button(Localized.string("settings.safety.ownWriting.addFolder")) {
+                                Task { await store.addOwnWriting(directories: true) }
+                            }
+                            .liquidGlassButton()
                         }
                     }
                 }
@@ -819,6 +860,7 @@ struct SafetySettingsTab: View {
                             Button(Localized.string("settings.insights.refresh")) {
                                 Task { await store.loadSettings() }
                             }
+                            .liquidGlassButton()
                             .disabled(store.isLoading)
                         }
                     }
@@ -826,6 +868,7 @@ struct SafetySettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
     }
 
     private static func tokenTierTitle(_ tier: String) -> String {
@@ -869,13 +912,19 @@ struct InsightsSettingsTab: View {
 
                     Spacer()
 
-                    Button(Localized.string("settings.insights.refresh")) {
-                        Task { await store.loadInsights() }
+                    AdaptiveGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button(Localized.string("settings.insights.refresh")) {
+                                Task { await store.loadInsights() }
+                            }
+                            .liquidGlassButton()
+                            Button(Localized.string("settings.insights.export")) {
+                                Task { await store.exportMeasurements() }
+                            }
+                            .liquidGlassButton()
+                            .disabled(!store.serviceReady)
+                        }
                     }
-                    Button(Localized.string("settings.insights.export")) {
-                        Task { await store.exportMeasurements() }
-                    }
-                    .disabled(!store.serviceReady)
                 }
             }
 
@@ -993,6 +1042,7 @@ struct InsightsSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .liquidGlassScrollEdge(.top)
     }
 
     private static func formatDuration(_ milliseconds: Double?) -> String {

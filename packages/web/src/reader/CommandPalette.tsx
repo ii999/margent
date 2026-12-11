@@ -11,6 +11,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   TypeIcon,
+  XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
@@ -310,7 +311,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] px-4 pt-[14vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] px-3 pt-3 sm:px-4 sm:pt-[min(14dvh,6.5rem)]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -356,12 +357,20 @@ export function CommandPalette({
                 aria-label={t("reader.commandsPlaceholder")}
                 className="w-full min-w-0 border-0 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink3"
               />
-              <kbd className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] text-ink3">
+              <kbd className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] text-ink3 max-sm:hidden">
                 ESC
               </kbd>
+              <button
+                type="button"
+                aria-label={t("action.close")}
+                onClick={onClose}
+                className="relative -mr-1 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-ink2 after:absolute after:-inset-1 after:content-[''] hover:bg-ink/8 hover:text-ink sm:hidden"
+              >
+                <XIcon className="size-4" />
+              </button>
             </GlassInset>
 
-            <div className="max-h-[min(52vh,380px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-1.5">
+            <div className="max-h-[min(52dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-7.5rem),380px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-1.5">
               {filtered.length === 0 ? (
                 <p className="m-0 py-8 text-center text-[13px] text-ink3">
                   {t("reader.commandsEmpty")}

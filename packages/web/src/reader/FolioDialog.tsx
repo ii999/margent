@@ -2,7 +2,7 @@ import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@margent/
 import type { Rule, SourceSummary } from "@margent/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
-import { SegmentedControl, type SegmentedOption } from "../components/ui/segmented.js";
+import { ResponsiveTabBar, type ResponsiveTabOption } from "../components/ui/preference-select.js";
 import { useT } from "../i18n/i18n.js";
 import type { FolioTab } from "../shell.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
@@ -70,10 +70,14 @@ export function FolioDialog({
     }
   }, [open, activeTab]);
 
-  const options: SegmentedOption<FolioTab>[] = [
+  const options: ResponsiveTabOption<FolioTab>[] = [
     {
       value: "patches",
       label: t("patch.layer"),
+      selectLabel:
+        layer.patches.length > 0
+          ? `${t("patch.layer")} (${String(layer.patches.length)})`
+          : t("patch.layer"),
       ...(layer.patches.length > 0
         ? {
             badge: (
@@ -89,6 +93,7 @@ export function FolioDialog({
           {
             value: "detached" as const,
             label: t("patch.detached", { count: detached.size }),
+            selectLabel: t("patch.detached", { count: detached.size }),
           },
         ]
       : []),
@@ -97,12 +102,14 @@ export function FolioDialog({
           {
             value: "rules" as const,
             label: t("rules.button", { count: ruleCount }),
+            selectLabel: t("rules.button", { count: ruleCount }),
           },
         ]
       : []),
     {
       value: "versions",
       label: t("versions.menu"),
+      selectLabel: t("versions.menu"),
     },
   ];
 
@@ -142,16 +149,15 @@ export function FolioDialog({
         <DialogContent
           size="lg"
           closeLabel={t("action.close")}
-          className="h-[min(600px,85vh)] gap-4"
+          className="h-[min(600px,85dvh)] max-[560px]:h-[min(680px,88dvh)] gap-4"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus({ preventScroll: true });
           }}
         >
-          <div className="grid gap-2.5 pr-8">
-            <DialogTitle className="sr-only">{title}</DialogTitle>
-            <SegmentedControl
-              mode="tabs"
+          <div className="grid gap-3">
+            <DialogTitle className="max-[560px]:not-sr-only sr-only">{title}</DialogTitle>
+            <ResponsiveTabBar
               ariaLabel={t("reader.folioTabs")}
               value={activeTab}
               onValueChange={onTabChange}

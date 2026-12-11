@@ -1,0 +1,484 @@
+import type { Chapter } from "@margent/document";
+import type { MeasurementReport, SourceSummary, UsageSummary } from "@margent/protocol";
+import { expect, test, type Page } from "@playwright/test";
+import { library, sourceId, versionId } from "./library.js";
+
+async function stubMobileClient(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: {
+        messageHandlers: {
+          margentConnection: {
+            postMessage: () => Promise.resolve(true),
+          },
+        },
+      },
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = `
+        :root[data-mobile-client] #root {
+          top: 47px !important;
+          bottom: 34px !important;
+          left: 0px !important;
+          right: 0px !important;
+        }
+      `;
+      document.head.appendChild(style);
+    });
+  });
+}
+
+async function selectPassage(page: Page, blockId: string, start: number, end: number) {
+  await page.locator(`[data-block="${blockId}"]`).evaluate(
+    (element, [from, to]) => {
+      const text = element.firstChild;
+      if (text === null) throw new Error("No text node");
+      const range = document.createRange();
+      range.setStart(text, from ?? 0);
+      range.setEnd(text, to ?? 0);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    },
+    [start, end],
+  );
+}
+
+const sampleReport: MeasurementReport = {
+  period: { from: null, to: null },
+  sessions: { count: 3, long: 2, medianLength: 900_000 },
+  willingness: {
+    sessionsWithStart: { count: 2, of: 3, threshold: 0.5, bound: "atLeast" },
+    patchesKept: { count: 7, of: 8, threshold: 0.8, bound: "atLeast" },
+  },
+  reuse: {
+    displayedAgain: { count: 4, of: 7, threshold: 0.4, bound: "atLeast" },
+    opened: { count: 2, of: 7, threshold: 0.2, bound: "atLeast" },
+  },
+  accuracy: {
+    inspected: { count: 1, of: 8, threshold: 0.15, bound: "atMost" },
+    listings: { verified: 2, failed: 0, unverified: 1, pending: 0 },
+  },
+  pace: {
+    ready: { count: 6, of: 7, threshold: 0.75, bound: "atLeast" },
+  },
+  started: { operations: 5, conversations: 2, rules: 1 },
+};
+
+const sampleUsage: UsageSummary = {
+  period: { from: null, to: null },
+  total: { calls: 6, input: 18_400, output: 3_200, cacheRead: 0, cacheWrite: 0, cost: 0.0412 },
+  byOperation: [
+    {
+      operation: "meaning",
+      calls: 4,
+      input: 10_200,
+      output: 1_800,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.0241,
+    },
+    {
+      operation: "conversation",
+      calls: 2,
+      input: 8_200,
+      output: 1_400,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.0171,
+    },
+  ],
+  bySource: [
+    {
+      sourceId,
+      title: "An Unusually Long Monograph Title For Narrow Phone Screens",
+      calls: 6,
+      input: 18_400,
+      output: 3_200,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.0412,
+    },
+  ],
+};
+
+test("narrow iOS library collapses filters into dropdowns, keeps 2-column cover grids, and fits settings at 320px", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await stubMobileClient(page);
+
+  await library(context, [], {
+    kind: "epub",
+    measurementReport: sampleReport,
+    usage: sampleUsage,
+  });
+
+  const makeSource = (
+    id: string,
+    title: string,
+    kind: SourceSummary["kind"],
+    importedAt: number,
+  ): SourceSummary => ({
+    id,
+    versionId,
+    kind,
+    title,
+    authors: ["Source author"],
+    origin: { kind: "path", path: `/tmp/${id}` },
+    importedAt,
+    versionCount: 1,
+    observed: false,
+    trust: "untrusted",
+    trustBasis: "default",
+    fiction: false,
+    fictionBasis: "importer",
+    scan: { state: "complete", flagged: 0 },
+  });
+
+  const entries: SourceSummary[] = [
+    makeSource(sourceId, "First Pocket Edition", "epub", 3_000),
+    makeSource("source0002", "Second Pocket Edition", "epub", 2_000),
+    makeSource("source0003", "Field Notes Markdown", "markdown", 1_000),
+  ];
+
+  await context.route("**/api/library", async (route) => {
+    await route.fulfill({ json: { sources: entries } });
+  });
+
+  await page.goto("/#/");
+  await expect(page.getByRole("link", { name: "First Pocket Edition" })).toBeVisible();
+
+  // Library header has zero horizontal overflow at 320px.
+  const headerOverflow = await page
+    .locator("header")
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(headerOverflow).toBeLessThanOrEqual(0);
+
+  // Medium grid keeps two columns on narrow iPhone viewports instead of collapsing to one huge card.
+  const firstBox = await page
+    .getByRole("listitem")
+    .filter({ hasText: "First Pocket Edition" })
+    .boundingBox();
+  const secondBox = await page
+    .getByRole("listitem")
+    .filter({ hasText: "Second Pocket Edition" })
+    .boundingBox();
+  if (firstBox === null || secondBox === null) throw new Error("Missing library cards");
+  expect(Math.abs(firstBox.y - secondBox.y)).toBeLessThan(4);
+  expect(secondBox.x).toBeGreaterThan(firstBox.x + 100);
+
+  // Filter strip collapses into a dropdown combobox on phones.
+  const filterCombo = page.getByRole("combobox", { name: "Filter library" });
+  await expect(filterCombo).toBeVisible();
+  await filterCombo.click();
+  await page.getByRole("listbox").getByRole("option", { name: "Documents", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Field Notes Markdown" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "First Pocket Edition" })).toHaveCount(0);
+
+  await filterCombo.click();
+  await page.getByRole("listbox").getByRole("option", { name: "All", exact: true }).click();
+  await expect(page.getByRole("link", { name: "First Pocket Edition" })).toBeVisible();
+
+  // Mobile search toggle expands a dedicated search bar and filters in place.
+  await page.getByRole("button", { name: "Search library…" }).click();
+  const searchInput = page.getByRole("searchbox", { name: "Search library…" });
+  await expect(searchInput).toBeVisible();
+  await searchInput.fill("Second");
+  await expect(page.getByRole("link", { name: "Second Pocket Edition" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "First Pocket Edition" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("link", { name: "First Pocket Edition" })).toBeVisible();
+
+  // Display options opens as a bottom sheet and keeps open while picking from dropdown portals.
+  await page.getByRole("button", { name: "Display options" }).click();
+  const displaySheet = page.getByRole("dialog", { name: "Display options" });
+  await expect(displaySheet).toBeVisible();
+  await displaySheet.getByRole("combobox", { name: "Sort by" }).click();
+  await page.getByRole("listbox").getByRole("option", { name: "Title", exact: true }).click();
+  await expect(displaySheet).toBeVisible();
+  await displaySheet.getByRole("button", { name: "Close" }).click();
+  await expect(displaySheet).toHaveCount(0);
+
+  // Settings opens as a bottom sheet, uses a dropdown section switcher, and does not overflow horizontally.
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+
+  const sectionCombo = settings.getByRole("combobox", { name: "Settings" });
+  await expect(sectionCombo).toBeVisible();
+
+  const fontCombo = settings.getByRole("combobox", { name: "Font" });
+  await fontCombo.click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: /Charter/u })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("data-font-family", "charter");
+
+  for (const section of ["Models & Privacy", "Memory", "Budget & Safety", "Insights & Usage"]) {
+    await sectionCombo.click();
+    await page.getByRole("listbox").getByRole("option", { name: section, exact: true }).click();
+    const overflowX = await settings.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflowX).toBeLessThanOrEqual(1);
+  }
+
+  await expect(settings.getByRole("table", { name: "By document" })).toContainText(
+    "An Unusually Long Monograph Title For Narrow Phone Screens",
+  );
+});
+
+test("narrow iOS reader condenses toolbar and selection actions and clamps overlays to safe-area bounds", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await stubMobileClient(page);
+
+  const chapterTwo: Chapter = {
+    id: "two",
+    title: "Second chapter",
+    path: "docs/second.md",
+    blocks: [
+      {
+        id: "two-p0",
+        type: "paragraph",
+        content: [{ type: "text", text: "Second file in a markdown set." }],
+      },
+    ],
+  };
+
+  await library(context, [], {
+    kind: "markdownSet",
+    otherChapters: [chapterTwo],
+  });
+
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  const rootBox = await page.locator("#root").boundingBox();
+  if (rootBox === null) throw new Error("Missing #root");
+  expect(rootBox.y).toBe(47);
+
+  // Reader header stays strictly within 320px without horizontal clipping or overflow.
+  const headerMetrics = await page.locator("header").evaluate((el) => ({
+    overflow: el.scrollWidth - el.clientWidth,
+    right: el.getBoundingClientRect().right,
+  }));
+  expect(headerMetrics.overflow).toBeLessThanOrEqual(0);
+  expect(headerMetrics.right).toBeLessThanOrEqual(320);
+
+  // Appearance opens as a bottom sheet inside safe-area bounds and updates dropdown settings cleanly.
+  await page.getByRole("button", { name: "Theme" }).click();
+  const appearance = page.getByRole("dialog", { name: "Theme" });
+  await expect(appearance).toBeVisible();
+  const appearanceBox = await appearance.boundingBox();
+  if (appearanceBox === null) throw new Error("Missing Appearance sheet");
+  expect(appearanceBox.y + appearanceBox.height).toBeLessThanOrEqual(rootBox.y + rootBox.height);
+
+  await appearance.getByRole("combobox", { name: "Line spacing" }).click();
+  await page.getByRole("listbox").getByRole("option", { name: "1.8", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-line-height", "relaxed");
+  await expect(appearance).toBeVisible();
+  await appearance.getByRole("button", { name: "Close" }).click();
+  await expect(appearance).toHaveCount(0);
+
+  // More tools menu exposes Find in document and Folio sections cleanly.
+  await page.getByRole("button", { name: "More tools" }).click();
+  await page.getByRole("menuitem", { name: "Find in document" }).click();
+  const findDialog = page.getByRole("dialog", { name: "Find in document" });
+  await expect(findDialog).toBeVisible();
+  const findBox = await findDialog.boundingBox();
+  if (findBox === null) throw new Error("Missing Find dialog");
+  expect(findBox.y).toBeGreaterThanOrEqual(rootBox.y);
+  await findDialog.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("button", { name: "More tools" }).click();
+  await page.getByRole("menuitem", { name: /Rules/u }).click();
+  const folio = page.getByRole("dialog");
+  await expect(folio).toBeVisible();
+  const folioCombo = folio.getByRole("combobox");
+  await folioCombo.click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: /Versions/u })
+    .click();
+  expect(await folio.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await folio.getByRole("button", { name: "Close" }).click();
+  await expect(folio).toHaveCount(0);
+
+  // Selection pill clamps within #root safe-area bounds and folds extra actions into More actions.
+  await selectPassage(page, "p0", 0, 22);
+  const pill = page.getByRole("toolbar", { name: "Actions for the selection" });
+  await expect(pill).toBeVisible();
+  const pillBox = await pill.boundingBox();
+  if (pillBox === null) throw new Error("Missing selection pill");
+  expect(pillBox.x).toBeGreaterThanOrEqual(rootBox.x);
+  expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(rootBox.x + rootBox.width);
+  expect(pillBox.y).toBeGreaterThanOrEqual(rootBox.y);
+
+  await pill.getByRole("button", { name: "More actions" }).click();
+  const moreMenu = page.getByRole("menu");
+  await expect(moreMenu.getByRole("menuitem", { name: "Example" })).toBeVisible();
+  await moreMenu.getByRole("menuitem", { name: "Make a rule" }).click();
+  const ruleSheet = page.getByRole("dialog", { name: "Make a rule" });
+  await expect(ruleSheet).toBeVisible();
+  const ruleBox = await ruleSheet.boundingBox();
+  if (ruleBox === null) throw new Error("Missing Make a rule sheet");
+  expect(ruleBox.x).toBeGreaterThanOrEqual(rootBox.x);
+  expect(ruleBox.x + ruleBox.width).toBeLessThanOrEqual(rootBox.x + rootBox.width);
+});
+
+test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode and compact sheets drag to dismiss", async ({
+  page,
+  context,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await library(context);
+
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  // Floating reader chrome renders via glisse Glass primitives.
+  await expect(page.locator("header .lg-glass.margent-glass-pill").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Theme" }).click();
+  const appearance = page.getByRole("dialog", { name: "Theme" });
+  await expect(appearance.locator(".lg-segmented").first()).toBeVisible();
+
+  // Selecting Sepia under OS dark mode keeps sepia ink foreground rather than dark-mode white.
+  await appearance
+    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radio", { name: "Sepia" })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "sepia");
+  const lgForeground = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--lg-foreground").trim(),
+  );
+  expect(lgForeground).toBe("#342a1e");
+
+  // Switch to compact mobile viewport and test bottom-sheet drag snap-back and drag-to-dismiss.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(appearance.locator("[data-sheet-grabber]")).toBeVisible();
+  const grabberBox = await appearance.locator("[data-sheet-grabber]").boundingBox();
+  if (grabberBox === null) throw new Error("Missing sheet grabber");
+  const startX = grabberBox.x + grabberBox.width / 2;
+  const startY = grabberBox.y + grabberBox.height / 2;
+
+  // Short drag snaps back without dismissing.
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY + 24, { steps: 4 });
+  await page.mouse.up();
+  await expect(appearance).toBeVisible();
+
+  // Deep downward drag dismisses the bottom sheet.
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY + 260, { steps: 8 });
+  await page.mouse.up();
+  await expect(appearance).toHaveCount(0);
+});
+
+test("native iOS reader chrome hides web bars, toggles on neutral prose taps, and auto-hides on page turns and scrolling", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => {
+    const events: string[] = [];
+    Object.assign(window, {
+      __margentIOSChrome: true,
+      __iosChromeEvents: events,
+    });
+    Object.defineProperty(window, "webkit", {
+      value: {
+        messageHandlers: {
+          margentConnection: {
+            postMessage: () => Promise.resolve(true),
+          },
+          margentIOS: {
+            postMessage: (msg: { event?: string; screen?: string }) => {
+              if (typeof msg.event === "string") events.push(msg.event);
+              return Promise.resolve(true);
+            },
+          },
+        },
+      },
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = `
+        :root[data-mobile-client] #root {
+          top: 59px !important;
+          bottom: 34px !important;
+          left: 0px !important;
+          right: 0px !important;
+        }
+      `;
+      document.head.appendChild(style);
+    });
+  });
+
+  await library(context, [], { kind: "epub" });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  // Web header and web pagination footer are omitted when native iOS Liquid Glass chrome is active.
+  await expect(page.locator("header")).toHaveCount(0);
+  await expect(page.locator(".page-foot")).toHaveCount(0);
+
+  // Edge page-turn strips stay strictly inside the 44px horizontal margin so prose is unobstructed.
+  const nextEdge = page.getByRole("button", { name: "Next page" });
+  const edgeBox = await nextEdge.boundingBox();
+  if (edgeBox === null) throw new Error("Missing next page edge");
+  expect(edgeBox.width).toBe(44);
+
+  const readEvents = () =>
+    page.evaluate(() => [
+      ...(window as unknown as { __iosChromeEvents: string[] }).__iosChromeEvents,
+    ]);
+  const clearEvents = () =>
+    page.evaluate(() => {
+      (window as unknown as { __iosChromeEvents: string[] }).__iosChromeEvents.length = 0;
+    });
+  await clearEvents();
+
+  // A clean single tap on neutral reading prose toggles native iOS chrome visibility.
+  await page.locator('[data-block="p0"]').click({ position: { x: 120, y: 24 } });
+  await expect.poll(readEvents).toEqual(["toggleReaderChrome"]);
+  await clearEvents();
+
+  // Clicking the right page-turn edge turns the page and hides chrome without toggling it back on.
+  await nextEdge.click();
+  await expect.poll(readEvents).toEqual(["hideReaderChrome"]);
+  await clearEvents();
+
+  // Tapping while a selection is active dismisses the selection without toggling chrome.
+  const visibleBlocks = page.locator(".doc [data-block]:not(.off-page)");
+  const visibleBlockId = await visibleBlocks.first().getAttribute("data-block");
+  if (!visibleBlockId) throw new Error("Missing visible block");
+  await selectPassage(page, visibleBlockId, 0, 18);
+  await expect(page.getByRole("toolbar", { name: "Actions for the selection" })).toBeVisible();
+  await visibleBlocks.nth(2).click({ position: { x: 140, y: 40 } });
+  await page.waitForTimeout(50);
+  expect(await readEvents()).toEqual([]);
+
+  // Switching to scroll mode and scrolling past 12px hides the chrome immediately.
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        margent?: { dispatchAction?: (action: { type: string; view: string }) => void };
+      }
+    ).margent?.dispatchAction?.({ type: "setView", view: "scroll" });
+  });
+  await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  await clearEvents();
+  await page.locator(".reader-scroll").evaluate((el) => {
+    el.scrollTop = 80;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect.poll(readEvents).toEqual(["hideReaderChrome"]);
+});

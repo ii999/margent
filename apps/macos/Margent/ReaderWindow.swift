@@ -206,6 +206,11 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         indexModel.syncAppearance(theme: theme, accent: accent)
         if #available(macOS 26.0, *) {
             libraryImportItem?.backgroundTintColor = accent.toolbarTintNSColor(for: theme)
+            if case .reader(let reader) = chromeState {
+                readerChatItem?.backgroundTintColor = reader.chatOpen
+                    ? accent.toolbarTintNSColor(for: theme)
+                    : nil
+            }
         }
     }
 
@@ -338,6 +343,11 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 systemSymbolName: chatSymbol,
                 accessibilityDescription: Localized.string("toolbar.chat")
             )
+            if #available(macOS 26.0, *) {
+                readerChatItem?.backgroundTintColor = reader.chatOpen
+                    ? AccentColorChoice.current.toolbarTintNSColor(for: .current)
+                    : nil
+            }
         }
     }
 
@@ -357,23 +367,28 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 .libraryFilter,
                 .flexibleSpace,
                 .librarySearch,
+                .space,
                 .libraryDisplay,
-                .libraryImport,
                 .librarySettings,
+                .space,
+                .libraryImport,
             ]
         case .reader:
             [
                 .readerBack,
                 .readerGoBack,
+                .space,
                 .readerContents,
                 .readerAppearance,
                 .flexibleSpace,
                 .readerFilePicker,
                 .flexibleSpace,
                 .readerDetached,
+                .space,
                 .readerPatches,
                 .readerRules,
                 .readerVersions,
+                .space,
                 .readerChat,
                 .readerCommands,
             ]
@@ -428,6 +443,9 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             group.label = Localized.string("toolbar.filter")
             group.paletteLabel = Localized.string("toolbar.filter")
             group.selectedIndex = 0
+            if #available(macOS 27.0, *) {
+                group.role = .tabs
+            }
             libraryFilterGroup = group
             return group
 
@@ -532,7 +550,12 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             item.toolTip = label
             let button = NSButton(title: "", target: self, action: #selector(toggleFilePicker(_:)))
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.bezelStyle = .toolbar
+            if #available(macOS 26.0, *) {
+                button.bezelStyle = .glass
+                button.borderShape = .capsule
+            } else {
+                button.bezelStyle = .toolbar
+            }
             button.font = .systemFont(ofSize: 12.5, weight: .medium)
             button.lineBreakMode = .byTruncatingTail
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

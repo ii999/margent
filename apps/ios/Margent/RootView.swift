@@ -5,6 +5,7 @@ import WebKit
 /// themselves are managed in a sheet that the web core's Settings and the connection screens open.
 struct RootView: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -16,9 +17,12 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.3), value: model.session?.desktop.pin)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.session?.desktop.pin)
         .sheet(isPresented: $model.showingComputers) {
             ComputersSheet(model: model)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
         }
         .modifier(NoticeAlert(model: model))
     }
@@ -87,6 +91,7 @@ private struct NoticeAlert: ViewModifier {
 /// Presents the scanner and the pairing outcomes from whichever screen started pairing.
 private struct PairingFlow: ViewModifier {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -95,6 +100,7 @@ private struct PairingFlow: ViewModifier {
                     onScan: { payload in Task { await model.scanned(payload) } },
                     onCancel: { model.scanning = false }
                 )
+                .presentationCornerRadius(28)
             }
             .alert(
                 L("pair.problem.title"),
@@ -122,11 +128,16 @@ private struct PairingFlow: ViewModifier {
                 Text(verbatim: String(format: L("pair.identity.body"), choice.previous.name))
             }
             .overlay {
-                if model.pairing {
-                    ProgressView(L("pair.inProgress"))
-                        .padding(20)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                AdaptiveGlassContainer {
+                    if model.pairing {
+                        ProgressView(L("pair.inProgress"))
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 20)
+                            .liquidGlassCard(cornerRadius: 20)
+                            .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                    }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.pairing)
             }
     }
 }
@@ -138,22 +149,56 @@ private struct WelcomeScreen: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            VStack(spacing: 18) {
-                Image(systemName: "book.closed")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(.tint)
-                Text(verbatim: "Margent")
-                    .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                Text(verbatim: L("welcome.body"))
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 340)
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 24) {
+                Spacer(minLength: 16)
+                hero
+                Spacer(minLength: 16)
+                actions
+                    .padding(.bottom, 24)
             }
-            Spacer()
-            VStack(spacing: 12) {
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            ScrollView {
+                VStack(spacing: 28) {
+                    hero
+                        .padding(.top, 28)
+                    actions
+                        .padding(.bottom, 24)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
+        .modifier(PairingFlow(model: model))
+    }
+
+    private var hero: some View {
+        VStack(spacing: 18) {
+            AdaptiveGlassContainer {
+                Image(systemName: "book.closed")
+                    .font(.system(size: 42, weight: .light))
+                    .foregroundStyle(.tint)
+                    .frame(width: 92, height: 92)
+                    .interactiveLiquidGlassCircle()
+            }
+            Text(verbatim: "Margent")
+                .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(verbatim: L("welcome.body"))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 12) {
+            AdaptiveGlassContainer {
                 Button {
                     model.scanning = true
                 } label: {
@@ -162,20 +207,16 @@ private struct WelcomeScreen: View {
                         .frame(maxWidth: 340)
                         .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassButton(prominent: true)
+                .buttonBorderShape(.capsule)
                 .disabled(model.pairing)
-                Text(verbatim: L("welcome.footer"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 340)
             }
-            .padding(.bottom, 24)
+            Text(verbatim: L("welcome.footer"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
         }
-        .padding(.horizontal, 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
-        .modifier(PairingFlow(model: model))
     }
 }
 
@@ -208,6 +249,9 @@ private struct ComputersSheet: View {
             }
             .navigationTitle(Text(verbatim: L("desktops.title")))
             .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .liquidGlassScrollEdge(.top)
+            .sensoryFeedback(.selection, trigger: model.session?.desktop.pin)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("action.done")) { model.showingComputers = false }
@@ -238,36 +282,71 @@ private struct ComputersSheet: View {
 
     private func row(_ desktop: PairedDesktop) -> some View {
         let current = model.session?.desktop.pin == desktop.pin
-        return Button {
-            Task { await model.switchTo(desktop) }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "desktopcomputer")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: desktop.name).foregroundStyle(.primary)
-                    Text(verbatim: desktop.endpoint.displayHost)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if current {
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
+        return HStack(spacing: 10) {
+            Button {
+                Task { await model.switchTo(desktop) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "desktopcomputer")
+                        .font(.title3)
                         .foregroundStyle(.tint)
-                        .accessibilityLabel(Text(verbatim: L("desktops.current")))
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: desktop.name)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        Text(verbatim: desktop.endpoint.displayHost)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 6)
+                    if current {
+                        Image(systemName: "checkmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel(Text(verbatim: L("desktops.current")))
+                    }
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Menu {
+                Button {
+                    newName = desktop.name
+                    renaming = desktop
+                } label: {
+                    Label(L("desktops.rename"), systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    forgetting = desktop
+                } label: {
+                    Label(L("desktops.forget"), systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 36, minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text(verbatim: desktop.name))
         }
-        .buttonStyle(.plain)
-        .swipeActions {
-            Button(L("desktops.forget"), role: .destructive) { forgetting = desktop }
-            Button(L("desktops.rename")) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                forgetting = desktop
+            } label: {
+                Label(L("desktops.forget"), systemImage: "trash")
+            }
+            Button {
                 newName = desktop.name
                 renaming = desktop
+            } label: {
+                Label(L("desktops.rename"), systemImage: "pencil")
             }
         }
         .contextMenu {
@@ -293,6 +372,7 @@ private struct ComputersSheet: View {
 private struct ReaderScreen: View {
     let session: ReaderSession
     let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -304,6 +384,7 @@ private struct ReaderScreen: View {
                 .ignoresSafeArea()
             status
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: session.phase == .live)
     }
 
     @ViewBuilder
@@ -318,7 +399,11 @@ private struct ReaderScreen: View {
                 }
             }
         case .live:
-            EmptyView()
+            if #available(iOS 26.0, *) {
+                IOSChromeOverlay(session: session, model: model)
+            } else {
+                EmptyView()
+            }
         case .unreachable:
             ConnectionScreen(model: model) {
                 ContentUnavailableView {
@@ -330,10 +415,20 @@ private struct ReaderScreen: View {
                 } description: {
                     Text(verbatim: session.localNetworkDenied ? L("network.denied") : L("reader.unreachable.body"))
                 } actions: {
-                    if session.localNetworkDenied {
-                        Button(L("action.openSettings"), action: openSettings).buttonStyle(.borderedProminent)
+                    AdaptiveGlassContainer(spacing: 10) {
+                        if session.localNetworkDenied {
+                            Button(L("action.openSettings"), action: openSettings)
+                                .liquidGlassButton(prominent: true)
+                                .buttonBorderShape(.capsule)
+                            Button(L("action.retry")) { session.retry() }
+                                .liquidGlassButton()
+                                .buttonBorderShape(.capsule)
+                        } else {
+                            Button(L("action.retry")) { session.retry() }
+                                .liquidGlassButton(prominent: true)
+                                .buttonBorderShape(.capsule)
+                        }
                     }
-                    Button(L("action.retry")) { session.retry() }
                 }
             }
         case .incompatible(let target):
@@ -347,7 +442,11 @@ private struct ReaderScreen: View {
                 } description: {
                     Text(verbatim: RootView.updateMessage(target))
                 } actions: {
-                    Button(L("update.check")) { session.retry() }
+                    AdaptiveGlassContainer {
+                        Button(L("update.check")) { session.retry() }
+                            .liquidGlassButton(prominent: true)
+                            .buttonBorderShape(.capsule)
+                    }
                 }
             }
         case .failed:
@@ -361,7 +460,11 @@ private struct ReaderScreen: View {
                 } description: {
                     Text(verbatim: L("reader.failed.body"))
                 } actions: {
-                    Button(L("action.retry")) { session.retry() }
+                    AdaptiveGlassContainer {
+                        Button(L("action.retry")) { session.retry() }
+                            .liquidGlassButton(prominent: true)
+                            .buttonBorderShape(.capsule)
+                    }
                 }
             }
         case .identityChanged:
@@ -375,7 +478,11 @@ private struct ReaderScreen: View {
                 } description: {
                     Text(verbatim: String(format: L("reader.identity.body"), session.desktop.endpoint.displayHost))
                 } actions: {
-                    Button(L("action.retry")) { session.retry() }
+                    AdaptiveGlassContainer {
+                        Button(L("action.retry")) { session.retry() }
+                            .liquidGlassButton(prominent: true)
+                            .buttonBorderShape(.capsule)
+                    }
                 }
             }
         }
@@ -389,20 +496,37 @@ private struct ConnectionScreen<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if #available(iOS 26.0, *) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaBar(edge: .top, alignment: .trailing) {
+                        computersButton
+                    }
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, alignment: .trailing) {
+                        computersButton
+                    }
+            }
+        }
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private var computersButton: some View {
+        AdaptiveGlassContainer {
             Button {
                 model.showingComputers = true
             } label: {
                 Label(L("desktops.title"), systemImage: "desktopcomputer")
             }
-            .buttonStyle(.bordered)
+            .liquidGlassButton()
             .buttonBorderShape(.capsule)
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
         }
-        .background(Color(uiColor: .systemBackground))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 }
 
@@ -431,5 +555,79 @@ private struct ReaderWebContainer: UIViewRepresentable {
             webView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: host.bottomAnchor),
         ])
+    }
+}
+
+// MARK: - Shared iOS 26+ Liquid Glass Adaptation Helpers
+
+struct AdaptiveGlassContainer<Content: View>: View {
+    var spacing: CGFloat?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func liquidGlassButton(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                buttonStyle(.glassProminent)
+            } else {
+                buttonStyle(.glass)
+            }
+        } else {
+            if prominent {
+                buttonStyle(.borderedProminent)
+            } else {
+                buttonStyle(.bordered)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassScrollEdge(_ edges: Edge.Set = .top) -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassCard(cornerRadius: CGFloat = 20) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+                .glassEffectTransition(.materialize)
+        } else {
+            background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassCapsule() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: .capsule)
+                .glassEffectTransition(.materialize)
+        } else {
+            background(.regularMaterial, in: Capsule(style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    func interactiveLiquidGlassCircle() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            background(.tint.opacity(0.10), in: Circle())
+        }
     }
 }

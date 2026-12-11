@@ -7,6 +7,7 @@ struct PairingScanner: View {
     let onScan: (Data) -> Void
     let onCancel: () -> Void
     @State private var access = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var scanFeedbackCount = 0
 
     var body: some View {
         NavigationStack {
@@ -15,14 +16,16 @@ struct PairingScanner: View {
                     unavailable
                 } else if access == .authorized {
                     ZStack(alignment: .bottom) {
-                        CodeScanner(onScan: onScan).ignoresSafeArea(edges: .bottom)
-                        Text(verbatim: L("scan.help"))
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .padding(24)
+                        CodeScanner(onScan: deliverScan).ignoresSafeArea(edges: .bottom)
+                        AdaptiveGlassContainer {
+                            Text(verbatim: L("scan.help"))
+                                .font(.callout)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 11)
+                                .liquidGlassCapsule()
+                        }
+                        .padding(24)
                     }
                 } else if access == .notDetermined {
                     ProgressView()
@@ -32,19 +35,15 @@ struct PairingScanner: View {
             }
             .navigationTitle(Text(verbatim: L("scan.title")))
             .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.success, trigger: scanFeedbackCount)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L("action.cancel"), action: onCancel)
                 }
-                #if DEBUG
                 ToolbarItem(placement: .primaryAction) {
-                    // Development builds accept a code from the clipboard, which the simulator
-                    // can receive with `xcrun simctl pbcopy`.
-                    Button(L("scan.paste")) {
-                        if let text = UIPasteboard.general.string { onScan(Data(text.utf8)) }
-                    }
+                    Button(L("scan.paste"), action: pasteFromClipboard)
+                        .keyboardShortcut("v", modifiers: .command)
                 }
-                #endif
             }
         }
         .task {
@@ -65,12 +64,37 @@ struct PairingScanner: View {
         } description: {
             Text(verbatim: DataScannerViewController.isSupported ? L("scan.camera.denied") : L("scan.camera.unsupported"))
         } actions: {
-            if DataScannerViewController.isSupported {
-                Button(L("action.openSettings")) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            AdaptiveGlassContainer(spacing: 10) {
+                if DataScannerViewController.isSupported {
+                    Button(L("action.openSettings")) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .buttonBorderShape(.capsule)
+                    Button(action: pasteFromClipboard) {
+                        Label(L("scan.paste"), systemImage: "doc.on.clipboard")
+                    }
+                    .liquidGlassButton()
+                    .buttonBorderShape(.capsule)
+                } else {
+                    Button(action: pasteFromClipboard) {
+                        Label(L("scan.paste"), systemImage: "doc.on.clipboard")
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .buttonBorderShape(.capsule)
                 }
-                .buttonStyle(.borderedProminent)
             }
+        }
+    }
+
+    private func deliverScan(_ payload: Data) {
+        scanFeedbackCount &+= 1
+        onScan(payload)
+    }
+
+    private func pasteFromClipboard() {
+        if let text = UIPasteboard.general.string {
+            deliverScan(Data(text.utf8))
         }
     }
 }

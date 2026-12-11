@@ -7,6 +7,7 @@ import {
   type Patch,
 } from "@margent/document";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { GlassPill, GlassSurface } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 
@@ -525,11 +526,11 @@ export function ReadingScrubber({
           aria-hidden="true"
           data-scrubber-thumb=""
           className={cn(
-            "pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-paper bg-accent shadow-[0_1px_4px_rgb(0_0_0/28%)] transition-[transform,opacity] duration-150",
+            "scrubber-glass-thumb pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[transform,opacity] duration-150",
             active
               ? dragging
-                ? "size-[14px] scale-105 opacity-100"
-                : "size-[12px] opacity-100"
+                ? "size-[15px] scale-110 opacity-100"
+                : "size-[12.5px] opacity-100"
               : "size-[10px] scale-75 opacity-0",
           )}
           style={{ top: `${String(progress * 100)}%` }}
@@ -540,18 +541,13 @@ export function ReadingScrubber({
         <div
           aria-hidden="true"
           data-scrubber-tooltip=""
-          className={cn(
-            "pointer-events-none absolute right-full mr-2 -translate-y-1/2 border border-line bg-surface/95 text-[11.5px] text-ink shadow-[var(--card-shadow)] backdrop-blur-md",
-            hasMarkerPreview
-              ? "w-56 rounded-[12px] px-3 py-2 leading-snug"
-              : "flex items-center gap-1.5 rounded-full px-2.5 py-1 leading-none font-medium whitespace-nowrap tabular-nums",
-          )}
+          className="pointer-events-none absolute right-full mr-2 -translate-y-1/2 text-[11.5px] text-ink"
           style={{
             top: `clamp(${tooltipInset}, ${String(indicatorRatio * 100)}%, calc(100% - ${tooltipInset}))`,
           }}
         >
           {hasMarkerPreview ? (
-            <>
+            <GlassSurface radius={14} className="block w-56 px-3 py-2 leading-snug">
               <div className="flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums">
                 <span>{percent}%</span>
                 {previewChapter !== undefined && previewChapter !== "" && (
@@ -596,14 +592,14 @@ export function ReadingScrubber({
                   <div className="text-[10.5px] text-ink3">{t("reader.scrubberJumpHint")}</div>
                 )}
               </div>
-            </>
+            </GlassSurface>
           ) : (
-            <>
+            <GlassPill className="gap-1.5 px-2.5 py-1 leading-none font-medium whitespace-nowrap tabular-nums">
               <span>{percent}%</span>
               {previewChapter !== undefined && previewChapter !== "" && (
                 <span className="max-w-44 truncate text-ink2">{previewChapter}</span>
               )}
-            </>
+            </GlassPill>
           )}
         </div>
       )}

@@ -8,6 +8,7 @@ import {
 } from "@margent/document";
 import type { FlaggedPassage } from "@margent/protocol";
 import type { Translator } from "../i18n/i18n.js";
+import { placeTopLayerPopover } from "../lib/compact.js";
 import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
 import { renderChapter, type RenderContext } from "./render.js";
@@ -342,8 +343,9 @@ export function decorateChapter(
         const rect = (first ?? element).getBoundingClientRect();
         popup.showPopover();
         view.measure?.(patch, "open");
-        popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
-        popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
+        const { left, top } = placeTopLayerPopover(popup, rect);
+        popup.style.left = `${String(left)}px`;
+        popup.style.top = `${String(top)}px`;
       };
     }
     if (decoration.type === "gloss") {
@@ -399,13 +401,8 @@ export function decorateChapter(
       const openCard = () => {
         const rect = (last ?? short).getBoundingClientRect();
         card.showPopover();
-        const height = card.offsetHeight;
-        // The card opens below the term, or above it where the window has no room below, so
-        // that it never covers the term.
-        const below = rect.bottom + 8;
-        const top =
-          below + height + 12 <= window.innerHeight ? below : Math.max(12, rect.top - height - 8);
-        card.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - card.offsetWidth - 12)))}px`;
+        const { left, top } = placeTopLayerPopover(card, rect);
+        card.style.left = `${String(left)}px`;
         card.style.top = `${String(top)}px`;
         view.glosses?.opened(patch.id);
         view.measure?.(patch, "open");
@@ -597,8 +594,9 @@ export function decorateChapter(
         event.stopPropagation();
         const rect = warn.getBoundingClientRect();
         popup.showPopover();
-        popup.style.left = `${String(Math.max(12, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 12)))}px`;
-        popup.style.top = `${String(Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popup.offsetHeight - 12)))}px`;
+        const { left, top } = placeTopLayerPopover(popup, rect);
+        popup.style.left = `${String(left)}px`;
+        popup.style.top = `${String(top)}px`;
       },
       { signal: lifecycle.signal },
     );

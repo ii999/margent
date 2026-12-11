@@ -191,6 +191,10 @@ export function App() {
     margent.preferencesChanged = (changed) => {
       setPreferenceState((current) => ({ ...current, ...changed }));
     };
+    margent.applyPreferences = (changed) => {
+      setPreferenceState((current) => ({ ...current, ...changed }));
+      void shell.setPreferences(changed);
+    };
     shell.preferences().then(
       (loaded) => {
         setPreferenceState((current) => ({ ...loaded, ...current }));
@@ -216,6 +220,7 @@ export function App() {
     publishThemeColor(document);
     if (shell.usesWindowsChrome) document.documentElement.dataset["windowsReader"] = "";
     if (shell.isMobileClient) document.documentElement.dataset["mobileClient"] = "";
+    if (shell.usesIOSChrome) document.documentElement.dataset["iosChrome"] = "";
     applyTypographyToRoot(document.documentElement, preferences, shell.usesWindowsChrome);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
@@ -241,7 +246,13 @@ export function App() {
   return (
     <TranslatorProvider value={t}>
       {connection.mobileHost && connectionState !== "connected" && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]">
+        <div
+          className={
+            shell.usesIOSChrome
+              ? "pointer-events-none fixed inset-x-4 bottom-[max(4.5rem,calc(env(safe-area-inset-bottom)+3.75rem))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
+              : "pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
+          }
+        >
           <ConnectionNotice state={connectionState} />
         </div>
       )}

@@ -121,15 +121,19 @@ struct AddCredentialView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            HStack {
-                Spacer()
-                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(Localized.string(needsAgreement ? "notice.agree" : "credentials.add")) {
-                    onAdd(trimmedKey)
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack {
+                    Spacer()
+                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                        .liquidGlassButton()
+                        .keyboardShortcut(.cancelAction)
+                    Button(Localized.string(needsAgreement ? "notice.agree" : "credentials.add")) {
+                        onAdd(trimmedKey)
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmedKey.isEmpty || trimmedKey.utf16.count > ModelCredentials.maximumKeyLength)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(trimmedKey.isEmpty || trimmedKey.utf16.count > ModelCredentials.maximumKeyLength)
             }
         }
         .padding(20)
@@ -236,6 +240,7 @@ struct EndpointForm: View {
             }
             .textFieldStyle(.roundedBorder)
             Button(Localized.string("endpoint.model.add")) { models.append(ModelRow()) }
+                .liquidGlassButton()
                 .disabled(models.count >= 50)
             ForEach(messages(for: problems), id: \.self) { message in
                 Text(verbatim: message)
@@ -254,15 +259,19 @@ struct EndpointForm: View {
                 }
                 .frame(minHeight: 160)
             }
-            HStack {
-                Spacer()
-                Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(Localized.string(needsAgreement ? "endpoint.agreeAndSave" : "endpoint.save")) {
-                    onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement)
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack {
+                    Spacer()
+                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                        .liquidGlassButton()
+                        .keyboardShortcut(.cancelAction)
+                    Button(Localized.string(needsAgreement ? "endpoint.agreeAndSave" : "endpoint.save")) {
+                        onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement)
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!problems.isEmpty || keyMissing || keyTooLong)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!problems.isEmpty || keyMissing || keyTooLong)
             }
         }
         .padding(20)

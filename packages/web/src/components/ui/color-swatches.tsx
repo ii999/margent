@@ -1,4 +1,4 @@
-import { CheckIcon, Link2Icon, MonitorIcon } from "lucide-react";
+import { CheckIcon, Link2Icon, MonitorIcon, SmartphoneIcon } from "lucide-react";
 import { useT } from "../../i18n/i18n.js";
 import { cn } from "../../lib/utils.js";
 import {
@@ -11,7 +11,7 @@ import {
   resolveAgentColor,
   resolveTheme,
 } from "../../palette.js";
-import type { AccentColor, AgentColor, Preferences } from "../../shell.js";
+import { shell, type AccentColor, type AgentColor, type Preferences } from "../../shell.js";
 
 function SwatchDot({
   label,
@@ -55,11 +55,19 @@ function SwatchDot({
           aria-hidden="true"
         />
       ) : special === "system" ? (
-        <MonitorIcon
-          className={compact ? "size-3" : "size-3.5"}
-          strokeWidth={2.2}
-          aria-hidden="true"
-        />
+        shell.isMobileClient ? (
+          <SmartphoneIcon
+            className={compact ? "size-3" : "size-3.5"}
+            strokeWidth={2.2}
+            aria-hidden="true"
+          />
+        ) : (
+          <MonitorIcon
+            className={compact ? "size-3" : "size-3.5"}
+            strokeWidth={2.2}
+            aria-hidden="true"
+          />
+        )
       ) : special === "match" ? (
         <Link2Icon
           className={compact ? "size-3" : "size-3.5"}
@@ -84,7 +92,7 @@ export function AccentColorPicker({
   const theme = resolveTheme(preferences.theme);
   const current = resolveAccent(preferences.accent);
   return (
-    <div className="grid gap-1.5">
+    <div className={compact ? "grid gap-2" : "grid gap-3"}>
       <div className="flex items-center justify-between gap-2">
         <span
           className={
@@ -100,7 +108,10 @@ export function AccentColorPicker({
       <div
         role="radiogroup"
         aria-label={t("appearance.accent")}
-        className="flex flex-wrap items-center gap-2"
+        className={cn(
+          "flex flex-wrap items-center py-0.5 pl-0.5",
+          compact ? "gap-2.5" : "gap-3 max-[350px]:gap-2",
+        )}
       >
         {ACCENT_CHOICES.map((choice) => (
           <SwatchDot
@@ -134,7 +145,7 @@ export function AgentColorPicker({
   const accent = resolveAccent(preferences.accent);
   const current = resolveAgentColor(preferences.agentColor);
   return (
-    <div className="grid gap-1.5">
+    <div className={compact ? "grid gap-2" : "grid gap-3"}>
       <div className="flex items-center justify-between gap-2">
         <span
           className={
@@ -150,7 +161,10 @@ export function AgentColorPicker({
       <div
         role="radiogroup"
         aria-label={t("appearance.agentColor")}
-        className="flex flex-wrap items-center gap-2"
+        className={cn(
+          "flex flex-wrap items-center py-0.5 pl-0.5",
+          compact ? "gap-2.5" : "gap-3 max-[350px]:gap-2",
+        )}
       >
         {AGENT_COLOR_CHOICES.map((choice) => (
           <SwatchDot

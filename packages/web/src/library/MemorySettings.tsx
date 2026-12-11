@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../compon
 import { Input } from "../components/ui/input.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { useT, type MessageKey } from "../i18n/i18n.js";
+import { useCompactLayout } from "../lib/compact.js";
 import { useReaderMemory } from "../reader-memory.js";
 import { shell } from "../shell.js";
 
@@ -36,6 +37,7 @@ function EntryForm({
   cancel?: () => void;
 }) {
   const t = useT();
+  const compact = useCompactLayout();
   const categoryId = useId();
   const [category, setCategory] = useState<ProfileEntryRequest["category"]>(
     entry?.category ?? "knowledge",
@@ -55,7 +57,7 @@ function EntryForm({
       }}
     >
       <div className="grid gap-2.5 sm:grid-cols-[170px_1fr]">
-        {shell.usesWindowsChrome ? (
+        {shell.usesWindowsChrome || compact ? (
           <div className="grid gap-1 font-medium text-ink2">
             <label htmlFor={categoryId}>{t("memory.category")}</label>
             <PreferenceSelect
