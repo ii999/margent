@@ -4,7 +4,7 @@ Margent is a reading application in which an AI agent talks with a reader about 
 
 The product consists of a desktop application, which holds the library and runs the agent, and mobile applications that connect to it. macOS and iOS are the first platforms.
 
-To read away from home, see [Cloudflare Tunnel setup](docs/mobile-pairing-protocol.md#cloudflare-tunnel-setup). You can also pair directly on the local network.
+Pair a phone once and enable [automatic LAN discovery](docs/mobile-pairing-protocol.md#automatic-lan-discovery) to reconnect after changing Wi-Fi. You can also use a fixed local IP or configure an [HTTPS domain](docs/mobile-pairing-protocol.md#https-domain-setup) for local or remote access.
 
 ## Repository contents
 

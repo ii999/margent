@@ -73,9 +73,13 @@
 
     <string name="desktop_default_name">位于 %1$s 的电脑</string>
     <string name="desktops_current">正在从这台电脑阅读</string>
-    <string name="desktops_footer">请保持电脑上的 Margent 运行，手机可以通过局域网或公网隧道连接。</string>
+    <string name="desktops_paired">已配对</string>
+    <string name="desktops_connected">已连接</string>
+    <string name="desktops_offline">离线</string>
+    <string name="desktops_finding">正在查找电脑</string>
+    <string name="desktops_footer">请保持电脑上的 Margent 运行。开启局域网自动发现后，换网时已配对的设备可自动重连。</string>
     <string name="desktops_forget">忽略</string>
-    <string name="desktops_forget_body">这部手机会忘记“%1$s”，之后需要新的配对码才能再次从它阅读。若要同时在电脑上移除这部手机，请在电脑上的 Margent 设置中移除。</string>
+    <string name="desktops_forget_body">将从此设备移除「%1$s」。再次连接需要重新配对。你也可以在电脑的「移动端」设置中移除此设备。</string>
     <string name="desktops_forget_title">要忽略这台电脑吗？</string>
     <string name="desktops_more_actions">更多操作</string>
     <string name="desktops_pair">配对电脑</string>
@@ -121,34 +125,34 @@
 
     <string name="notice_position_unconfirmed">无法确认你在“%1$s”上的最新阅读位置。下次将从它保存的上一个位置打开。</string>
     <string name="notice_position_unconfirmed_title">未能确认阅读位置</string>
-    <string name="notice_revoked">“%1$s”已移除这部手机。请重新配对以继续从它阅读。</string>
-    <string name="notice_revoked_title">电脑已移除这部手机</string>
-    <string name="notice_storage">Margent 无法在这部手机的安全存储中读取或保存配对信息。</string>
+    <string name="notice_revoked">「%1$s」已移除此设备。重新配对后即可打开书库。</string>
+    <string name="notice_revoked_title">设备已移除</string>
+    <string name="notice_storage">无法在此设备的安全存储中读取或保存配对信息。</string>
     <string name="notice_storage_title">无法使用配对信息</string>
 
     <string name="pair_identity_body">此地址上的电脑已不再是“%1$s”的身份。重新安装 Margent 或重置配对密钥后会出现这种情况。要将它作为新电脑配对吗？</string>
     <string name="pair_identity_confirm">作为新电脑配对</string>
     <string name="pair_identity_title">电脑身份已更改</string>
-    <string name="pair_in_progress">正在配对…</string>
-    <string name="pair_problem_identity">此地址上的电脑未能证明配对码中的身份。请在电脑上显示新的配对码并重新扫描。</string>
-    <string name="pair_problem_invalid">这不是 Margent 配对码。请在电脑上的 Margent 设置中显示配对码。</string>
-    <string name="pair_problem_refused">配对码已过期或已被使用。请在电脑上显示新的配对码后重新扫描。</string>
+    <string name="pair_in_progress">正在与电脑配对</string>
+    <string name="pair_problem_identity">电脑身份与配对码不符。请在电脑上重新生成配对码后再扫描。</string>
+    <string name="pair_problem_invalid">配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描那里显示的配对码。</string>
+    <string name="pair_problem_refused">配对码已过期或已使用。请在电脑上重新生成配对码后再扫描。</string>
     <string name="pair_problem_title">无法配对</string>
-    <string name="pair_problem_unreachable">无法连接电脑。请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。</string>
+    <string name="pair_problem_unreachable">无法连接电脑。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。</string>
     <string name="pair_scan_again">扫描新的配对码</string>
 
     <string name="reader_connecting">正在连接“%1$s”…</string>
-    <string name="reader_failed_body">Margent 无法在这台手机上准备阅读器。请更新 Android System WebView 后重试。</string>
+    <string name="reader_failed_body">阅读器无法启动，请更新 Android System WebView 后重试。</string>
     <string name="reader_failed_title">阅读器无法启动</string>
     <string name="reader_identity_body">%1$s 上的电脑提供了不同的身份，因此 Margent 在发送任何内容之前已停止。如果你在那台电脑上重新安装了 Margent，请扫描新的配对码。</string>
     <string name="reader_identity_title">电脑身份已更改</string>
-    <string name="reader_unreachable_body">请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。Margent 会继续尝试连接。</string>
+    <string name="reader_unreachable_body">正在自动重连。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。</string>
     <string name="reader_unreachable_title">无法连接“%1$s”</string>
 
     <string name="scan_camera_denied">请在“设置”中允许 Margent 使用相机以扫描配对码。</string>
     <string name="scan_camera_title">无法使用相机</string>
     <string name="scan_camera_unsupported">此设备无法用相机扫描配对码。</string>
-    <string name="scan_help">将相机对准电脑上 Margent 设置 › 手机中的配对码。</string>
+    <string name="scan_help">将相机对准电脑上「设置 → 移动端」中的配对码。</string>
     <string name="scan_paste">粘贴</string>
     <string name="scan_title">扫描配对码</string>
 
@@ -172,15 +176,17 @@
     <string name="toolbar_switch_file">切换文件</string>
     <string name="toolbar_versions">版本</string>
 
-    <string name="update_both">请同时更新这部手机和电脑上的 Margent。配对会保留。</string>
+    <string name="update_both">请在此设备和电脑上更新 Margent。已有配对会保留。</string>
     <string name="update_check">再次检查</string>
-    <string name="update_desktop">请更新电脑上的 Margent，以便在这部手机上阅读。配对会保留。</string>
-    <string name="update_phone">请更新这部手机上的 Margent 以从这台电脑阅读。配对会保留。</string>
+    <string name="update_desktop">请在电脑上更新 Margent。已有配对会保留。</string>
+    <string name="update_phone">请在此设备上更新 Margent。已有配对会保留。</string>
     <string name="update_title">需要更新</string>
 
-    <string name="welcome_body">在手机上继续阅读，书籍和文档保存在电脑上。</string>
-    <string name="welcome_footer">在电脑端 Margent 的「设置 › 通用 › 手机」中开启访问，显示配对二维码。</string>
-    <string name="welcome_network">让手机和电脑连接同一无线网络。</string>
+    <string name="welcome_body">配对后即可在这里阅读。书籍和文档仍保存在电脑上。</string>
+    <string name="welcome_settings_title">在电脑上打开 Margent</string>
+    <string name="welcome_settings">前往「设置 → 移动端」。</string>
+    <string name="welcome_code_title">显示配对码</string>
+    <string name="welcome_footer">首次配对时请同时开启访问。配对码在两分钟内有效。</string>
     <string name="welcome_scan">扫描配对码</string>
     <string name="welcome_paste">粘贴配对码</string>
     <string name="scan_empty_clipboard">请先复制配对码，再试一次。</string>

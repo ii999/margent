@@ -59,6 +59,7 @@ import app.margent.android.storage.PairedDesktop
 fun ComputersSheet(
   desktops: List<PairedDesktop>,
   activePin: String?,
+  connectionStatus: Int,
   pairing: Boolean,
   onSelect: (PairedDesktop) -> Unit,
   onPair: () -> Unit,
@@ -141,7 +142,7 @@ fun ComputersSheet(
             },
             supportingContent = {
               Text(
-                text = desktop.displayHost,
+                text = stringResource(if (isCurrent) connectionStatus else R.string.desktops_paired),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -169,6 +170,7 @@ fun ComputersSheet(
                     containerColor = MaterialTheme.colorScheme.surface,
                   ) {
                     ProvideMargentLocale {
+                    DropdownMenuItem(text = { Text(desktop.endpoint) }, enabled = false, onClick = {})
                     DropdownMenuItem(
                       text = { Text(stringResource(R.string.desktops_rename)) },
                       leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },

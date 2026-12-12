@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Native macOS Settings window (`Cmd+,`) with zero sidebar and six top-segmented tabs:
-/// General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Phones.
+/// General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Mobile.
 ///
 /// Absorbs `CredentialsWindow` directly into the Models & Credentials tab so Keychain API keys
 /// remain isolated in the native shell while local-service settings communicate directly over
@@ -771,6 +771,12 @@ private struct SettingsRootView: View {
                                 .padding(.horizontal, 16)
                         }
                         .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if store.selectedTab == .mobile {
+                                Color(nsColor: .windowBackgroundColor).ignoresSafeArea(edges: .top)
+                            }
+                        }
                     }
             } else {
                 VStack(spacing: 0) {
@@ -829,13 +835,16 @@ private struct SettingsRootView: View {
 
     private var segmentedHeader: some View {
         HStack {
-            Picker("", selection: $store.selectedTab) {
+            Picker(Localized.string("settings.title"), selection: $store.selectedTab) {
                 ForEach(SettingsTab.allCases) { tab in
                     Text(verbatim: tab.localizedTitle).tag(tab)
                 }
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .controlSize(.small)
+            // AppKit keeps the selected segment's label white in both appearances.
+            .tint(store.accent.swiftUIColor(for: .light))
             .frame(maxWidth: 820)
         }
         .padding(.horizontal, 16)
@@ -922,7 +931,7 @@ private struct SettingsRootView: View {
             case .insights:
                 InsightsSettingsTab(store: store)
             case .mobile:
-                MobileSettingsTab(store: store)
+                MobileSettingsTab(model: store.mobile, accent: store.accent.swiftUIColor(for: store.theme) ?? .accentColor)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

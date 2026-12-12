@@ -91,7 +91,7 @@ class PinnedConnection internal constructor(
 ) {
   val pairingVersion = if (endpoint.tunneled) MobileVersions.TUNNEL else MobileVersions.PAIRING
   private val tunnel = if (endpoint.tunneled) MobileTunnel(endpoint, relayFactory) else null
-  // Persist only the scanned origin. HTTPS and WSS always use the pinned inner endpoint.
+  // The saved route never includes the temporary loopback adapter.
   private val selected = endpoint
   val endpoint: CanonicalEndpoint get() = tunnel?.local ?: selected
   internal fun prepare(): Boolean = tunnel?.start() ?: true

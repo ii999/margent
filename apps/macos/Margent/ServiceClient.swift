@@ -363,6 +363,8 @@ nonisolated struct MobileHostStatusDTO: Decodable, Equatable, Sendable {
 
     let enabled: Bool
     let endpoint: MobileEndpointDTO?
+    let localEndpoint: MobileEndpointDTO?
+    let domainOnline: Bool?
     let online: Bool
     let pairingCodeActive: Bool
     let problem: String?

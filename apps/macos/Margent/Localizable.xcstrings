@@ -1,6 +1,432 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "settings.mobile.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启"
+          }
+        }
+      }
+    },
+    "settings.mobile.attention": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check network settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查网络设置"
+          }
+        }
+      }
+    },
+    "settings.mobile.enablePair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable access and show code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启访问并显示配对码"
+          }
+        }
+      }
+    },
+    "settings.mobile.applyPair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply and show code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用并显示配对码"
+          }
+        }
+      }
+    },
+    "settings.mobile.retryPair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry and show code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试并显示配对码"
+          }
+        }
+      }
+    },
+    "settings.mobile.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan to pair"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫码配对"
+          }
+        }
+      }
+    },
+    "settings.mobile.paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired with %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已与「%@」配对"
+          }
+        }
+      }
+    },
+    "settings.mobile.success": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can now open this library in Margent on your device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在可以在这台设备上打开书库，继续阅读。"
+          }
+        }
+      }
+    },
+    "settings.mobile.another": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair another device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对其他设备"
+          }
+        }
+      }
+    },
+    "settings.mobile.inactive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code no longer valid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码已失效"
+          }
+        }
+      }
+    },
+    "settings.mobile.inactiveHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This code has expired or been used. Generate another code to pair a device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码已过期或已使用。要继续配对，请重新生成。"
+          }
+        }
+      }
+    },
+    "settings.mobile.network": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络设置"
+          }
+        }
+      }
+    },
+    "settings.mobile.both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LAN and HTTPS domain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局域网与 HTTPS 域名"
+          }
+        }
+      }
+    },
+    "settings.mobile.unsaved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes not applied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有未应用的更改"
+          }
+        }
+      }
+    },
+    "settings.mobile.expanded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已展开"
+          }
+        }
+      }
+    },
+    "settings.mobile.collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已收起"
+          }
+        }
+      }
+    },
+    "settings.mobile.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard changes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃更改"
+          }
+        }
+      }
+    },
+    "settings.mobile.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "settings.mobile.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection help"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接帮助"
+          }
+        }
+      }
+    },
+    "settings.mobile.removeName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除「%@」"
+          }
+        }
+      }
+    },
+    "settings.mobile.error.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t copy the code. Try again or scan it directly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制失败，请重试或直接扫码。"
+          }
+        }
+      }
+    },
+    "settings.mobile.automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic LAN discovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局域网自动发现"
+          }
+        }
+      }
+    },
+    "settings.mobile.automaticHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect automatically after a network change. Turn this off for a fixed IP or domain-only access."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换网后，已配对的设备可以自动重连。关闭后可指定 IP 或仅使用域名。"
+          }
+        }
+      }
+    },
+
+    "settings.mobile.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for a local Wi-Fi or Ethernet address."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待无线局域网或以太网地址。"
+          }
+        }
+      }
+    },
+    "settings.mobile.reconnectHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices can reconnect automatically on the same network."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一局域网内的设备可以自动重连。"
+          }
+        }
+      }
+    },
     "action.clear": {
       "extractionState": "manual",
       "localizations": {
@@ -2064,13 +2490,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter files, paths, and headings…"
+            "value": "Filter files, paths, and headings"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "筛选文件名、路径与标题…"
+            "value": "筛选文件名、路径与标题"
           }
         }
       }
@@ -2081,13 +2507,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter contents…"
+            "value": "Filter contents"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "筛选目录…"
+            "value": "筛选目录"
           }
         }
       }
@@ -4903,13 +5329,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Web Page…"
+            "value": "Web Page"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "网页…"
+            "value": "网页"
           }
         }
       }
@@ -4920,13 +5346,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "File…"
+            "value": "File"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件…"
+            "value": "文件"
           }
         }
       }
@@ -4937,13 +5363,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Folder…"
+            "value": "Folder"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件夹…"
+            "value": "文件夹"
           }
         }
       }
@@ -5005,13 +5431,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search library…"
+            "value": "Search library"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索书库…"
+            "value": "搜索书库"
           }
         }
       }
@@ -5056,13 +5482,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phones"
+            "value": "Mobile"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机"
+            "value": "移动端"
           }
         }
       }
@@ -5073,47 +5499,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading phone access…"
+            "value": "Checking mobile access"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在载入手机访问设置…"
+            "value": "正在检查移动端访问状态"
           }
         }
       }
     },
-    "settings.mobile.access": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Phone access"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "手机访问"
-          }
-        }
-      }
-    },
+
     "settings.mobile.enable": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow paired phones to open this library"
+            "value": "Allow mobile access"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许已配对的手机打开此书库"
+            "value": "允许移动端访问"
           }
         }
       }
@@ -5124,13 +5534,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phones connect through the local network or a public tunnel while Margent is running. The library stays on this Mac."
+            "value": "Keep this Mac awake and Margent running while you read on another device."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Margent 运行期间，手机可通过局域网或公网隧道连接。书库仍保存在这台 Mac 上。"
+            "value": "在其他设备上阅读时，请保持 Margent 运行，避免这台 Mac 进入睡眠。"
           }
         }
       }
@@ -5141,13 +5551,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Cloudflare Tunnel"
+            "value": "Use an HTTPS domain"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用 Cloudflare Tunnel"
+            "value": "使用 HTTPS 域名"
           }
         }
       }
@@ -5158,13 +5568,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Public HTTPS address"
+            "value": "HTTPS address"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "公网 HTTPS 地址"
+            "value": "HTTPS 地址"
           }
         }
       }
@@ -5192,13 +5602,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Point the public hostname in Cloudflare Tunnel to %@ on this Mac. Keep the original Host header. This replaces direct access. Scan a new code on each phone."
+            "value": "Local domains work too. Use a trusted certificate and forward WebSocket requests from port 443 to %@ with the original Host header."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在这台 Mac 上将 Cloudflare Tunnel 的公网域名指向 %@，保留原始 Host 请求头。启用后将关闭局域网直连，请在每部手机上重新扫码。"
+            "value": "支持局域网域名。请使用设备信任的证书，将 443 端口的 WebSocket 请求转发到 %@，保留原始 Host 请求头。"
           }
         }
       }
@@ -5209,13 +5619,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Local listener ready for %@"
+            "value": "Local relay ready for %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "本机监听已就绪，公网地址为 %@"
+            "value": "本机转发入口已就绪　%@"
           }
         }
       }
@@ -5226,13 +5636,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apply your changes before generating a new pairing code."
+            "value": "Apply the network changes to generate a code for the new address."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先应用更改，再生成新的配对码。"
+            "value": "网络设置尚未生效。应用更改后，即可使用新地址配对。"
           }
         }
       }
@@ -5260,13 +5670,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Port"
+            "value": "Local port"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "端口"
+            "value": "本机端口"
           }
         }
       }
@@ -5277,13 +5687,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Mac has no network address that a phone can reach. Connect to Wi-Fi or Ethernet."
+            "value": "Connect this Mac to Wi-Fi or Ethernet to choose an address."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台 Mac 没有手机可以访问的网络地址。请连接 Wi‑Fi 或以太网。"
+            "value": "请连接无线局域网或以太网，再选择本机地址。"
           }
         }
       }
@@ -5294,13 +5704,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After the address changes, scan a new code on each phone. Pairings and reading positions are kept."
+            "value": "If the new address can’t be found, scan a new code. Reading positions are kept."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更改地址后，请在每部手机上扫描新的配对码。配对和阅读位置都会保留。"
+            "value": "如果设备找不到新地址，请重新扫码。阅读进度会保留。"
           }
         }
       }
@@ -5311,13 +5721,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use This Address"
+            "value": "Apply"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用此地址"
+            "value": "应用"
           }
         }
       }
@@ -5328,47 +5738,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phones connect at %@"
+            "value": "Local address  %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机通过 %@ 连接"
+            "value": "局域网地址　%@"
           }
         }
       }
     },
-    "settings.mobile.offline": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Phone access is not available right now."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "手机访问暂不可用。"
-          }
-        }
-      }
-    },
+
     "settings.mobile.firewall": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If macOS asks whether Margent may accept incoming network connections, choose Allow. Phones can connect only while this Mac is awake."
+            "value": "Check that both devices can reach the same network. If macOS asks whether Margent can accept incoming connections, choose Allow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "如果 macOS 询问是否允许 Margent 接受传入的网络连接，请选择“允许”。只有在这台 Mac 处于唤醒状态时，手机才能连接。"
+            "value": "请确认设备能访问这台 Mac 所在的网络。如果 macOS 询问是否允许 Margent 接受传入连接，请选择「允许」。"
           }
         }
       }
@@ -5379,13 +5773,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair a phone"
+            "value": "Pair a mobile device"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配对手机"
+            "value": "配对移动设备"
           }
         }
       }
@@ -5396,13 +5790,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show a code, then scan it with Margent on your iPhone."
+            "value": "Open Margent on your mobile device and scan a code to read this Mac’s library."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示配对码，然后用 iPhone 上的 Margent 扫描。"
+            "value": "在移动端打开 Margent，扫描配对码，即可阅读这台 Mac 上的书籍和文档。"
           }
         }
       }
@@ -5413,7 +5807,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show Pairing Code"
+            "value": "Show pairing code"
           }
         },
         "zh-Hans": {
@@ -5447,13 +5841,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In Margent on your phone, choose Pair a Computer and scan this code. Each code works once."
+            "value": "Scan this single-use code with Margent on your mobile device, or copy it and choose Paste on the device."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在手机上的 Margent 中选择“配对电脑”，然后扫描此码。每个配对码只能使用一次。"
+            "value": "在移动端打开 Margent，扫描或粘贴配对码。配对码仅限使用一次，请勿分享。"
           }
         }
       }
@@ -5498,7 +5892,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy Code"
+            "value": "Copy code"
           }
         },
         "zh-Hans": {
@@ -5515,13 +5909,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New Code"
+            "value": "New code"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新配对码"
+            "value": "重新生成"
           }
         }
       }
@@ -5532,13 +5926,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paired phones"
+            "value": "Paired devices"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已配对的手机"
+            "value": "已配对设备"
           }
         }
       }
@@ -5549,13 +5943,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No phones are paired."
+            "value": "Devices you pair will appear here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未配对手机。"
+            "value": "配对成功后，设备会显示在这里。"
           }
         }
       }
@@ -5566,13 +5960,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove…"
+            "value": "Remove"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移除…"
+            "value": "移除"
           }
         }
       }
@@ -5583,13 +5977,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove this phone?"
+            "value": "Remove this device?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移除这部手机？"
+            "value": "移除此设备？"
           }
         }
       }
@@ -5600,13 +5994,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” disconnects immediately and must be paired again to open this library."
+            "value": "“%@” will lose access immediately. Pair it again to reopen this library."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@”会立即断开连接，需要重新配对才能打开此书库。"
+            "value": "「%@」将立即断开连接，重新配对后才能访问书库。"
           }
         }
       }
@@ -5634,13 +6028,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t read the phone access settings."
+            "value": "Can’t reach the local service. Retrying automatically."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法读取手机访问设置。"
+            "value": "暂时无法连接本机服务，正在自动重试。"
           }
         }
       }
@@ -5651,13 +6045,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a network address and a port from 1024 to 65535."
+            "value": "Enter a port from 1024 to 65535."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请选择网络地址，并填写 1024 到 65535 之间的端口。"
+            "value": "请输入 1024 到 65535 之间的端口号。"
           }
         }
       }
@@ -5668,13 +6062,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t change phone access."
+            "value": "Couldn’t update mobile access. Try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法更改手机访问设置。"
+            "value": "无法更改移动端访问设置，请重试。"
           }
         }
       }
@@ -5685,13 +6079,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t create a pairing code. Check that phone access is on."
+            "value": "Couldn’t generate a code. Check the network settings and try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法生成配对码。请确认手机访问已开启。"
+            "value": "无法生成配对码，请检查网络设置后重试。"
           }
         }
       }
@@ -5702,13 +6096,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t remove the phone."
+            "value": "Couldn’t remove this device. Try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法移除这部手机。"
+            "value": "无法移除此设备，请重试。"
           }
         }
       }
@@ -5719,13 +6113,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Margent can’t read or save its phone access settings in the data folder."
+            "value": "Can’t read or save mobile access settings in the data folder."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Margent 无法在数据文件夹中读取或保存手机访问设置。"
+            "value": "无法在数据文件夹中读取或保存移动端访问设置。"
           }
         }
       }
@@ -5736,13 +6130,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The pairing key in the Keychain is unavailable. Unlock the Keychain, then turn phone access off and on again."
+            "value": "Unlock the Keychain to access the pairing key, then retry."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "钥匙串中的配对密钥不可用。请解锁钥匙串，然后关闭并重新打开手机访问。"
+            "value": "无法读取配对密钥。请解锁钥匙串后重试。"
           }
         }
       }
@@ -5770,13 +6164,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The selected address is no longer assigned to this Mac. Phones reconnect when it returns, or you can choose another address."
+            "value": "The selected address is unavailable. Choose a new address or turn on automatic discovery."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台 Mac 已不再使用所选地址。地址恢复后手机会自动重新连接，你也可以选择其他地址。"
+            "value": "原地址已不可用。请选择其他地址，或开启局域网自动发现。"
           }
         }
       }
@@ -5821,13 +6215,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Margent phone access"
+            "value": "Margent mobile access"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Margent 手机访问"
+            "value": "Margent 移动端访问"
           }
         }
       }
@@ -5838,13 +6232,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phones can connect"
+            "value": "Mobile access is on"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机可以连接"
+            "value": "已开启移动端访问"
           }
         }
       }
@@ -5872,13 +6266,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phone Access…"
+            "value": "Mobile settings"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机访问…"
+            "value": "移动端设置"
           }
         }
       }

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Paired mobile devices can find the same computer after it changes Wi-Fi networks. To enable this for an existing pairing, turn on Automatic LAN discovery in Settings › Mobile on the computer.
+- Mobile access can use a local connection and an HTTPS domain together. A trusted domain on the local network also works.
 - Find searches original passages, reader notes and pinned AI explanations within a document or across the local library.
 - Reading answers can cite exact words from the source and identify additional background. Quoted text that fails to match its cited passage is marked in the answer.
 - Documents open at the saved chapter while nearby chapters load in the background.

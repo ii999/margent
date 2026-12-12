@@ -11,6 +11,7 @@ import { shell, type PhoneRequest, type PhoneSettingsReply } from "../shell.js";
 interface Draft {
   address: string;
   port: string;
+  automatic: boolean;
   tunnel: boolean;
   publicOrigin: string;
 }
@@ -40,6 +41,7 @@ function updateDraft(
   return {
     address: address ?? "",
     port: current?.port ?? String(saved?.port ?? 48620),
+    automatic: current?.automatic ?? (!status.endpoint || status.endpoint.address === "auto"),
     tunnel: current?.tunnel ?? !!saved?.publicOrigin,
     publicOrigin: current?.publicOrigin ?? saved?.publicOrigin ?? "",
   };
@@ -51,7 +53,9 @@ function updatePairing(
   requestedAt: number,
 ): Pairing | null {
   if (!status.online || !status.endpoint) return null;
-  const origin = mobileOrigin(status.endpoint);
+  const origin = mobileOrigin(
+    status.domainOnline ? status.endpoint : (status.localEndpoint ?? status.endpoint),
+  );
   if (code && status.pairingCodeActive) {
     return {
       kind: "code",
@@ -94,7 +98,7 @@ export function usePhoneSettings() {
       setBusy(true);
       setError(undefined);
       setCopiedUntil(0);
-      if (action === "configure" || action === "pair") setPairing(null);
+      if (action === "configure") setPairing(null);
     }
     let requestedAt = Date.now();
     try {
@@ -159,6 +163,10 @@ export function usePhoneSettings() {
     status,
     draft,
     setDraft,
+    resetDraft: () => {
+      if (status) setDraft(updateDraft(null, status, null));
+      setError(undefined);
+    },
     run,
     busy,
     unavailable,

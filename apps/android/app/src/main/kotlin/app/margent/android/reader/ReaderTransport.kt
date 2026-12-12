@@ -45,7 +45,7 @@ import okhttp3.WebSocketListener
  * `https://reader.margent.internal` and never receives the credential or the desktop endpoint.
  */
 class ReaderTransport(
-  private val connection: PinnedConnection,
+  @Volatile var connection: PinnedConnection,
   private val credential: String,
   private val scope: CoroutineScope,
   private val onRevoked: () -> Unit,
@@ -94,7 +94,8 @@ class ReaderTransport(
     val method = request.method.uppercase()
     if (method != "GET" && method != "HEAD") return blockedResponse()
     val local = request.url ?: return blockedResponse()
-    val remote = mapLocalToRemote(local) ?: return blockedResponse()
+    val connection = this.connection
+    val remote = mapLocalToRemote(local, connection) ?: return blockedResponse()
 
     val upstreamBuilder = Request.Builder()
       .url(remote)
@@ -233,6 +234,7 @@ class ReaderTransport(
     }
 
     val (encodedPath, encodedQuery) = normalized
+    val connection = this.connection
     val remoteUrl = runCatching { connection.endpoint.url(encodedPath, encodedQuery) }.getOrNull()
     if (remoteUrl == null) {
       postFetchError(replyProxy, id, "Blocked reader API request.")
@@ -348,6 +350,7 @@ class ReaderTransport(
       return
     }
 
+    val connection = this.connection
     val remoteUrl = runCatching { connection.endpoint.url("/events", local.encodedQuery) }.getOrNull()
     if (remoteUrl == null) {
       postToPage(
@@ -569,7 +572,7 @@ class ReaderTransport(
     socket?.cancel()
   }
 
-  private fun mapLocalToRemote(uri: Uri): HttpUrl? {
+  private fun mapLocalToRemote(uri: Uri, connection: PinnedConnection): HttpUrl? {
     val parsed = uri.toString().toHttpUrlOrNull() ?: return null
     if (
       parsed.scheme != READER_SCHEME ||

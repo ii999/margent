@@ -26,13 +26,14 @@ This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private 
 4. Open the EPUB, navigate from **Contents**, switch between **Scroll** and **Pages**, and use the page buttons. Open the mixed Chinese and English Markdown fixture, change its typeface and size in **Appearance**, and resize the window. Select **Dark** and jump to a heading. After the position is saved, stop only the service PID in the log. Confirm a new PID and an authenticated events connection, the same passage reopens, and the dark appearance is restored.
 5. Close the window with Alt+F4 and check that the last logged service PID has exited. Relaunch and reopen the same document to verify the saved passage. Preserve the log and let the Debug profile sit separately from your installed library. Release builds store data in `%LOCALAPPDATA%\Margent`.
 
-### Checking phone access
+### Checking mobile access
 
-For remote access, follow the [Cloudflare Tunnel checks](mobile-pairing-protocol.md#cloudflare-tunnel-setup). To check direct access, use the steps below.
+For a local or public domain, follow the [HTTPS domain setup](mobile-pairing-protocol.md#https-domain-setup). To check direct IP access, use the steps below.
 
-1. Open **Settings › Phones** in the Debug app. Under **Network settings**, choose a LAN address and port. Turn on access and display a pairing QR code. Scan the code in Margent on a phone connected to the same network. Confirm that the code disappears after redemption and that the paired phone appears in the list.
-2. Close the desktop window while access is enabled. The phone should keep its connection and the service PID should stay the same. Choose **Open Margent** from the notification-area icon or launch Margent again. Both actions should restore the same window.
-3. Revoke the phone and verify that it returns to pairing. Choose **Quit Margent** from the notification-area icon while the window is hidden, then verify that the service PID exits and releases the mobile port. On relaunch, turn off access in **Phones** and confirm that closing the window exits the app.
+1. Open **Settings › Mobile** in the Debug app. Under **Network settings**, leave **Automatic LAN discovery** on for a private Wi-Fi or Ethernet network. Check that Windows Firewall permits the bundled service to receive connections on that profile. To test a fixed address, disable discovery and select the address and port. Turn on access and display a pairing QR code. Scan the code in Margent on a phone connected to the same network. Confirm that the code disappears after redemption and that the paired phone appears in the list.
+2. With discovery on, move both devices to a different private Wi-Fi network. Check that the phone reconnects with one enrollment and the same reading position. Check that selecting a public profile stops the automatic listener, then return to the private profile.
+3. Close the desktop window while access is enabled. The phone should keep its connection and the service PID should stay the same. Choose **Open Margent** from the notification-area icon or launch Margent again. Both actions should restore the same window.
+4. Revoke the phone and verify that it returns to pairing. Choose **Quit Margent** from the notification-area icon while the window is hidden, then verify that the service PID exits and releases the mobile port. On relaunch, turn off access in **Phones** and confirm that closing the window exits the app.
 
 ### Building the installer
 

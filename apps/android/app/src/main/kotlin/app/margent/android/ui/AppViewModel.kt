@@ -71,7 +71,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
   private fun reloadDesktops() {
     try {
-      val list = desktopStore.all()
+      val list = desktopStore.all().map { saved ->
+        if (saved.customName == null && saved.usesGeneratedName) {
+          saved.copy(name = getApplication<Application>().getString(R.string.desktop_default_name, saved.displayHost))
+        } else {
+          saved
+        }
+      }
       _uiState.update { it.copy(desktops = list) }
     } catch (_: StorageException) {
       _uiState.update { it.copy(desktops = emptyList(), notice = Notice.StorageFailed) }
@@ -151,7 +157,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
   fun rename(desktop: PairedDesktop, rawName: String) {
     val trimmed = rawName.trim()
     if (trimmed.isEmpty()) return
-    val renamed = desktop.copy(name = trimmed.take(100))
+    val current = _uiState.value.desktops.firstOrNull { it.pin == desktop.pin } ?: return
+    val renamed = current.copy(name = trimmed.take(100), customName = true)
     try {
       desktopStore.save(renamed)
     } catch (_: StorageException) {
@@ -187,7 +194,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pairingProblem = PairingProblem.Update(scan.target)) }
       is PairingCode.Scan.Pair -> {
         val previous = _uiState.value.desktops.firstOrNull {
-          it.endpoint == scan.code.endpoint.origin && it.pin != scan.code.pin
+          it.recognizes(scan.code.endpoint.origin) && it.pin != scan.code.pin
         }
         if (previous != null) {
           _uiState.update { it.copy(identityChoice = IdentityChoice(scan.code, previous)) }
@@ -250,6 +257,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             name = saved?.name ?: defaultName,
             deviceId = result.deviceId,
             credential = result.credential,
+            customName = saved?.usesGeneratedName == false,
           )
           try {
             desktopStore.save(desktop)
@@ -282,6 +290,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  private fun saveVerified(updated: PairedDesktop): PairedDesktop {
+    val current = _uiState.value.desktops.firstOrNull { it.pin == updated.pin } ?: return updated
+    if (current.credential != updated.credential) return updated
+    val custom = !current.usesGeneratedName
+    val name = if (custom) current.name else updated.routes?.name?.takeIf { it.isNotBlank() }?.take(100)
+      ?: current.name
+    val merged = updated.copy(name = name, customName = custom)
+    if (merged == current) return current
+    try {
+      desktopStore.save(merged)
+      reloadDesktops()
+    } catch (_: StorageException) {
+      _uiState.update { it.copy(notice = Notice.StorageFailed) }
+    }
+    return merged
+  }
+
   private fun open(desktop: PairedDesktop) {
     _uiState.value.session?.retire()
     val next = ReaderSession(
@@ -290,6 +315,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
       placeStore = placeStore,
       isInForeground = { inForeground },
       onRevoked = { revoked -> handleRevoked(revoked) },
+      onVerified = ::saveVerified,
       onShowComputers = { showComputers(true) },
       onOpenExternal = { url -> onOpenExternal?.invoke(url) },
     )

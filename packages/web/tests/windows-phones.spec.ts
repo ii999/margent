@@ -77,7 +77,7 @@ async function openSettings(page: Page) {
   await page.waitForFunction(() => window.testWindowsChrome?.screen === "library");
   await page.evaluate(() => window.margent?.dispatchAction({ type: "openLibrarySettings" }));
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const phones = settings.getByRole("tab", { name: "Phones" });
+  const phones = settings.getByRole("tab", { name: "Mobile" });
   await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -85,7 +85,7 @@ async function openSettings(page: Page) {
   expect(calls).toHaveLength(0);
   await phones.click();
   await expect(phones).toHaveAttribute("aria-selected", "true");
-  const access = settings.getByRole("switch", { name: "Phone access" });
+  const access = settings.getByRole("switch", { name: "Allow mobile access" });
   await expect(access).toBeVisible();
   return {
     status,
@@ -98,26 +98,38 @@ async function openSettings(page: Page) {
   };
 }
 
-test("Windows can switch between public tunnel and direct pairing", async ({ page }) => {
+test("Windows can switch between a local HTTPS domain and direct IP pairing", async ({ page }) => {
   const { status, settings, access, code } = await openSettings(page);
   await settings.getByText("Network settings").click();
-  const tunnel = settings.getByRole("switch", { name: "Use Cloudflare Tunnel" });
-  await tunnel.click();
-  const address = settings.getByRole("textbox", { name: "Public HTTPS address" });
-  await address.fill("https://books.example.com/path");
+  const useDomain = settings.getByRole("switch", { name: "Use an HTTPS domain" });
+  await useDomain.click();
+  const address = settings.getByRole("textbox", { name: "HTTPS address" });
+  await address.fill("https://books.home.arpa/path");
   await expect(access).toBeDisabled();
   await expect(settings.getByRole("alert")).toContainText("without a port or path");
-  await address.fill("https://Books.example.com/");
+  await address.fill("https://Books.home.arpa/");
   await expect(settings.getByText(/http:\/\/127\.0\.0\.1:18620/u)).toBeVisible();
   await settings.getByRole("button", { name: "Turn on access and show code" }).click();
   await expect(code).toBeVisible();
   expect(status.endpoint).toEqual({
-    address: "127.0.0.1",
+    address: "auto",
     port: 18620,
-    publicOrigin: "https://books.example.com",
+    publicOrigin: "https://books.home.arpa",
   });
   await expect(settings.getByText("Local listener ready")).toBeVisible();
-  await tunnel.click();
+  await address.fill("https://other.home.arpa");
+  await expect(code).toHaveCount(0);
+  await settings.getByRole("button", { name: "Discard changes" }).click();
+  await expect(address).toHaveValue("https://books.home.arpa");
+  expect(status.endpoint?.publicOrigin).toBe("https://books.home.arpa");
+  await settings.getByRole("switch", { name: "Automatic LAN discovery" }).click();
+  await settings.getByRole("button", { name: "Apply", exact: true }).click();
+  expect(status.endpoint).toEqual({
+    address: "127.0.0.1",
+    port: 18620,
+    publicOrigin: "https://books.home.arpa",
+  });
+  await useDomain.click();
   await settings.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(code).toHaveCount(0);
   expect(status.endpoint).toEqual({ address: "192.0.2.7", port: 18620 });
@@ -131,7 +143,7 @@ test("Windows pairs and removes a phone without leaving Settings", async ({ page
   await expect(access).toBeChecked();
   await expect(code).toBeVisible();
   await expect(settings.getByRole("timer")).toContainText("Expires in");
-  expect(status.endpoint).toEqual({ address: "192.0.2.7", port: 18620 });
+  expect(status.endpoint).toEqual({ address: "auto", port: 18620 });
   await expect(page.getByRole("dialog")).toHaveCount(1);
 
   status.pairingCodeActive = false;
@@ -207,7 +219,7 @@ test("Windows validates the draft, recovers from a bind conflict and expires the
   expect(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const network = settings.getByText("Network settings");
   await network.click();
-  const port = settings.getByRole("textbox", { name: "Port" });
+  const port = settings.getByRole("textbox", { name: "Local port" });
   await expect(port).toHaveValue("18620");
   await port.scrollIntoViewIfNeeded();
   await expect(port).toBeInViewport({ ratio: 1 });
@@ -226,6 +238,7 @@ test("Windows validates the draft, recovers from a bind conflict and expires the
   await access.click();
   await expect(settings.getByRole("alert")).toContainText("reserved by Windows");
   await expect(port).toBeVisible();
+  await settings.getByRole("switch", { name: "Automatic LAN discovery" }).click();
   await settings.getByRole("combobox", { name: "Listen address" }).click();
   await page.getByRole("option", { name: "2001:db8::1" }).click();
   await port.fill("48621");

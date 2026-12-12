@@ -27,7 +27,7 @@ internal sealed class PhoneSettingsBridge
             case "configure":
                 var endpoint = message.GetProperty("endpoint").Deserialize<MobileEndpoint>(JsonSerializerOptions.Web);
                 if (endpoint is not null && (endpoint.Port is < 1024 or > 65535
-                    || !IPAddress.TryParse(endpoint.Address, out _))) return null;
+                    || (endpoint.Address != "auto" && !IPAddress.TryParse(endpoint.Address, out _)))) return null;
                 ClearCode();
                 await client.SetEndpointAsync(endpoint);
                 break;

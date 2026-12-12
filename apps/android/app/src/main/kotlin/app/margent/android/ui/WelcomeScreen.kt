@@ -2,7 +2,6 @@ package app.margent.android.ui
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
@@ -28,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -82,7 +80,7 @@ fun WelcomeScreen(
         Image(
           painter = painterResource(R.drawable.library_books),
           contentDescription = null,
-          modifier = Modifier.width(if (compact) 148.dp else 220.dp),
+          modifier = Modifier.width(if (compact) 124.dp else 176.dp),
         )
         Text(
           text = stringResource(R.string.app_name),
@@ -102,15 +100,22 @@ fun WelcomeScreen(
         Surface(
           modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 20.dp else 32.dp),
           shape = RoundedCornerShape(20.dp),
-          color = MaterialTheme.colorScheme.surface,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.065f),
         ) {
           Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
           ) {
-            SetupStep(Icons.Outlined.Wifi, stringResource(R.string.welcome_network))
-            SetupStep(Icons.Outlined.Computer, stringResource(R.string.welcome_footer))
+            SetupStep(
+              Icons.Outlined.Computer,
+              stringResource(R.string.welcome_settings_title),
+              stringResource(R.string.welcome_settings),
+            )
+            SetupStep(
+              Icons.Outlined.QrCodeScanner,
+              stringResource(R.string.welcome_code_title),
+              stringResource(R.string.welcome_footer),
+            )
           }
         }
         Button(
@@ -156,13 +161,20 @@ fun WelcomeScreen(
 }
 
 @Composable
-private fun SetupStep(icon: ImageVector, text: String) {
+private fun SetupStep(icon: ImageVector, title: String, hint: String) {
   Row(
-    verticalAlignment = Alignment.CenterVertically,
+    verticalAlignment = Alignment.Top,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-    Text(text, style = MaterialTheme.typography.bodyMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+      Text(
+        hint,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 }
 
