@@ -75,22 +75,12 @@ private final class RootHostingController: UIHostingController<RootView> {
 }
 
 private struct PrivacyCover: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         ZStack {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-            AdaptiveGlassContainer {
-                if #available(iOS 26.0, *) {
-                    Image(systemName: "book.closed")
-                        .font(.system(size: 38, weight: .light))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 84, height: 84)
-                        .glassEffect(.regular, in: .circle)
-                } else {
-                    Image(systemName: "book.closed")
-                        .font(.system(size: 44, weight: .light))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            (scheme == .dark ? PaperTheme.dark : .light).paperColor.ignoresSafeArea()
+            FoldedBook().frame(width: 60, height: 58)
         }
     }
 }

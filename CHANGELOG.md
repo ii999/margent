@@ -34,3 +34,13 @@ All notable changes to this project are documented in this file. The format foll
 - The application checks GitHub once a day for a newer release and shows a notice with a link; a setting switches the check off.
 - A welcome panel leads a new reader to add a model provider and to import a first document.
 - The settings show measurements of reading over a chosen period beside their targets, export them as a file without document text or names, and show the usage of model calls by operation and by document.
+
+### Changed
+
+- On iOS 26 and later, Settings groups paired computers, language, library display and reading appearance in a native panel. The panels follow the selected paper theme even when the system uses a different appearance.
+- The macOS reader and Settings share paper and text size controls. Press Option–Command–F to search the library.
+
+### Fixed
+
+- Returning from a book restores the library filter, search query and scroll position.
+- Switching between scrolling and paginated reading updates the text and navigation controls together.

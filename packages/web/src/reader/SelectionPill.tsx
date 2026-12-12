@@ -293,7 +293,9 @@ export function SelectionPill({
               }}
             >
               <HighlighterIcon className="size-3.5 text-reader" aria-hidden="true" />
-              {t("patch.highlight")}
+              <span className={compact && !shell.usesAndroidChrome ? "sr-only" : undefined}>
+                {t("patch.highlight")}
+              </span>
             </Button>
             <Button
               variant="ghost"
@@ -308,7 +310,9 @@ export function SelectionPill({
               }}
             >
               <StickyNoteIcon className="size-3.5 text-reader" aria-hidden="true" />
-              {t("patch.addNote")}
+              <span className={compact && !shell.usesAndroidChrome ? "sr-only" : undefined}>
+                {t("patch.addNote")}
+              </span>
             </Button>
 
             <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
@@ -362,7 +366,9 @@ export function SelectionPill({
                   }}
                 >
                   <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
-                  {t("chat.ask")}
+                  <span className={shell.usesAndroidChrome ? undefined : "sr-only"}>
+                    {t("chat.ask")}
+                  </span>
                 </Button>
 
                 {shell.usesAndroidChrome && (

@@ -11,11 +11,14 @@ struct IOSChromeOverlay: View {
         case index
         case appearance
         case libraryDisplay
+        case settings
 
         var id: String { rawValue }
     }
 
     @State private var activeSheet: ActiveSheet?
+    @State private var afterDismiss: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -32,7 +35,8 @@ struct IOSChromeOverlay: View {
                             model: model,
                             library: library,
                             preferences: prefs,
-                            onOpenDisplay: { activeSheet = .libraryDisplay }
+                            onOpenDisplay: { activeSheet = .libraryDisplay },
+                            onOpenSettings: { activeSheet = .settings }
                         )
                     case .reader(let reader):
                         IOSReaderChromeView(
@@ -40,6 +44,7 @@ struct IOSChromeOverlay: View {
                             model: model,
                             reader: reader,
                             preferences: prefs,
+                            onOpenSettings: { activeSheet = .settings },
                             onOpenIndex: {
                                 session.cancelReaderChromeAutoHide()
                                 activeSheet = .index
@@ -62,60 +67,73 @@ struct IOSChromeOverlay: View {
                 session.keepReaderChromeAlive(after: .milliseconds(3500))
             }
         }
-        .environment(\.colorScheme, prefs.theme.colorScheme)
         .tint(accentTint)
-        .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .index:
-                if case .reader(let reader) = session.chromeState {
-                    IOSIndexSheet(
-                        chapters: reader.chapters,
-                        currentChapterId: reader.chapterId,
-                        isFileSet: reader.isFileSet,
-                        preferences: prefs,
-                        onSelect: { chapterId, blockId in
-                            var payload: [String: Any] = [
-                                "type": "openChapter",
-                                "chapterId": chapterId,
-                            ]
-                            if let blockId {
-                                payload["blockId"] = blockId
-                            }
-                            session.dispatchAction(payload)
-                            session.hideReaderChrome()
-                        },
-                        onDismiss: { activeSheet = nil }
-                    )
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    .presentationCornerRadius(28)
-                }
+        .onChange(of: session.returnToSettings) { _, requested in
+            guard requested else { return }
+            session.returnToSettings = false
+            activeSheet = .settings
+        }
+        .sheet(item: $activeSheet, onDismiss: {
+            let action = afterDismiss
+            afterDismiss = nil
+            action?()
+        }) { sheet in
+            sheetContent(sheet)
+                .readerSheetStyle(session.preferences)
+        }
+    }
 
-            case .appearance:
-                let currentView: String = if case .reader(let reader) = session.chromeState {
-                    reader.view
-                } else {
-                    prefs.view
-                }
-                IOSAppearanceSheet(
-                    session: session,
-                    activeView: currentView,
+    @ViewBuilder
+    private func sheetContent(_ sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .index:
+            if case .reader(let reader) = session.chromeState {
+                IOSIndexSheet(
+                    chapters: reader.chapters,
+                    currentChapterId: reader.chapterId,
+                    isFileSet: reader.isFileSet,
+                    preferences: session.preferences,
+                    onSelect: { chapterId, blockId in
+                        var payload: [String: Any] = ["type": "openChapter", "chapterId": chapterId]
+                        if let blockId { payload["blockId"] = blockId }
+                        session.dispatchAction(payload)
+                        session.hideReaderChrome()
+                    },
                     onDismiss: { activeSheet = nil }
                 )
                 .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-
-            case .libraryDisplay:
-                IOSLibraryDisplaySheet(
-                    session: session,
-                    onDismiss: { activeSheet = nil }
-                )
-                .presentationDetents([.height(360), .medium])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
             }
+        case .appearance:
+            NavigationStack {
+                IOSAppearanceOptions(session: session)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            SheetDoneButton(preferences: session.preferences) { activeSheet = nil }
+                        }
+                    }
+            }
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        case .libraryDisplay:
+            NavigationStack {
+                IOSLibraryDisplayOptions(session: session)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            SheetDoneButton(preferences: session.preferences) { activeSheet = nil }
+                        }
+                    }
+            }
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(310), .large])
+        case .settings:
+            IOSSettingsHome(session: session, model: model, onSection: { destination in
+                afterDismiss = {
+                    var action: [String: Any] = ["type": "openLibrarySettings"]
+                    if let destination { action["section"] = destination.rawValue }
+                    session.dispatchAction(action)
+                }
+                activeSheet = nil
+            }, onDismiss: { activeSheet = nil })
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(session.supportsSettingsSections ? 582 : 432), .large])
         }
     }
 }
@@ -129,8 +147,10 @@ private struct IOSLibraryChromeView: View {
     let library: IOSLibraryChromeState
     let preferences: IOSPreferences
     let onOpenDisplay: () -> Void
+    let onOpenSettings: () -> Void
 
     @State private var searchText = ""
+    @State private var pendingSearch: String?
     @FocusState private var searchFocused: Bool
     @Namespace private var glassNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -139,209 +159,173 @@ private struct IOSLibraryChromeView: View {
         let lang = preferences.language
 
         VStack(spacing: 0) {
-            // Top floating Liquid Glass bar
-            HStack(spacing: 10) {
-                GlassEffectContainer(spacing: 8) {
-                    Menu {
+            HStack(spacing: 8) {
+                Menu {
+                    Picker(IOSLocalized.string("toolbar.filter", language: lang), selection: Binding(
+                        get: { library.filter },
+                        set: { session.dispatchAction(["type": "setLibraryFilter", "filter": $0.rawValue]) }
+                    )) {
                         ForEach(LibraryFilter.allCases) { option in
-                            Button {
-                                session.dispatchAction([
-                                    "type": "setLibraryFilter",
-                                    "filter": option.rawValue,
-                                ])
-                            } label: {
-                                Label {
-                                    Text(verbatim: option.localizedTitle(language: lang))
-                                } icon: {
-                                    if option == library.filter {
-                                        Image(systemName: "checkmark")
-                                    } else {
-                                        Image(systemName: option.symbolName)
-                                    }
-                                }
-                            }
+                            Label(option.localizedTitle(language: lang), systemImage: option.symbolName)
+                                .tag(option)
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: library.filter.symbolName)
-                                .font(.subheadline.weight(.medium))
-                            Text(verbatim: library.filter.localizedTitle(language: lang))
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 2)
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .accessibilityLabel(IOSLocalized.string("toolbar.filter", language: lang))
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: library.filter.symbolName)
+                        Text(verbatim: library.filter.localizedTitle(language: lang))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityLabel(IOSLocalized.string("toolbar.filter", language: lang))
+                .accessibilityValue(library.filter.localizedTitle(language: lang))
                 .sensoryFeedback(.selection, trigger: library.filter)
 
-                Spacer(minLength: 8)
-
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        HStack(spacing: 2) {
-                            chromeIconButton(
-                                symbol: preferences.libraryLayout == "list" ? "list.bullet" : "square.grid.2x2",
-                                label: IOSLocalized.string("toolbar.display", language: lang),
-                                action: onOpenDisplay
-                            )
-
-                            chromeIconButton(
-                                symbol: "desktopcomputer",
-                                label: IOSLocalized.string("desktops.title", language: lang),
-                                action: { model.showingComputers = true }
-                            )
-
-                            chromeIconButton(
-                                symbol: "gearshape",
-                                label: IOSLocalized.string("toolbar.settings", language: lang),
-                                action: { session.dispatchAction(["type": "openLibrarySettings"]) }
-                            )
-                        }
-                        .padding(.horizontal, 4)
-                        .frame(height: 42)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .glassEffectID("libraryTools", in: glassNS)
-
-                        Menu {
-                            Button {
-                                session.dispatchAction(["type": "import", "kind": "address"])
-                            } label: {
-                                Label(
-                                    IOSLocalized.string("ios.importWebPage", language: lang),
-                                    systemImage: "globe"
-                                )
-                            }
-
-                            Button {
-                                session.dispatchAction(["type": "openFind"])
-                            } label: {
-                                Label(
-                                    IOSLocalized.string("ios.findInLibrary", language: lang),
-                                    systemImage: "doc.text.magnifyingglass"
-                                )
-                            }
-
-                            Divider()
-
-                            Button {
-                                session.dispatchAction(["type": "refreshLibrary"])
-                            } label: {
-                                Label(
-                                    IOSLocalized.string("ios.refreshLibrary", language: lang),
-                                    systemImage: "arrow.clockwise"
-                                )
-                            }
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    chromeIconButton(
+                        symbol: preferences.libraryLayout == "list" ? "list.bullet" : "square.grid.2x2",
+                        label: IOSLocalized.string("toolbar.display", language: lang),
+                        action: onOpenDisplay
+                    )
+                    Menu {
+                        Button {
+                            searchFocused = false
+                            session.dispatchAction(["type": "openFind", "query": searchText])
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .semibold))
-                                .frame(width: 22, height: 22)
+                            Label(IOSLocalized.string("ios.findInLibrary", language: lang), systemImage: "doc.text.magnifyingglass")
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
-                        .glassEffectID("libraryImport", in: glassNS)
-                        .accessibilityLabel(IOSLocalized.string("toolbar.import", language: lang))
+                        Button {
+                            session.dispatchAction(["type": "refreshLibrary"])
+                        } label: {
+                            Label(IOSLocalized.string("ios.refreshLibrary", language: lang), systemImage: "arrow.clockwise")
+                        }
+                        Divider()
+                        Button {
+                            model.showingComputers = true
+                        } label: {
+                            Label(IOSLocalized.string("desktops.title", language: lang), systemImage: "desktopcomputer")
+                        }
+                        Button {
+                            searchFocused = false
+                            onOpenSettings()
+                        } label: {
+                            Label(IOSLocalized.string("toolbar.settings", language: lang), systemImage: "gearshape")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(IOSLocalized.string("ios.moreTools", language: lang))
                 }
+                .padding(.horizontal, 3)
+                .glassEffect(.regular, in: .capsule)
+
+                Button {
+                    searchFocused = false
+                    session.dispatchAction(["type": "import", "kind": "address"])
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(preferences.accent.swatchForeground(for: preferences.theme))
+                        .frame(width: 28, height: 32)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(IOSLocalized.string("ios.importWebPage", language: lang))
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
             Spacer(minLength: 0)
 
-            // Bottom floating iOS 26 Liquid Glass search capsule (Apple Books / Safari pattern)
-            GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 9) {
                         Image(systemName: "magnifyingglass")
-                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
-
+                            .accessibilityHidden(true)
                         TextField(
                             IOSLocalized.string("ios.searchLibraryPlaceholder", language: lang),
-                            text: $searchText
+                            text: Binding(get: { searchText }, set: updateSearch)
                         )
-                        .font(.subheadline)
                         .focused($searchFocused)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.search)
+                        .onSubmit { searchFocused = false }
 
                         if !searchText.isEmpty {
                             Button {
-                                session.dispatchAction(["type": "openFind"])
-                            } label: {
-                                Image(systemName: "doc.text.magnifyingglass")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 28, height: 28)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(IOSLocalized.string("ios.findInLibrary", language: lang))
-
-                            Button {
-                                searchText = ""
-                                session.dispatchAction(["type": "setLibrarySearch", "query": ""])
+                                updateSearch("")
+                                searchFocused = true
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(IOSLocalized.string("action.dismiss", language: lang))
+                            .accessibilityLabel(IOSLocalized.string("action.clearSearch", language: lang))
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(.leading, 16)
+                    .padding(.trailing, searchText.isEmpty ? 16 : 2)
+                    .frame(minHeight: 48)
+                    .glassEffect(.regular, in: .capsule)
                     .glassEffectID("librarySearch", in: glassNS)
 
-                    if searchFocused || !searchText.isEmpty {
-                        Button {
-                            searchText = ""
+                    if searchFocused {
+                        chromeIconButton(symbol: "xmark", label: IOSLocalized.string("action.cancel", language: lang)) {
+                            updateSearch("")
                             searchFocused = false
-                            session.dispatchAction(["type": "setLibrarySearch", "query": ""])
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
                         .glassEffectID("librarySearchCancel", in: glassNS)
-                        .accessibilityLabel(IOSLocalized.string("action.cancel", language: lang))
                     }
                 }
-                .animation(
-                    reduceMotion ? nil : .snappy(duration: 0.22),
-                    value: searchFocused || !searchText.isEmpty
-                )
+                .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: searchFocused)
             }
+            .frame(maxWidth: 560)
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
-        }
-        .onAppear {
-            searchText = library.search
-        }
-        .onChange(of: library.search) { _, external in
-            // While the field has focus it owns the query; a late echo of an earlier keystroke
-            // from the web core would otherwise overwrite newer input.
-            if !searchFocused, external != searchText {
-                searchText = external
+            .background(alignment: .bottom) {
+                LinearGradient(
+                    colors: [.clear, preferences.theme.paperColor.opacity(0.88)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 86)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
-        .onChange(of: searchText) { _, next in
-            if next != library.search {
-                session.dispatchAction(["type": "setLibrarySearch", "query": next])
-            }
+        .onChange(of: library.search, initial: true) { _, external in
+            // Avoid replacing newer keystrokes with an earlier echo from the page.
+            guard pendingSearch == nil || pendingSearch == external else { return }
+            pendingSearch = nil
+            searchText = external
         }
+    }
+
+    private func updateSearch(_ query: String) {
+        guard query != searchText else { return }
+        searchText = query
+        pendingSearch = query == library.search ? nil : query
+        session.dispatchAction(["type": "setLibrarySearch", "query": query])
     }
 }
 
@@ -353,138 +337,85 @@ private struct IOSReaderChromeView: View {
     let model: AppModel
     let reader: IOSReaderChromeState
     let preferences: IOSPreferences
+    let onOpenSettings: () -> Void
     let onOpenIndex: () -> Void
     let onOpenAppearance: () -> Void
 
     @State private var pageTurnFeedback = 0
-    @Namespace private var glassNS
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let readerAmber = Color(red: 0.81, green: 0.56, blue: 0.11)
 
     var body: some View {
         let lang = preferences.language
-        let activeAccent = preferences.accent.swatchColor(for: preferences.theme)
-        let showFilePicker = reader.isFileSet && reader.chapters.count > 1
-        let currentChapterTitle = reader.chapters.first(where: { $0.id == reader.chapterId })?.title
-            ?? reader.title
-        let visible = session.readerChromeVisible
+        let current = reader.chapters.first { $0.id == reader.chapterId }
+        let title = reader.chapters.count > 1 ? current?.title ?? reader.title : reader.title
+        let visible = session.readerChromeVisible || voiceOver
+        let indexLabel = IOSLocalized.string(reader.isFileSet ? "index.files" : "toolbar.contents", language: lang)
 
         VStack(spacing: 0) {
-            // Top floating Liquid Glass bar
             HStack(spacing: 8) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            session.dispatchAction(["type": "navigateLibrary"])
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 42, height: 42)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .glassEffectID("readerBack", in: glassNS)
-                        .accessibilityLabel(IOSLocalized.string("toolbar.backToLibrary", language: lang))
-
-                        if reader.canGoBack {
-                            Button {
-                                session.dispatchAction(["type": "goBack"])
-                            } label: {
-                                Image(systemName: "arrow.uturn.backward")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(width: 42, height: 42)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .glassEffectID("readerHistoryBack", in: glassNS)
-                            .accessibilityLabel(IOSLocalized.string("toolbar.goBack", language: lang))
-                        }
-
-                        HStack(spacing: 2) {
-                            chromeIconButton(
-                                symbol: reader.isFileSet ? "folder" : "list.bullet",
-                                label: IOSLocalized.string(
-                                    reader.isFileSet ? "index.files" : "toolbar.contents",
-                                    language: lang
-                                ),
-                                action: onOpenIndex
-                            )
-
-                            chromeIconButton(
-                                symbol: "textformat.size",
-                                label: IOSLocalized.string("toolbar.appearance", language: lang),
-                                action: onOpenAppearance
-                            )
-                        }
-                        .padding(.horizontal, 4)
-                        .frame(height: 42)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .glassEffectID("readerPrimaryTools", in: glassNS)
+                HStack(spacing: 0) {
+                    chromeIconButton(
+                        symbol: "chevron.left",
+                        label: IOSLocalized.string("toolbar.backToLibrary", language: lang)
+                    ) {
+                        session.dispatchAction(["type": "navigateLibrary"])
                     }
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: reader.canGoBack)
-                }
-
-                if showFilePicker {
-                    Button(action: onOpenIndex) {
-                        HStack(spacing: 4) {
-                            Text(verbatim: currentChapterTitle)
-                                .font(.footnote.weight(.semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
+                    if reader.canGoBack {
+                        chromeIconButton(
+                            symbol: "arrow.uturn.backward",
+                            label: IOSLocalized.string("toolbar.goBack", language: lang)
+                        ) {
+                            session.dispatchAction(["type": "goBack"])
                         }
-                        .padding(.horizontal, 12)
-                        .frame(height: 38)
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(IOSLocalized.string("toolbar.switchFile", language: lang))
-                } else {
-                    Spacer(minLength: 4)
                 }
+                .glassEffect(.regular, in: .capsule)
 
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 2) {
-                        folioButton(lang: lang, activeAccent: activeAccent)
-
-                        if !reader.readOnly {
-                            Button {
-                                session.hideReaderChrome()
-                                session.dispatchAction(["type": "toggleChat"])
-                            } label: {
-                                Image(systemName: reader.chatOpen ? "bubble.left.fill" : "bubble.left")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(reader.chatOpen ? activeAccent : .primary)
-                                    .frame(width: 38, height: 36)
-                                    .background(
-                                        reader.chatOpen ? activeAccent.opacity(0.16) : Color.clear,
-                                        in: Circle()
-                                    )
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(IOSLocalized.string("toolbar.chat", language: lang))
+                Button(action: onOpenIndex) {
+                    ViewThatFits(in: .horizontal) {
+                        if !title.isEmpty {
+                            indexTitle(title)
                         }
-
-                        moreMenu(lang: lang)
+                        indexTitle(indexLabel)
+                        Image(systemName: reader.isFileSet ? "folder" : "list.bullet")
                     }
-                    .padding(.horizontal, 4)
-                    .frame(height: 42)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID("readerTrailingTools", in: glassNS)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityLabel(indexLabel)
+                .accessibilityValue(title)
+                .disabled(reader.chapters.isEmpty)
+
+                HStack(spacing: 0) {
+                    chromeIconButton(
+                        symbol: "textformat.size",
+                        label: IOSLocalized.string("toolbar.appearance", language: lang),
+                        action: onOpenAppearance
+                    )
+                    if !reader.readOnly {
+                        chromeIconButton(
+                            symbol: "bubble.left",
+                            label: IOSLocalized.string("toolbar.chat", language: lang)
+                        ) {
+                            session.hideReaderChrome()
+                            session.dispatchAction(["type": "toggleChat"])
+                        }
+                    }
+                    moreMenu(lang: lang)
+                }
+                .padding(.horizontal, 3)
+                .glassEffect(.regular, in: .capsule)
             }
-            .padding(.horizontal, 16)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .padding(.horizontal, 14)
             .padding(.top, 8)
             .opacity(visible ? 1 : 0)
-            .offset(y: reduceMotion || visible ? 0 : -14)
-            .scaleEffect(reduceMotion || visible ? 1 : 0.96, anchor: .top)
+            .offset(y: reduceMotion || visible ? 0 : -8)
             .allowsHitTesting(visible)
             .accessibilityHidden(!visible)
 
@@ -501,8 +432,8 @@ private struct IOSReaderChromeView: View {
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 14, weight: .semibold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!page.canTurnBack)
@@ -514,9 +445,9 @@ private struct IOSReaderChromeView: View {
                                 .font(.footnote.weight(.medium).monospacedDigit())
                                 .foregroundStyle(.primary.opacity(0.84))
                                 .lineLimit(1)
-                                .contentTransition(.numericText())
+                                .contentTransition(reduceMotion ? .identity : .numericText())
                                 .padding(.horizontal, 10)
-                                .frame(minWidth: 112, minHeight: 36)
+                                .frame(minWidth: 112, minHeight: 44)
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -529,8 +460,8 @@ private struct IOSReaderChromeView: View {
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 14, weight: .semibold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!page.canTurnForward)
@@ -538,7 +469,7 @@ private struct IOSReaderChromeView: View {
                         .accessibilityLabel(IOSLocalized.string("ios.nextPage", language: lang))
                     }
                     .padding(.horizontal, 5)
-                    .frame(height: 40)
+                    .frame(minHeight: 44)
                     .glassEffect(.regular.interactive(), in: .capsule)
                     .glassEffectTransition(.materialize)
                 }
@@ -546,64 +477,25 @@ private struct IOSReaderChromeView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
                 .opacity(visible ? 1 : 0)
-                .offset(y: reduceMotion || visible ? 0 : 14)
-                .scaleEffect(reduceMotion || visible ? 1 : 0.96, anchor: .bottom)
+                .offset(y: reduceMotion || visible ? 0 : 8)
                 .allowsHitTesting(visible)
                 .accessibilityHidden(!visible)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.26), value: visible)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: visible ? 0.2 : 0.15), value: visible)
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: reader.view)
     }
 
-    private func folioButton(lang: String, activeAccent: Color) -> some View {
-        let primaryTab: FolioTab = reader.detachedCount > 0 ? .detached : .patches
-        return Button {
-            session.hideReaderChrome()
-            session.dispatchAction(["type": "openFolio", "tab": primaryTab.rawValue])
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: reader.detachedCount > 0
-                    ? "exclamationmark.triangle.fill"
-                    : "square.3.layers.3d")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(reader.detachedCount > 0 ? Self.readerAmber : .primary)
-                    .frame(width: 38, height: 36)
-
-                if reader.detachedCount > 0 {
-                    badgePill(
-                        count: reader.detachedCount,
-                        background: Self.readerAmber,
-                        foreground: preferences.theme.paperColor
-                    )
-                } else if reader.ruleCount > 0 {
-                    badgePill(
-                        count: reader.ruleCount,
-                        background: activeAccent,
-                        foreground: preferences.accent.swatchForeground(for: preferences.theme)
-                    )
-                } else if reader.patchCount > 0 {
-                    Circle()
-                        .fill(Self.readerAmber)
-                        .frame(width: 6, height: 6)
-                        .offset(x: -5, y: 5)
-                }
-            }
-            .contentShape(Circle())
+    private func indexTitle(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: reader.isFileSet ? "folder" : "list.bullet")
+            Text(verbatim: title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(IOSLocalized.string("menu.folio", language: lang))
-    }
-
-    private func badgePill(count: Int, background: Color, foreground: Color) -> some View {
-        Text(verbatim: "\(count)")
-            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 4.5)
-            .frame(minWidth: 15, minHeight: 15)
-            .background(background, in: Capsule())
-            .offset(x: -1, y: 2)
+        .padding(.horizontal, 10)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func moreMenu(lang: String) -> some View {
@@ -682,8 +574,7 @@ private struct IOSReaderChromeView: View {
             }
 
             Button {
-                session.hideReaderChrome()
-                session.dispatchAction(["type": "openLibrarySettings"])
+                onOpenSettings()
             } label: {
                 Label(
                     IOSLocalized.string("toolbar.settings", language: lang),
@@ -700,13 +591,15 @@ private struct IOSReaderChromeView: View {
                 )
             }
         } label: {
-            Image(systemName: "ellipsis")
+            Image(systemName: reader.detachedCount > 0 ? "exclamationmark.triangle.fill" : "ellipsis")
                 .font(.system(size: 16, weight: .semibold))
-                .frame(width: 38, height: 36)
-                .contentShape(Circle())
+                .foregroundStyle(reader.detachedCount > 0 ? Self.readerAmber : .primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(IOSLocalized.string("ios.moreTools", language: lang))
+        .accessibilityValue(reader.detachedCount > 0 ? String(format: IOSLocalized.string("toolbar.detached.tooltip", language: lang), reader.detachedCount) : "")
     }
 }
 
@@ -719,8 +612,8 @@ private func chromeIconButton(
     Button(action: action) {
         Image(systemName: symbol)
             .font(.system(size: 16, weight: .medium))
-            .frame(width: 38, height: 36)
-            .contentShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel(label)

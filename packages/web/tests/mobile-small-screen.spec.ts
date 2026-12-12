@@ -386,11 +386,7 @@ test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode an
   await expect(appearance).toHaveCount(0);
 });
 
-test("native iOS reader chrome hides web bars, toggles on neutral prose taps, and auto-hides on page turns and scrolling", async ({
-  page,
-  context,
-}) => {
-  await page.setViewportSize({ width: 393, height: 852 });
+async function stubIOSChrome(page: Page) {
   await page.addInitScript(() => {
     const events: string[] = [];
     Object.assign(window, {
@@ -404,7 +400,8 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
             postMessage: () => Promise.resolve(true),
           },
           margentIOS: {
-            postMessage: (msg: { event?: string; screen?: string }) => {
+            postMessage: (msg: { event?: string; screen?: string; settingsSections?: boolean }) => {
+              if (msg.settingsSections) Object.assign(window, { __iosSettingsSections: true });
               if (typeof msg.event === "string") events.push(msg.event);
               return Promise.resolve(true);
             },
@@ -425,6 +422,116 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
       document.head.appendChild(style);
     });
   });
+}
+
+test("iOS opens a single computer setting and can return to native Settings or dismiss", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 648 });
+  await stubIOSChrome(page);
+  await library(context, [], { kind: "epub" });
+  await page.goto("/#/");
+  await expect(page.getByRole("main")).toBeVisible();
+  const events = () =>
+    page.evaluate(() => (window as unknown as { __iosChromeEvents: string[] }).__iosChromeEvents);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __iosSettingsSections?: boolean }).__iosSettingsSections,
+      ),
+    )
+    .toBe(true);
+
+  await page.evaluate(() => {
+    window.margent?.dispatchAction({ type: "openLibrarySettings", section: "safety" });
+  });
+  const safety = page.getByRole("dialog", { name: "Budget & Safety" });
+  await expect(safety.getByText("Budget mode", { exact: true }).first()).toBeVisible();
+  await expect(safety.getByRole("combobox", { name: "Settings" })).toHaveCount(0);
+  const panel = safety.getByRole("tabpanel");
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await safety.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(safety).toBeHidden();
+  await expect.poll(events).toContain("showSettings");
+
+  await page.evaluate(() => {
+    window.margent?.dispatchAction({ type: "openLibrarySettings", section: "memory" });
+  });
+  const memory = page.getByRole("dialog", { name: "Memory", exact: true });
+  await memory.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(memory).toBeHidden();
+  expect((await events()).filter((event) => event === "showSettings")).toHaveLength(1);
+});
+
+test("returning from a book restores the iOS shelf position, query and category", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubIOSChrome(page);
+  await library(context, [], { kind: "epub" });
+  const titles = [
+    "The Art of Noticing",
+    "潮汐与岛屿",
+    "On Light and Colour",
+    "The Quiet Library",
+    "Geometries of the Everyday",
+    "A Field Guide to the Trees of North America",
+    "山川与河流",
+    "A fixed chapter",
+  ];
+  const sources = [...titles, "Other collection", "Reading notes"].map(
+    (title, i): SourceSummary => ({
+      id: i === titles.length - 1 ? sourceId : "entry" + String(10000 + i),
+      versionId,
+      title,
+      kind: title === "Reading notes" ? "markdown" : "epub",
+      authors: [title === "Other collection" ? "M. Smith" : "E. Reading"],
+      origin: { kind: "path", path: "/books/" + String(i) },
+      importedAt: titles.length + 2 - i,
+      versionCount: 1,
+      observed: false,
+      trust: "untrusted",
+      trustBasis: "default",
+      fiction: false,
+      fictionBasis: "importer",
+      scan: { state: "complete", flagged: 0 },
+    }),
+  );
+  await context.route("**/api/library", async (route) => route.fulfill({ json: { sources } }));
+  await page.goto("/#/");
+  const shelf = page.getByRole("main");
+  const book = page.getByRole("link", { name: "A fixed chapter" });
+  await expect(book).toBeVisible();
+  await page.evaluate(() => {
+    window.margent?.dispatchAction({ type: "setLibraryFilter", filter: "books" });
+    window.margent?.dispatchAction({ type: "setLibrarySearch", query: "Reading" });
+  });
+  await expect(shelf.getByRole("link")).toHaveCount(titles.length);
+  await book.scrollIntoViewIfNeeded();
+  const top = await shelf.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await book.click();
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "navigateLibrary" }));
+  await expect(shelf.getByRole("link")).toHaveCount(titles.length);
+  await expect(book).toBeInViewport();
+  expect(await shelf.evaluate((el) => el.scrollTop)).toBeCloseTo(top, 0);
+  await page.evaluate(() =>
+    window.margent?.dispatchAction({ type: "setLibrarySearch", query: "missing" }),
+  );
+  await page.getByRole("button", { name: "Show all sources" }).click();
+  await expect(shelf.getByRole("link")).toHaveCount(sources.length);
+  expect(await shelf.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test("native iOS reader chrome hides web bars, toggles on neutral prose taps, and auto-hides on page turns and scrolling", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await stubIOSChrome(page);
 
   await library(context, [], { kind: "epub" });
   await page.goto(`/#/read/${sourceId}`);
@@ -439,6 +546,10 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   const edgeBox = await nextEdge.boundingBox();
   if (edgeBox === null) throw new Error("Missing next page edge");
   expect(edgeBox.width).toBe(44);
+  const textBox = await page.locator('[data-block="p0"]').boundingBox();
+  if (!textBox) throw new Error("Missing first paragraph");
+  expect(textBox.x + textBox.width).toBeLessThanOrEqual(edgeBox.x);
+  expect(textBox.x).toBeGreaterThanOrEqual(edgeBox.width);
 
   const readEvents = () =>
     page.evaluate(() => [

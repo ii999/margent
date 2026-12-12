@@ -16,7 +16,7 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
     /// Outcome of the reader's latest reading-position write, which a host switch waits for.
     enum PositionWrite { case none, pending, saved, failed }
 
-    private let connection: PinnedConnection
+    var connection: PinnedConnection
     private let credential: String
     private let onRevoked: () -> Void
     private var loads = [ObjectIdentifier: Task<Void, Never>]()
@@ -94,7 +94,7 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
         let tracksPosition = Self.isPositionWrite(upstream)
         if tracksPosition { positionWrites += 1 }
         let id = ObjectIdentifier(task)
-        loads[id] = Task {
+        loads[id] = Task { [connection] in
             var succeeded = false
             defer {
                 if tracksPosition, !invalidated {

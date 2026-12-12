@@ -15,7 +15,8 @@ import type {
   ConversationSummary,
   SourcePosition,
 } from "@margent/protocol";
-import { ArrowUpIcon } from "lucide-react";
+import { ArrowUpIcon, LoaderCircleIcon } from "lucide-react";
+import { shell } from "../shell.js";
 import { call, ServiceError } from "../api.js";
 import type { Connection } from "../connection.js";
 import { renderMath } from "../surface/surface.js";
@@ -168,6 +169,12 @@ export function Composer({
           name="message"
           placeholder={placeholder ?? label}
           autoFocus={focus}
+          rows={1}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !event.metaKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
           maxLength={8000}
           value={text}
           disabled={disabled}
@@ -181,10 +188,16 @@ export function Composer({
           type="submit"
           className="chat-send-button"
           aria-label={t("chat.send")}
-          title={t("chat.send")}
+          title={shell.usesNativeChrome ? t("chat.send") + " (⌘↩)" : t("chat.send")}
+          aria-keyshortcuts="Meta+Enter"
+          aria-busy={busy}
           disabled={disabled || busy || !text.trim()}
         >
-          <ArrowUpIcon className="size-4" strokeWidth={2.25} aria-hidden="true" />
+          {busy ? (
+            <LoaderCircleIcon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUpIcon className="size-4" strokeWidth={2.25} aria-hidden="true" />
+          )}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}

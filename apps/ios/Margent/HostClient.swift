@@ -4,7 +4,7 @@ import Foundation
 nonisolated struct HostClient: Sendable {
     enum Check: Equatable, Sendable {
         /// The credential is enrolled and the versions are compatible.
-        case ready
+        case ready(DesktopRoutes?)
         /// The pinned host answered 401: the enrollment no longer exists.
         case revoked
         case incompatible(UpdateTarget)
@@ -25,15 +25,20 @@ nonisolated struct HostClient: Sendable {
 
     let connection: PinnedConnection
 
-    func checkSession(credential: String) async -> Check {
+    func checkSession(credential: String, timeout: TimeInterval = 8) async -> Check {
         guard await connection.prepare() else { return .unreachable(.cannotConnectToHost) }
         var request = post("mobile/session", body: MobileVersions.body)
+        request.timeoutInterval = timeout
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         let mismatches = connection.mismatches
         do {
             let (data, response) = try await connection.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
-            case 200: return .ready
+            case 200:
+                guard let response = try? JSONDecoder().decode(Session.self, from: data) else {
+                    return .unreachable(.badServerResponse)
+                }
+                return .ready(response.routes)
             case 401: return .revoked
             case 409:
                 let body = try? JSONDecoder().decode(Incompatible.self, from: data)
@@ -90,6 +95,10 @@ nonisolated struct HostClient: Sendable {
         return request
     }
 
+    private struct Session: Decodable {
+        let deviceId: String
+        let routes: DesktopRoutes?
+    }
     private struct Incompatible: Decodable { let update: UpdateTarget }
     private struct Enrollment: Decodable {
         let deviceId: String

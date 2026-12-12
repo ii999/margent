@@ -1,17 +1,9 @@
-import type { SourceSummary } from "@margent/protocol";
-import {
-  CheckIcon,
-  DownloadIcon,
-  FileIcon,
-  FolderIcon,
-  GlobeIcon,
-  KeyRoundIcon,
-} from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { XIcon, DownloadIcon, FileIcon, FolderIcon, GlobeIcon, KeyRoundIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
-import { useT } from "../i18n/i18n.js";
+import { actionLabel, useT } from "../i18n/i18n.js";
 import { useModelAvailable } from "../reader/RuleControls.js";
 import { shell, type Update } from "../shell.js";
 
@@ -76,146 +68,91 @@ export function ReleaseNotice({ app }: { app: AppContext }) {
   );
 }
 
-/**
- * The first-run editorial card: it leads the reader to add a model provider and to import a first
- * document, and stays until the reader closes it once both are done or earlier.
- */
-export function WelcomePanel({
+/** Import is independent of model setup. Keep it available after the setup note is dismissed. */
+export function LibraryIntroduction({
   app,
-  sources,
+  empty,
   onImport,
 }: {
   app: AppContext;
-  sources: readonly SourceSummary[] | undefined;
+  empty: boolean;
   onImport: (kind: "file" | "folder" | "address") => void;
 }) {
   const t = useT();
   const model = useModelAvailable(app.connection);
-  const closed = app.preferences.welcomeClosed === true;
-  const needed = sources !== undefined && model !== undefined && (sources.length === 0 || !model);
-  // Once shown, the panel stays while the library is open, so that it can say Margent is ready.
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (needed && !closed) setShown(true);
-  }, [needed, closed]);
-  // Setting up a provider and importing files happen on the computer, so a phone skips the card.
-  if (shell.isMobileClient) return null;
-  if (!shown || closed || sources === undefined || model === undefined) return null;
-  const imported = sources.length > 0;
-  const ready = imported && model;
+  const mobile = shell.isMobileClient;
+  const showSetup =
+    !mobile && shell.canOpenCredentials && model === false && !app.preferences.welcomeClosed;
+  if (!empty && !showSetup) return null;
+  const dismiss = () => {
+    app.setPreferences({ welcomeClosed: true });
+  };
+  const setup = showSetup && (
+    <div className="shelf-setup">
+      <KeyRoundIcon aria-hidden="true" className="size-4 shrink-0 text-ink2" />
+      <p>{t("library.welcome.body")}</p>
+      <Button
+        variant="outline"
+        className="rounded-full"
+        onClick={() => {
+          shell.openCredentials();
+        }}
+      >
+        {t("library.welcome.addProvider")}
+      </Button>
+      <Button variant="ghost" size="icon" aria-label={t("library.welcome.close")} onClick={dismiss}>
+        <XIcon />
+      </Button>
+    </div>
+  );
+  if (!empty) return setup;
   return (
-    <section
-      aria-labelledby="welcome-title"
-      className="mx-auto mb-7 grid max-w-[1120px] gap-4 rounded-[16px] border border-line bg-surface px-6 py-5 shadow-[var(--card-shadow)]"
-    >
-      <div className="flex items-start gap-4">
-        <div className="grid min-w-0 flex-1 gap-1">
-          <h2
-            id="welcome-title"
-            className="m-0 font-serif text-[18px] leading-snug font-semibold text-ink"
-          >
-            {t("library.welcome.title")}
-          </h2>
-          <p className="m-0 max-w-2xl text-[13.5px] leading-relaxed text-ink2">
-            {t(ready ? "library.welcome.ready" : "library.welcome.body")}
-          </p>
-        </div>
-        <Button
-          variant={ready ? "prominent" : "ghost"}
-          size="sm"
-          className="rounded-full"
-          onClick={() => {
-            app.setPreferences({ welcomeClosed: true });
-          }}
-        >
-          {t("library.welcome.close")}
-        </Button>
-      </div>
-      <ol className="m-0 grid list-none gap-2.5 p-0">
-        <WelcomeStep done={model} step={1} label={t("library.welcome.provider")}>
-          {shell.canOpenCredentials && (
+    <section aria-labelledby="welcome-title" className="shelf-empty">
+      <svg className="shelf-mark" viewBox="0 0 160 156" aria-hidden="true">
+        <path fill="#15443e" d="M0 133V30L50 6l54 48 56-32v106l-56 28-54-47Z" />
+        <path fill="#19645e" d="M0 127V24L50 0v104Z" />
+        <path fill="#419489" d="M50 0l54 47v103l-54-46Z" />
+        <path fill="#104e49" d="M104 47l56-31v105l-56 29Z" />
+        <path fill="#f7efcf" d="m129 33 13-7v47l-7-2-6 10Z" />
+      </svg>
+      <h2 id="welcome-title">{t(showSetup ? "library.welcome.title" : "library.empty.title")}</h2>
+      <p>{t(mobile ? "library.empty.mobile" : "library.empty.body")}</p>
+      <div className="shelf-actions">
+        {!mobile && (
+          <>
             <Button
-              variant="outline"
-              size="sm"
-              className="rounded-full"
+              variant="prominent"
               onClick={() => {
-                shell.openCredentials();
+                onImport("file");
               }}
             >
-              <KeyRoundIcon className="size-3.5" />
-              {t("library.welcome.addProvider")}
+              <FileIcon />
+              {t("library.addFile")}
             </Button>
-          )}
-        </WelcomeStep>
-        <WelcomeStep done={imported} step={2} label={t("library.welcome.import")}>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-full"
-            onClick={() => {
-              onImport("file");
-            }}
-          >
-            <FileIcon className="size-3.5" />
-            {t("import.file")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-full"
-            onClick={() => {
-              onImport("folder");
-            }}
-          >
-            <FolderIcon className="size-3.5" />
-            {t("import.folder")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-full"
-            onClick={() => {
-              onImport("address");
-            }}
-          >
-            <GlobeIcon className="size-3.5" />
-            {t("import.address")}
-          </Button>
-        </WelcomeStep>
-      </ol>
+            <Button
+              variant="outline"
+              onClick={() => {
+                onImport("folder");
+              }}
+            >
+              <FolderIcon />
+              {t("library.addFolder")}
+            </Button>
+          </>
+        )}
+        <Button
+          variant={mobile ? "prominent" : "outline"}
+          onClick={() => {
+            onImport("address");
+          }}
+        >
+          <GlobeIcon />
+          {mobile
+            ? t("import.address.title")
+            : actionLabel(t("import.address"), shell.usesNativeChrome)}
+        </Button>
+      </div>
+      {setup}
     </section>
-  );
-}
-
-function WelcomeStep({
-  done,
-  step,
-  label,
-  children,
-}: {
-  done: boolean;
-  step: number;
-  label: string;
-  children: ReactNode;
-}) {
-  const t = useT();
-  return (
-    <li className="flex flex-wrap items-center gap-2.5 rounded-[12px] border border-line bg-paper px-3.5 py-2.5 text-[13px]">
-      <span
-        aria-hidden="true"
-        className={
-          done
-            ? "grid size-5 shrink-0 place-items-center rounded-full bg-accent text-accent-fg"
-            : "grid size-5 shrink-0 place-items-center rounded-full border border-line-strong text-[11px] font-semibold text-ink2 tabular-nums"
-        }
-      >
-        {done ? <CheckIcon className="size-3" /> : step}
-      </span>
-      <span className="min-w-40 flex-1 font-medium text-ink">
-        {label}
-        {done && <span className="sr-only"> ({t("library.welcome.done")})</span>}
-      </span>
-      {!done && <div className="flex flex-wrap gap-1.5">{children}</div>}
-    </li>
   );
 }

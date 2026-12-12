@@ -18,17 +18,30 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.session?.desktop.pin)
+        .preferredColorScheme(model.session?.phase == .live && model.session?.chromeState != nil
+            ? model.session?.preferences.theme.colorScheme : nil)
         .sheet(isPresented: $model.showingComputers) {
-            ComputersSheet(model: model)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
+            NavigationStack {
+                ComputersList(model: model, onSelect: { model.showingComputers = false })
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            SheetDoneButton(preferences: model.session?.preferences) {
+                                model.showingComputers = false
+                            }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .readerSheetStyle(model.session?.preferences)
         }
+        .sensoryFeedback(.success, trigger: model.successfulPairings)
+        .sensoryFeedback(.error, trigger: model.pairingProblem) { _, problem in problem != nil }
         .modifier(NoticeAlert(model: model))
     }
 
     static func describe(_ problem: AppModel.PairingProblem) -> String {
         switch problem {
+        case .missingClipboardCode: L("pair.problem.clipboard")
         case .invalidCode: L("pair.problem.invalid")
         case .update(let target): updateMessage(target)
         case .refused: L("pair.problem.refused")
@@ -95,12 +108,17 @@ private struct PairingFlow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .disabled(model.pairing)
             .sheet(isPresented: $model.scanning) {
                 PairingScanner(
                     onScan: { payload in Task { await model.scanned(payload) } },
+                    onMissingCode: {
+                        model.scanning = false
+                        model.pairingProblem = .missingClipboardCode
+                    },
                     onCancel: { model.scanning = false }
                 )
-                .presentationCornerRadius(28)
+                .readerSheetStyle(model.session?.preferences)
             }
             .alert(
                 L("pair.problem.title"),
@@ -134,7 +152,7 @@ private struct PairingFlow: ViewModifier {
                             .padding(.horizontal, 24)
                             .padding(.vertical, 20)
                             .liquidGlassCard(cornerRadius: 20)
-                            .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
                     }
                 }
                 .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.pairing)
@@ -144,79 +162,119 @@ private struct PairingFlow: ViewModifier {
 
 // MARK: - Welcome
 
-/// The first screen before any computer is paired.
 private struct WelcomeScreen: View {
     @Bindable var model: AppModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            VStack(spacing: 24) {
-                Spacer(minLength: 16)
-                hero
-                Spacer(minLength: 16)
-                actions
-                    .padding(.bottom, 24)
-            }
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
+        let paper: PaperTheme = scheme == .dark ? .dark : .light
+        GeometryReader { bounds in
             ScrollView {
-                VStack(spacing: 28) {
-                    hero
-                        .padding(.top, 28)
-                    actions
-                        .padding(.bottom, 24)
+                let compact = bounds.size.height < 660
+                VStack(spacing: compact ? 20 : 32) {
+                    Spacer(minLength: 0)
+                    VStack(spacing: 12) {
+                        FoldedBook()
+                            .frame(width: compact ? 66 : 88, height: compact ? 64 : 86)
+                            .shadow(color: .black.opacity(0.09), radius: 8, y: 5)
+                            .padding(.bottom, 6)
+                        Text(verbatim: "Margent")
+                            .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(verbatim: L("welcome.body"))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
+                            .frame(maxWidth: 310)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 20) {
+                        instruction("desktopcomputer", "welcome.settingsTitle", "welcome.settings")
+                        instruction("qrcode", "welcome.codeTitle", "welcome.footer")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 21)
+                    .background(.tint.opacity(0.065), in: .rect(cornerRadius: 22))
+                    Spacer(minLength: 0)
+                    VStack(spacing: 13) {
+                        Button {
+                            model.scanning = true
+                        } label: {
+                            Label(L("scan.title"), systemImage: "qrcode.viewfinder")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                        }
+                        .liquidGlassButton(prominent: true)
+                        .buttonBorderShape(.capsule)
+
+                        PairingPasteButton(
+                            onPaste: { data in Task { await model.scanned(data) } },
+                            onMissingCode: { model.pairingProblem = .missingClipboardCode }
+                        )
+                        .controlSize(.large)
+                        .buttonBorderShape(.capsule)
+                    }
                 }
+                .frame(maxWidth: 396)
                 .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, minHeight: bounds.size.height)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
+        .background(paper.paperColor.ignoresSafeArea())
+        .tint(ColorPreset.teal.color(for: paper))
         .modifier(PairingFlow(model: model))
     }
 
-    private var hero: some View {
-        VStack(spacing: 18) {
-            AdaptiveGlassContainer {
-                Image(systemName: "book.closed")
-                    .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(.tint)
-                    .frame(width: 92, height: 92)
-                    .interactiveLiquidGlassCircle()
+    private func instruction(_ symbol: String, _ title: String, _ hint: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(.tint)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: L(title)).font(.subheadline.weight(.semibold))
+                Text(verbatim: L(hint))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
             }
-            Text(verbatim: "Margent")
-                .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                .multilineTextAlignment(.center)
-            Text(verbatim: L("welcome.body"))
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 340)
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var actions: some View {
-        VStack(spacing: 12) {
-            AdaptiveGlassContainer {
-                Button {
-                    model.scanning = true
-                } label: {
-                    Text(verbatim: L("desktops.pair"))
-                        .font(.headline)
-                        .frame(maxWidth: 340)
-                        .padding(.vertical, 6)
-                }
-                .liquidGlassButton(prominent: true)
-                .buttonBorderShape(.capsule)
-                .disabled(model.pairing)
+/// The folded pages and bookmark from Margent’s app icon, without its icon background.
+struct FoldedBook: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        Canvas { context, size in
+            context.scaleBy(x: size.width / 160, y: size.height / 156)
+            func fill(_ rgb: Int, _ points: [(CGFloat, CGFloat)]) {
+                let color = Color(
+                    red: Double(rgb >> 16) / 255,
+                    green: Double((rgb >> 8) & 255) / 255,
+                    blue: Double(rgb & 255) / 255
+                )
+                var path = Path()
+                path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+                path.closeSubpath()
+                context.fill(path, with: .color(color))
             }
-            Text(verbatim: L("welcome.footer"))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 340)
+            fill(dark ? 0x37564c : 0x15443e, [(0,133), (0,30), (50,6), (104,54), (160,22), (160,128), (104,156), (50,109)])
+            fill(dark ? 0xe4f3df : 0x19645e, [(0,127), (0,24), (50,0), (50,104)])
+            fill(dark ? 0x99c8b7 : 0x419489, [(50,0), (104,47), (104,150), (50,104)])
+            fill(dark ? 0xf4f7e8 : 0x104e49, [(104,47), (160,16), (160,121), (104,150)])
+            fill(dark ? 0x087161 : 0xf7efcf, [(129,33), (142,26), (142,73), (135,71), (129,81)])
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -224,66 +282,77 @@ private struct WelcomeScreen: View {
 
 /// The paired computers: which one the reader reads from, pairing another, renaming and
 /// forgetting.
-private struct ComputersSheet: View {
+struct ComputersList: View {
     @Bindable var model: AppModel
+    let onSelect: () -> Void
     @State private var renaming: PairedDesktop?
     @State private var newName = ""
     @State private var forgetting: PairedDesktop?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(model.desktops) { desktop in
-                        row(desktop)
-                    }
-                    Button {
-                        model.scanning = true
-                    } label: {
-                        Label(L("desktops.pair"), systemImage: "qrcode.viewfinder")
-                    }
-                    .disabled(model.pairing)
-                } footer: {
-                    Text(verbatim: L("desktops.footer"))
+        List {
+            Section {
+                ForEach(model.desktops) { desktop in
+                    row(desktop)
                 }
-            }
-            .navigationTitle(Text(verbatim: L("desktops.title")))
-            .navigationBarTitleDisplayMode(.inline)
-            .scrollContentBackground(.hidden)
-            .liquidGlassScrollEdge(.top)
-            .sensoryFeedback(.selection, trigger: model.session?.desktop.pin)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L("action.done")) { model.showingComputers = false }
+                Button {
+                    model.scanning = true
+                } label: {
+                    Label(localized("desktops.pair"), systemImage: "qrcode.viewfinder")
                 }
+                .disabled(model.pairing)
+            } footer: {
+                Text(verbatim: localized("desktops.footer"))
             }
+            .readerSettingsRows()
         }
+        .navigationTitle(Text(verbatim: localized("desktops.title")))
+        .navigationBarTitleDisplayMode(.inline)
+        .readerSettingsList()
+        .sensoryFeedback(.selection, trigger: model.session?.desktop.pin)
         .modifier(PairingFlow(model: model))
         .alert(
-            L("desktops.rename.title"),
+            localized("desktops.rename.title"),
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
             presenting: renaming
         ) { desktop in
-            TextField(L("desktops.rename.placeholder"), text: $newName)
-            Button(L("action.save")) { model.rename(desktop, to: newName) }
-            Button(L("action.cancel"), role: .cancel) {}
+            TextField(localized("desktops.rename.placeholder"), text: $newName)
+            Button(localized("action.save")) { model.rename(desktop, to: newName) }
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button(localized("action.cancel"), role: .cancel) {}
         }
         .confirmationDialog(
-            L("desktops.forget.title"),
+            localized("desktops.forget.title"),
             isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
             titleVisibility: .visible,
             presenting: forgetting
         ) { desktop in
-            Button(L("desktops.forget"), role: .destructive) { model.forget(desktop) }
+            Button(localized("desktops.forget"), role: .destructive) { model.forget(desktop) }
         } message: { desktop in
-            Text(verbatim: String(format: L("desktops.forget.body"), desktop.name))
+            Text(verbatim: String(format: localized("desktops.forget.body"), desktop.name))
+        }
+    }
+
+    private func localized(_ key: String) -> String {
+        IOSLocalized.string(key, language: model.session?.preferences.language)
+    }
+
+    private func status(_ desktop: PairedDesktop) -> String {
+        guard let session = model.session, session.desktop.pin == desktop.pin else { return localized("desktops.paired") }
+        if session.findingDesktop { return localized("desktops.finding") }
+        switch session.phase {
+        case .live where !session.streamOffline: return localized("desktops.connected")
+        case .loading, .checking: return localized("desktops.finding")
+        default: return localized("desktops.offline")
         }
     }
 
     private func row(_ desktop: PairedDesktop) -> some View {
         let current = model.session?.desktop.pin == desktop.pin
+        let connected = current && model.session?.phase == .live && model.session?.streamOffline == false
         return HStack(spacing: 10) {
             Button {
+                onSelect()
                 Task { await model.switchTo(desktop) }
             } label: {
                 HStack(spacing: 12) {
@@ -291,13 +360,14 @@ private struct ComputersSheet: View {
                         .font(.title3)
                         .foregroundStyle(.tint)
                         .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: desktop.name)
+                            .font(.body.weight(current ? .semibold : .regular))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
-                        Text(verbatim: desktop.endpoint.displayHost)
+                        Text(verbatim: status(desktop))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(connected ? Color.accentColor : Color.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -307,46 +377,49 @@ private struct ComputersSheet: View {
                         Image(systemName: "checkmark")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.tint)
-                            .accessibilityLabel(Text(verbatim: L("desktops.current")))
+                            .accessibilityLabel(Text(verbatim: localized("desktops.current")))
                     }
                 }
+                .padding(.vertical, 5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(current ? .isSelected : [])
 
             Menu {
+                Text(verbatim: desktop.endpoint.absoluteString)
                 Button {
                     newName = desktop.name
                     renaming = desktop
                 } label: {
-                    Label(L("desktops.rename"), systemImage: "pencil")
+                    Label(localized("desktops.rename"), systemImage: "pencil")
                 }
                 Button(role: .destructive) {
                     forgetting = desktop
                 } label: {
-                    Label(L("desktops.forget"), systemImage: "trash")
+                    Label(localized("desktops.forget"), systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3)
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 36, minHeight: 36)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(Text(verbatim: desktop.name))
+            .accessibilityLabel(Text(verbatim: String(format: localized("desktops.actions"), desktop.name)))
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 forgetting = desktop
             } label: {
-                Label(L("desktops.forget"), systemImage: "trash")
+                Label(localized("desktops.forget"), systemImage: "trash")
             }
             Button {
                 newName = desktop.name
                 renaming = desktop
             } label: {
-                Label(L("desktops.rename"), systemImage: "pencil")
+                Label(localized("desktops.rename"), systemImage: "pencil")
             }
         }
         .contextMenu {
@@ -354,12 +427,12 @@ private struct ComputersSheet: View {
                 newName = desktop.name
                 renaming = desktop
             } label: {
-                Label(L("desktops.rename"), systemImage: "pencil")
+                Label(localized("desktops.rename"), systemImage: "pencil")
             }
             Button(role: .destructive) {
                 forgetting = desktop
             } label: {
-                Label(L("desktops.forget"), systemImage: "trash")
+                Label(localized("desktops.forget"), systemImage: "trash")
             }
         }
     }
@@ -619,15 +692,6 @@ extension View {
                 .glassEffectTransition(.materialize)
         } else {
             background(.regularMaterial, in: Capsule(style: .continuous))
-        }
-    }
-
-    @ViewBuilder
-    func interactiveLiquidGlassCircle() -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular.interactive(), in: .circle)
-        } else {
-            background(.tint.opacity(0.10), in: Circle())
         }
     }
 }

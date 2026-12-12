@@ -308,7 +308,7 @@ struct IOSIndexSheet: View {
 
         NavigationStack {
             VStack(spacing: 12) {
-                if chapters.count > 4 || tree.hasPaths {
+                if chapters.count > 4 || fullTree.hasPaths || chapters.contains(where: { $0.headings.count > 4 }) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.subheadline)
@@ -329,17 +329,17 @@ struct IOSIndexSheet: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(IOSLocalized.string("action.dismiss", language: lang))
+                            .accessibilityLabel(IOSLocalized.string("action.clearSearch", language: lang))
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(
-                        Color.primary.opacity(preferences.theme.isDark ? 0.10 : 0.06),
-                        in: Capsule(style: .continuous)
-                    )
+                    .padding(.leading, 14)
+                    .padding(.trailing, query.isEmpty ? 14 : 2)
+                    .frame(minHeight: 44)
+                    .glassEffect(.regular, in: .capsule)
                     .padding(.horizontal, 16)
                 }
 
@@ -358,13 +358,22 @@ struct IOSIndexSheet: View {
                             } else {
                                 ForEach(rows) { row in
                                     rowView(row, tree: tree, activeAccent: activeAccent, isFiltering: isFiltering)
+                                        .id(row.id)
                                 }
                             }
                         }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 24)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .liquidGlassScrollEdge(.vertical)
+                    .onChange(of: query) {
+                        if isFiltering, let first = rows.first {
+                            proxy.scrollTo(first.id, anchor: .top)
+                        } else if let currentChapterId {
+                            proxy.scrollTo("file:\(currentChapterId)", anchor: .center)
+                        }
+                    }
                     .onAppear {
                         if !didInitializeFolders {
                             didInitializeFolders = true
@@ -410,12 +419,10 @@ struct IOSIndexSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(IOSLocalized.string("action.done", language: lang), action: onDismiss)
+                    SheetDoneButton(preferences: preferences, action: onDismiss)
                 }
             }
         }
-        .environment(\.colorScheme, preferences.theme.colorScheme)
-        .tint(preferences.accent.swiftUIColor(for: preferences.theme))
     }
 
     @ViewBuilder
@@ -455,18 +462,20 @@ struct IOSIndexSheet: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                .padding(.leading, CGFloat(10 + depth * 16))
+                .padding(.leading, CGFloat(10 + min(depth, 5) * 16))
                 .padding(.trailing, 12)
                 .padding(.vertical, 9)
+                .frame(minHeight: 44)
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
+            .disabled(isFiltering)
 
         case .file(let item, let depth):
             let isCurrent = item.chapter.id == currentChapterId
             let showFileName = tree.hasFolders && item.fileName != nil && item.fileName != item.chapter.title
             let showPath = !tree.hasFolders && item.path != nil && item.path != item.chapter.title
-            let indent: CGFloat = tree.hasFolders ? CGFloat(24 + depth * 16) : 12
+            let indent: CGFloat = tree.hasFolders ? CGFloat(24 + min(depth, 5) * 16) : 12
 
             Button {
                 onSelect(item.chapter.id, nil)
@@ -507,6 +516,7 @@ struct IOSIndexSheet: View {
                 .padding(.leading, indent)
                 .padding(.trailing, 12)
                 .padding(.vertical, 10)
+                .frame(minHeight: 44)
                 .background(
                     isCurrent ? activeAccent.opacity(preferences.theme.isDark ? 0.18 : 0.12) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -514,11 +524,11 @@ struct IOSIndexSheet: View {
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .id("file:\(item.chapter.id)")
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
 
         case .heading(let chapterId, let heading, let depth):
             let baseIndent: CGFloat = tree.hasFolders
-                ? CGFloat(38 + depth * 16)
+                ? CGFloat(38 + min(depth, 5) * 16)
                 : (tree.hasPaths ? 32 : 24)
             let extraIndent = CGFloat(max(0, heading.level - 2)) * 12
             Button {
@@ -532,12 +542,14 @@ struct IOSIndexSheet: View {
                     Text(verbatim: heading.text)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
                 }
                 .padding(.leading, baseIndent + extraIndent)
                 .padding(.trailing, 12)
                 .padding(.vertical, 7)
+                .frame(minHeight: 44)
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -549,535 +561,301 @@ struct IOSIndexSheet: View {
 
 /// Translucent iOS 26+ Liquid Glass sheet for reading theme, palettes, typography, and page layout.
 @available(iOS 26.0, *)
-struct IOSAppearanceSheet: View {
+struct IOSAppearanceOptions: View {
     let session: ReaderSession
-    let activeView: String
-    let onDismiss: () -> Void
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var prefs: IOSPreferences { session.preferences }
+    private var viewMode: String {
+        if case .reader(let reader) = session.chromeState { return reader.view }
+        return prefs.view
+    }
+
+    private func label(_ key: String) -> String {
+        IOSLocalized.string("appearance." + key, language: prefs.language)
+    }
 
     var body: some View {
-        let prefs = session.preferences
-        let lang = prefs.language
-        let activeAccent = prefs.accent.swatchColor(for: prefs.theme)
-        let minSize = IOSPreferences.textSizeSteps.first ?? 14
-        let maxSize = IOSPreferences.textSizeSteps.last ?? 32
-        let previewGlyph = IOSLocalized.string("appearance.fontPreview", language: lang)
-        let isChinese = previewGlyph != "Aa"
-        let currentView = activeView == "pages" ? "pages" : "scroll"
-
-        NavigationStack {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Paper theme & color palettes
-                    insetCard(theme: prefs.theme) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            sectionLabel(IOSLocalized.string("appearance.paper", language: lang))
-
-                            HStack(spacing: 8) {
-                                ForEach(PaperTheme.allCases) { option in
-                                    let selected = prefs.theme == option
-                                    Button {
-                                        session.applyPreferences(["theme": option.rawValue])
-                                    } label: {
-                                        VStack(spacing: 6) {
-                                            ZStack {
-                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                    .fill(option.paperColor)
-                                                    .frame(height: 46)
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                            .strokeBorder(
-                                                                selected ? activeAccent : Color.primary.opacity(0.16),
-                                                                lineWidth: selected ? 2 : 1
-                                                            )
-                                                    )
-                                                Text(verbatim: "Aa")
-                                                    .font(.system(size: 16, weight: .semibold, design: .serif))
-                                                    .foregroundStyle(option.inkColor)
-                                            }
-                                            Text(verbatim: option.localizedTitle(language: lang))
-                                                .font(.caption.weight(selected ? .semibold : .regular))
-                                                .foregroundStyle(selected ? .primary : .secondary)
-                                                .lineLimit(1)
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .sensoryFeedback(.selection, trigger: selected)
-                                }
-                            }
-
-                            Divider()
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    sectionLabel(IOSLocalized.string("appearance.accent", language: lang))
-                                    Spacer()
-                                    Text(verbatim: prefs.accent.localizedTitle(language: lang))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(AccentColorChoice.allCases) { option in
-                                            IOSSwatchDot(
-                                                fill: option.swatchColor(for: prefs.theme),
-                                                foreground: option.swatchForeground(for: prefs.theme),
-                                                ringColor: activeAccent,
-                                                selected: option == prefs.accent,
-                                                symbol: option == .system ? "iphone" : nil,
-                                                label: option.localizedTitle(language: lang)
-                                            ) {
-                                                session.applyPreferences(["accent": option.rawValue])
-                                            }
-                                        }
-                                    }
-                                    .padding(.vertical, 4)
-                                    .padding(.horizontal, 4)
-                                }
-                            }
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    sectionLabel(IOSLocalized.string("appearance.agentColor", language: lang))
-                                    Spacer()
-                                    Text(verbatim: prefs.agentColor.localizedTitle(language: lang))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(AgentColorChoice.allCases) { option in
-                                            IOSSwatchDot(
-                                                fill: option.swatchColor(for: prefs.theme, accent: prefs.accent),
-                                                foreground: option.swatchForeground(for: prefs.theme, accent: prefs.accent),
-                                                ringColor: activeAccent,
-                                                selected: option == prefs.agentColor,
-                                                symbol: option == .match ? "link" : nil,
-                                                label: option.localizedTitle(language: lang)
-                                            ) {
-                                                session.applyPreferences(["agentColor": option.rawValue])
-                                            }
-                                        }
-                                    }
-                                    .padding(.vertical, 4)
-                                    .padding(.horizontal, 4)
-                                }
-                            }
+        Form {
+            Section {
+                textSize
+                paperPicker
+                Picker(label("view"), selection: Binding(
+                    get: { viewMode },
+                    set: { next in
+                        if case .reader = session.chromeState {
+                            session.dispatchAction(["type": "setView", "view": next])
+                        } else {
+                            session.applyPreferences(["view": next])
                         }
                     }
-
-                    // Reading mode & page turn animation
-                    insetCard(theme: prefs.theme) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                sectionLabel(IOSLocalized.string("appearance.view", language: lang))
-                                Picker("", selection: Binding(
-                                    get: { currentView },
-                                    set: { next in
-                                        // The web core decides whether this changes the book-wide
-                                        // preference or only the open document's view.
-                                        session.dispatchAction(["type": "setView", "view": next])
-                                    }
-                                )) {
-                                    Text(verbatim: IOSLocalized.string("appearance.view.scroll", language: lang))
-                                        .tag("scroll")
-                                    Text(verbatim: IOSLocalized.string("appearance.view.pages", language: lang))
-                                        .tag("pages")
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                            }
-
-                            if currentView == "pages" {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    sectionLabel(IOSLocalized.string("appearance.pageTurnAnimation", language: lang))
-                                    Picker("", selection: Binding(
-                                        get: { prefs.pageTurnAnimation },
-                                        set: { next in
-                                            session.applyPreferences(["pageTurnAnimation": next])
-                                        }
-                                    )) {
-                                        Text(verbatim: IOSLocalized.string("appearance.pageTurnAnimation.none", language: lang))
-                                            .tag("none")
-                                        Text(verbatim: IOSLocalized.string("appearance.pageTurnAnimation.fade", language: lang))
-                                            .tag("fade")
-                                        Text(verbatim: IOSLocalized.string("appearance.pageTurnAnimation.slide", language: lang))
-                                            .tag("slide")
-                                        Text(verbatim: IOSLocalized.string("appearance.pageTurnAnimation.cover", language: lang))
-                                            .tag("cover")
-                                    }
-                                    .labelsHidden()
-                                    .pickerStyle(.segmented)
-                                }
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                        }
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: currentView)
-                    }
-
-                    // Typography & spacing
-                    insetCard(theme: prefs.theme) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                sectionLabel(IOSLocalized.string("appearance.typography", language: lang))
-                                Spacer()
-                                if !prefs.isDefaultTypography {
-                                    Button {
-                                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                                            session.applyPreferences(IOSPreferences.defaultTypographyDictionary())
-                                        }
-                                    } label: {
-                                        Label(
-                                            IOSLocalized.string("appearance.resetTypography", language: lang),
-                                            systemImage: "arrow.counterclockwise"
-                                        )
-                                        .font(.caption.weight(.medium))
-                                    }
-                                    .buttonStyle(.glass)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-                                }
-                            }
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                sectionLabel(IOSLocalized.string("appearance.font", language: lang))
-                                HStack(spacing: 6) {
-                                    ForEach(ReaderFontChoice.allCases) { option in
-                                        let isSelected = option == prefs.fontFamily
-                                        Button {
-                                            session.applyPreferences(["fontFamily": option.rawValue])
-                                        } label: {
-                                            VStack(spacing: 4) {
-                                                Text(verbatim: previewGlyph)
-                                                    .font(option.previewFont(isChinese: isChinese, size: 16))
-                                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                                Text(verbatim: option.localizedTitle(language: lang))
-                                                    .font(.caption2.weight(isSelected ? .semibold : .regular))
-                                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                                    .lineLimit(1)
-                                            }
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .padding(.horizontal, 2)
-                                            .background(
-                                                isSelected ? activeAccent.opacity(0.15) : Color.primary.opacity(0.04),
-                                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                                    .strokeBorder(
-                                                        isSelected ? activeAccent : Color.primary.opacity(0.10),
-                                                        lineWidth: isSelected ? 1.5 : 1
-                                                    )
-                                            )
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .sensoryFeedback(.selection, trigger: isSelected)
-                                    }
-                                }
-                            }
-
-                            HStack {
-                                sectionLabel(IOSLocalized.string("appearance.textSize", language: lang))
-                                Spacer()
-                                GlassEffectContainer(spacing: 8) {
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            let next = prefs.steppedTextSize(direction: -1)
-                                            session.applyPreferences(["textSize": next])
-                                        } label: {
-                                            Text(verbatim: "A−")
-                                                .font(.subheadline.weight(.semibold))
-                                                .frame(width: 34, height: 26)
-                                        }
-                                        .buttonStyle(.glass)
-                                        .buttonBorderShape(.capsule)
-                                        .disabled(prefs.textSize <= minSize)
-                                        .accessibilityLabel(IOSLocalized.string("menu.smallerText", language: lang))
-
-                                        Text(verbatim: "\(prefs.textSize) px")
-                                            .font(.subheadline.weight(.medium).monospacedDigit())
-                                            .frame(minWidth: 52)
-                                            .multilineTextAlignment(.center)
-                                            .contentTransition(.numericText())
-
-                                        Button {
-                                            let next = prefs.steppedTextSize(direction: 1)
-                                            session.applyPreferences(["textSize": next])
-                                        } label: {
-                                            Text(verbatim: "A+")
-                                                .font(.subheadline.weight(.semibold))
-                                                .frame(width: 34, height: 26)
-                                        }
-                                        .buttonStyle(.glass)
-                                        .buttonBorderShape(.capsule)
-                                        .disabled(prefs.textSize >= maxSize)
-                                        .accessibilityLabel(IOSLocalized.string("menu.largerText", language: lang))
-                                    }
-                                }
-                            }
-                            .sensoryFeedback(.impact(weight: .light), trigger: prefs.textSize)
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.lineHeight", language: lang),
-                                selection: Binding(
-                                    get: { prefs.lineHeight },
-                                    set: { session.applyPreferences(["lineHeight": $0]) }
-                                ),
-                                options: [
-                                    ("compact", IOSLocalized.string("appearance.lineHeight.compact", language: lang)),
-                                    ("standard", IOSLocalized.string("appearance.lineHeight.standard", language: lang)),
-                                    ("relaxed", IOSLocalized.string("appearance.lineHeight.relaxed", language: lang)),
-                                    ("loose", IOSLocalized.string("appearance.lineHeight.loose", language: lang)),
-                                ]
-                            )
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.paragraphSpacing", language: lang),
-                                selection: Binding(
-                                    get: { prefs.paragraphSpacing },
-                                    set: { session.applyPreferences(["paragraphSpacing": $0]) }
-                                ),
-                                options: [
-                                    ("tight", IOSLocalized.string("appearance.paragraphSpacing.tight", language: lang)),
-                                    ("standard", IOSLocalized.string("appearance.paragraphSpacing.standard", language: lang)),
-                                    ("wide", IOSLocalized.string("appearance.paragraphSpacing.wide", language: lang)),
-                                ]
-                            )
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.letterSpacing", language: lang),
-                                selection: Binding(
-                                    get: { prefs.letterSpacing },
-                                    set: { session.applyPreferences(["letterSpacing": $0]) }
-                                ),
-                                options: [
-                                    ("normal", IOSLocalized.string("appearance.letterSpacing.normal", language: lang)),
-                                    ("relaxed", IOSLocalized.string("appearance.letterSpacing.relaxed", language: lang)),
-                                    ("wide", IOSLocalized.string("appearance.letterSpacing.wide", language: lang)),
-                                ]
-                            )
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.contentWidth", language: lang),
-                                selection: Binding(
-                                    get: { prefs.contentWidth },
-                                    set: { session.applyPreferences(["contentWidth": $0]) }
-                                ),
-                                options: [
-                                    ("narrow", IOSLocalized.string("appearance.contentWidth.narrow", language: lang)),
-                                    ("standard", IOSLocalized.string("appearance.contentWidth.standard", language: lang)),
-                                    ("wide", IOSLocalized.string("appearance.contentWidth.wide", language: lang)),
-                                ]
-                            )
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.textAlign", language: lang),
-                                selection: Binding(
-                                    get: { prefs.textAlign },
-                                    set: { session.applyPreferences(["textAlign": $0]) }
-                                ),
-                                options: [
-                                    ("start", IOSLocalized.string("appearance.textAlign.start", language: lang)),
-                                    ("justify", IOSLocalized.string("appearance.textAlign.justify", language: lang)),
-                                ]
-                            )
-                        }
-                    }
-
-                    // Annotation & inserted block styles
-                    insetCard(theme: prefs.theme) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.insertedBlocks", language: lang),
-                                selection: Binding(
-                                    get: { prefs.insertedBlockStyle },
-                                    set: { session.applyPreferences(["insertedBlockStyle": $0]) }
-                                ),
-                                options: [
-                                    ("rule", IOSLocalized.string("appearance.style.rule", language: lang)),
-                                    ("sheet", IOSLocalized.string("appearance.style.sheet", language: lang)),
-                                    ("indented", IOSLocalized.string("appearance.style.indented", language: lang)),
-                                ]
-                            )
-
-                            segmentedRow(
-                                title: IOSLocalized.string("appearance.marginNotes", language: lang),
-                                selection: Binding(
-                                    get: { prefs.marginNoteStyle },
-                                    set: { session.applyPreferences(["marginNoteStyle": $0]) }
-                                ),
-                                options: [
-                                    ("rule", IOSLocalized.string("appearance.style.rule", language: lang)),
-                                    ("card", IOSLocalized.string("appearance.style.card", language: lang)),
-                                    ("plain", IOSLocalized.string("appearance.style.plain", language: lang)),
-                                ]
-                            )
-                        }
-                    }
+                )) {
+                    Text(verbatim: label("view.scroll")).tag("scroll")
+                    Text(verbatim: label("view.pages")).tag("pages")
                 }
-                .padding(.top, 8)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 28)
+                if viewMode == "pages" {
+                    option("pageTurnAnimation", \.pageTurnAnimation, ["none", "fade", "slide", "cover"])
+                }
             }
-            .liquidGlassScrollEdge(.vertical)
-            .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.appearance", language: lang)))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(IOSLocalized.string("action.done", language: lang), action: onDismiss)
+            .readerSettingsRows()
+            Section {
+                fontPicker
+                option("lineHeight", \.lineHeight, ["compact", "standard", "relaxed", "loose"])
+                option("paragraphSpacing", \.paragraphSpacing, ["tight", "standard", "wide"])
+                option("letterSpacing", \.letterSpacing, ["normal", "relaxed", "wide"])
+                option("contentWidth", \.contentWidth, ["narrow", "standard", "wide"])
+                option("textAlign", \.textAlign, ["start", "justify"])
+            } header: {
+                HStack {
+                    Text(verbatim: label("typography"))
+                    Spacer()
+                    if !prefs.isDefaultTypography {
+                        Button(label("resetTypography")) {
+                            session.applyPreferences(IOSPreferences.defaultTypographyDictionary())
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .textCase(nil)
+                    }
                 }
+            }
+            .readerSettingsRows()
+            Section {
+                colors(label("accent"), current: prefs.accent.localizedTitle(language: prefs.language)) {
+                    ForEach(AccentColorChoice.allCases) { choice in
+                        IOSSwatchDot(
+                            fill: choice.swatchColor(for: prefs.theme),
+                            foreground: choice.swatchForeground(for: prefs.theme),
+                            ringColor: prefs.accent.swatchColor(for: prefs.theme),
+                            selected: choice == prefs.accent, symbol: choice == .system ? "iphone" : nil,
+                            label: choice.localizedTitle(language: prefs.language)
+                        ) { session.applyPreferences(["accent": choice.rawValue]) }
+                    }
+                }
+                colors(label("agentColor"), current: prefs.agentColor.localizedTitle(language: prefs.language)) {
+                    ForEach(AgentColorChoice.allCases) { choice in
+                        IOSSwatchDot(
+                            fill: choice.swatchColor(for: prefs.theme, accent: prefs.accent),
+                            foreground: choice.swatchForeground(for: prefs.theme, accent: prefs.accent),
+                            ringColor: prefs.accent.swatchColor(for: prefs.theme),
+                            selected: choice == prefs.agentColor, symbol: choice == .match ? "link" : nil,
+                            label: choice.localizedTitle(language: prefs.language)
+                        ) { session.applyPreferences(["agentColor": choice.rawValue]) }
+                    }
+                }
+            }
+            .readerSettingsRows()
+            Section {
+                option("insertedBlocks", \.insertedBlockStyle, ["rule", "sheet", "indented"],
+                       preference: "insertedBlockStyle", titles: "style")
+                option("marginNotes", \.marginNoteStyle, ["rule", "card", "plain"],
+                       preference: "marginNoteStyle", titles: "style")
+            }
+            .readerSettingsRows()
+        }
+        .pickerStyle(.menu)
+        .readerSettingsList()
+        .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.appearance", language: prefs.language)))
+        .navigationBarTitleDisplayMode(.inline)
+        .containerBackground(.clear, for: .navigation)
+        .sensoryFeedback(.selection, trigger: prefs.theme)
+        .sensoryFeedback(.selection, trigger: prefs.fontFamily)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: viewMode)
+    }
+
+    private var textSize: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                                 : AnyLayout(HStackLayout())
+        return layout {
+            Text(verbatim: label("textSize"))
+            if !typeSize.isAccessibilitySize { Spacer() }
+            HStack(spacing: 4) {
+                sizeButton(-1, symbol: "minus", key: "menu.smallerText")
+                Text(verbatim: "\(prefs.textSize) px")
+                    .font(.body.weight(.medium).monospacedDigit())
+                    .frame(minWidth: 58)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                sizeButton(1, symbol: "plus", key: "menu.largerText")
+            }
+            .padding(.horizontal, 4)
+            .glassEffect(.regular, in: .capsule)
+        }
+        .sensoryFeedback(.selection, trigger: prefs.textSize)
+    }
+
+    private func sizeButton(_ step: Int, symbol: String, key: String) -> some View {
+        let size = prefs.steppedTextSize(direction: step)
+        return Button {
+            session.applyPreferences(["textSize": size])
+        } label: {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(size == prefs.textSize)
+        .accessibilityLabel(IOSLocalized.string(key, language: prefs.language))
+    }
+
+    private var paperPicker: some View {
+        let count = typeSize >= .xxLarge ? 2 : 4
+        let glyph = label("fontPreview")
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: count), spacing: 12) {
+            ForEach(PaperTheme.allCases) { theme in
+                let selected = prefs.theme == theme
+                Button {
+                    session.applyPreferences(["theme": theme.rawValue])
+                } label: {
+                    VStack(spacing: 6) {
+                        Text(verbatim: glyph)
+                            .font(prefs.fontFamily.previewFont(isChinese: glyph != "Aa", size: 21))
+                            .foregroundStyle(theme.inkColor)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(theme.paperColor, in: .rect(cornerRadius: 12))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(selected ? prefs.accent.swatchColor(for: prefs.theme)
+                                                          : Color.primary.opacity(0.14),
+                                                  lineWidth: selected ? 2.5 : 1)
+                            }
+                        Text(verbatim: theme.localizedTitle(language: prefs.language))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? .primary : .secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel([label("paper"), theme.localizedTitle(language: prefs.language)].joined(separator: ", "))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .environment(\.colorScheme, prefs.theme.colorScheme)
-        .tint(prefs.accent.swiftUIColor(for: prefs.theme))
+        .padding(.vertical, 4)
     }
 
-    private func sectionLabel(_ title: String) -> some View {
-        Text(verbatim: title)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(.secondary)
-    }
-
-    private func segmentedRow(
-        title: String,
-        selection: Binding<String>,
-        options: [(tag: String, label: String)]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionLabel(title)
-            Picker("", selection: selection) {
-                ForEach(options, id: \.tag) { option in
-                    Text(verbatim: option.label).tag(option.tag)
-                }
+    private var fontPicker: some View {
+        let chinese = IOSLocalized.isChinese(language: prefs.language)
+        return Picker(label("font"), selection: Binding(
+            get: { prefs.fontFamily },
+            set: { session.applyPreferences(["fontFamily": $0.rawValue]) }
+        )) {
+            ForEach(ReaderFontChoice.allCases) { font in
+                Text(verbatim: font.localizedTitle(language: prefs.language))
+                    .font(font.previewFont(isChinese: chinese, size: 17))
+                    .tag(font)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+        }
+        .pickerStyle(.navigationLink)
+    }
+
+    private func option(_ key: String, _ path: KeyPath<IOSPreferences, String>, _ options: [String],
+                        preference: String? = nil, titles: String? = nil) -> some View {
+        Picker(label(key), selection: Binding(
+            get: { prefs[keyPath: path] },
+            set: { session.applyPreferences([preference ?? key: $0]) }
+        )) {
+            ForEach(options, id: \.self) { value in
+                Text(verbatim: label((titles ?? key) + "." + value)).tag(value)
+            }
         }
     }
 
-    private func insetCard<Content: View>(
-        theme: PaperTheme,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        content()
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color.primary.opacity(theme.isDark ? 0.09 : 0.045),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(theme.isDark ? 0.14 : 0.08), lineWidth: 1)
-            )
+    private func colors<Content: View>(_ title: String, current: String,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent(title) { Text(verbatim: current) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0, content: content)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }
 
-// MARK: - Library Display Options Sheet
+// MARK: - Library Display Options
 
-/// Translucent iOS 26+ Liquid Glass sheet for library layout, card size, and sort order.
 @available(iOS 26.0, *)
-struct IOSLibraryDisplaySheet: View {
+struct IOSLibraryDisplayOptions: View {
     let session: ReaderSession
-    let onDismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var prefs: IOSPreferences { session.preferences }
+
+    private func label(_ key: String) -> String {
+        IOSLocalized.string("library.display." + key, language: prefs.language)
+    }
 
     var body: some View {
-        let prefs = session.preferences
-        let lang = prefs.language
-
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: IOSLocalized.string("library.display.layout", language: lang))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Picker("", selection: Binding(
-                            get: { prefs.libraryLayout },
-                            set: { session.applyPreferences(["libraryLayout": $0]) }
-                        )) {
-                            Text(verbatim: IOSLocalized.string("library.display.layout.grid", language: lang))
-                                .tag("grid")
-                            Text(verbatim: IOSLocalized.string("library.display.layout.list", language: lang))
-                                .tag("list")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                selection("layout", \.libraryLayout, preference: "libraryLayout",
+                          choices: ["grid", "list"])
+                selection("size", \.librarySize, preference: "librarySize",
+                          choices: ["small", "medium", "large"])
+                Divider()
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout())
+                layout {
+                    Label(label("sort"), systemImage: "arrow.up.arrow.down")
+                        .font(.body)
+                    if !typeSize.isAccessibilitySize { Spacer() }
+                    Picker(label("sort"), selection: Binding(
+                        get: { prefs.librarySort },
+                        set: { session.applyPreferences(["librarySort": $0]) }
+                    )) {
+                        ForEach(["recent", "title", "author"], id: \.self) { value in
+                            Text(verbatim: label("sort." + value)).tag(value)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
                     }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: IOSLocalized.string("library.display.size", language: lang))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Picker("", selection: Binding(
-                            get: { prefs.librarySize },
-                            set: { session.applyPreferences(["librarySize": $0]) }
-                        )) {
-                            Text(verbatim: IOSLocalized.string("library.display.size.small", language: lang))
-                                .tag("small")
-                            Text(verbatim: IOSLocalized.string("library.display.size.medium", language: lang))
-                                .tag("medium")
-                            Text(verbatim: IOSLocalized.string("library.display.size.large", language: lang))
-                                .tag("large")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: IOSLocalized.string("library.display.sort", language: lang))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Picker("", selection: Binding(
-                            get: { prefs.librarySort },
-                            set: { session.applyPreferences(["librarySort": $0]) }
-                        )) {
-                            Text(verbatim: IOSLocalized.string("library.display.sort.recent", language: lang))
-                                .tag("recent")
-                            Text(verbatim: IOSLocalized.string("library.display.sort.title", language: lang))
-                                .tag("title")
-                            Text(verbatim: IOSLocalized.string("library.display.sort.author", language: lang))
-                                .tag("author")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
                 }
-                .padding(16)
-                .background(
-                    Color.primary.opacity(prefs.theme.isDark ? 0.09 : 0.045),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(prefs.theme.isDark ? 0.14 : 0.08), lineWidth: 1)
-                )
-
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.display", language: lang)))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(IOSLocalized.string("action.done", language: lang), action: onDismiss)
-                }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .liquidGlassScrollEdge()
+        .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.display", language: prefs.language)))
+        .navigationBarTitleDisplayMode(.inline)
+        .containerBackground(.clear, for: .navigation)
+        .sensoryFeedback(.selection, trigger: prefs.libraryLayout)
+        .sensoryFeedback(.selection, trigger: prefs.librarySize)
+        .sensoryFeedback(.selection, trigger: prefs.librarySort)
+    }
+
+    private func selection(_ key: String, _ path: KeyPath<IOSPreferences, String>,
+                           preference: String, choices: [String]) -> some View {
+        let picker = Picker(label(key), selection: Binding(
+            get: { prefs[keyPath: path] },
+            set: { session.applyPreferences([preference: $0]) }
+        )) {
+            ForEach(choices, id: \.self) { value in
+                Text(verbatim: label(key + "." + value)).tag(value)
             }
         }
-        .environment(\.colorScheme, prefs.theme.colorScheme)
-        .tint(prefs.accent.swiftUIColor(for: prefs.theme))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: label(key))
+                .font(.subheadline.weight(.medium))
+                .accessibilityHidden(true)
+            if typeSize.isAccessibilitySize {
+                picker.labelsHidden().pickerStyle(.menu).buttonStyle(.glass).controlSize(.large)
+            } else {
+                picker.labelsHidden().pickerStyle(.segmented)
+            }
+        }
     }
 }
 
 // MARK: - Swatch Dot
 
 private struct IOSSwatchDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let fill: Color
     let foreground: Color
     let ringColor: Color
@@ -1111,13 +889,14 @@ private struct IOSSwatchDot: View {
                 Circle()
                     .strokeBorder(selected ? ringColor : Color.clear, lineWidth: 2)
             )
-            .scaleEffect(selected ? 1.05 : 1.0)
-            .animation(.snappy(duration: 0.18), value: selected)
-            .contentShape(Circle())
+            .scaleEffect(selected && !reduceMotion ? 1.05 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: selected)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .sensoryFeedback(.selection, trigger: selected)
+        .sensoryFeedback(.selection, trigger: selected) { _, newValue in newValue }
     }
 }

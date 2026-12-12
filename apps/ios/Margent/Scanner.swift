@@ -2,28 +2,52 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
+/// The system delivers the selected text only when the reader requests a paste.
+struct PairingPasteButton: View {
+    let onPaste: (Data) -> Void
+    let onMissingCode: () -> Void
+
+    var body: some View {
+        PasteButton(payloadType: String.self) { values in
+            guard let text = values.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else {
+                onMissingCode()
+                return
+            }
+            onPaste(Data(text.utf8))
+        }
+        .accessibilityLabel(L("scan.pasteCode"))
+        .keyboardShortcut("v", modifiers: .command)
+    }
+}
+
 /// Scans the desktop's pairing code with the camera, or explains how to allow the camera.
 struct PairingScanner: View {
     let onScan: (Data) -> Void
+    let onMissingCode: () -> Void
     let onCancel: () -> Void
     @State private var access = AVCaptureDevice.authorizationStatus(for: .video)
-    @State private var scanFeedbackCount = 0
+    @State private var scannerFailed = false
+    @State private var submitted = false
 
     var body: some View {
         NavigationStack {
             Group {
-                if !DataScannerViewController.isSupported {
+                if !DataScannerViewController.isSupported || scannerFailed {
                     unavailable
                 } else if access == .authorized {
                     ZStack(alignment: .bottom) {
-                        CodeScanner(onScan: deliverScan).ignoresSafeArea(edges: .bottom)
+                        CodeScanner(onScan: deliverScan, onFailure: { scannerFailed = true })
+                            .ignoresSafeArea(edges: .bottom)
                         AdaptiveGlassContainer {
-                            Text(verbatim: L("scan.help"))
-                                .font(.callout)
+                            Label(L("scan.help"), systemImage: "qrcode.viewfinder")
+                                .font(.callout.weight(.medium))
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 11)
-                                .liquidGlassCapsule()
+                                .liquidGlassCard(cornerRadius: 22)
                         }
                         .padding(24)
                     }
@@ -35,14 +59,16 @@ struct PairingScanner: View {
             }
             .navigationTitle(Text(verbatim: L("scan.title")))
             .navigationBarTitleDisplayMode(.inline)
-            .sensoryFeedback(.success, trigger: scanFeedbackCount)
+            .sensoryFeedback(.impact(weight: .light), trigger: submitted)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L("action.cancel"), action: onCancel)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(L("scan.paste"), action: pasteFromClipboard)
-                        .keyboardShortcut("v", modifiers: .command)
+                if DataScannerViewController.isSupported && access == .authorized && !scannerFailed {
+                    ToolbarItem(placement: .primaryAction) {
+                        PairingPasteButton(onPaste: deliverScan, onMissingCode: onMissingCode)
+                            .labelStyle(.titleOnly)
+                    }
                 }
             }
         }
@@ -54,6 +80,11 @@ struct PairingScanner: View {
         }
     }
 
+    private var cameraHelp: String {
+        if scannerFailed { return L("scan.camera.failed") }
+        return DataScannerViewController.isSupported ? L("scan.camera.denied") : L("scan.camera.unsupported")
+    }
+
     private var unavailable: some View {
         ContentUnavailableView {
             Label {
@@ -62,47 +93,35 @@ struct PairingScanner: View {
                 Image(systemName: "camera")
             }
         } description: {
-            Text(verbatim: DataScannerViewController.isSupported ? L("scan.camera.denied") : L("scan.camera.unsupported"))
+            Text(verbatim: cameraHelp)
         } actions: {
             AdaptiveGlassContainer(spacing: 10) {
-                if DataScannerViewController.isSupported {
+                if DataScannerViewController.isSupported && access != .authorized {
                     Button(L("action.openSettings")) {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                     .liquidGlassButton(prominent: true)
                     .buttonBorderShape(.capsule)
-                    Button(action: pasteFromClipboard) {
-                        Label(L("scan.paste"), systemImage: "doc.on.clipboard")
-                    }
-                    .liquidGlassButton()
-                    .buttonBorderShape(.capsule)
-                } else {
-                    Button(action: pasteFromClipboard) {
-                        Label(L("scan.paste"), systemImage: "doc.on.clipboard")
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .buttonBorderShape(.capsule)
                 }
+                PairingPasteButton(onPaste: deliverScan, onMissingCode: onMissingCode)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
             }
         }
     }
 
     private func deliverScan(_ payload: Data) {
-        scanFeedbackCount &+= 1
+        guard !submitted else { return }
+        submitted = true
         onScan(payload)
-    }
-
-    private func pasteFromClipboard() {
-        if let text = UIPasteboard.general.string {
-            deliverScan(Data(text.utf8))
-        }
     }
 }
 
 private struct CodeScanner: UIViewControllerRepresentable {
     let onScan: (Data) -> Void
+    let onFailure: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onScan: onScan) }
+    func makeCoordinator() -> Coordinator { Coordinator(onScan: onScan, onFailure: onFailure) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
@@ -111,7 +130,11 @@ private struct CodeScanner: UIViewControllerRepresentable {
             isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
+        do {
+            try scanner.startScanning()
+        } catch {
+            Task { @MainActor in onFailure() }
+        }
         return scanner
     }
 
@@ -124,7 +147,18 @@ private struct CodeScanner: UIViewControllerRepresentable {
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let onScan: (Data) -> Void
         private var done = false
-        init(onScan: @escaping (Data) -> Void) { self.onScan = onScan }
+        let onFailure: () -> Void
+
+        init(onScan: @escaping (Data) -> Void, onFailure: @escaping () -> Void) {
+            self.onScan = onScan
+            self.onFailure = onFailure
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            guard !done else { return }
+            done = true
+            onFailure()
+        }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
             guard !done else { return }

@@ -109,15 +109,19 @@ export function FloatingChat({
                   {t("chat.list")}
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant={newChat ? "inset" : "prominent"}
-                className="h-7 rounded-full px-2.5 text-[12px]"
-                onClick={onNewChat}
-              >
-                <MessageSquarePlusIcon className="size-3.5" />
-                {t("chat.new")}
-              </Button>
+              {newChat ? (
+                <h2 className="m-0 text-sm font-semibold text-ink">{t("chat.new")}</h2>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="prominent"
+                  className="h-7 rounded-full px-2.5 text-[12px]"
+                  onClick={onNewChat}
+                >
+                  <MessageSquarePlusIcon className="size-3.5" />
+                  {t("chat.new")}
+                </Button>
+              )}
             </div>
             <Button
               size="icon"
@@ -131,7 +135,12 @@ export function FloatingChat({
             </Button>
           </div>
 
-          <div className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
+          <div
+            className={cn(
+              "min-h-0 w-full flex-1 overflow-y-auto overscroll-contain",
+              newChat ? "p-1" : "rounded-[13px] bg-paper p-3",
+            )}
+          >
             {newChat ? (
               <Composer
                 focus
@@ -152,8 +161,13 @@ export function FloatingChat({
                     {t("chat.error.unavailable")}
                   </p>
                 )}
+                {entries === undefined && !error && (
+                  <p role="status" className="m-0 py-6 text-center text-ink2">
+                    {t("chat.loading")}
+                  </p>
+                )}
                 {entries?.length === 0 && !error && (
-                  <p className="m-0 px-2 py-8 text-center text-[13px] leading-relaxed text-ink3">
+                  <p className="m-0 px-2 py-8 text-center text-[13px] leading-relaxed text-ink2">
                     {t("chat.empty")}
                   </p>
                 )}

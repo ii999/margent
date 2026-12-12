@@ -10,6 +10,7 @@ import {
   FolderIcon,
   GlobeIcon,
   LayoutGridIcon,
+  LoaderCircleIcon,
   ListIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -19,7 +20,15 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
 import { navigate, type AppContext } from "../App.js";
 import { ConnectionNotice } from "../ConnectionNotice.js";
@@ -45,6 +54,7 @@ import { isBookKind } from "../reader/view-mode.js";
 import {
   shell,
   type Language,
+  type ComputerSettingsSection,
   type LibraryFilter,
   type LibraryLayout,
   type LibrarySize,
@@ -61,7 +71,8 @@ import {
   originLabel,
 } from "./describe.js";
 import { AddressDialog, PathDialog } from "./ImportDialogs.js";
-import { ReleaseNotice, WelcomePanel } from "./LibraryNotices.js";
+import { LibraryIntroduction, ReleaseNotice } from "./LibraryNotices.js";
+import "./shelf.css";
 import { SettingsDialog } from "./SettingsDialog.js";
 
 /** The outcome of one import, shown until the reader dismisses it. */
@@ -132,21 +143,28 @@ const EAGER_COVER_COUNT: Readonly<Record<LibraryLayout, Readonly<Record<LibraryS
   list: { small: 12, medium: 8, large: 6 },
 };
 
-export function LibraryScreen({ app }: { app: AppContext }) {
+export interface LibraryPlace {
+  readonly filter: LibraryFilter;
+  readonly search: string;
+  readonly top: number;
+}
+
+export function LibraryScreen({ app, place }: { app: AppContext; place: RefObject<LibraryPlace> }) {
   const { findOpen } = app;
   const t = useT();
   const { setNotice } = app;
   const [sources, setSources] = useState<SourceSummary[] | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
+  const [settingsSection, setSettingsSection] = useState<ComputerSettingsSection>();
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
   const [displayOpen, setDisplayOpen] = useState(false);
   const [removing, setRemoving] = useState<SourceSummary | undefined>();
   const [detailsId, setDetailsId] = useState<string>();
   const [feedback, setFeedback] = useState<CardFeedback | undefined>();
-  const [filter, setFilter] = useState<LibraryFilter>("all");
-  const [search, setSearch] = useState("");
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [filter, setFilter] = useState(() => place.current.filter);
+  const [search, setSearch] = useState(() => place.current.search);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(search !== "");
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const compact = useCompactLayout();
   const layout: LibraryLayout = app.preferences.libraryLayout ?? "grid";
@@ -156,6 +174,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const libraryRequest = useRef(0);
   const load = useCallback(() => {
     const request = ++libraryRequest.current;
+    setLoadFailed(false);
     call("library", {}, null).then(
       (response) => {
         if (request !== libraryRequest.current) return;
@@ -262,6 +281,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           setDetailsId(action.sourceId);
           break;
         case "openLibrarySettings":
+          setSettingsSection(action.section);
           setDialog("settings");
           break;
         case "refreshLibrary":
@@ -326,9 +346,19 @@ export function LibraryScreen({ app }: { app: AppContext }) {
   const iosChrome = shell.usesIOSChrome;
   const android = shell.usesAndroidChrome;
   const shelf = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (android && shelf.current) shelf.current.scrollTop = 0;
-  }, [android, filter, search, sort]);
+  const apple = usesNative || (shell.isMobileClient && !android);
+  const loaded = sources !== undefined;
+  const restored = useRef(false);
+  // Each window keeps its place until the web view closes. Wait for the shelf to have a height.
+  useLayoutEffect(() => {
+    const main = shelf.current;
+    if (!main || !loaded) return;
+    main.scrollTop = restored.current ? 0 : place.current.top;
+    restored.current = true;
+    return () => {
+      if (apple) place.current = { filter, search, top: main.scrollTop };
+    };
+  }, [apple, filter, loaded, place, search, sort]);
   const windows = shell.usesWindowsChrome;
   const details = sources?.find((source) => source.id === detailsId);
   const webDialogOpen =
@@ -402,13 +432,29 @@ export function LibraryScreen({ app }: { app: AppContext }) {
     app.notice,
     t,
   ]);
+  const findPassages = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="ml-auto rounded-full pointer-coarse:min-h-11"
+      onClick={() => {
+        app.openFind(search || undefined);
+      }}
+    >
+      <SearchIcon aria-hidden="true" />
+      {t("find.library")}
+    </Button>
+  );
   const hasTopBanner =
     (!app.connection.mobileHost && app.connectionState !== "connected") ||
     app.notice !== undefined ||
     outcomes.length > 0;
 
   return (
-    <div className="library-canvas paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+    <div
+      data-apple-shelf={apple || undefined}
+      className="library-canvas paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper"
+    >
       {!windows && !iosChrome && <div className="top-edge-fade" aria-hidden="true" />}
 
       {!usesNative && !windows && !iosChrome && (
@@ -572,6 +618,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
                   onClick={() => {
                     setDisplayOpen(false);
                     if (!shell.openSettings("general")) {
+                      setSettingsSection(undefined);
                       setDialog("settings");
                     }
                   }}
@@ -649,7 +696,22 @@ export function LibraryScreen({ app }: { app: AppContext }) {
               ),
         )}
       >
-        {(usesNative || iosChrome) && <h1 className="sr-only">{t("library.title")}</h1>}
+        {(usesNative || iosChrome) && (
+          <div
+            className={cn(
+              apple && visibleSources && sources?.length ? "shelf-heading" : "sr-only",
+              layout === "list" && "shelf-heading-list",
+            )}
+          >
+            <h1>{t("library.title")}</h1>
+            {apple && visibleSources && sources?.length !== 0 && (
+              <>
+                <span role="status">{t.plural("library.items", visibleSources.length)}</span>
+                {search.trim() !== "" && findPassages}
+              </>
+            )}
+          </div>
+        )}
 
         <div
           className={
@@ -687,75 +749,50 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           )}
         </div>
 
+        {!loaded && !loadFailed && (
+          <p role="status" className="shelf-status">
+            <LoaderCircleIcon aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+            {t("library.loading")}
+          </p>
+        )}
         {loadFailed && (
-          <div className="text-center">
+          <div className="shelf-status">
             <p role="alert" className="text-warn">
               {t("library.loadFailed")}
             </p>
-            {android && (
-              <Button className="mt-3 min-h-11" onClick={load}>
-                {t("find.retry")}
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              className="rounded-full pointer-coarse:min-h-11"
+              onClick={load}
+            >
+              {t("find.retry")}
+            </Button>
           </div>
         )}
 
-        <WelcomePanel
-          app={app}
-          sources={sources}
-          onImport={(kind) => {
-            if (kind === "address") setDialog("address");
-            else void chooseAndImport(kind);
-          }}
-        />
-
-        {sources?.length === 0 && !loadFailed && (
-          <div className="mx-auto mt-20 max-w-md rounded-[18px] border border-line bg-surface/80 px-8 py-10 text-center text-ink2 shadow-[var(--card-shadow)]">
-            <BookOpenIcon className="mx-auto mb-3.5 size-9 text-ink3" />
-            <p className="mb-1.5 font-serif text-[17px] font-semibold text-ink">
-              {t("library.empty.title")}
-            </p>
-            <p className="m-0 text-[13.5px] leading-relaxed">
-              {t(android ? "library.empty.android" : "library.empty.body")}
-            </p>
-            {android && (
-              <Button
-                className="mt-4 min-h-11"
-                variant="prominent"
-                onClick={() => {
-                  setDialog("address");
-                }}
-              >
-                {t("import.address.title")}
-              </Button>
-            )}
-          </div>
+        {loaded && !loadFailed && (
+          <LibraryIntroduction
+            app={app}
+            empty={sources.length === 0}
+            onImport={(kind) => {
+              if (kind === "address") setDialog("address");
+              else void chooseAndImport(kind);
+            }}
+          />
         )}
 
-        {!android &&
-          (search.trim() !== "" ||
-            (!usesNative && !iosChrome && sources && sources.length > 0)) && (
-            <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  app.openFind(search || undefined);
-                }}
-              >
-                <SearchIcon aria-hidden="true" />
-                {t("find.library")}
-              </Button>
-            </div>
-          )}
+        {!usesNative && !iosChrome && !windows && sources && sources.length > 0 && (
+          <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">{findPassages}</div>
+        )}
         {sources !== undefined && sources.length > 0 && visibleSources?.length === 0 && (
           <div className="mt-16 text-center">
             <p role="status" className="text-[14px] text-ink2">
               {t("library.noMatches")}
             </p>
-            {android && (
+            {(apple || android) && (
               <Button
-                className="mt-3 min-h-11"
+                variant="outline"
+                className="mt-3 rounded-full pointer-coarse:min-h-11"
                 onClick={() => {
                   setFilter("all");
                   setSearch("");
@@ -782,6 +819,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
               <SourceCard
                 key={source.id}
                 source={source}
+                apple={apple}
                 index={index}
                 eagerCount={EAGER_COVER_COUNT[layout][size]}
                 layout={layout}
@@ -854,6 +892,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
       <SettingsDialog
         app={app}
         open={dialog === "settings"}
+        section={settingsSection}
         onOpenChange={(open) => {
           setDialog(open ? "settings" : undefined);
         }}
@@ -1450,6 +1489,7 @@ function truncateMenuLabel(text: string): string {
 
 function SourceCard({
   source,
+  apple,
   index,
   eagerCount,
   layout,
@@ -1458,6 +1498,7 @@ function SourceCard({
   onRemove,
 }: {
   source: SourceSummary;
+  apple: boolean;
   index: number;
   eagerCount: number;
   layout: LibraryLayout;
@@ -1476,8 +1517,8 @@ function SourceCard({
     (source.scan.state === "failed" ||
       (source.scan.state === "complete" && source.scan.flagged > 0));
   const origin = originLabel(source);
-  const subtitle =
-    source.authors.join(", ") || (shell.usesAndroidChrome ? kindLabel(t, source.kind) : "");
+  const authors = source.authors.join(", ");
+  const subtitle = authors || (shell.usesAndroidChrome || apple ? kindLabel(t, source.kind) : "");
   const kindAndOrigin = `${kindLabel(t, source.kind)} · ${origin}`;
   const dateLine =
     source.updatedAt === undefined
@@ -1605,6 +1646,22 @@ function SourceCard({
         className="source-cover-sheen pointer-events-none absolute inset-0"
         aria-hidden="true"
       />
+    </div>
+  ) : apple ? (
+    <div
+      aria-hidden="true"
+      className={cn("source-cover cloth-cover", isList && listStyle.cover)}
+      style={{ backgroundColor: coverColor(source.id) }}
+    >
+      <div className="cloth-art" data-pattern={coverHash(source.id) % 3} />
+      {!isList && (
+        <div className="cloth-type">
+          <span>{kindLabel(t, source.kind)}</span>
+          <strong>{source.title}</strong>
+          {authors && <small>{authors}</small>}
+        </div>
+      )}
+      <span className="source-cover-sheen pointer-events-none absolute inset-0" />
     </div>
   ) : isList ? (
     <div
@@ -1775,6 +1832,7 @@ function SourceCard({
               <h2 className={listStyle.title}>
                 <a
                   href={`#/read/${source.id}`}
+                  title={source.title}
                   className="source-card-link block truncate text-inherit no-underline"
                 >
                   {source.title}
@@ -1782,6 +1840,7 @@ function SourceCard({
               </h2>
               {subtitle && <p className={listStyle.author}>{subtitle}</p>}
             </div>
+            {apple && <span className="shelf-date">{dateLine}</span>}
             {menuControl}
           </>
         ) : (
@@ -1790,12 +1849,19 @@ function SourceCard({
               <h2 className={gridStyle.title}>
                 <a
                   href={`#/read/${source.id}`}
+                  title={source.title}
                   className="source-card-link line-clamp-2 text-inherit no-underline"
                 >
                   {source.title}
                 </a>
               </h2>
-              {subtitle && <p className={gridStyle.author}>{subtitle}</p>}
+              {subtitle && (
+                <p className={gridStyle.author}>
+                  {apple && !authors && !showCoverImage
+                    ? t.date(source.updatedAt ?? source.importedAt)
+                    : subtitle}
+                </p>
+              )}
             </div>
             {menuControl}
           </div>
@@ -1882,10 +1948,14 @@ function describeOutcome(t: Translator, outcome: ImportOutcome) {
 const COVER_COLORS = ["#6b4f3a", "#3d5a6c", "#526542", "#6e3e4d", "#484a6b", "#7c5e32", "#2c5f5a"];
 
 /** A stable heritage cloth cover color for a source, derived from its ID. */
-function coverColor(id: string): string {
+function coverHash(id: string): number {
   let hash = 0;
   for (const character of id) {
     hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   }
-  return COVER_COLORS[hash % COVER_COLORS.length] ?? "#555";
+  return hash;
+}
+
+function coverColor(id: string): string {
+  return COVER_COLORS[coverHash(id) % COVER_COLORS.length] ?? "#555";
 }

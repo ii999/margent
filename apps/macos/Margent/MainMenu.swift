@@ -98,6 +98,12 @@ enum MainMenu {
         )
         redo.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(.separator())
+        let searchLibrary = menu.addItem(
+            withTitle: Localized.string("toolbar.search.placeholder"),
+            action: #selector(ReaderWindow.focusLibrarySearch(_:)),
+            keyEquivalent: "f"
+        )
+        searchLibrary.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(
             withTitle: Localized.string("menu.find"),
             action: #selector(ReaderWindow.openFind(_:)),

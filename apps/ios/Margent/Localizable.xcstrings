@@ -1,6 +1,244 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "settings.language" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语言"
+          }
+        }
+      }
+    },
+    "settings.system" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随系统"
+          }
+        }
+      }
+    },
+    "settings.all" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部设置"
+          }
+        }
+      }
+    },
+    "settings.models" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Models & Privacy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型与隐私"
+          }
+        }
+      }
+    },
+    "settings.memory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "读者记忆"
+          }
+        }
+      }
+    },
+    "settings.safety" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Budget & Safety"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预算与安全"
+          }
+        }
+      }
+    },
+    "settings.insights" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insights & Usage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "洞察与用量"
+          }
+        }
+      }
+    },
+    "settings.computer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On your computer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑端设置"
+          }
+        }
+      }
+    },
+    "welcome.settingsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Margent on your computer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电脑上打开 Margent"
+          }
+        }
+      }
+    },
+    "welcome.codeTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the pairing code"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示配对码"
+          }
+        }
+      }
+    },
+    "desktops.paired" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paired"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对"
+          }
+        }
+      }
+    },
+    "desktops.finding" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Looking for computer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在查找电脑"
+          }
+        }
+      }
+    },
+    "desktops.connected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接"
+          }
+        }
+      }
+    },
+    "desktops.offline" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "离线"
+          }
+        }
+      }
+    },
     "action.cancel" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14,6 +252,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消"
+          }
+        }
+      }
+    },
+    "action.clearSearch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear search"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除搜索内容"
           }
         }
       }
@@ -1157,6 +1412,23 @@
         }
       }
     },
+    "desktops.actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actions for %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的操作"
+          }
+        }
+      }
+    },
     "desktops.current" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1180,13 +1452,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep Margent running on the computer. Connect over the same network or use a public tunnel."
+            "value" : "Keep Margent running. With automatic discovery on, paired devices can reconnect when you change networks."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请保持电脑上的 Margent 运行，手机可以通过局域网或公网隧道连接。"
+            "value" : "请保持电脑上的 Margent 运行。开启局域网自动发现后，换网时已配对的设备可自动重连。"
           }
         }
       }
@@ -1214,13 +1486,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone forgets “%@” and needs a new pairing code to read from it again. To remove the phone from the computer as well, remove it in Margent Settings there."
+            "value" : "This removes “%@” from this device. You’ll need a new code to reconnect. You can also remove this device in Mobile settings on the computer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这部手机会忘记“%@”，之后需要新的配对码才能再次从它阅读。若要同时在电脑上移除这部手机，请在电脑上的 Margent 设置中移除。"
+            "value" : "将从此设备移除「%@」。再次连接需要重新配对。你也可以在电脑的「移动端」设置中移除此设备。"
           }
         }
       }
@@ -1877,13 +2149,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@” removed this phone. Pair again to keep reading from it."
+            "value" : "“%@” removed this device. Pair again to reopen the library."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@”已移除这部手机。请重新配对以继续从它阅读。"
+            "value" : "「%@」已移除此设备。重新配对后即可打开书库。"
           }
         }
       }
@@ -1894,13 +2166,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Computer removed this phone"
+            "value" : "Device removed"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电脑已移除这部手机"
+            "value" : "设备已移除"
           }
         }
       }
@@ -1911,13 +2183,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Margent couldn’t read or save pairings in the Keychain on this phone."
+            "value" : "Can’t read or save pairings in the Keychain on this device."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Margent 无法在这部手机的钥匙串中读取或保存配对信息。"
+            "value" : "无法在此设备的钥匙串中读取或保存配对信息。"
           }
         }
       }
@@ -1945,13 +2217,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer at this address no longer has the identity of “%@”. This happens after Margent is reinstalled or its pairing key is reset. Pair with it as a new computer?"
+            "value" : "This computer’s identity no longer matches “%@”. This can happen after a reinstall. If you recognize the computer, you can pair it as a new one."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此地址上的电脑已不再是“%@”的身份。重新安装 Margent 或重置配对密钥后会出现这种情况。要将它作为新电脑配对吗？"
+            "value" : "这台电脑的身份与「%@」不符，可能是因为重新安装了 Margent。确认是自己的电脑后，可将它作为新电脑配对。"
           }
         }
       }
@@ -1996,13 +2268,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pairing…"
+            "value" : "Pairing with your computer"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在配对…"
+            "value" : "正在与电脑配对"
           }
         }
       }
@@ -2013,13 +2285,30 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer at this address didn’t prove the identity in the code. Show a new code on the computer and scan it again."
+            "value" : "The computer’s identity doesn’t match the code. Show a new code on the computer and scan it again."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此地址上的电脑未能证明配对码中的身份。请在电脑上显示新的配对码并重新扫描。"
+            "value" : "电脑身份与配对码不符。请在电脑上重新生成配对码后再扫描。"
+          }
+        }
+      }
+    },
+    "pair.problem.clipboard" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy the pairing code on your computer, then tap Paste here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在电脑上复制配对码，再在这里轻点「粘贴」。"
           }
         }
       }
@@ -2030,13 +2319,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This isn’t a Margent pairing code. Show the code in Margent Settings on your computer."
+            "value" : "Open Settings › Mobile in Margent on your computer and scan the pairing code shown there."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这不是 Margent 配对码。请在电脑上的 Margent 设置中显示配对码。"
+            "value" : "配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描那里显示的配对码。"
           }
         }
       }
@@ -2047,13 +2336,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The code has expired or was already used. Show a new code on the computer and scan it."
+            "value" : "The code has expired or been used. Generate a new code on your computer and scan it again."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配对码已过期或已被使用。请在电脑上显示新的配对码后重新扫描。"
+            "value" : "配对码已过期或已使用。请在电脑上重新生成配对码后再扫描。"
           }
         }
       }
@@ -2081,13 +2370,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t reach the computer. Check that phone access is on and your local network or tunnel is available."
+            "value" : "Check your connection. In Margent on the computer, open Settings › Mobile and make sure access is on."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法连接电脑。请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。"
+            "value" : "无法连接电脑。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。"
           }
         }
       }
@@ -2132,13 +2421,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Margent couldn’t prepare the reader on this phone. Try again, and reinstall Margent if the problem continues."
+            "value" : "The reader couldn’t start. Try again, then reinstall Margent if the problem continues."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Margent 无法在这台手机上准备阅读器。请重试；如果问题仍然存在，请重新安装 Margent。"
+            "value" : "阅读器无法启动。请重试，如果仍有问题，请重新安装 Margent。"
           }
         }
       }
@@ -2200,13 +2489,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Check that phone access is on and your local network or tunnel is available. Margent keeps trying."
+            "value" : "Margent will keep trying. Check your connection and make sure access is on in Settings › Mobile on your computer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。Margent 会继续尝试连接。"
+            "value" : "正在自动重连。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。"
           }
         }
       }
@@ -2245,6 +2534,23 @@
         }
       }
     },
+    "scan.camera.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The camera could not start. Reopen the scanner or paste a pairing code."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相机无法启动。请重新打开扫描器，或粘贴配对码。"
+          }
+        }
+      }
+    },
     "scan.camera.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2268,13 +2574,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This device can’t scan codes with its camera."
+            "value" : "This device can’t scan codes. Copy the pairing code on your computer, then paste it here."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备无法用相机扫描配对码。"
+            "value" : "此设备不支持扫码。请在电脑上复制配对码，再粘贴到这里。"
           }
         }
       }
@@ -2285,30 +2591,30 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Point the camera at the code in Margent Settings › Phones on your computer."
+            "value" : "Point the camera at the code in Settings › Mobile on your computer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将相机对准电脑上 Margent 设置 › 手机中的配对码。"
+            "value" : "将相机对准电脑上「设置 → 移动端」中的配对码。"
           }
         }
       }
     },
-    "scan.paste" : {
+    "scan.pasteCode" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paste"
+            "value" : "Paste Pairing Code"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "粘贴"
+            "value" : "粘贴配对码"
           }
         }
       }
@@ -2659,13 +2965,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Update Margent on both this phone and the computer. Your pairing is kept."
+            "value" : "Update Margent on this device and the computer. Your pairing is saved."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请同时更新这部手机和电脑上的 Margent。配对会保留。"
+            "value" : "请在此设备和电脑上更新 Margent。已有配对会保留。"
           }
         }
       }
@@ -2693,13 +2999,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Update Margent on the computer to read from it on this phone. Your pairing is kept."
+            "value" : "Update Margent on your computer. Your pairing is saved."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请更新电脑上的 Margent，以便在这部手机上阅读。配对会保留。"
+            "value" : "请在电脑上更新 Margent。已有配对会保留。"
           }
         }
       }
@@ -2710,13 +3016,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Update Margent on this phone to read from this computer. Your pairing is kept."
+            "value" : "Update Margent on this device. Your pairing is saved."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请更新这部手机上的 Margent 以从这台电脑阅读。配对会保留。"
+            "value" : "请在此设备上更新 Margent。已有配对会保留。"
           }
         }
       }
@@ -2744,13 +3050,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read your library on this iPhone. Your books and documents stay on your Mac or PC, and Margent reads them from there over your network."
+            "value" : "Pair your computer to read its books and documents on this device."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在这部 iPhone 上阅读你的书库。书籍和文档保存在你的 Mac 或 PC 上，Margent 通过你的网络从那里读取。"
+            "value" : "与电脑配对，在这里阅读电脑上的书籍和文档。"
           }
         }
       }
@@ -2761,13 +3067,30 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the computer, open Margent Settings › Phones, turn on phone access, and show a pairing code."
+            "value" : "Enable access if prompted. The code is valid for two minutes."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在电脑上打开 Margent 设置 › 手机，开启手机访问并显示配对码。"
+            "value" : "首次配对时请同时开启访问。配对码在两分钟内有效。"
+          }
+        }
+      }
+    },
+    "welcome.settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go to Settings › Mobile."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往「设置 → 移动端」。"
           }
         }
       }

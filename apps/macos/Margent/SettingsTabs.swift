@@ -20,42 +20,8 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: "简体中文").tag("zh-Hans")
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: Localized.string("appearance.paper"))
-                        .font(.body)
-                    HStack(spacing: 10) {
-                        let activeAccent = store.accent.swatchColor(for: store.theme)
-                        ForEach(PaperTheme.allCases) { option in
-                            let selected = store.theme == option
-                            Button {
-                                store.updateDevicePreferences(["theme": option.rawValue])
-                            } label: {
-                                VStack(spacing: 5) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(option.paperColor)
-                                            .frame(width: 78, height: 46)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .strokeBorder(
-                                                        selected ? activeAccent : Color.primary.opacity(0.18),
-                                                        lineWidth: selected ? 2 : 1
-                                                    )
-                                            )
-                                        Text(verbatim: "Aa")
-                                            .font(.system(size: 15, weight: .semibold, design: .serif))
-                                            .foregroundStyle(option.inkColor)
-                                    }
-                                    Text(verbatim: option.localizedTitle)
-                                        .font(.caption.weight(selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? .primary : .secondary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
+                ReaderPaperPicker(theme: store.theme, accent: store.accent, font: store.fontFamily, compact: false) { next in
+                    store.updateDevicePreferences(["theme": next.rawValue])
                 }
 
                 AccentColorSwatchRow(
@@ -86,47 +52,10 @@ struct GeneralSettingsTab: View {
                     store.updateDevicePreferences(["fontFamily": next.rawValue])
                 }
 
-                let minSize = DevicePreferences.textSizeSteps.first ?? 14
-                let maxSize = DevicePreferences.textSizeSteps.last ?? 32
-                HStack {
-                    Text(verbatim: Localized.string("appearance.textSize"))
-                    Spacer()
-                    AdaptiveGlassContainer(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Button {
-                                let next = DevicePreferences.steppedTextSize(direction: -1)
-                                store.updateDevicePreferences(["textSize": next])
-                            } label: {
-                                Text(verbatim: "A−")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .frame(width: 30, height: 22)
-                            }
-                            .liquidGlassButton()
-                            .buttonBorderShape(.capsule)
-                            .disabled(store.textSize <= minSize)
-                            .accessibilityLabel(Localized.string("menu.smallerText"))
-
-                            Text(verbatim: "\(store.textSize) px")
-                                .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                .frame(minWidth: 48)
-                                .multilineTextAlignment(.center)
-                                .contentTransition(.numericText())
-
-                            Button {
-                                let next = DevicePreferences.steppedTextSize(direction: 1)
-                                store.updateDevicePreferences(["textSize": next])
-                            } label: {
-                                Text(verbatim: "A+")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .frame(width: 30, height: 22)
-                            }
-                            .liquidGlassButton()
-                            .buttonBorderShape(.capsule)
-                            .disabled(store.textSize >= maxSize)
-                            .accessibilityLabel(Localized.string("menu.largerText"))
-                        }
-                    }
+                ReaderTextSizeRow(size: store.textSize, compact: false) { next in
+                    store.updateDevicePreferences(["textSize": next])
                 }
+                .tint(store.accent.swiftUIColor(for: .light))
 
                 Picker(Localized.string("appearance.lineHeight"), selection: Binding(
                     get: { store.lineHeight },
@@ -196,6 +125,7 @@ struct GeneralSettingsTab: View {
                             store.updateDevicePreferences(DevicePreferences.defaultTypographyPreferences())
                         }
                         .liquidGlassButton()
+                        .tint(store.accent.swiftUIColor(for: .light))
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
                     }

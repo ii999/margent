@@ -11,7 +11,7 @@ import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
 import { Connection, type ConnectionState } from "./connection.js";
 import { ConnectionNotice } from "./ConnectionNotice.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
-import { LibraryScreen } from "./library/LibraryScreen.js";
+import { LibraryScreen, type LibraryPlace } from "./library/LibraryScreen.js";
 import { measurements, MeasurementSession } from "./measurement.js";
 import { OperationTracker } from "./reader/operations.js";
 import { applyAppearanceToRoot, publishThemeColor } from "./palette.js";
@@ -87,6 +87,7 @@ export function App() {
   const connection = useMemo(() => new Connection(), []);
   const [connectionState, setConnectionState] = useState<ConnectionState>(connection.state);
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
+  const libraryPlace = useRef<LibraryPlace>({ filter: "all", search: "", top: 0 });
   const [preferences, setPreferenceState] = useState<Preferences | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [initialFindQuery, setInitialFindQuery] = useState<string>();
@@ -259,7 +260,7 @@ export function App() {
       )}
       {shell.usesWindowsChrome && <OverlayScrollbars />}
       {route.screen === "library" ? (
-        <LibraryScreen app={context} />
+        <LibraryScreen app={context} place={libraryPlace} />
       ) : (
         <SourceReader
           key={route.sourceId}
