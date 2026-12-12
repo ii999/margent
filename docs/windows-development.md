@@ -28,7 +28,9 @@ This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private 
 
 ### Checking phone access
 
-1. Open **Settings › General › Phones › Manage** in the Debug app. Choose a LAN address and port, enable access, and display a pairing QR code. Scan the code in Margent on a phone connected to the same network. Confirm that the code disappears after redemption and that the paired phone appears in the list.
+For remote access, follow the [Cloudflare Tunnel checks](mobile-pairing-protocol.md#cloudflare-tunnel-setup). To check direct access, use the steps below.
+
+1. Open **Settings › Phones** in the Debug app. Under **Network settings**, choose a LAN address and port. Turn on access and display a pairing QR code. Scan the code in Margent on a phone connected to the same network. Confirm that the code disappears after redemption and that the paired phone appears in the list.
 2. Close the desktop window while access is enabled. The phone should keep its connection and the service PID should stay the same. Choose **Open Margent** from the notification-area icon or launch Margent again. Both actions should restore the same window.
 3. Revoke the phone and verify that it returns to pairing. Choose **Quit Margent** from the notification-area icon while the window is hidden, then verify that the service PID exits and releases the mobile port. On relaunch, turn off access in **Phones** and confirm that closing the window exits the app.
 

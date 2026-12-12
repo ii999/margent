@@ -11,13 +11,14 @@ nonisolated enum UpdateTarget: String, Decodable, Sendable {
 /// `packages/protocol/src/mobile.ts` defines the same ranges for the desktop.
 nonisolated enum MobileVersions {
     static let pairing = 1
+    static let tunnel = 2
     static let body: [String: [String: Int]] = [
         "service": ["min": 1, "max": 1],
         "bridge": ["min": 1, "max": 1],
     ]
 }
 
-/// A version 1 pairing code: the desktop's HTTPS origin, the SHA-256 pin of its TLS public key,
+/// A pairing code: the desktop's HTTPS origin, the SHA-256 pin of its TLS public key,
 /// and a single-use secret. `docs/mobile-pairing-protocol.md` describes the encoding.
 nonisolated struct PairingCode: Equatable, Sendable {
     let endpoint: URL
@@ -38,15 +39,22 @@ nonisolated struct PairingCode: Equatable, Sendable {
               CFGetTypeID(number) == CFNumberGetTypeID(),
               let version = Int(exactly: number.doubleValue), version >= 0
         else { return .invalid }
-        if version != MobileVersions.pairing {
-            return .update(version > MobileVersions.pairing ? .phone : .desktop)
+        if version != MobileVersions.pairing && version != MobileVersions.tunnel {
+            return .update(version > MobileVersions.tunnel ? .phone : .desktop)
         }
         guard let endpoint = object["endpoint"] as? String,
               let pin = object["pin"] as? String, isSecret(pin),
               let secret = object["secret"] as? String, isSecret(secret),
-              let url = canonicalOrigin(endpoint)
+              let url = version == MobileVersions.tunnel ? publicOrigin(endpoint) : canonicalOrigin(endpoint)
         else { return .invalid }
         return .pair(PairingCode(endpoint: url, pin: pin, secret: secret))
+    }
+
+    static func publicOrigin(_ text: String) -> URL? {
+        guard text.utf8.count <= 261,
+              text.wholeMatch(of: /https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/) != nil
+        else { return nil }
+        return URL(string: text)
     }
 
     /// An HTTPS origin with an IP literal and an explicit port from 1024 to 65535, and nothing else.

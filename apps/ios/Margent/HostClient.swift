@@ -26,11 +26,12 @@ nonisolated struct HostClient: Sendable {
     let connection: PinnedConnection
 
     func checkSession(credential: String) async -> Check {
+        guard await connection.prepare() else { return .unreachable(.cannotConnectToHost) }
         var request = post("mobile/session", body: MobileVersions.body)
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         let mismatches = connection.mismatches
         do {
-            let (data, response) = try await connection.session.data(for: request)
+            let (data, response) = try await connection.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200: return .ready
             case 401: return .revoked
@@ -41,15 +42,18 @@ nonisolated struct HostClient: Sendable {
             }
         } catch {
             if connection.mismatches > mismatches { return .identityChanged }
-            return .unreachable((error as? URLError)?.code)
+            let code = (error as? URLError)?.code
+            connection.unanswered(request.url, code: code)
+            return .unreachable(code)
         }
     }
 
     /// `proof` is the saved credential for this pin, sent only after it checked out at this
     /// endpoint, so that the desktop keeps the phone's device ID and positions.
     func pair(secret: String, name: String, proof: String?) async -> Pairing {
+        guard await connection.prepare() else { return .unreachable(.cannotConnectToHost) }
         var request = post("mobile/pair", body: [
-            "version": MobileVersions.pairing,
+            "version": connection.pairingVersion,
             "name": name,
             "secret": secret,
             "versions": MobileVersions.body,
@@ -57,7 +61,7 @@ nonisolated struct HostClient: Sendable {
         if let proof { request.setValue("Bearer " + proof, forHTTPHeaderField: "Authorization") }
         let mismatches = connection.mismatches
         do {
-            let (data, response) = try await connection.session.data(for: request)
+            let (data, response) = try await connection.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard let body = try? JSONDecoder().decode(Enrollment.self, from: data),
@@ -72,7 +76,9 @@ nonisolated struct HostClient: Sendable {
             }
         } catch {
             if connection.mismatches > mismatches { return .identityChanged }
-            return .unreachable((error as? URLError)?.code)
+            let code = (error as? URLError)?.code
+            connection.unanswered(request.url, code: code)
+            return .unreachable(code)
         }
     }
 

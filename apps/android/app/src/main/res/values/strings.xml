@@ -75,7 +75,7 @@
 
     <string name="desktop_default_name">Computer at %1$s</string>
     <string name="desktops_current">Reading from this computer</string>
-    <string name="desktops_footer">The phone reads from a computer while Margent runs there and both are on the same network.</string>
+    <string name="desktops_footer">Keep Margent running on the computer. Connect over the same network or use a public tunnel.</string>
     <string name="desktops_forget">Forget</string>
     <string name="desktops_forget_body">This phone forgets “%1$s” and needs a new pairing code to read from it again. To remove the phone from the computer as well, remove it in Margent Settings there.</string>
     <string name="desktops_forget_title">Forget this computer?</string>
@@ -136,7 +136,7 @@
     <string name="pair_problem_invalid">This isn’t a Margent pairing code. Show the code in Margent Settings on your computer.</string>
     <string name="pair_problem_refused">The code has expired or was already used. Show a new code on the computer and scan it.</string>
     <string name="pair_problem_title">Couldn’t pair</string>
-    <string name="pair_problem_unreachable">Couldn’t reach the computer. Make sure Margent is running there with phone access on, and that both devices are on the same network.</string>
+    <string name="pair_problem_unreachable">Couldn’t reach the computer. Check that phone access is on and your local network or tunnel is available.</string>
     <string name="pair_scan_again">Scan a New Code</string>
 
     <string name="reader_connecting">Connecting to “%1$s”…</string>
@@ -144,7 +144,7 @@
     <string name="reader_failed_title">The reader couldn’t start</string>
     <string name="reader_identity_body">The computer at %1$s presented a different identity, so Margent stopped before sending anything. If you reinstalled Margent there, scan a new pairing code.</string>
     <string name="reader_identity_title">Computer identity changed</string>
-    <string name="reader_unreachable_body">Make sure Margent is running on the computer with phone access on, and that both devices are on the same network. Margent keeps trying.</string>
+    <string name="reader_unreachable_body">Check that phone access is on and your local network or tunnel is available. Margent keeps trying.</string>
     <string name="reader_unreachable_title">Can’t reach “%1$s”</string>
 
     <string name="scan_camera_denied">Allow Margent to use the camera in Settings to scan the pairing code.</string>

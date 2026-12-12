@@ -351,6 +351,7 @@ private nonisolated struct ServiceAPIErrorBody: Decodable {
 nonisolated struct MobileEndpointDTO: Codable, Equatable, Hashable, Sendable {
     var address: String
     var port: Int
+    var publicOrigin: String? = nil
 }
 
 /// `MobileHostStatus` in `packages/protocol/src/mobile.ts`.
@@ -363,6 +364,7 @@ nonisolated struct MobileHostStatusDTO: Decodable, Equatable, Sendable {
     let enabled: Bool
     let endpoint: MobileEndpointDTO?
     let online: Bool
+    let pairingCodeActive: Bool
     let problem: String?
     let addresses: [String]
     let devices: [Device]

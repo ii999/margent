@@ -61,59 +61,9 @@ internal sealed class WindowsStrings
     public string Settings => IsChinese ? "设置" : "Settings";
     public string SettingsTooltip => IsChinese ? "设置 (Ctrl+,)" : "Settings (Ctrl+,)";
 
-    // Mobile access
-    public string Phones => IsChinese ? "手机" : "Phones";
-    public string PhoneAccess => IsChinese ? "手机访问" : "Phone access";
-    public string PhoneAccessHint => IsChinese
-        ? "让同一网络上的配对手机读取这台电脑的书库。关闭窗口后，Margent 会留在系统托盘。"
-        : "Let paired phones on the same network read this computer’s library. Margent stays in the notification area when you close the window.";
-    public string PhoneAddress => IsChinese ? "监听地址" : "Listen address";
-    public string PhonePort => IsChinese ? "端口" : "Port";
-    public string PhonePortHint => IsChinese ? "请输入 1024 到 65535 之间的端口号。" : "Enter a port between 1024 and 65535.";
-    public string PhoneAccessOff => IsChinese ? "访问已关闭" : "Access is off";
-    public string PhoneAccessOnline => IsChinese ? "可以连接" : "Ready to connect";
-    public string PhoneAccessOffline => IsChinese ? "暂时无法连接" : "Unavailable";
-    public string PhoneAccessLoading => IsChinese ? "正在获取手机访问状态…" : "Checking phone access…";
-    public string PhoneAccessUnavailable => IsChinese ? "暂时无法获取手机访问状态。" : "Phone access status is temporarily unavailable.";
-    public string PhoneAddressesEmpty => IsChinese ? "未找到可用的网络地址。" : "No network addresses available.";
-    public string PhoneAccessEnable => IsChinese ? "启用访问" : "Enable access";
-    public string PhoneAccessDisable => IsChinese ? "关闭访问" : "Turn off access";
-    public string PhoneEndpointApply => IsChinese ? "应用地址和端口" : "Apply address and port";
-    public string PhoneAccessChangeFailed => IsChinese ? "无法更改手机访问设置。" : "Could not change phone access.";
-    public string PhonePairing => IsChinese ? "配对手机" : "Pair a phone";
-    public string PhonePairingHint => IsChinese
-        ? "用手机上的 Margent 扫描二维码。二维码有效期为两分钟，只能使用一次。"
-        : "Scan in Margent on your phone. The QR code lasts two minutes and can be used once.";
-    public string PhonePairingShow => IsChinese ? "显示配对二维码" : "Show pairing QR code";
-    public string PhonePairingRenew => IsChinese ? "生成新二维码" : "Generate new QR code";
-    public string PhonePairingCode => IsChinese ? "手机配对二维码" : "Phone pairing QR code";
-    public string PhonePairingFailed => IsChinese ? "无法生成配对二维码。" : "Could not generate a pairing code.";
-    public string PairedPhones => IsChinese ? "已配对手机" : "Paired phones";
-    public string PairedPhonesEmpty => IsChinese ? "还没有配对手机。" : "No phones paired yet.";
-    public string RevokePhone => IsChinese ? "撤销" : "Revoke";
-    public string RevokePhonePrompt(string name) => IsChinese
-        ? $"撤销“{name}”的访问权限？这部手机需要重新配对。"
-        : $"Revoke access for “{name}”? This phone will need to pair again.";
-    public string RevokePhoneFailed => IsChinese ? "无法撤销这部手机的访问权限。" : "Could not revoke access for this phone.";
+    // Notification area
     public string TrayOpen => IsChinese ? "打开 Margent" : "Open Margent";
     public string TrayQuit => IsChinese ? "退出 Margent" : "Quit Margent";
-
-    public string? PhoneAccessProblem(string? problem) => problem switch
-    {
-        null => null,
-        "Selected port is already in use." => IsChinese
-            ? "所选端口已被占用或被 Windows 系统保留，请尝试其他端口。"
-            : "The selected port is already in use or reserved by Windows. Try another port.",
-        "Selected address is unavailable." => IsChinese ? "所选地址当前不可用。" : "The selected address is unavailable.",
-        "Cannot inspect network addresses." => IsChinese ? "无法读取网络地址。" : "Could not read network addresses.",
-        "Invalid desktop TLS identity." or "Desktop TLS identity is unavailable." => IsChinese
-            ? "无法从 Windows 凭据管理器加载手机配对身份。"
-            : "Could not load the pairing identity from Windows Credential Manager.",
-        "Cannot read mobile access settings." or "Cannot commit mobile access settings." => IsChinese
-            ? "无法读取或保存手机访问设置。"
-            : "Could not read or save phone access settings.",
-        _ => IsChinese ? "无法启动手机访问。" : "Could not start phone access.",
-    };
 
     public string SearchLibraryPlaceholder => IsChinese ? "搜索书名、作者或来源…" : "Search title, author, or origin…";
     public string ClearSearch => IsChinese ? "清除搜索" : "Clear search";

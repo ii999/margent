@@ -5124,13 +5124,115 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phones on the same network read through this Mac while Margent is running. The library stays on this Mac."
+            "value": "Phones connect through the local network or a public tunnel while Margent is running. The library stays on this Mac."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "同一网络中的手机会在 Margent 运行期间通过这台 Mac 阅读。书库仍保存在这台 Mac 上。"
+            "value": "Margent 运行期间，手机可通过局域网或公网隧道连接。书库仍保存在这台 Mac 上。"
+          }
+        }
+      }
+    },
+    "settings.mobile.tunnel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Cloudflare Tunnel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Cloudflare Tunnel"
+          }
+        }
+      }
+    },
+    "settings.mobile.publicOrigin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public HTTPS address"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公网 HTTPS 地址"
+          }
+        }
+      }
+    },
+    "settings.mobile.invalidOrigin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an HTTPS domain without a port or path, such as https://books.example.com."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入不含端口和路径的 HTTPS 域名，例如 https://books.example.com。"
+          }
+        }
+      }
+    },
+    "settings.mobile.tunnelHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Point the public hostname in Cloudflare Tunnel to %@ on this Mac. Keep the original Host header. This replaces direct access. Scan a new code on each phone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上将 Cloudflare Tunnel 的公网域名指向 %@，保留原始 Host 请求头。启用后将关闭局域网直连，请在每部手机上重新扫码。"
+          }
+        }
+      }
+    },
+    "settings.mobile.tunnelReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local listener ready for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机监听已就绪，公网地址为 %@"
+          }
+        }
+      }
+    },
+    "settings.mobile.applyFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply your changes before generating a new pairing code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先应用更改，再生成新的配对码。"
           }
         }
       }

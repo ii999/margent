@@ -37,12 +37,28 @@ class PairingCodeTest {
   fun classifiesVersionBeforeCheckingV1Fields() {
     assertEquals(
       PairingCode.Scan.Update(UpdateTarget.PHONE),
-      PairingCode.decode("""{"version":2}"""),
+      PairingCode.decode("""{"version":3}"""),
     )
     assertEquals(
       PairingCode.Scan.Update(UpdateTarget.DESKTOP),
       PairingCode.decode("""{"version":0,"endpoint":"not-even-a-url"}"""),
     )
+  }
+
+  @Test
+  fun tunnelCodesRequireHttpsDnsAndVersionTwo() {
+    fun scan(version: Int, endpoint: String) = PairingCode.decode(
+      """{"version":$version,"endpoint":"$endpoint","pin":"$validPin","secret":"$validSecret"}""",
+    )
+    val remote = "https://books.example.com"
+    val code = (scan(2, remote) as PairingCode.Scan.Pair).code
+    assertTrue(code.endpoint.tunneled)
+    assertEquals(remote, code.endpoint.origin)
+    assertEquals(PairingCode.Scan.Invalid, scan(1, remote))
+    for (bad in listOf("https://127.0.0.1:8443", "https://127.0.0.1", "https://a..com",
+        "http://example.com", "https://user@example.com", "$remote:443", "$remote/", "$remote?q")) {
+      assertEquals(PairingCode.Scan.Invalid, scan(2, bad))
+    }
   }
 
   @Test

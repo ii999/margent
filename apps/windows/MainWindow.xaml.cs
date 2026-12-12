@@ -26,7 +26,8 @@ public sealed partial class MainWindow : Window
     private ReaderPreferences? _preferences;
     private ModelCredentialsStore? _credentialsStore;
     private CredentialsDialog? _credentialsDialog;
-    private PhoneSettingsDialog? _phoneSettings;
+    private readonly SemaphoreSlim _phoneRequests = new(1, 1);
+    private readonly PhoneSettingsBridge _phoneSettings = new();
     private MobileAccessClient? _mobileClient;
     private bool _mobileHosting;
     private bool _checkingClose;
@@ -261,7 +262,7 @@ public sealed partial class MainWindow : Window
                 host.ChromeChanged += ApplyChrome;
                 host.ContentsRequested += ToggleContents;
                 host.CredentialsRequested += OpenCredentialsDialog;
-                host.PhoneSettingsRequested += OpenPhoneSettings;
+                host.PhoneSettingsRequested = HandlePhoneSettingsAsync;
                 preferences.SystemChanged += () => DispatcherQueue.TryEnqueue(() =>
                 {
                     ApplyAppearance();
@@ -317,6 +318,7 @@ public sealed partial class MainWindow : Window
                 }
                 finally
                 {
+                    _phoneSettings.ClearCode();
                     _mobileClient = null;
                     _host!.Disconnect();
                 }
@@ -450,21 +452,18 @@ public sealed partial class MainWindow : Window
         _ = _credentialsDialog.ShowAsync(provider);
     }
 
-    private async void OpenPhoneSettings()
+    private async Task<object?> HandlePhoneSettingsAsync(JsonElement message)
     {
-        if (_closing || _checkingClose || _phoneSettings is not null || Root.XamlRoot is null) return;
+        if (_closing || _checkingClose || _mobileClient is not { } client) return null;
+        await _phoneRequests.WaitAsync();
         try
         {
-            _phoneSettings = new PhoneSettingsDialog(Root, _strings, _preferences?.HighContrast == true, () => _mobileClient);
-            await _phoneSettings.ShowAsync();
-        }
-        catch (Exception error)
-        {
-            Trace.WriteLine(error.GetType().Name, "Margent phone settings");
+            if (_closing || _checkingClose || !ReferenceEquals(client, _mobileClient)) return null;
+            return await _phoneSettings.HandleAsync(client, message);
         }
         finally
         {
-            _phoneSettings = null;
+            _phoneRequests.Release();
         }
     }
 
@@ -487,7 +486,7 @@ public sealed partial class MainWindow : Window
         {
             await client.GetStatusAsync(deadline.Token);
         }
-        catch (Exception error) when (PhoneSettingsDialog.RequestFailed(error))
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
             Trace.WriteLine(error.GetType().Name, "Margent mobile access status");
         }
@@ -1039,9 +1038,9 @@ public sealed partial class MainWindow : Window
         _checkingClose = true;
         try
         {
-            var phoneSettings = _phoneSettings;
-            phoneSettings?.Hide();
-            if (phoneSettings is not null) await phoneSettings.PendingOperation;
+            // Let an in-flight change settle before deciding whether to keep hosting in the tray.
+            await _phoneRequests.WaitAsync();
+            _phoneRequests.Release();
             if (_closing) return;
             if (_mobileClient is { } mobile) await RefreshMobileHostingAsync(mobile, _shutdown.Token);
             if (_closing) return;
@@ -1064,7 +1063,6 @@ public sealed partial class MainWindow : Window
     {
         if (_closing) return;
         _closing = true;
-        _phoneSettings?.Hide();
         _tray.Dispose();
         SaveCurrentWindowBounds();
         try

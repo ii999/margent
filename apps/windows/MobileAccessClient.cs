@@ -1,13 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Margent;
 
-internal sealed record MobileEndpoint(string Address, int Port)
-{
-    public string Origin => $"https://{(Address.Contains(':') ? $"[{Address}]" : Address)}:{Port}";
-}
+internal sealed record MobileEndpoint(
+    string Address, int Port,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicOrigin = null);
 
 internal sealed record MobileDevice(string Id, string Name);
 
@@ -48,9 +48,7 @@ internal sealed class MobileAccessClient(ServiceProcess service)
 
     public async Task SetEndpointAsync(MobileEndpoint? endpoint)
     {
-        // Send just the wire fields. Origin is for displaying the selected endpoint.
-        var data = endpoint is null ? null : new { endpoint.Address, endpoint.Port };
-        using var response = await SendAsync(HttpMethod.Put, Path, default, JsonContent.Create(data, options: Json));
+        using var response = await SendAsync(HttpMethod.Put, Path, default, JsonContent.Create(endpoint, options: Json));
         // A bind conflict still saves and enables the selection so the service can retry.
         if (response.StatusCode != HttpStatusCode.Conflict)
         {

@@ -4,9 +4,14 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -14,6 +19,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
+import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -50,6 +56,8 @@ class MobileProtocolIntegrationTest {
         import { generateKeyPairSync, createHash, randomBytes } from "node:crypto";
         import { execFileSync, spawn } from "node:child_process";
         import { createServer as createHttpsServer } from "node:https";
+        import { createServer as createEdge } from "node:tls";
+        import { connect } from "node:net";
         import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
         import { networkInterfaces, tmpdir } from "node:os";
         import { join } from "node:path";
@@ -62,7 +70,7 @@ class MobileProtocolIntegrationTest {
           .filter((e) => e && !e.internal && e.family === "IPv6" && /^(?:[23][0-9a-f]{3}|f[cd][0-9a-f]{2}):/iu.test(e.address))
           .map((e) => e.address);
 
-        function makeIdentity(existingKeyPem) {
+        function makeIdentity(existingKeyPem, edge = false) {
           const keyPath = join(dir, "key-" + randomBytes(4).toString("hex") + ".pem");
           const certPath = join(dir, "cert-" + randomBytes(4).toString("hex") + ".pem");
           let keyPem = existingKeyPem;
@@ -73,7 +81,8 @@ class MobileProtocolIntegrationTest {
           writeFileSync(keyPath, keyPem);
           execFileSync("openssl", [
             "req", "-new", "-x509", "-key", keyPath, "-out", certPath,
-            "-days", "1", "-subj", "/CN=Margent Test"
+            "-days", "1", "-subj", "/CN=Margent Test",
+            ...(edge ? ["-addext", "subjectAltName=IP:127.0.0.1"] : [])
           ], { stdio: "ignore" });
           const certPem = readFileSync(certPath, "utf8");
           const pubDer = execFileSync("openssl", ["ec", "-in", keyPath, "-pubout", "-outform", "DER"], { stdio: ["ignore", "pipe", "ignore"] });
@@ -85,6 +94,7 @@ class MobileProtocolIntegrationTest {
         const primaryId = makeIdentity();
         let service = null;
         let loopbackPort = 0;
+        let denyUpgrade = false;
 
         async function stopService() {
           if (!service) return;
@@ -183,6 +193,26 @@ class MobileProtocolIntegrationTest {
             if (cmd.op === "enable") {
               const res = await admin("/api/mobile", "PUT", { address: cmd.address, port: cmd.port });
               process.stdout.write(JSON.stringify({ ok: true, res }) + "\n");
+            } else if (cmd.op === "tunnel") {
+              const res = await admin("/api/mobile", "PUT", {
+                address: "127.0.0.1", port: cmd.port, publicOrigin: "https://books.example.com"
+              });
+              const id = makeIdentity(undefined, true);
+              const edge = createEdge(id, (phone) => {
+                if (denyUpgrade) {
+                  phone.once("data", () => phone.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"));
+                  return;
+                }
+                const desktop = connect(cmd.port, "127.0.0.1");
+                desktop.on("error", () => phone.destroy());
+                phone.on("error", () => desktop.destroy());
+                phone.pipe(desktop).pipe(phone);
+              });
+              await new Promise((r) => edge.listen(0, "127.0.0.1", r));
+              process.stdout.write(JSON.stringify({ ok: true, res, cert: id.cert, port: edge.address().port }) + "\n");
+            } else if (cmd.op === "denyUpgrade") {
+              denyUpgrade = cmd.deny;
+              process.stdout.write(JSON.stringify({ ok: true }) + "\n");
             } else if (cmd.op === "code") {
               const res = await admin("/api/mobile/code", "POST");
               process.stdout.write(JSON.stringify({ ok: true, res }) + "\n");
@@ -243,6 +273,75 @@ class MobileProtocolIntegrationTest {
   }
 
   private fun freePort(): Int = java.net.ServerSocket(0).use { it.localPort }
+
+  @Test
+  fun pinnedSessionThroughSeparateTlsEdge() = runBlocking {
+    ServiceHarness(repoRoot()).use { harness ->
+      harness.readLineJson()
+      val edge = harness.command("""{"op":"tunnel","port":${freePort()}}""")
+      assertEquals(204, edge["res"]!!.jsonObject["status"]!!.jsonPrimitive.int)
+      val port = edge["port"]!!.jsonPrimitive.int
+      val cert = CertificateFactory.getInstance("X.509")
+        .generateCertificate(edge["cert"]!!.jsonPrimitive.content.byteInputStream())
+      val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+        load(null)
+        setCertificateEntry("edge", cert)
+      }
+      val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        .apply { init(store) }.trustManagers
+      val tls = SSLContext.getInstance("TLS").apply { init(null, managers, null) }
+      val client = OkHttpClient.Builder()
+        .sslSocketFactory(tls.socketFactory, managers.single() as X509TrustManager)
+        .build()
+      val relay = WebSocket.Factory { request, listener ->
+        check(request.url.toString() == "https://books.example.com/mobile/tunnel")
+        check(request.header("Authorization") == null)
+        client.newWebSocket(
+          request.newBuilder().url("https://127.0.0.1:$port/mobile/tunnel")
+            .header("Host", "books.example.com").build(), listener,
+        )
+      }
+      val payload = harness.command("""{"op":"code"}""")["res"]!!.jsonObject["body"]!!.toString()
+      val code = (PairingCode.decode(payload) as PairingCode.Scan.Pair).code
+      val wrong = PinnedConnection(code.endpoint, "0".repeat(64), relayFactory = relay)
+      try {
+        assertEquals(HostClient.Pairing.IdentityChanged, HostClient(wrong).pair(code.secret, "Phone", null))
+      } finally {
+        wrong.invalidate()
+      }
+      val conn = PinnedConnection(code.endpoint, code.pin, relayFactory = relay)
+      try {
+        val paired = HostClient(conn).pair(code.secret, "Phone", null) as HostClient.Pairing.Paired
+        assertEquals(HostClient.Check.Ready, HostClient(conn).checkSession(paired.credential))
+        assertTrue(!conn.contains(code.endpoint.url("/mobile/session")))
+        val open = CountDownLatch(1)
+        val events = conn.webSocketClient.newWebSocket(
+          Request.Builder().url(conn.endpoint.url("/events", "clientId=via-tunnel"))
+            .header("Authorization", "Bearer ${paired.credential}").build(),
+          object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+              if (text.contains("hello")) open.countDown()
+            }
+          },
+        )
+        assertTrue(open.await(8, TimeUnit.SECONDS))
+        events.cancel()
+        // An HTTP error from the edge must never delete the saved enrollment.
+        harness.command("""{"op":"denyUpgrade","deny":true}""")
+        val reconnect = PinnedConnection(code.endpoint, code.pin, relayFactory = relay)
+        try {
+          val check = HostClient(reconnect)
+          assertTrue(check.checkSession(paired.credential) is HostClient.Check.Unreachable)
+          harness.command("""{"op":"denyUpgrade","deny":false}""")
+          assertEquals(HostClient.Check.Ready, check.checkSession(paired.credential))
+        } finally {
+          reconnect.invalidate()
+        }
+      } finally {
+        conn.invalidate()
+      }
+    }
+  }
 
   @Test
   fun fullProtocolLifecycleAgainstRealService() = runBlocking {

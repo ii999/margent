@@ -11,6 +11,8 @@
  * and an exported file is downloaded.
  */
 
+import type { MobileEndpoint, MobileHostStatus } from "@margent/protocol";
+
 export type Language = "en" | "zh-Hans";
 /** A chosen interface language, or `system` to follow the languages the system prefers. */
 export type LanguageChoice = Language | "system";
@@ -26,7 +28,7 @@ export interface SystemAccentColors {
   readonly dark: string;
 }
 export type FolioTab = "patches" | "detached" | "rules" | "versions";
-export type SettingsTab = "general" | "models" | "memory" | "safety" | "insights";
+export type SettingsTab = "general" | "phones" | "models" | "memory" | "safety" | "insights";
 export type LibraryFilter = "all" | "books" | "docs" | "own";
 export type LibraryLayout = "grid" | "list";
 export type LibrarySize = "small" | "medium" | "large";
@@ -250,6 +252,20 @@ export interface NativeMenuItem {
   readonly checked?: boolean;
 }
 
+export type PhoneRequest =
+  | { action: "status"; suggestPort: boolean }
+  | { action: "configure"; endpoint: MobileEndpoint | null }
+  | { action: "pair" }
+  | { action: "copy"; codeId: number }
+  | { action: "revoke"; deviceId: string };
+
+export interface PhoneSettingsReply {
+  status: MobileHostStatus;
+  suggested: MobileEndpoint | null;
+  code: { id: number; size: number; path: string } | null;
+  copied: boolean;
+}
+
 type Command =
   | { readonly command: "chooseFiles" }
   | { readonly command: "chooseFolder" }
@@ -258,7 +274,7 @@ type Command =
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
   | { readonly command: "openExternal"; readonly url: string }
   | { readonly command: "openCredentials"; readonly provider?: string }
-  | { readonly command: "openPhoneSettings" }
+  | ({ readonly command: "phoneSettings" } & PhoneRequest)
   | { readonly command: "openSettings"; readonly tab?: SettingsTab }
   | { readonly command: "updateChromeState"; readonly state: ChromeState }
   | {
@@ -398,8 +414,14 @@ export const shell = {
   showComputers(): void {
     void mobileHost()?.postMessage("computers");
   },
-  openPhoneSettings(): void {
-    void window.__margentWindows?.postMessage({ command: "openPhoneSettings" });
+  async phoneSettings(request: PhoneRequest): Promise<PhoneSettingsReply | null> {
+    const reply = await window.__margentWindows?.postMessage({
+      command: "phoneSettings",
+      ...request,
+    });
+    return reply && typeof reply === "object" && "status" in reply
+      ? (reply as PhoneSettingsReply)
+      : null;
   },
   /** Whether the host renders native macOS window chrome (NSToolbar + NSPopover + Settings). */
   get usesNativeChrome(): boolean {

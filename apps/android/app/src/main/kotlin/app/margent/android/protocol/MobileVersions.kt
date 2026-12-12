@@ -28,6 +28,7 @@ data class MobileVersionRanges(val service: VersionRange, val bridge: VersionRan
  */
 object MobileVersions {
   const val PAIRING: Int = 1
+  const val TUNNEL: Int = 2
   const val REVOKED_CLOSE_CODE: Int = 4001
   val SUPPORTED = MobileVersionRanges(
     service = VersionRange(min = 1, max = 1),

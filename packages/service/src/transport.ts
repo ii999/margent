@@ -378,6 +378,8 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
   }
 
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // Node detaches its own error listener here. A peer reset must not end the service.
+    socket.on("error", () => socket.destroy());
     const decision = policy.decide(request.headers);
     if (!decision.allowed) {
       log(`refused WebSocket handshake: ${decision.reason}`);

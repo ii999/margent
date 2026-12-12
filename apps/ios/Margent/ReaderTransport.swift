@@ -103,7 +103,7 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
                 }
             }
             do {
-                let (data, response) = try await connection.session.data(for: upstream)
+                let (data, response) = try await connection.data(for: upstream)
                 guard !Task.isCancelled, !invalidated else { return }
                 loads[id] = nil
                 guard let http = response as? HTTPURLResponse, !(300..<400).contains(http.statusCode)
