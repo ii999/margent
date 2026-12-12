@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { request as http } from "node:http";
@@ -42,6 +42,7 @@ const desktopSecret = "a5".repeat(32);
 let local: string;
 let transport: Transport;
 let enabled = ["127.0.0.1", "::1"];
+const publish = vi.fn<(service?: { address: string; port: number; name: string }) => void>();
 let origin: string;
 let targetWindow: SendToWindow;
 let sourceId: string;
@@ -76,6 +77,8 @@ async function start() {
       libraryFolder: installation.settings.library,
       identity: { key, cert },
       addresses: () => Promise.resolve(enabled),
+      automaticAddresses: () => enabled,
+      publish,
     },
     handlers: (broadcast, sendToWindow) => {
       targetWindow = sendToWindow;
@@ -616,6 +619,70 @@ it("resumes the enrolled phone's subscription when the selected address returns"
   }
 }, 20000);
 
+it("moves a published listener without changing the enrolled identity or taking the domain offline", async () => {
+  const port = await unusedPort();
+  const auto = { address: "auto", port };
+  const domain = "https://books.home.arpa";
+  const status = async () =>
+    JSON.parse((await call(local, MOBILE_ADMIN_PATH)).text) as MobileHostStatus;
+  enabled = ["127.0.0.1"];
+  try {
+    expect((await call(local, MOBILE_ADMIN_PATH, "PUT", auto)).status).toBe(204);
+    const initial = await code();
+    const announcement = publish.mock.calls.at(-1)?.[0];
+    expect(announcement).toMatchObject({ address: "127.0.0.1", port });
+    const nonce = announcement?.name.split("-")[1] ?? "";
+    const hint = createHash("sha256")
+      .update(nonce + initial.pin)
+      .digest("hex")
+      .slice(0, 16);
+    expect(announcement?.name).toBe("Margent-" + nonce + "-" + hint);
+    const phone = await enroll("Roaming phone");
+    const old = await code();
+    enabled = ["::1"];
+    await expect.poll(status, { timeout: 6000 }).toMatchObject({
+      online: true,
+      localEndpoint: { address: "::1", port },
+      pairingCodeActive: false,
+    });
+    const moved = await code();
+    expect(moved.pin === old.pin).toBe(true);
+    expect(moved.endpoint).toBe("https://[::1]:" + String(port));
+    expect(publish.mock.calls.at(-1)?.[0]?.address).toBe("::1");
+    const session = () =>
+      call(moved.endpoint, MOBILE_SESSION_PATH, "POST", MOBILE_VERSIONS, auth(phone));
+    expect((await session()).status).toBe(200);
+    expect(
+      (await call(local, MOBILE_ADMIN_PATH, "PUT", { ...auto, publicOrigin: domain })).status,
+    ).toBe(204);
+    expect(await status()).toMatchObject({
+      domainOnline: true,
+      localEndpoint: { address: "::1", port },
+    });
+    expect(JSON.parse((await session()).text)).toMatchObject({
+      deviceId: phone.deviceId,
+      routes: { automatic: true, domain, local: moved.endpoint },
+    });
+    const remote = await code();
+    expect(remote.endpoint).toBe(domain);
+    expect(
+      (await redeem({ ...remote, version: 1, endpoint: moved.endpoint }, "Wrong listener")).status,
+    ).toBe(403);
+    enabled = [];
+    await expect.poll(status, { timeout: 6000 }).toMatchObject({
+      online: true,
+      domainOnline: true,
+      pairingCodeActive: true,
+      problem: "Selected address is unavailable.",
+    });
+    expect(publish.mock.calls.at(-1)).toHaveLength(0);
+    expect((await call("http://127.0.0.1:" + String(port), "/")).status).toBe(404);
+  } finally {
+    enabled = ["127.0.0.1", "::1"];
+    await call(local, MOBILE_ADMIN_PATH, "PUT", null);
+  }
+}, 20000);
+
 it("throttles failed redemptions independently for each source address", () => {
   const failures = new PairingFailures();
   for (let i = 0; i < 5; i++) failures.record("192.0.2.1", 1000);
@@ -657,7 +724,7 @@ it("survives clients that reset the connection while their upgrade is refused", 
 });
 
 it("carries pinned TLS and device events through an unprivileged WebSocket relay", async () => {
-  const host = "books.example.com";
+  const host = "books.home.arpa";
   const selected = {
     address: "127.0.0.1",
     port: await unusedPort(),

@@ -5,6 +5,7 @@ import {
   randomUUID,
   X509Certificate,
 } from "node:crypto";
+import { hostname } from "node:os";
 import { once } from "node:events";
 import { createServer, type Server as HttpsServer } from "node:https";
 import type { IncomingMessage, ServerResponse, Server as HttpServer } from "node:http";
@@ -39,7 +40,8 @@ type Server = HttpServer | HttpsServer;
 function validEndpoint(value: MobileEndpoint): boolean {
   return (
     value.publicOrigin === undefined ||
-    (value.address === "127.0.0.1" && isMobilePublicOrigin(value.publicOrigin))
+    ((value.address === "127.0.0.1" || value.address === "auto") &&
+      isMobilePublicOrigin(value.publicOrigin))
   );
 }
 
@@ -53,6 +55,8 @@ export interface MobileOptions {
   identity?: MobileIdentity;
   requestIdentity?: () => Promise<MobileIdentity | undefined>;
   addresses?: () => Promise<string[]>;
+  automaticAddresses?: () => string[];
+  publish?: (service?: { address: string; port: number; name: string }) => void;
 }
 interface Dispatch {
   request(req: IncomingMessage, res: ServerResponse, device: string, origin: string): void;
@@ -135,11 +139,15 @@ export class PairingFailures {
 
 export class MobileHost {
   #state: State = { enabled: false, endpoint: null, devices: [] };
-  #server: Server | undefined;
-  #connections = new Set<Duplex>();
+  #listeners = new Map<Server, { endpoint: MobileEndpoint; sockets: Set<Duplex> }>();
+  #listener(domain: boolean) {
+    return [...this.#listeners.entries()].find(
+      ([, listener]) => !!listener.endpoint.publicOrigin === domain,
+    );
+  }
   #admissions = new WeakMap<IncomingMessage, Server>();
   #responses = new Map<ServerResponse, string>();
-  #code: { digest: string; expires: number } | undefined;
+  #code: { server: Server; digest: string; expires: number } | undefined;
   #failures = new PairingFailures();
   #queue: Promise<void> = Promise.resolve();
   #problem: string | undefined;
@@ -254,19 +262,18 @@ export class MobileHost {
   #stop(): void {
     clearTimeout(this.#timer);
     this.#timer = undefined;
-    this.#disconnect();
-  }
-  #disconnect(): void {
-    const server = this.#server;
-    this.#server = undefined;
-    this.#code = undefined;
+    for (const server of this.#listeners.keys()) this.#disconnect(server);
     this.#failures = new PairingFailures();
-    if (!this.#state.enabled && this.#storageAvailable) this.#problem = undefined;
-    if (!server) return;
-    this.dispatch.retire();
+  }
+  #disconnect(server: Server): void {
+    const listener = this.#listeners.get(server);
+    if (!listener) return;
+    this.#listeners.delete(server);
+    if (this.#code?.server === server) this.#code = undefined;
+    if (!listener.endpoint.publicOrigin) this.options.publish?.();
+    if (!this.#listeners.size) this.dispatch.retire();
     server.close();
-    for (const socket of this.#connections) socket.destroy();
-    this.#connections.clear();
+    for (const socket of listener.sockets) socket.destroy();
   }
   async close(): Promise<void> {
     this.#closed = true;
@@ -293,18 +300,28 @@ export class MobileHost {
   }
 
   async #refreshEndpoint(selected: MobileEndpoint): Promise<void> {
-    let addresses: string[] | undefined;
-    try {
-      addresses = selected.publicOrigin ? ["127.0.0.1"] : await this.#addresses();
-    } catch {
-      this.#problem = "Cannot inspect network addresses.";
+    this.#problem = undefined;
+    if (selected.publicOrigin && !this.#listener(true)) {
+      await this.#listen({ ...selected, address: "127.0.0.1" });
     }
-    if (this.#closed) return;
-    if (!addresses?.includes(selected.address)) {
-      this.#disconnect();
-      if (addresses) this.#problem = "Selected address is unavailable.";
-    } else if (!this.#server) {
-      await this.#listen(selected);
+    if (selected.address === "auto" || !selected.publicOrigin) {
+      let address: string | undefined;
+      try {
+        const assigned = await this.#addresses();
+        address =
+          selected.address === "auto"
+            ? this.options.automaticAddresses?.().find((candidate) => assigned.includes(candidate))
+            : assigned.includes(selected.address)
+              ? selected.address
+              : undefined;
+      } catch {
+        this.#problem = "Cannot inspect network addresses.";
+      }
+      if (this.#closed) return;
+      const current = this.#listener(false);
+      if (current && current[1].endpoint.address !== address) this.#disconnect(current[0]);
+      if (!address) this.#problem ??= "Selected address is unavailable.";
+      else if (!this.#listener(false)) await this.#listen({ address, port: selected.port });
     }
     // Watch the configured endpoint even while offline. A settings change retires this timer.
     const timer = setTimeout(() => {
@@ -330,7 +347,7 @@ export class MobileHost {
       const active = server;
       const validOrigin = (req: IncomingMessage) => {
         const origin = tunnel ? tunnel.peers.get(req.socket)?.origin : directOrigin;
-        return this.#server === active &&
+        return this.#listeners.has(active) &&
           origin &&
           req.headersDistinct["host"]?.length === 1 &&
           req.headers.host === new URL(origin).host &&
@@ -366,9 +383,10 @@ export class MobileHost {
         }
         this.dispatch.upgrade(req, socket, head, device.id);
       });
+      const sockets = new Set<Duplex>();
       server.on("connection", (socket: Duplex) => {
-        this.#connections.add(socket);
-        socket.on("close", () => this.#connections.delete(socket));
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
       });
       server.listen({
         host: selected.address,
@@ -376,11 +394,16 @@ export class MobileHost {
         ipv6Only: selected.address.includes(":"),
       });
       await once(server, "listening");
-      this.#server = server;
-      this.#problem = undefined;
+      this.#listeners.set(server, { endpoint: selected, sockets });
+      if (!tunnel && this.#state.endpoint?.address === "auto" && this.#pin) {
+        // Rotate the public discovery hint on each bind. It never authenticates a peer.
+        const nonce = randomBytes(8).toString("hex");
+        const name = "Margent-" + nonce + "-" + hash(nonce + this.#pin).slice(0, 16);
+        this.options.publish?.({ address: selected.address, port: selected.port, name });
+      }
       server.on("error", () => {
-        if (this.#server === active) {
-          this.#disconnect();
+        if (this.#listeners.has(active)) {
+          this.#disconnect(active);
           this.#problem = "Mobile listener failed.";
         }
       });
@@ -393,7 +416,8 @@ export class MobileHost {
     }
   }
   device(req: IncomingMessage) {
-    if (!this.#server || this.#admissions.get(req) !== this.#server) return undefined;
+    const listener = this.#admissions.get(req);
+    if (!listener || !this.#listeners.has(listener)) return undefined;
     const bearer = req.headers.authorization;
     if (
       req.headersDistinct["authorization"]?.length !== 1 ||
@@ -419,7 +443,7 @@ export class MobileHost {
       }
       const input = await body(req);
       await this.#serial(async () => {
-        if (server !== this.#server) {
+        if (!this.#listeners.has(server)) {
           mobileReply(res, 403);
           return;
         }
@@ -432,9 +456,11 @@ export class MobileHost {
           !pair.Check(input) ||
           !rangesValid(input.versions) ||
           input.version !==
-            (this.#state.endpoint?.publicOrigin ? MOBILE_TUNNEL_VERSION : MOBILE_PAIR_VERSION) ||
+            (this.#listeners.get(server)?.endpoint.publicOrigin
+              ? MOBILE_TUNNEL_VERSION
+              : MOBILE_PAIR_VERSION) ||
           !pin ||
-          !this.#code ||
+          this.#code?.server !== server ||
           this.#code.expires <= now ||
           this.#code.digest !== hash(input.secret) ||
           (req.headers.authorization !== undefined && !existing)
@@ -472,7 +498,7 @@ export class MobileHost {
     }
     if (req.url === MOBILE_SESSION_PATH && req.method === "POST") {
       const input = await body(req);
-      if (server !== this.#server || !this.device(req)) {
+      if (!this.#listeners.has(server) || !this.device(req)) {
         mobileReply(res, 401);
         return;
       }
@@ -481,7 +507,22 @@ export class MobileHost {
         return;
       }
       const selected = negotiateMobileVersions(input);
-      mobileReply(res, "update" in selected ? 409 : 200, { ...selected, deviceId: device.id });
+      if ("update" in selected) {
+        mobileReply(res, 409, { ...selected, deviceId: device.id });
+        return;
+      }
+      const local = this.#listener(false)?.[1].endpoint;
+      const domain = this.#state.endpoint?.publicOrigin;
+      mobileReply(res, 200, {
+        ...selected,
+        deviceId: device.id,
+        routes: {
+          name: hostname().replace(/\.local$/iu, ""),
+          automatic: this.#state.endpoint?.address === "auto",
+          ...(local ? { local: mobileOrigin(local) } : {}),
+          ...(domain ? { domain } : {}),
+        },
+      });
       return;
     }
     this.#responses.set(res, device.id);
@@ -497,10 +538,13 @@ export class MobileHost {
       } catch {
         problem ??= "Cannot inspect network addresses.";
       }
+      const localEndpoint = this.#listener(false)?.[1].endpoint;
       const status: MobileHostStatus = {
         enabled: this.#state.enabled,
         endpoint: this.#state.endpoint,
-        online: !!this.#server,
+        online: this.#listeners.size > 0,
+        ...(localEndpoint ? { localEndpoint } : {}),
+        domainOnline: !!this.#listener(true),
         pairingCodeActive: this.#code !== undefined && this.#code.expires > Date.now(),
         ...(problem ? { problem } : {}),
         addresses,
@@ -520,7 +564,9 @@ export class MobileHost {
           input !== null &&
           (!endpoint.Check(input) ||
             !validEndpoint(input) ||
-            (!input.publicOrigin && !(await this.#addresses()).includes(input.address)))
+            (!input.publicOrigin &&
+              input.address !== "auto" &&
+              !(await this.#addresses()).includes(input.address)))
         ) {
           mobileReply(res, 400);
           return;
@@ -534,21 +580,23 @@ export class MobileHost {
         await this.#bind();
         mobileReply(
           res,
-          this.#state.enabled && !this.#server ? 409 : 204,
+          this.#state.enabled && !this.#listeners.size ? 409 : 204,
           this.#problem ? { error: this.#problem } : undefined,
         );
         return;
       }
       if (path === MOBILE_ADMIN_PATH + "/code" && req.method === "POST") {
-        if (!this.#server || !this.#state.endpoint || !this.#pin) {
+        const listener = this.#listener(true) ?? this.#listener(false);
+        if (!listener || !this.#pin) {
           mobileReply(res, 409);
           return;
         }
         const secret = token();
-        this.#code = { digest: hash(secret), expires: Date.now() + MOBILE_CODE_TTL_MS };
+        const [server, { endpoint: target }] = listener;
+        this.#code = { server, digest: hash(secret), expires: Date.now() + MOBILE_CODE_TTL_MS };
         const code: MobilePairCode = {
-          version: this.#state.endpoint.publicOrigin ? MOBILE_TUNNEL_VERSION : MOBILE_PAIR_VERSION,
-          endpoint: mobileOrigin(this.#state.endpoint),
+          version: target.publicOrigin ? MOBILE_TUNNEL_VERSION : MOBILE_PAIR_VERSION,
+          endpoint: mobileOrigin(target),
           pin: this.#pin,
           secret,
         };
