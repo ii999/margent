@@ -682,7 +682,8 @@ for (const [where, order] of [
       operation.output(sentence);
       text += sentence;
     }
-    await expect(page.locator(".inserted-block.streaming")).toContainText(sentence.trim());
+    const streaming = page.locator(".inserted-block.streaming");
+    await expect(streaming).toContainText(text.trim());
     /** The page's first line, when it lies in the inserted answer. */
     const firstInAnswer = async () => {
       const lines = await readPage(page);
@@ -717,6 +718,7 @@ for (const [where, order] of [
       operation.output(sentence);
       text += sentence;
     }
+    await expect(streaming).toContainText(text.trim());
     await expect.poll(firstInAnswer).toBe(line);
     const answer: Patch = {
       id: "answer",

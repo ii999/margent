@@ -326,6 +326,7 @@ private enum OutlineTreeBuilder {
 /// applies automatically with zero nested glass.
 struct IndexPopoverView: View {
     @Bindable var model: IndexPopoverModel
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -413,26 +414,35 @@ struct IndexPopoverView: View {
                     text: $model.query
                 )
                 .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit {
+                    guard isFiltering else { return }
+                    let needle = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    for case .file(let item, _) in rows {
+                        let chapterMatches = item.chapter.title.localizedCaseInsensitiveContains(needle)
+                            || item.path?.localizedCaseInsensitiveContains(needle) == true
+                        model.onSelect?(item.chapter.id, chapterMatches ? nil : item.headings.first?.blockId)
+                        break
+                    }
+                }
                 .font(.system(size: 13))
                 if !model.query.isEmpty {
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                            model.query = ""
-                        }
+                        model.query = ""
+                        searchFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel(Localized.string("action.clear"))
                 }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(.quaternary.opacity(0.55), in: Capsule(style: .continuous))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.query.isEmpty)
+            .onChange(of: model.openRevision, initial: true) { searchFocused = true }
 
             if rows.isEmpty {
                 ContentUnavailableView {
@@ -468,8 +478,12 @@ struct IndexPopoverView: View {
                         verticalInset: 4
                     )
                     .frame(height: listHeight)
-                    .onAppear {
-                        scrollToCurrent(proxy: proxy)
+                    .onChange(of: model.query, initial: true) {
+                        if isFiltering, let first = rows.first {
+                            proxy.scrollTo(first.id, anchor: .top)
+                        } else {
+                            scrollToCurrent(proxy: proxy)
+                        }
                     }
                     .onChange(of: model.openRevision) {
                         scrollToCurrent(proxy: proxy)
@@ -499,7 +513,7 @@ struct IndexPopoverView: View {
             estimatedRows = estimateRowsHeight(fullRows)
         }
         guard estimatedRows > 0 else { return min(maxHeight, 200) }
-        let minHeight: CGFloat = fileMode ? 280 : 240
+        let minHeight: CGFloat = fileMode ? 116 : 86
         return min(maxHeight, max(minHeight, estimatedRows))
     }
 
@@ -571,13 +585,14 @@ struct IndexPopoverView: View {
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
-                .padding(.leading, CGFloat(6 + depth * 14))
+                .padding(.leading, CGFloat(6 + min(depth, 8) * 14))
                 .padding(.trailing, 8)
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isFiltering)
             .help(path)
 
         case .file(let item, let depth):
@@ -617,7 +632,7 @@ struct IndexPopoverView: View {
                             .frame(width: 6, height: 6)
                     }
                 }
-                .padding(.leading, CGFloat(8 + depth * 14))
+                .padding(.leading, CGFloat(8 + min(depth, 8) * 14))
                 .padding(.trailing, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -628,6 +643,7 @@ struct IndexPopoverView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .help(item.path ?? item.chapter.title)
 
         case .heading(let chapterId, let heading, let depth):
@@ -639,7 +655,7 @@ struct IndexPopoverView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .padding(.leading, CGFloat(18 + depth * 14 + (heading.level >= 3 ? 10 : 0)))
+                    .padding(.leading, CGFloat(18 + min(depth, 8) * 14 + (heading.level >= 3 ? 10 : 0)))
                     .padding(.trailing, 8)
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -718,50 +734,19 @@ struct AppearancePopoverView: View {
 
     var body: some View {
         let _ = model.languageRevision
-        let minSize = DevicePreferences.textSizeSteps.first ?? 14
-        let maxSize = DevicePreferences.textSizeSteps.last ?? 32
-        let activeAccent = model.accent.swatchColor(for: model.theme)
         let popoverHeight = min(ReaderPopoverLayout.appearanceMaxHeight, model.availablePopoverHeight)
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: Localized.string("appearance.paper"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
-                        ForEach(PaperTheme.allCases) { option in
-                            let selected = model.theme == option
-                            Button {
-                                model.theme = option
-                                model.onApply?(["theme": option.rawValue])
-                            } label: {
-                                VStack(spacing: 5) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(option.paperColor)
-                                            .frame(height: 42)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .strokeBorder(
-                                                        selected ? activeAccent : Color.primary.opacity(0.16),
-                                                        lineWidth: selected ? 2 : 1
-                                                    )
-                                            )
-                                        Text(verbatim: "Aa")
-                                            .font(.system(size: 15, weight: .semibold, design: .serif))
-                                            .foregroundStyle(option.inkColor)
-                                    }
-                                    Text(verbatim: option.localizedTitle)
-                                        .font(.caption2.weight(selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? .primary : .secondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                ReaderTextSizeRow(size: model.textSize, compact: true) { next in
+                    model.textSize = next
+                    model.onApply?(["textSize": next])
+                }
+                .tint(model.accent.swiftUIColor(for: .light))
+
+                ReaderPaperPicker(theme: model.theme, accent: model.accent, font: model.fontFamily, compact: true) { next in
+                    model.theme = next
+                    model.onApply?(["theme": next.rawValue])
                 }
 
                 AccentColorSwatchRow(
@@ -811,6 +796,7 @@ struct AppearancePopoverView: View {
                                 .font(.caption2.weight(.medium))
                             }
                             .liquidGlassButton()
+                            .tint(model.accent.swiftUIColor(for: .light))
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
@@ -826,50 +812,6 @@ struct AppearancePopoverView: View {
                     ) { next in
                         model.fontFamily = next
                         model.onApply?(["fontFamily": next.rawValue])
-                    }
-
-                    HStack {
-                        Text(verbatim: Localized.string("appearance.textSize"))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        AdaptiveGlassContainer(spacing: 6) {
-                            HStack(spacing: 4) {
-                                Button {
-                                    let next = DevicePreferences.steppedTextSize(direction: -1)
-                                    model.textSize = next
-                                    model.onApply?(["textSize": next])
-                                } label: {
-                                    Text(verbatim: "A−")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .frame(width: 30, height: 24)
-                                }
-                                .liquidGlassButton()
-                                .buttonBorderShape(.capsule)
-                                .disabled(model.textSize <= minSize)
-                                .accessibilityLabel(Localized.string("menu.smallerText"))
-
-                                Text(verbatim: "\(model.textSize) px")
-                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                    .frame(minWidth: 46)
-                                    .multilineTextAlignment(.center)
-                                    .contentTransition(.numericText())
-
-                                Button {
-                                    let next = DevicePreferences.steppedTextSize(direction: 1)
-                                    model.textSize = next
-                                    model.onApply?(["textSize": next])
-                                } label: {
-                                    Text(verbatim: "A+")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .frame(width: 30, height: 24)
-                                }
-                                .liquidGlassButton()
-                                .buttonBorderShape(.capsule)
-                                .disabled(model.textSize >= maxSize)
-                                .accessibilityLabel(Localized.string("menu.largerText"))
-                            }
-                        }
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -1177,6 +1119,91 @@ struct LibraryDisplayPopoverView: View {
     }
 }
 
+struct ReaderPaperPicker: View {
+    let theme: PaperTheme
+    let accent: AccentColorChoice
+    let font: ReaderFontChoice
+    let compact: Bool
+    let onSelect: (PaperTheme) -> Void
+
+    var body: some View {
+        let glyph = Localized.string("appearance.fontPreview")
+        let highlight = accent.swatchColor(for: theme)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: Localized.string("appearance.paper"))
+                .font(compact ? .caption.weight(.medium) : .body)
+                .foregroundStyle(compact ? .secondary : .primary)
+            HStack(spacing: 8) {
+                ForEach(PaperTheme.allCases) { option in
+                    let selected = option == theme
+                    Button {
+                        onSelect(option)
+                    } label: {
+                        VStack(spacing: 5) {
+                            Text(verbatim: glyph)
+                                .font(font.previewFont(isChinese: glyph != "Aa", size: 18))
+                                .foregroundStyle(option.inkColor)
+                                .frame(maxWidth: .infinity, minHeight: compact ? 42 : 52)
+                                .background(option.paperColor, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(selected ? highlight : .primary.opacity(0.18), lineWidth: selected ? 2 : 1)
+                                }
+                            Text(verbatim: option.localizedTitle)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.localizedTitle)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
+struct ReaderTextSizeRow: View {
+    let size: Int
+    let compact: Bool
+    let onChange: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            Text(verbatim: Localized.string("appearance.textSize"))
+                .font(compact ? .caption.weight(.medium) : .body)
+                .foregroundStyle(compact ? .secondary : .primary)
+            Spacer()
+            AdaptiveGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    step(-1, label: "menu.smallerText", symbol: "minus")
+                    Text(verbatim: "\(size) px")
+                        .font(.body.weight(.medium).monospacedDigit())
+                        .frame(minWidth: 46)
+                    step(1, label: "menu.largerText", symbol: "plus")
+                }
+            }
+        }
+    }
+
+    private func step(_ direction: Int, label: String, symbol: String) -> some View {
+        let next = DevicePreferences.steppedTextSize(direction: direction)
+        return Button {
+            onChange(next)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 26, height: 24)
+        }
+        .liquidGlassButton()
+        .buttonBorderShape(.capsule)
+        .disabled(next == size)
+        .help(Localized.string(label))
+        .accessibilityLabel(Localized.string(label))
+    }
+}
+
 /// Shared 5-tile selector for choosing the reading typeface with live font previews.
 struct ReaderFontPickerRow: View {
     let theme: PaperTheme
@@ -1316,6 +1343,7 @@ struct AgentColorSwatchRow: View {
 }
 
 private struct ColorSwatchDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let fill: Color
     let foreground: Color
     let ringColor: Color
@@ -1350,8 +1378,8 @@ private struct ColorSwatchDot: View {
                 Circle()
                     .strokeBorder(selected ? ringColor : Color.clear, lineWidth: 2)
             )
-            .scaleEffect(selected ? 1.04 : 1.0)
-            .animation(.snappy(duration: 0.18), value: selected)
+            .scaleEffect(selected && !reduceMotion ? 1.04 : 1.0)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: selected)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)

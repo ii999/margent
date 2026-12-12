@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// Which application must be updated before a phone and a desktop can talk.
 nonisolated enum UpdateTarget: String, Decodable, Sendable {
@@ -60,11 +61,15 @@ nonisolated struct PairingCode: Equatable, Sendable {
     /// An HTTPS origin with an IP literal and an explicit port from 1024 to 65535, and nothing else.
     static func canonicalOrigin(_ text: String) -> URL? {
         guard let match = text.wholeMatch(
-            of: /https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):([1-9]\d{3,4})/
+            of: /https:\/\/([0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[[0-9a-f:]+\]):([1-9][0-9]{3,4})/
         ) else { return nil }
-        let host = String(match.1)
-        if !host.hasPrefix("["), host.split(separator: ".").contains(where: { Int($0)! > 255 }) {
-            return nil
+        let host = match.1
+        if host.hasPrefix("[") {
+            guard IPv6Address(String(host.dropFirst().dropLast())) != nil else { return nil }
+        } else {
+            for octet in host.split(separator: ".") {
+                guard let value = UInt8(octet), String(value) == octet else { return nil }
+            }
         }
         guard let port = Int(match.2), (1024...65535).contains(port) else { return nil }
         return URL(string: text)

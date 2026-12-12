@@ -54,6 +54,11 @@ test("library find opens the matching passage, and Back restores the original pa
   await expect(search).toBeFocused();
   await search.fill("reader");
   await expect(page.locator("dialog mark")).toHaveText("The reader");
+  await search.press("ArrowDown");
+  const result = page.getByRole("button", { name: /The reader follows a passage/u });
+  await expect(result).toBeFocused();
+  await result.press("ArrowUp");
+  await expect(search).toBeFocused();
   await search.press("Enter");
   await expect(page.locator('[data-block="p40"]').first()).toBeInViewport();
   await page.getByRole("button", { name: "Back", exact: true }).click();

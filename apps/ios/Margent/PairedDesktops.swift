@@ -1,6 +1,14 @@
 import Foundation
 import Security
 
+/// Only returned by an authenticated session. Older desktops omit this object.
+nonisolated struct DesktopRoutes: Codable, Equatable, Sendable {
+    let name: String
+    let automatic: Bool
+    let local: String?
+    let domain: String?
+}
+
 /// A desktop this phone has paired with. The pin of the desktop's TLS public key identifies it;
 /// the endpoint can change when the desktop moves to another address.
 nonisolated struct PairedDesktop: Codable, Equatable, Identifiable, Sendable {
@@ -9,6 +17,45 @@ nonisolated struct PairedDesktop: Codable, Equatable, Identifiable, Sendable {
     var name: String
     var deviceID: String
     var credential: String
+    var routes: DesktopRoutes?
+    var customName: Bool?
+
+    /// Old clients kept the first address in a generated label even after a successful rescan.
+    /// Recognize the two persisted formats without touching an explicitly renamed desktop.
+    var usesGeneratedName: Bool {
+        if let customName { return !customName }
+        let host = name.wholeMatch(of: /Computer at (\S+)/)?.1 ?? name.wholeMatch(of: /位于 (\S+) 的电脑/)?.1
+        guard let host else { return false }
+        return PairingCode.canonicalOrigin("https://\(host):1024") != nil
+            || PairingCode.publicOrigin("https://\(host)") != nil
+    }
+
+    var local: URL? {
+        routes?.local.flatMap(PairingCode.canonicalOrigin) ?? (endpoint.port == nil ? nil : endpoint)
+    }
+    var domain: URL? {
+        routes?.domain.flatMap(PairingCode.publicOrigin) ?? (endpoint.port == nil ? endpoint : nil)
+    }
+
+    enum Route: Equatable, Sendable {
+        case saved(URL)
+        case discovery
+    }
+
+    /// Domain-only installations avoid browsing unless their known address stops working.
+    var connectionPlan: [Route] {
+        if let local {
+            return [.saved(local), .discovery] + (domain.map { [.saved($0)] } ?? [])
+        }
+        if let domain {
+            return routes?.automatic == true ? [.discovery, .saved(domain)] : [.saved(domain), .discovery]
+        }
+        return [.discovery]
+    }
+
+    func recognizes(_ origin: URL) -> Bool {
+        origin == endpoint || origin == local || origin == domain
+    }
 
     var id: String { pin }
 }

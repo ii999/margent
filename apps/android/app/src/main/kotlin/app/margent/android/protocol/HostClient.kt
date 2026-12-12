@@ -1,6 +1,8 @@
 package app.margent.android.protocol
 
+import app.margent.android.storage.DesktopRoutes
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -31,7 +33,13 @@ class HostClient(val connection: PinnedConnection) {
     data class Unreachable(val cause: Throwable? = null) : Pairing
   }
 
-  suspend fun checkSession(credential: String): Check = withContext(Dispatchers.IO) {
+  @Serializable
+  private data class SessionResponse(val deviceId: String, val routes: DesktopRoutes? = null)
+
+  suspend fun checkSession(
+    credential: String,
+    onReady: (DesktopRoutes?) -> Unit = {},
+  ): Check = withContext(Dispatchers.IO) {
     if (!connection.prepare()) return@withContext Check.Unreachable()
     val body = json.encodeToString(MobileVersions.SUPPORTED).toRequestBody(JSON_MEDIA_TYPE)
     val request = Request.Builder()
@@ -41,10 +49,17 @@ class HostClient(val connection: PinnedConnection) {
       .build()
     val beforeMismatches = connection.mismatches
     try {
-      connection.httpClient.newCall(request).execute().use { response ->
+      val call = connection.httpClient.newCall(request)
+      if (connection.pairingVersion == MobileVersions.PAIRING) call.timeout().timeout(3, TimeUnit.SECONDS)
+      call.execute().use { response ->
         val text = response.body?.string().orEmpty()
         when (response.code) {
-          200 -> Check.Ready
+          200 -> {
+            val session = runCatching { json.decodeFromString<SessionResponse>(text) }.getOrNull()
+              ?: return@withContext Check.Unreachable()
+            onReady(session.routes)
+            Check.Ready
+          }
           401 -> Check.Revoked
           409 -> Check.Incompatible(decodeIncompatible(text))
           else -> Check.Unreachable()

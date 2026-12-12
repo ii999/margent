@@ -46,8 +46,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private var readerContentsItem: NSToolbarItem?
     private var readerContentsSymbol: String?
     private var readerAppearanceItem: NSToolbarItem?
-    private var readerFilePickerItem: NSToolbarItem?
-    private var readerFilePickerButton: NSButton?
+    private var readerLocationItem: NSToolbarItem?
+    private var readerLocationButton: NSButton?
     private var readerDetachedItem: NSToolbarItem?
     private var readerPatchesItem: NSToolbarItem?
     private var readerRulesItem: NSToolbarItem?
@@ -62,7 +62,6 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private lazy var indexPopover: NSPopover = {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
         let controller = NSHostingController(rootView: IndexPopoverView(model: indexModel))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
@@ -71,7 +70,6 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private lazy var appearancePopover: NSPopover = {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
         let controller = NSHostingController(rootView: AppearancePopoverView(model: appearanceModel))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
@@ -80,7 +78,6 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private lazy var libraryDisplayPopover: NSPopover = {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
         let controller = NSHostingController(
             rootView: LibraryDisplayPopoverView(model: libraryDisplayModel)
         )
@@ -310,21 +307,22 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             readerContentsItem?.label = contentsLabel
             readerContentsItem?.toolTip = contentsLabel
 
-            let showFilePicker = reader.isFileSet && reader.chapters.count > 1
-            readerFilePickerItem?.isHidden = !showFilePicker
-            if showFilePicker {
-                let activeIndex = reader.chapters.firstIndex { $0.id == reader.chapterId }
-                let activeChapter = activeIndex.map { reader.chapters[$0] } ?? reader.chapters.first
-                let buttonTitle = activeChapter?.title ?? reader.title
-                readerFilePickerButton?.title = buttonTitle
-                let tooltipParts: [String] = [
-                    activeChapter?.path,
-                    activeIndex.map { "\($0 + 1) / \(reader.chapters.count)" },
-                ].compactMap { $0 }
-                let tooltip = tooltipParts.isEmpty ? buttonTitle : tooltipParts.joined(separator: " · ")
-                readerFilePickerItem?.toolTip = tooltip
-                readerFilePickerButton?.toolTip = tooltip
-            }
+            let activeIndex = reader.chapters.firstIndex { $0.id == reader.chapterId }
+            let chapter = activeIndex.map { reader.chapters[$0] }
+            let title = reader.chapters.count > 1 ? chapter?.title ?? reader.title : reader.title
+            let locationLabel = reader.isFileSet ? Localized.string("toolbar.switchFile") : contentsLabel
+            let path = chapter?.path ?? chapter?.title
+            let position = activeIndex.map { "\($0 + 1) / \(reader.chapters.count)" }
+            let tooltip = [reader.title, path != reader.title ? path : nil, reader.chapters.count > 1 ? position : nil]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            readerLocationItem?.label = title
+            readerLocationItem?.isHidden = title.isEmpty || reader.chapters.isEmpty
+            readerLocationButton?.title = title
+            readerLocationButton?.setAccessibilityLabel(locationLabel + " · " + title)
+            readerLocationButton?.toolTip = tooltip
+            readerLocationItem?.toolTip = tooltip
 
             readerGoBackItem?.isHidden = !reader.canGoBack
 
@@ -381,7 +379,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 .readerContents,
                 .readerAppearance,
                 .flexibleSpace,
-                .readerFilePicker,
+                .readerLocation,
                 .flexibleSpace,
                 .readerDetached,
                 .space,
@@ -412,7 +410,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             .readerGoBack,
             .readerContents,
             .readerAppearance,
-            .readerFilePicker,
+            .readerLocation,
             .readerDetached,
             .readerPatches,
             .readerRules,
@@ -442,6 +440,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             )
             group.label = Localized.string("toolbar.filter")
             group.paletteLabel = Localized.string("toolbar.filter")
+            group.controlRepresentation = .automatic
+            group.visibilityPriority = .high
             group.selectedIndex = 0
             if #available(macOS 27.0, *) {
                 group.role = .tabs
@@ -454,7 +454,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             item.label = Localized.string("toolbar.search")
             item.paletteLabel = Localized.string("toolbar.search")
             item.resignsFirstResponderWithCancel = true
-            item.preferredWidthForSearchField = 220
+            item.preferredWidthForSearchField = 208
+            item.visibilityPriority = .high
             item.searchField.placeholderString = Localized.string("toolbar.search.placeholder")
             item.searchField.delegate = self
             librarySearchItem = item
@@ -482,6 +483,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             item.showsIndicator = true
             item.isBordered = true
             item.menu = makeImportMenu()
+            item.visibilityPriority = .high
             if #available(macOS 26.0, *) {
                 item.style = .prominent
                 item.backgroundTintColor = AccentColorChoice.current.toolbarTintNSColor(for: .current)
@@ -507,6 +509,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 action: #selector(backToLibrary(_:))
             )
             item.isNavigational = true
+            item.visibilityPriority = .high
             readerBackItem = item
             return item
 
@@ -528,6 +531,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 title: Localized.string("toolbar.contents"),
                 action: #selector(toggleContents(_:))
             )
+            item.visibilityPriority = .high
             readerContentsSymbol = "list.bullet"
             readerContentsItem = item
             return item
@@ -539,27 +543,25 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 title: Localized.string("toolbar.appearance"),
                 action: #selector(showAppearance(_:))
             )
+            item.visibilityPriority = .high
             readerAppearanceItem = item
             return item
 
-        case .readerFilePicker:
+        case .readerLocation:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            let label = Localized.string("toolbar.switchFile")
+            let label = Localized.string("toolbar.contents")
+            item.visibilityPriority = .low
             item.label = label
             item.paletteLabel = label
             item.toolTip = label
-            let button = NSButton(title: "", target: self, action: #selector(toggleFilePicker(_:)))
+            let button = NSButton(title: "", target: self, action: #selector(toggleLocation(_:)))
             button.translatesAutoresizingMaskIntoConstraints = false
-            if #available(macOS 26.0, *) {
-                button.bezelStyle = .glass
-                button.borderShape = .capsule
-            } else {
-                button.bezelStyle = .toolbar
-            }
-            button.font = .systemFont(ofSize: 12.5, weight: .medium)
+            button.bezelStyle = .toolbar
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 13, weight: .medium)
             button.lineBreakMode = .byTruncatingTail
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            button.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
             let chevronConfig = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
             button.image = NSImage(
                 systemSymbolName: "chevron.down",
@@ -569,8 +571,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             button.imageHugsTitle = true
             item.view = button
             item.isHidden = true
-            readerFilePickerButton = button
-            readerFilePickerItem = item
+            readerLocationButton = button
+            readerLocationItem = item
             return item
 
         case .readerDetached:
@@ -631,6 +633,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 title: Localized.string("toolbar.commands"),
                 action: #selector(openCommandPalette(_:))
             )
+            item.visibilityPriority = .low
             readerCommandsItem = item
             return item
 
@@ -705,6 +708,13 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     // MARK: - Toolbar & Menu Actions
 
+    @objc func focusLibrarySearch(_ sender: Any?) {
+        guard toolbarMode == .library, let item = librarySearchItem else { return }
+        libraryDisplayPopover.performClose(nil)
+        item.beginSearchInteraction()
+        item.searchField.selectText(nil)
+    }
+
     @objc private func libraryFilterChanged(_ sender: NSToolbarItemGroup) {
         let index = sender.selectedIndex
         guard LibraryFilter.allCases.indices.contains(index) else { return }
@@ -716,14 +726,19 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         onOpenSettings?(.general)
     }
 
+    private var animatePopover: Bool {
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && NSApp.currentEvent?.type != .keyDown
+    }
+
     @objc func toggleLibraryDisplay(_ sender: Any?) {
         guard toolbarMode == .library else { return }
+        libraryDisplayPopover.animates = animatePopover
         if libraryDisplayPopover.isShown {
             libraryDisplayPopover.performClose(nil)
             return
         }
         libraryDisplayModel.syncFromPreferences()
-        if let item = libraryDisplayItem {
+        if let item = libraryDisplayItem, toolbar.visibleItems?.contains(item) == true {
             libraryDisplayPopover.show(relativeTo: item)
         } else if let view = window.contentView {
             libraryDisplayPopover.show(
@@ -760,12 +775,13 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         toggleIndexPopover(anchoredTo: readerContentsItem)
     }
 
-    @objc private func toggleFilePicker(_ sender: Any?) {
-        toggleIndexPopover(anchoredTo: readerFilePickerItem ?? readerContentsItem)
+    @objc private func toggleLocation(_ sender: Any?) {
+        toggleIndexPopover(anchoredTo: readerLocationItem ?? readerContentsItem)
     }
 
     private func toggleIndexPopover(anchoredTo item: NSToolbarItem?) {
         guard toolbarMode == .reader else { return }
+        indexPopover.animates = animatePopover
         if indexPopover.isShown {
             indexPopover.performClose(nil)
             return
@@ -776,7 +792,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         )
         indexModel.prepareToShow(availableListHeight: availableListHeight)
         indexPopover.contentViewController?.view.layoutSubtreeIfNeeded()
-        if let item {
+        if let item, toolbar.visibleItems?.contains(item) == true {
             indexPopover.show(relativeTo: item)
         } else if let view = window.contentView {
             indexPopover.show(
@@ -789,6 +805,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     @objc func showAppearance(_ sender: Any?) {
         guard toolbarMode == .reader else { return }
+        appearancePopover.animates = animatePopover
         if appearancePopover.isShown {
             appearancePopover.performClose(nil)
             return
@@ -802,7 +819,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             availablePopoverHeight: availablePopoverHeight
         )
         appearancePopover.contentViewController?.view.layoutSubtreeIfNeeded()
-        if let item = readerAppearanceItem {
+        if let item = readerAppearanceItem, toolbar.visibleItems?.contains(item) == true {
             appearancePopover.show(relativeTo: item)
         } else if let view = window.contentView {
             appearancePopover.show(
@@ -839,7 +856,11 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         indexPopover.performClose(nil)
         appearancePopover.performClose(nil)
         window.makeFirstResponder(webCore.webView)
-        dispatch(["type": "openFind"])
+        if case .library = chromeState, let query = librarySearchItem?.searchField.stringValue, !query.isEmpty {
+            dispatch(["type": "openFind", "query": query])
+        } else {
+            dispatch(["type": "openFind"])
+        }
     }
 
     @objc func openCommandPalette(_ sender: Any?) {
@@ -909,7 +930,8 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(importFile(_:)),
+        case #selector(focusLibrarySearch(_:)),
+             #selector(importFile(_:)),
              #selector(importFolder(_:)),
              #selector(importAddress(_:)),
              #selector(toggleLibraryDisplay(_:)):
@@ -1034,7 +1056,7 @@ private extension NSToolbarItem.Identifier {
     static let readerGoBack = NSToolbarItem.Identifier("margent.reader.goBack")
     static let readerContents = NSToolbarItem.Identifier("margent.reader.contents")
     static let readerAppearance = NSToolbarItem.Identifier("margent.reader.appearance")
-    static let readerFilePicker = NSToolbarItem.Identifier("margent.reader.filePicker")
+    static let readerLocation = NSToolbarItem.Identifier("margent.reader.filePicker")
     static let readerDetached = NSToolbarItem.Identifier("margent.reader.detached")
     static let readerPatches = NSToolbarItem.Identifier("margent.reader.patches")
     static let readerRules = NSToolbarItem.Identifier("margent.reader.rules")

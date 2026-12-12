@@ -90,7 +90,9 @@ interface IdentityMessage {
   identity: MobileIdentity | undefined;
 }
 export type ShellMessage =
-  CredentialsMessage | IdentityMessage | { type: "networkAddresses"; stableIPv6: string[] };
+  | CredentialsMessage
+  | IdentityMessage
+  | { type: "networkAddresses"; stableIPv6: string[]; privateAddresses?: string[] };
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,49}$/u;
 const MAX_KEY_LENGTH = 4096;
@@ -232,7 +234,19 @@ export function parseShellMessage(line: string): ShellMessage {
     Array.isArray(value.stableIPv6) &&
     value.stableIPv6.every((a: unknown) => typeof a === "string")
   ) {
-    return { type, stableIPv6: value.stableIPv6 };
+    const privateAddresses = "privateAddresses" in value ? value.privateAddresses : undefined;
+    if (
+      privateAddresses !== undefined &&
+      (!Array.isArray(privateAddresses) ||
+        !privateAddresses.every((address: unknown) => typeof address === "string"))
+    ) {
+      throw new LaunchConfigError("Invalid private network addresses.");
+    }
+    return {
+      type,
+      stableIPv6: value.stableIPv6,
+      ...(privateAddresses ? { privateAddresses } : {}),
+    };
   }
   if (type !== "credentials") {
     throw new LaunchConfigError("A message from the shell has an unknown `type`.");

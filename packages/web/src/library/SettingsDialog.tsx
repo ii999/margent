@@ -8,6 +8,7 @@ import {
 } from "@margent/protocol";
 import {
   CheckIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   FolderPlusIcon,
   MinusIcon,
@@ -39,7 +40,7 @@ import { actionLabel, LANGUAGES, useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { PAPER_SWATCHES, resolveTheme } from "../palette.js";
-import { shell, type Language, type SettingsTab } from "../shell.js";
+import { shell, type ComputerSettingsSection, type Language, type SettingsTab } from "../shell.js";
 import {
   CONTENT_WIDTH_PRESETS,
   DEFAULT_TYPOGRAPHY_PREFERENCES,
@@ -75,15 +76,19 @@ export function SettingsDialog({
   app,
   open,
   initialTab,
+  section,
   onOpenChange,
 }: {
   app: AppContext;
   open: boolean;
   initialTab?: SettingsTab;
+  section?: ComputerSettingsSection | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
+  const [selectedTab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
+  const iosSection = shell.usesIOSChrome && !shell.usesAndroidChrome ? section : undefined;
+  const tab = iosSection ?? selectedTab;
   const [settings, setSettings] = useState<ClientSettings | undefined>();
   const [typedPath, setTypedPath] = useState("");
   const shown = useRef<ClientSettings | undefined>(undefined);
@@ -233,6 +238,8 @@ export function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         size="xl"
+        hideDefaultClose={!!iosSection}
+        data-settings-section={iosSection}
         closeLabel={t("action.close")}
         className="h-[min(680px,85dvh)] max-[560px]:h-[min(740px,88dvh)] gap-4 sm:gap-5"
         onOpenAutoFocus={(event) => {
@@ -240,20 +247,45 @@ export function SettingsDialog({
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
       >
-        <div className="grid gap-3.5">
-          <DialogTitle>{t("settings.title")}</DialogTitle>
-          <div className={compact && !windows ? "" : "overflow-x-auto pb-0.5"}>
-            <ResponsiveTabBar
-              ariaLabel={t("settings.tabs")}
-              value={tab}
-              onValueChange={setTab}
-              options={tabs.map((value) => {
-                const label = t(`settings.tab.${value}`);
-                return { value, label, selectLabel: label };
-              })}
-            />
+        {iosSection ? (
+          <header className="ios-settings-header">
+            <button
+              type="button"
+              aria-label={t("settings.title")}
+              onClick={() => {
+                onOpenChange(false);
+                shell.showIOSSettings();
+              }}
+            >
+              <ChevronLeftIcon aria-hidden="true" />
+            </button>
+            <DialogTitle>{t(`settings.tab.${iosSection}`)}</DialogTitle>
+            <button
+              type="button"
+              aria-label={t("action.close")}
+              onClick={() => {
+                onOpenChange(false);
+              }}
+            >
+              <CheckIcon aria-hidden="true" />
+            </button>
+          </header>
+        ) : (
+          <div className="grid gap-3.5">
+            <DialogTitle>{t("settings.title")}</DialogTitle>
+            <div className={compact && !windows ? "" : "overflow-x-auto pb-0.5"}>
+              <ResponsiveTabBar
+                ariaLabel={t("settings.tabs")}
+                value={tab}
+                onValueChange={setTab}
+                options={tabs.map((value) => {
+                  const label = t(`settings.tab.${value}`);
+                  return { value, label, selectLabel: label };
+                })}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div
           ref={tabpanelRef}

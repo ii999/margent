@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_margent._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>When mobile access is on, paired devices can find this Mac on your local network.</string>
 	<key>MargentReleaseRepository</key>
 	<string>$(MARGENT_RELEASE_REPOSITORY)</string>
 	<key>UTImportedTypeDeclarations</key>

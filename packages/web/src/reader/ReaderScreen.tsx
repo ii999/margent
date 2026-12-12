@@ -57,7 +57,13 @@ import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
 import { useReaderMemory } from "../reader-memory.js";
-import { margent, isEditing, shell, type FolioTab } from "../shell.js";
+import {
+  margent,
+  isEditing,
+  shell,
+  type ComputerSettingsSection,
+  type FolioTab,
+} from "../shell.js";
 import { resolveTypography } from "../typography.js";
 import { resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { TermMarker } from "../surface/explained-terms.js";
@@ -281,6 +287,7 @@ export function ReaderScreen({
   const [activeBlocked, setActiveBlocked] = useState<ActiveBlockedItem | undefined>();
   const [allowError, setAllowError] = useState<string | undefined>();
   const [allowing, setAllowing] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<ComputerSettingsSection>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [document_, setDocument] = useState<DocumentResponse | undefined>();
   const [state, setState] = useState<LoadState>("loading");
@@ -1006,7 +1013,7 @@ export function ReaderScreen({
     reportShown,
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     const host = hostRef.current;
     if (container === null || host === null) {
@@ -1092,7 +1099,8 @@ export function ReaderScreen({
     surfaceRef.current?.setPageTurnAnimation(pageTurnAnimation);
   }, [pageTurnAnimation]);
 
-  useEffect(() => {
+  // Switch the document layout before the new navigation controls become visible.
+  useLayoutEffect(() => {
     wheelGestureRef.current = undefined;
     surfaceRef.current?.setView(viewForm);
     if (viewForm === "scroll") {
@@ -1834,6 +1842,7 @@ export function ReaderScreen({
           setCommandsOpen((open) => !open);
           break;
         case "openLibrarySettings":
+          setSettingsSection(action.section);
           setSettingsOpen(true);
           break;
         case "stepTextSize":
@@ -2272,6 +2281,15 @@ export function ReaderScreen({
   }, [previewId, localTarget, chapterOf, previewAttempt]);
   const target =
     localTarget ?? (previewResult?.blockId === previewId ? previewResult?.location : undefined);
+  // Blocks replaces its DOM when the slice changes. Replacing it during a scroll can clamp
+  // WebKit's scroll offset to the shorter document without the preview.
+  const previewBlocks = useMemo(() => {
+    if (!target) return [];
+    const { siblings, index } = target;
+    return fiction
+      ? siblings.slice(index, index + 1)
+      : siblings.slice(Math.max(0, index - 1), index + 2);
+  }, [target, fiction]);
   const originalBlock = target?.siblings[target.index];
   const originalText =
     originalBlock && isLeafBlock(originalBlock) ? blockText(originalBlock) : undefined;
@@ -2307,15 +2325,7 @@ export function ReaderScreen({
             </p>
           </div>
         ) : (
-          <Blocks
-            blocks={
-              fiction
-                ? target.siblings.slice(target.index, target.index + 1)
-                : target.siblings.slice(Math.max(0, target.index - 1), target.index + 2)
-            }
-            context={context}
-            onLink={chatReader.onLink}
-          />
+          <Blocks blocks={previewBlocks} context={context} onLink={chatReader.onLink} />
         )}
         <div className="mt-2.5 flex gap-2">
           {!preview.match && (
@@ -3132,6 +3142,7 @@ export function ReaderScreen({
           onOpenSettings={() => {
             setActiveBlocked(undefined);
             if (!shell.openSettings("safety")) {
+              setSettingsSection(undefined);
               setSettingsOpen(true);
             }
           }}
@@ -3142,7 +3153,12 @@ export function ReaderScreen({
         />
       )}
 
-      <SettingsDialog app={app} open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog
+        app={app}
+        open={settingsOpen}
+        section={settingsSection}
+        onOpenChange={setSettingsOpen}
+      />
     </div>
   );
 }

@@ -3,8 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// The desktop side of phone access: the listener's endpoint, the pairing code, and the enrolled
-/// phones, administered over the loopback routes described in `docs/mobile-pairing-protocol.md`.
+/// The desktop manages mobile access, codes and devices through the loopback service.
 ///
 /// The pairing code carries a secret, so it lives only in memory, is never logged, and is dropped
 /// when it expires, when a phone redeems it, or when the service restarts.
@@ -22,10 +21,18 @@ final class MobileAccessModel {
     private(set) var status: MobileHostStatusDTO?
     var draftAddress: String?
     var draftPort = String(MobileAccessModel.defaultPort)
+    var automatic = true
     var useTunnel = false
     var publicAddress = ""
     private(set) var code: PairingCode?
     private(set) var codeCopied = false
+    enum PairingResult: Equatable {
+        case paired(MobileHostStatusDTO.Device)
+        case inactive
+    }
+
+    private(set) var result: PairingResult?
+    private(set) var statusUnavailable = false
     private(set) var busy = false
     var error: String?
     var revoking: MobileHostStatusDTO.Device?
@@ -36,7 +43,9 @@ final class MobileAccessModel {
     private var client: ServiceClient?
     private var generation: UInt64 = 0
     private var watchTask: Task<Void, Never>?
-    private var deviceCountAtCode: Int?
+    private var devicesAtCode = Set<String>()
+    private var visibilityID = 0
+    private var refreshID = 0
     private var copiedChangeCount: Int?
     private var copiedResetTask: Task<Void, Never>?
 
@@ -51,13 +60,20 @@ final class MobileAccessModel {
         return text
     }
 
+    var validPort: Int? {
+        guard draftPort.wholeMatch(of: /[0-9]{1,5}/) != nil,
+              let value = Int(draftPort), (1024...65535).contains(value) else { return nil }
+        return value
+    }
+
     var draftEndpoint: MobileEndpointDTO? {
-        guard let port = Int(draftPort), (1024...65535).contains(port) else { return nil }
+        guard let port = validPort else { return nil }
         if useTunnel {
             guard let publicOrigin else { return nil }
-            return MobileEndpointDTO(address: "127.0.0.1", port: port, publicOrigin: publicOrigin)
+            return MobileEndpointDTO(address: automatic ? "auto" : "127.0.0.1", port: port, publicOrigin: publicOrigin)
         }
-        guard let address = draftAddress else { return nil }
+        if automatic { return MobileEndpointDTO(address: "auto", port: port) }
+        guard let address = draftAddress, status?.addresses.contains(address) == true else { return nil }
         return MobileEndpointDTO(address: address, port: port)
     }
 
@@ -74,136 +90,165 @@ final class MobileAccessModel {
         generation &+= 1
         client = nil
         status = nil
+        statusUnavailable = false
+        error = nil
+        result = nil
         clearCode()
         busy = false
         revoking = nil
     }
 
-    /// Polls while the Phones tab is on screen, so the online state and a newly paired phone appear
-    /// without a manual reload.
     func watch(_ active: Bool) {
         watchTask?.cancel()
         watchTask = nil
-        guard active else { return }
+        guard active else {
+            visibilityID &+= 1
+            hideCode()
+            return
+        }
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refresh()
-                try? await Task.sleep(for: .seconds(2))
+                if let self, !self.busy { await self.refresh() }
+                try? await Task.sleep(for: .seconds(self?.code == nil ? 2 : 1))
             }
         }
     }
 
     func refresh() async {
         guard let client else { return }
+        refreshID &+= 1
+        let request = refreshID
         let current = generation
-        let shown = code
         do {
             let next = try await client.mobileStatus()
-            guard current == generation else { return }
-            // An answer requested before the code on screen was issued says nothing about that code.
-            apply(next, codeIsCurrent: shown == code)
+            guard current == generation, request == refreshID, !Task.isCancelled else { return }
+            statusUnavailable = false
+            let wasHosting = status?.enabled
+            let initial = status == nil
+            status = next
+            if initial { resetDraft() }
+            if draftAddress == nil || (automatic && draftAddress.map(next.addresses.contains) != true) {
+                draftAddress = preferredAddress
+            }
+            if let code, !next.online || !next.pairingCodeActive || code.expires <= Date() {
+                let added = next.devices.first { !devicesAtCode.contains($0.id) }
+                result = added.map(PairingResult.paired) ?? .inactive
+                clearCode()
+            }
+            if case .paired(let device) = result, !next.devices.contains(where: { $0.id == device.id }) {
+                result = nil
+            }
+            if wasHosting != next.enabled { onHostingChange?(next.enabled) }
         } catch {
-            guard current == generation else { return }
-            self.error = Localized.string("settings.mobile.error.status")
+            guard current == generation, request == refreshID, !Task.isCancelled else { return }
+            statusUnavailable = true
+            hideCode()
         }
     }
 
-    private func apply(_ next: MobileHostStatusDTO, codeIsCurrent: Bool) {
-        let wasHosting = status?.enabled
-        if status == nil, let endpoint = next.endpoint {
-            // The fields start at the saved endpoint; later polls leave the reader's edits alone.
-            draftAddress = endpoint.address
-            draftPort = String(endpoint.port)
-            useTunnel = endpoint.publicOrigin != nil
-            publicAddress = endpoint.publicOrigin ?? ""
-        }
-        status = next
-        if draftAddress.map(next.addresses.contains) != true {
-            draftAddress = next.addresses.first(where: { !$0.contains(":") }) ?? next.addresses.first
-        }
-        if !next.online || (codeIsCurrent && !next.pairingCodeActive) { clearCode() }
-        if let count = deviceCountAtCode, next.devices.count > count {
-            // A phone redeemed the code, which the service has already invalidated.
-            clearCode()
-        }
-        if wasHosting != next.enabled { onHostingChange?(next.enabled) }
+    private var preferredAddress: String? {
+        status?.addresses.first(where: { !$0.contains(":") }) ?? status?.addresses.first
+    }
+
+    func resetDraft() {
+        let selected = status?.endpoint
+        automatic = selected == nil || selected?.address == "auto"
+        useTunnel = selected?.publicOrigin != nil
+        draftAddress = automatic || useTunnel ? preferredAddress : selected?.address
+        draftPort = String(selected?.port ?? Self.defaultPort)
+        publicAddress = selected?.publicOrigin ?? ""
+        error = nil
     }
 
     func setEnabled(_ enabled: Bool) async {
-        if enabled {
-            guard let endpoint = draftEndpoint else {
-                error = Localized.string("settings.mobile.error.port")
-                return
-            }
-            await put(endpoint)
-        } else {
-            await put(nil)
-        }
+        guard !enabled || draftEndpoint != nil else { return }
+        await put(enabled ? draftEndpoint : nil)
     }
 
     func applyDraft() async {
-        guard let endpoint = draftEndpoint else {
-            error = Localized.string("settings.mobile.error.port")
-            return
-        }
+        guard let endpoint = draftEndpoint else { return }
         await put(endpoint)
     }
 
     private func put(_ endpoint: MobileEndpointDTO?) async {
         guard let client, !busy else { return }
         let current = generation
+        refreshID &+= 1
         busy = true
-        clearCode()
+        error = nil
+        hideCode()
         defer { if current == generation { busy = false } }
         do {
             try await client.setMobileEndpoint(endpoint)
-            guard current == generation else { return }
-            error = nil
         } catch ServiceClientError.httpStatus(409, let problem) {
             guard current == generation else { return }
-            error = Self.describe(problem: problem) ?? Localized.string("settings.mobile.problem.endpoint")
+            await refresh()
+            // The service saves a valid selection even if the network is temporarily unavailable.
+            if status?.problem == nil {
+                self.error = Self.describe(problem: problem) ?? Localized.string("settings.mobile.problem.endpoint")
+            }
+            return
         } catch {
             guard current == generation else { return }
             self.error = Localized.string("settings.mobile.error.change")
         }
+        guard current == generation else { return }
         await refresh()
     }
 
     func newCode() async {
-        guard let client, !busy else { return }
+        guard let client, !busy, !statusUnavailable, draftEndpoint != nil else { return }
         let current = generation
+        let visible = visibilityID
+        if !hosting || draftDiffers || status?.online != true {
+            await applyDraft()
+            guard current == generation, visible == visibilityID, error == nil,
+                  hosting, status?.online == true, !draftDiffers, !statusUnavailable else { return }
+        }
+        refreshID &+= 1
         busy = true
+        hideCode()
+        let requested = Date()
         defer { if current == generation { busy = false } }
         do {
             let payload = try await client.mobilePairingCode()
-            guard current == generation else { return }
+            guard current == generation, visible == visibilityID else { return }
             guard let text = String(data: payload, encoding: .utf8),
                   let image = Self.qrImage(payload)
             else { throw ServiceClientError.invalidResponse }
-            clearCopiedPasteboardIfUnchanged()
-            copiedResetTask?.cancel()
-            copiedResetTask = nil
-            codeCopied = false
             code = PairingCode(
                 payload: text,
                 image: image,
-                expires: Date().addingTimeInterval(Self.codeLifetime)
+                expires: requested.addingTimeInterval(Self.codeLifetime)
             )
-            deviceCountAtCode = status?.devices.count
+            devicesAtCode = Set(status?.devices.map(\.id) ?? [])
             error = nil
         } catch {
-            guard current == generation else { return }
-            clearCode()
+            guard current == generation, visible == visibilityID else { return }
             self.error = Localized.string("settings.mobile.error.code")
             await refresh()
         }
     }
 
+    func hideCode() {
+        clearCode()
+        result = nil
+    }
+
     func copyCode() {
-        guard let payload = code?.payload else { return }
+        guard let code, !busy, !statusUnavailable else { return }
+        guard code.expires > Date() else {
+            expireCode()
+            return
+        }
+        let payload = code.payload
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        guard pasteboard.setString(payload, forType: .string) else { return }
+        guard pasteboard.setString(payload, forType: .string) else {
+            error = Localized.string("settings.mobile.error.copy")
+            return
+        }
+        error = nil
         copiedChangeCount = pasteboard.changeCount
         codeCopied = true
         copiedResetTask?.cancel()
@@ -215,6 +260,8 @@ final class MobileAccessModel {
     }
 
     func expireCode() {
+        guard code != nil else { return }
+        result = .inactive
         clearCode()
     }
 
@@ -229,7 +276,7 @@ final class MobileAccessModel {
 
     private func clearCode() {
         code = nil
-        deviceCountAtCode = nil
+        devicesAtCode = []
         copiedResetTask?.cancel()
         copiedResetTask = nil
         codeCopied = false
@@ -237,8 +284,11 @@ final class MobileAccessModel {
     }
 
     func revoke(_ device: MobileHostStatusDTO.Device) async {
-        guard let client else { return }
+        guard let client, !busy else { return }
         let current = generation
+        refreshID &+= 1
+        busy = true
+        defer { if current == generation { busy = false } }
         do {
             try await client.revokeMobileDevice(id: device.id)
             guard current == generation else { return }
@@ -287,258 +337,5 @@ final class MobileAccessModel {
         let image = NSImage(size: representation.size)
         image.addRepresentation(representation)
         return image
-    }
-}
-
-struct MobileSettingsTab: View {
-    @Bindable var store: SettingsStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var model: MobileAccessModel { store.mobile }
-
-    var body: some View {
-        Form {
-            if let status = model.status {
-                accessSection(status)
-                if status.enabled {
-                    pairingSection(status)
-                }
-                devicesSection(status)
-            } else {
-                Section {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text(verbatim: Localized.string("settings.mobile.loading"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .liquidGlassScrollEdge(.top)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: model.code != nil)
-        .onAppear { model.watch(true) }
-        .onDisappear { model.watch(false) }
-        .alert(
-            Localized.string("settings.mobile.revoke.title"),
-            isPresented: Binding(get: { model.revoking != nil }, set: { if !$0 { model.revoking = nil } }),
-            presenting: model.revoking
-        ) { device in
-            Button(Localized.string("settings.mobile.revoke.confirm"), role: .destructive) {
-                Task { await model.revoke(device) }
-            }
-            Button(Localized.string("notice.cancel"), role: .cancel) {}
-        } message: { device in
-            Text(verbatim: Localized.string("settings.mobile.revoke.body", device.name))
-        }
-    }
-
-    @ViewBuilder
-    private func accessSection(_ status: MobileHostStatusDTO) -> some View {
-        Section {
-            Toggle(isOn: Binding(
-                get: { status.enabled },
-                set: { enabled in Task { await model.setEnabled(enabled) } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: Localized.string("settings.mobile.enable"))
-                    Text(verbatim: Localized.string("settings.mobile.enableHelp"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .disabled(model.busy || (!status.enabled && model.draftEndpoint == nil))
-
-            Toggle(Localized.string("settings.mobile.tunnel"), isOn: Binding(
-                get: { model.useTunnel }, set: { model.useTunnel = $0 }
-            ))
-            .disabled(model.busy)
-            if model.useTunnel {
-                TextField(Localized.string("settings.mobile.publicOrigin"), text: Binding(
-                    get: { model.publicAddress }, set: { model.publicAddress = $0 }
-                ), prompt: Text(verbatim: "https://books.example.com"))
-                if model.publicOrigin == nil && !model.publicAddress.isEmpty {
-                    Text(verbatim: Localized.string("settings.mobile.invalidOrigin"))
-                        .foregroundStyle(.orange)
-                }
-                if let port = Int(model.draftPort), (1024...65535).contains(port) {
-                    Text(verbatim: Localized.string("settings.mobile.tunnelHint", "http://127.0.0.1:\(port)"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else if status.addresses.isEmpty {
-                Text(verbatim: Localized.string("settings.mobile.noAddresses"))
-                    .foregroundStyle(.secondary)
-            } else {
-                Picker(Localized.string("settings.mobile.address"), selection: Binding(
-                    get: { model.draftAddress ?? "" },
-                    set: { model.draftAddress = $0 }
-                )) {
-                    ForEach(status.addresses, id: \.self) { address in
-                        Text(verbatim: address).tag(address)
-                    }
-                }
-            }
-            HStack {
-                Text(verbatim: Localized.string("settings.mobile.port"))
-                Spacer()
-                TextField("", text: Binding(get: { model.draftPort }, set: { model.draftPort = $0 }))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 90)
-            }
-            if status.enabled && model.draftDiffers {
-                HStack {
-                    Text(verbatim: Localized.string("settings.mobile.applyHelp"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(Localized.string("settings.mobile.apply")) {
-                        Task { await model.applyDraft() }
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .disabled(model.busy || model.draftEndpoint == nil)
-                }
-            }
-            if status.enabled {
-                statusLine(status)
-            }
-            if let error = model.error {
-                Label {
-                    Text(verbatim: error).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-                .font(.callout)
-            }
-        } header: {
-            Text(verbatim: Localized.string("settings.mobile.access"))
-        } footer: {
-            Text(verbatim: Localized.string("settings.mobile.firewall"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    @ViewBuilder
-    private func statusLine(_ status: MobileHostStatusDTO) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(status.online ? Color.green : Color.orange)
-                .frame(width: 8, height: 8)
-            if status.online, let endpoint = status.endpoint {
-                Text(verbatim: Localized.string(
-                    endpoint.publicOrigin == nil ? "settings.mobile.online" : "settings.mobile.tunnelReady",
-                    MobileAccessModel.origin(endpoint)))
-                    .textSelection(.enabled)
-            } else {
-                Text(verbatim: MobileAccessModel.describe(problem: status.problem)
-                    ?? Localized.string("settings.mobile.offline"))
-            }
-        }
-        .font(.callout)
-    }
-
-    @ViewBuilder
-    private func pairingSection(_ status: MobileHostStatusDTO) -> some View {
-        Section(Localized.string("settings.mobile.pair")) {
-            if model.draftDiffers {
-                Text(verbatim: Localized.string("settings.mobile.applyFirst"))
-                    .foregroundStyle(.secondary)
-            } else if let code = model.code {
-                HStack(alignment: .top, spacing: 20) {
-                    Image(nsImage: code.image)
-                        .interpolation(.none)
-                        .resizable()
-                        .frame(width: 184, height: 184)
-                        .padding(10)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-                        .accessibilityLabel(Text(verbatim: Localized.string("settings.mobile.codeLabel")))
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(verbatim: Localized.string("settings.mobile.scanHelp"))
-                            .fixedSize(horizontal: false, vertical: true)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let remaining = Int(code.expires.timeIntervalSince(context.date).rounded(.up))
-                            Text(verbatim: Localized.string(
-                                "settings.mobile.expires",
-                                String(format: "%d:%02d", max(0, remaining) / 60, max(0, remaining) % 60)
-                            ))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
-                            .onChange(of: remaining <= 0) { _, expired in
-                                if expired { model.expireCode() }
-                            }
-                        }
-                        AdaptiveGlassContainer(spacing: 8) {
-                            HStack(spacing: 8) {
-                                Button {
-                                    model.copyCode()
-                                } label: {
-                                    Label(
-                                        Localized.string(
-                                            model.codeCopied
-                                                ? "settings.mobile.copiedCode"
-                                                : "settings.mobile.copyCode"
-                                        ),
-                                        systemImage: model.codeCopied ? "checkmark" : "doc.on.doc"
-                                    )
-                                }
-                                .liquidGlassButton()
-                                .disabled(model.busy || !status.online)
-
-                                Button(Localized.string("settings.mobile.newCode")) {
-                                    Task { await model.newCode() }
-                                }
-                                .liquidGlassButton()
-                                .disabled(model.busy || !status.online)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            } else {
-                HStack {
-                    Text(verbatim: Localized.string("settings.mobile.pairHelp"))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button(Localized.string("settings.mobile.showCode")) {
-                        Task { await model.newCode() }
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .disabled(model.busy || !status.online)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func devicesSection(_ status: MobileHostStatusDTO) -> some View {
-        Section(Localized.string("settings.mobile.devices")) {
-            if status.devices.isEmpty {
-                Text(verbatim: Localized.string("settings.mobile.noDevices"))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(status.devices) { device in
-                    HStack {
-                        Image(systemName: "iphone")
-                            .foregroundStyle(.secondary)
-                        Text(verbatim: device.name)
-                        Spacer()
-                        Button(Localized.string("settings.mobile.revoke")) {
-                            model.revoking = device
-                        }
-                        .liquidGlassButton()
-                    }
-                }
-            }
-        }
     }
 }

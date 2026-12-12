@@ -14,6 +14,8 @@ internal sealed record MobileDevice(string Id, string Name);
 internal sealed record MobileHostStatus(
     bool Enabled,
     MobileEndpoint? Endpoint,
+    MobileEndpoint? LocalEndpoint,
+    bool DomainOnline,
     bool Online,
     bool PairingCodeActive,
     string? Problem,

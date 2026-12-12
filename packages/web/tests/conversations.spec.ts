@@ -246,8 +246,9 @@ test("a reply sent during an answer preserves edits made while the send is pendi
   await open(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
-  await page.getByRole("textbox", { name: "Question" }).fill("First question.");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const question = page.getByRole("textbox", { name: "Question" });
+  await question.fill("First question.");
+  await question.press("Meta+Enter");
   const reply = page.getByRole("textbox", { name: "Reply" });
   await expect(reply).toBeVisible();
   const id = [...peer.conversations.keys()][0];

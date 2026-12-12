@@ -98,7 +98,18 @@ export const MobileSessionIncompatible = Type.Object({
   deviceId,
   ...MobileIncompatible.properties,
 });
-export const MobileSessionResponse = Type.Object({ deviceId, ...selection });
+export const MobileSessionResponse = Type.Object({
+  deviceId,
+  ...selection,
+  routes: Type.Optional(
+    Type.Object({
+      name: Type.String(),
+      automatic: Type.Boolean(),
+      local: Type.Optional(Type.String()),
+      domain: Type.Optional(Type.String()),
+    }),
+  ),
+});
 export type MobileSession = Static<typeof MobileIncompatible> | { service: number; bridge: number };
 
 /** Send only on pinned TLS. For a saved desktop at a new address, check its session there first. */
@@ -137,6 +148,7 @@ export function negotiateMobileVersions(
 }
 export const MobileEndpoint = Type.Object(
   {
+    /** "auto" selects a LAN interface at runtime. Only resolved IPs appear in pairing codes. */
     address: Type.String({ minLength: 1, maxLength: 64 }),
     port: Type.Integer({ minimum: 1024, maximum: 65535 }),
     publicOrigin: Type.Optional(Type.String({ maxLength: 261 })),
@@ -155,6 +167,9 @@ export interface MobileDevice {
 export interface MobileHostStatus {
   enabled: boolean;
   endpoint: MobileEndpoint | null;
+  /** The LAN listener and the domain relay can be active independently. */
+  localEndpoint?: MobileEndpoint;
+  domainOnline?: boolean;
   online: boolean;
   pairingCodeActive: boolean;
   problem?: string;

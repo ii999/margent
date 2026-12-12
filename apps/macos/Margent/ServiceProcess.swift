@@ -80,6 +80,7 @@ final class ServiceProcess {
 
     private let bundle: ServiceBundle
     private let process = Process()
+    private let publication = MobilePublication()
     private let input = Pipe()
     private var installationFolder: URL?
     private let output = Pipe()
@@ -165,6 +166,7 @@ final class ServiceProcess {
     /// if it is still running after a grace period.
     func stop() async {
         isStopping = true
+        publication.stop()
         guard !hasExited else { return }
         do {
             try input.fileHandleForWriting.close()
@@ -216,6 +218,14 @@ final class ServiceProcess {
 
     private func receive(line: String) {
         if let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)),
+           event.event == "mobilePublication" {
+            publication.stop()
+            if !isStopping, !hasExited, let address = event.address, let name = event.name, let port = event.port {
+                publication.start(name: name, address: address, port: port)
+            }
+            return
+        }
+        if let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)),
            event.event == "mobileIdentityRequested", let id = event.id, let folder = installationFolder {
             Task {
                 let identity: MobileTLSIdentity?
@@ -266,6 +276,7 @@ final class ServiceProcess {
     }
 
     private func didExit(status: Int32) {
+        publication.stop()
         hasExited = true
         logger.notice("The service exited with status \(status, privacy: .public)")
         failReadiness(.exitedBeforeReady(status: status))
@@ -314,6 +325,8 @@ private struct CredentialsMessage: Encodable {
 private struct ServiceEvent: Decodable {
     let id: String?
     let event: String
+    let address: String?
+    let name: String?
     let port: Int?
     let providers: [ModelProvider]?
     let reason: String?

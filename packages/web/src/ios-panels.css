@@ -1,0 +1,199 @@
+/* iOS hosts the data-backed settings panes in the reader. Match the native sheets without
+ * blurring every row or letting cover colors determine text contrast. */
+:root[data-ios-chrome]:not([data-android-client]) {
+  --ios-pane: color-mix(in srgb, var(--paper) 78%, var(--surface));
+  --ios-group: color-mix(in srgb, var(--surface) 84%, transparent);
+  --ios-edge: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-dialog-overlay {
+  background: color-mix(in srgb, var(--scrim) 72%, rgb(0 0 0 / 50%));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-ios-chrome]:not([data-android-client])
+  :is(
+    .margent-dialog-content,
+    .margent-find-dialog,
+    .margent-menu-content,
+    .margent-select-content
+  ) {
+  border: 1px solid var(--ios-edge);
+  background: var(--glass-inner-glow), color-mix(in srgb, var(--ios-pane) 90%, transparent);
+  -webkit-backdrop-filter: blur(34px) saturate(140%);
+  backdrop-filter: blur(34px) saturate(140%);
+  color: var(--ink);
+  box-shadow:
+    0 10px 36px rgb(0 0 0 / 14%),
+    inset 0 1px 0 rgb(255 255 255 / 22%);
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content {
+  border-radius: 30px;
+  scrollbar-width: none;
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content > button.absolute {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  top: 14px;
+  right: 16px;
+  background: var(--ios-group);
+  color: var(--ink);
+  border: 1px solid var(--ios-edge);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 7%);
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content > button.absolute::after {
+  inset: -4px;
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content[data-settings-section] {
+  height: auto;
+  min-height: min(310px, 50dvh);
+  padding-top: 12px;
+  gap: 10px;
+}
+
+.ios-settings-header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+}
+
+.ios-settings-header .margent-dialog-title {
+  justify-content: center;
+  padding: 0;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.ios-settings-header button {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--ios-group);
+  color: var(--ink);
+  border: 1px solid var(--ios-edge);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 24%),
+    0 2px 8px rgb(0 0 0 / 7%);
+}
+
+.ios-settings-header button:last-child {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.ios-settings-header button:active {
+  opacity: 0.72;
+}
+
+:root[data-ios-chrome]:not([data-android-client])
+  .margent-dialog-content
+  :is(.settings-group, .settings-panel) {
+  background: var(--ios-group);
+  border-radius: 21px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-ios-chrome]:not([data-android-client])
+  .margent-dialog-content
+  :is(.settings-row, .settings-disclosure-summary) {
+  min-height: 50px;
+  border-color: var(--ios-edge);
+}
+
+:root[data-ios-chrome]:not([data-android-client])
+  .margent-dialog-content
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) {
+  font-size: max(16px, 1rem);
+}
+
+:root[data-ios-chrome]:not([data-android-client]) [data-settings-section] {
+  & h3 {
+    font-size: 15px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  & :is(.settings-row, .settings-disclosure-summary) > .font-medium {
+    font-size: 16px;
+    font-weight: 400;
+  }
+
+  & :is(section > div, .settings-row, .settings-disclosure-body) > p.text-xs {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  & button.preference-select {
+    min-height: 44px;
+    font-size: 15px;
+    border-radius: 22px;
+    border-color: var(--ios-edge);
+    background: var(--ios-group);
+  }
+
+  & .settings-row > button.preference-select:not(:only-child) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    padding-inline: 0;
+    color: var(--ink2);
+  }
+
+  & .settings-row > .preference-select:not(:only-child) .preference-select-label {
+    text-align: end;
+  }
+}
+
+:root[data-ios-chrome]:not([data-android-client]) .margent-select-content {
+  border-radius: 20px;
+}
+
+@media (max-width: 560px) {
+  :root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content {
+    inset-inline: 8px;
+    bottom: max(8px, calc(var(--safe-area-bottom) * 0.3));
+    width: auto;
+    padding-inline: clamp(14px, 4vw, 20px);
+    padding-bottom: max(20px, var(--safe-area-bottom));
+    max-height: calc(100dvh - var(--safe-area-top) - var(--safe-area-bottom) - 22px);
+    border-radius: 32px;
+  }
+
+  :root[data-ios-chrome]:not([data-android-client])
+    .margent-dialog-content:has(> [role="tabpanel"]) {
+    padding-bottom: 0;
+  }
+
+  :root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content > [role="tabpanel"] {
+    padding-bottom: max(20px, var(--safe-area-bottom));
+    scrollbar-width: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-ios-chrome]:not([data-android-client])
+    :is(
+      .margent-dialog-content,
+      .margent-find-dialog,
+      .margent-menu-content,
+      .margent-select-content
+    ) {
+    --ios-group: var(--surface);
+    --ios-edge: var(--line-strong);
+    background: var(--paper);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

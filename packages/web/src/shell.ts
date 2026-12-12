@@ -197,8 +197,14 @@ export type IOSReaderState = Extract<ChromeState, { screen: "reader" }> & {
 
 export type IOSChromeState = IOSLibraryState | IOSReaderState;
 
+export type ComputerSettingsSection = Extract<
+  SettingsTab,
+  "models" | "memory" | "safety" | "insights"
+>;
+
 export type IOSChromeMessage =
-  | IOSChromeState
+  | (IOSChromeState & { readonly settingsSections?: boolean })
+  | { readonly event: "showSettings" }
   | { readonly event: "toggleReaderChrome" }
   | { readonly event: "hideReaderChrome" };
 
@@ -207,7 +213,7 @@ export type ShellAction =
   | { readonly type: "navigateLibrary" }
   | { readonly type: "openSource"; readonly sourceId: string }
   | { readonly type: "showSourceDetails"; readonly sourceId: string }
-  | { readonly type: "openLibrarySettings" }
+  | { readonly type: "openLibrarySettings"; readonly section?: ComputerSettingsSection }
   | { readonly type: "dismissLibraryPane" }
   | { readonly type: "refreshLibrary" }
   | { readonly type: "dismissImport"; readonly id: number }
@@ -544,7 +550,13 @@ export const shell = {
 
   /** Pushes current library or reader state and active preferences to native mobile chrome. */
   updateIOSChrome(state: IOSChromeState): void {
-    void mobileChromeHandler()?.postMessage(state);
+    const host = mobileChromeHandler();
+    if (!host) return;
+    void host.postMessage(shell.usesAndroidChrome ? state : { ...state, settingsSections: true });
+  },
+
+  showIOSSettings(): void {
+    void mobileChromeHandler()?.postMessage({ event: "showSettings" });
   },
 
   /** Toggles native mobile reader toolbars when the reader taps neutral prose. */
@@ -687,8 +699,16 @@ function parseAction(value: unknown): ShellAction | null {
   const record = value as Record<string, unknown>;
   const type = record["type"];
   switch (type) {
+    case "openLibrarySettings": {
+      const section = record["section"];
+      return section === "models" ||
+        section === "memory" ||
+        section === "safety" ||
+        section === "insights"
+        ? { type, section }
+        : { type };
+    }
     case "navigateLibrary":
-    case "openLibrarySettings":
     case "dismissLibraryPane":
     case "refreshLibrary":
     case "goBack":

@@ -72,6 +72,16 @@ export function ReadingFindDialog({
         if (event.newState === "closed") onClose();
       }}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          const rows = results.current?.querySelectorAll<HTMLButtonElement>("li button");
+          if (!rows) return;
+          const current = Array.from(rows).findIndex((row) => row === event.target);
+          if (current < 0) return;
+          event.preventDefault();
+          if (event.key === "ArrowUp" && current === 0) input.current?.focus();
+          else rows[current + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+        }
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -202,10 +212,13 @@ function FindResults({
                   onChoose(hit);
                 }}
               >
-                <span className="flex flex-wrap gap-x-2 text-xs text-ink2">
+                <span className="flex flex-wrap gap-x-2 text-xs text-ink2 [overflow-wrap:anywhere]">
                   <strong>{t(`find.kind.${hit.kind}`)}</strong>
                   {sourceId === undefined && <span>{hit.sourceTitle}</span>}
-                  {hit.chapterTitle && <span>{hit.chapterTitle}</span>}
+                  {hit.chapterTitle &&
+                    (sourceId !== undefined || hit.chapterTitle !== hit.sourceTitle) && (
+                      <span>{hit.chapterTitle}</span>
+                    )}
                 </span>
                 <span className="mt-1 block text-[13px] leading-relaxed break-words">
                   {hit.before}

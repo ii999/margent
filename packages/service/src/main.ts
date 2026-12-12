@@ -33,7 +33,7 @@ import { Installation } from "./library/installation.js";
 import { Library } from "./library/library.js";
 import { acquireLibraryLock } from "./library/lock.js";
 import { Rules } from "./rules/rules.js";
-import { mobileAddresses } from "./mobile-addresses.js";
+import { automaticAddresses, mobileAddresses } from "./mobile-addresses.js";
 import { startTransport } from "./transport.js";
 import { locateSandboxSweep, Verifier } from "./verify/index.js";
 
@@ -120,6 +120,7 @@ async function run(): Promise<void> {
     credentialsKnown = resolve;
   });
   let stableIPv6 = config.stableIPv6;
+  let privateAddresses: string[] = [];
   const transport = await startTransport({
     secret: config.secret,
     mobile: {
@@ -130,6 +131,10 @@ async function run(): Promise<void> {
         ? { requestIdentity: () => channel.requestIdentity(process.stdout) }
         : {}),
       addresses: () => mobileAddresses(stableIPv6),
+      automaticAddresses: () => automaticAddresses(privateAddresses),
+      publish: (service) => {
+        process.stdout.write(JSON.stringify({ event: "mobilePublication", ...service }) + "\n");
+      },
     },
     webRoot: config.webRoot,
     ...(config.port === undefined ? {} : { port: config.port }),
@@ -234,6 +239,7 @@ async function run(): Promise<void> {
     (message) => {
       if (message.type === "networkAddresses") {
         stableIPv6 = message.stableIPv6;
+        privateAddresses = message.privateAddresses ?? [];
         return;
       }
       if (message.type !== "credentials") return;

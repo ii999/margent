@@ -29,7 +29,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.margent.android.protocol.CanonicalEndpoint
 import app.margent.android.protocol.HostClient
+import app.margent.android.protocol.discoverDesktop
+import app.margent.android.storage.DesktopRoutes
 import app.margent.android.protocol.PinnedConnection
 import app.margent.android.protocol.UpdateTarget
 import app.margent.android.storage.PairedDesktop
@@ -63,13 +66,16 @@ import kotlinx.serialization.json.put
  */
 class ReaderSession(
   private val appContext: Context,
-  val desktop: PairedDesktop,
+  desktop: PairedDesktop,
   private val placeStore: ReaderPlaceStore,
   private val isInForeground: () -> Boolean,
   private val onRevoked: (ReaderSession) -> Unit,
   private val onShowComputers: () -> Unit,
   private val onOpenExternal: (String) -> Unit,
+  private val onVerified: (PairedDesktop) -> PairedDesktop,
 ) {
+  var desktop = desktop
+    private set
   sealed interface Phase {
     data object Checking : Phase
     data object Loading : Phase
@@ -86,6 +92,8 @@ class ReaderSession(
     val hasModal: Boolean = false,
     val route: String = "/",
     val localNetworkDenied: Boolean = false,
+    val findingDesktop: Boolean = false,
+    val streamOffline: Boolean = false,
     val webView: WebView? = null,
     val chromeState: MobileChromeState? = null,
     val preferences: MobilePreferences = MobilePreferences(),
@@ -97,8 +105,9 @@ class ReaderSession(
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val endpoint = desktop.parsedEndpoint
     ?: error("Saved desktop ${desktop.pin} lacks a canonical endpoint")
-  private val connection = PinnedConnection(endpoint = endpoint, pin = desktop.pin)
-  private val client = HostClient(connection)
+  private var connection = PinnedConnection(endpoint = endpoint, pin = desktop.pin)
+  private val client get() = HostClient(connection)
+  private var checkingRoutes = false
 
   private val _state = MutableStateFlow(UiState())
   val state: StateFlow<UiState> = _state.asStateFlow()
@@ -355,16 +364,74 @@ class ReaderSession(
     scope.cancel()
   }
 
+  /** A route becomes active only after pinned TLS and the saved session both succeed. */
+  private suspend fun reconnect(): HostClient.Check {
+    if (checkingRoutes || retired) return HostClient.Check.Unreachable()
+    checkingRoutes = true
+    val tried = mutableSetOf<String>()
+    var failure: HostClient.Check = HostClient.Check.Unreachable()
+    suspend fun attempt(target: CanonicalEndpoint): HostClient.Check? {
+      if (retired || !tried.add(target.origin)) return null
+      val candidate = if (target.origin == desktop.endpoint) connection
+        else PinnedConnection(target, desktop.pin)
+      try {
+        var routes: DesktopRoutes? = null
+        val result = HostClient(candidate).checkSession(desktop.credential) { routes = it }
+        if (retired) return HostClient.Check.Unreachable()
+        when (result) {
+          HostClient.Check.Ready -> {
+            if (candidate !== connection) {
+              val previous = connection
+              connection = candidate
+              transport?.connection = candidate
+              previous.invalidate()
+            }
+            desktop = onVerified(desktop.copy(endpoint = target.origin, routes = routes))
+            return result
+          }
+          HostClient.Check.Revoked, is HostClient.Check.Incompatible -> return result
+          HostClient.Check.IdentityChanged, is HostClient.Check.Unreachable -> {
+            if (target.origin == desktop.endpoint) failure = result
+            return null
+          }
+        }
+      } finally {
+        if (candidate !== connection) candidate.invalidate()
+      }
+    }
+    try {
+      desktop.local?.let { target -> attempt(target)?.let { return it } }
+      // A domain-only record may predate discovery. Try its known route before browsing.
+      if (desktop.local == null && desktop.routes?.automatic != true) {
+        desktop.domain?.let { target -> attempt(target)?.let { return it } }
+      }
+      if (isInForeground()) {
+        _state.update { it.copy(findingDesktop = true) }
+        val candidates = discoverDesktop(appContext, desktop.pin)
+        _state.update { it.copy(findingDesktop = false) }
+        for (candidate in candidates) {
+          attempt(candidate)?.let { return it }
+        }
+      }
+      desktop.domain?.let { target -> attempt(target)?.let { return it } }
+      return failure
+    } finally {
+      checkingRoutes = false
+      _state.update { it.copy(findingDesktop = false) }
+    }
+  }
+
   private suspend fun checkBeforeLoad() {
     while (true) {
-      val result = client.checkSession(desktop.credential)
+      val result = reconnect()
       if (retired) return
-      if (result is HostClient.Check.Unreachable) {
+      if (result is HostClient.Check.Unreachable || result == HostClient.Check.IdentityChanged) {
         if (_state.value.webView != null) return
-        _state.update { it.copy(phase = Phase.Unreachable) }
+        val phase = if (result == HostClient.Check.IdentityChanged) Phase.IdentityChanged else Phase.Unreachable
+        _state.update { it.copy(phase = phase) }
         delay(RETRY_DELAY_MS)
         // A backgrounded app stops polling; `onForegroundChanged(true)` retries on return.
-        if (retired || _state.value.phase != Phase.Unreachable || !isInForeground()) return
+        if (retired || _state.value.phase != phase || !isInForeground()) return
         continue
       }
       applyCheck(result)
@@ -610,11 +677,14 @@ class ReaderSession(
       "live" -> {
         startupJob?.cancel()
         _state.value.webView?.visibility = View.VISIBLE
-        _state.update { it.copy(phase = Phase.Live) }
+        _state.update { it.copy(phase = Phase.Live, streamOffline = false) }
         lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
         true
       }
-      "offline" -> true
+      "offline" -> {
+        _state.update { it.copy(streamOffline = true) }
+        true
+      }
       "revoked" -> {
         scope.launch { confirmRevocation() }
         false
@@ -628,7 +698,8 @@ class ReaderSession(
   }
 
   private suspend fun authorize(): Boolean {
-    val result = client.checkSession(desktop.credential)
+    if (!isInForeground()) return false
+    val result = reconnect()
     if (retired) return false
     when (result) {
       HostClient.Check.Ready -> {

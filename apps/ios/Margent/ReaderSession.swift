@@ -38,6 +38,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     private(set) var pageColor: UIColor?
     /// Live library or reader navigation state pushed by the web core for iOS 26+ native chrome.
     private(set) var chromeState: IOSChromeState?
+    private(set) var supportsSettingsSections = false
+    var returnToSettings = false
     /// Active reading and library display preferences synchronized with the web core.
     private(set) var preferences = IOSPreferences()
     /// Whether floating reader toolbars and the bottom pagination capsule are currently shown.
@@ -47,7 +49,11 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     /// Called when the web core's Settings asks for the paired computers.
     @ObservationIgnored var onShowComputers: (() -> Void)?
 
-    @ObservationIgnored private let connection: PinnedConnection
+    @ObservationIgnored var onVerified: ((PairedDesktop) -> PairedDesktop)?
+    @ObservationIgnored private var connection: PinnedConnection
+    @ObservationIgnored private var checkingRoutes = false
+    private(set) var findingDesktop = false
+    private(set) var streamOffline = false
     @ObservationIgnored private var transport: ReaderTransport?
     @ObservationIgnored private var retired = false
     @ObservationIgnored private var checkTask: Task<Void, Never>?
@@ -86,28 +92,87 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         }
     }
 
+    /// Keep the current reader alive during recovery. Only a verified route replaces its transport.
+    private func reconnect() async -> HostClient.Check {
+        guard !checkingRoutes, !retired else { return .unreachable(.cancelled) }
+        checkingRoutes = true
+        defer {
+            checkingRoutes = false
+            findingDesktop = false
+        }
+        var tried = Set<URL>()
+        var failure = HostClient.Check.unreachable(nil)
+        func attempt(_ url: URL) async -> HostClient.Check? {
+            guard !retired, !Task.isCancelled, tried.insert(url).inserted else { return nil }
+            let candidate = url == desktop.endpoint ? connection : PinnedConnection(endpoint: url, pin: desktop.pin)
+            defer { if candidate !== connection { candidate.invalidate() } }
+            let result = await HostClient(connection: candidate).checkSession(
+                credential: desktop.credential, timeout: url.port == nil ? 8 : 3)
+            guard !retired, !Task.isCancelled else { return .unreachable(.cancelled) }
+            switch result {
+            case .ready(let routes):
+                if connection !== candidate {
+                    let old = connection
+                    connection = candidate
+                    transport?.connection = candidate
+                    old.invalidate()
+                }
+                desktop.endpoint = url
+                desktop.routes = routes
+                if let onVerified { desktop = onVerified(desktop) }
+                return result
+            case .revoked, .incompatible: return result
+            case .identityChanged, .unreachable:
+                if url == desktop.endpoint { failure = result }
+                return nil
+            }
+        }
+
+        for step in desktop.connectionPlan {
+            guard !retired, !Task.isCancelled else { return .unreachable(.cancelled) }
+            switch step {
+            case .saved(let url):
+                if let result = await attempt(url) { return result }
+            case .discovery:
+                guard UIApplication.shared.applicationState != .background else { continue }
+                findingDesktop = true
+                let candidates = await DesktopDiscovery(pin: desktop.pin).find()
+                findingDesktop = false
+                for local in candidates {
+                    if let result = await attempt(local) { return result }
+                }
+            }
+        }
+        return failure
+    }
+
     private func checkBeforeLoad() async {
-        let result = await client.checkSession(credential: desktop.credential)
-        guard !retired, !Task.isCancelled else { return }
-        switch result {
-        case .ready:
-            localNetworkDenied = false
-            if webView == nil { await load() } else if phase != .live { phase = .loading }
-        case .revoked:
-            revoke()
-        case .incompatible(let target):
-            phase = .incompatible(target)
-            webView?.isHidden = true
-        case .identityChanged:
-            phase = .identityChanged
-            webView?.isHidden = true
-        case .unreachable(let code):
-            guard webView == nil else { return }
-            phase = .unreachable
-            checkLocalNetwork(after: code)
+        while !retired && !Task.isCancelled {
+            let result = await reconnect()
+            guard !retired, !Task.isCancelled else { return }
+            switch result {
+            case .ready:
+                localNetworkDenied = false
+                if webView == nil { await load() } else if phase != .live { phase = .loading }
+                return
+            case .revoked:
+                revoke()
+                return
+            case .incompatible(let target):
+                phase = .incompatible(target)
+                webView?.isHidden = true
+                return
+            case .identityChanged:
+                phase = .identityChanged
+                webView?.isHidden = true
+            case .unreachable(let code):
+                guard webView == nil else { return }
+                phase = .unreachable
+                checkLocalNetwork(after: code)
+            }
+            let waiting = phase
             try? await Task.sleep(for: Self.retryDelay)
-            guard !retired, !Task.isCancelled, phase == .unreachable else { return }
-            await checkBeforeLoad()
+            guard phase == waiting, UIApplication.shared.applicationState != .background else { return }
         }
     }
 
@@ -265,6 +330,9 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
             }
             if let event = dict["event"] as? String {
                 switch event {
+                case "showSettings":
+                    returnToSettings = true
+                    replyHandler(true, nil)
                 case "toggleReaderChrome":
                     toggleReaderChrome()
                     replyHandler(true, nil)
@@ -277,6 +345,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                 return
             }
             if let nextState = IOSChromeState(message: dict) {
+                supportsSettingsSections = dict["settingsSections"] as? Bool == true
                 let overlayWasOpen = chromeState?.overlayOpen == true
                 if let prefDict = dict["preferences"] as? [String: Any] {
                     preferences.apply(prefDict)
@@ -315,12 +384,14 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         case "authorize":
             Task { replyHandler(await authorize(), nil) }
         case "live":
+            streamOffline = false
             startupTask?.cancel()
             phase = .live
             pageColor = webView.themeColor
             webView.isHidden = false
             replyHandler(true, nil)
         case "offline":
+            streamOffline = true
             // The web core shows its reconnecting notice over the retained passage.
             replyHandler(true, nil)
         case "revoked":
@@ -337,7 +408,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     /// Runs before each event-stream attempt. A WebSocket upgrade failure cannot tell the web
     /// core that the desktop answered 401, so the shell checks the enrollment over HTTPS.
     private func authorize() async -> Bool {
-        let result = await client.checkSession(credential: desktop.credential)
+        guard UIApplication.shared.applicationState != .background else { return false }
+        let result = await reconnect()
         guard !retired else { return false }
         switch result {
         case .ready:

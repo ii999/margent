@@ -11,6 +11,7 @@ import { shell, type PhoneRequest, type PhoneSettingsReply } from "../shell.js";
 interface Draft {
   address: string;
   port: string;
+  automatic: boolean;
   tunnel: boolean;
   publicOrigin: string;
 }
@@ -31,15 +32,17 @@ function updateDraft(
   status: MobileHostStatus,
   suggested: MobileEndpoint | null,
 ): Draft | null {
-  if (current && (current.tunnel || status.addresses.includes(current.address))) return current;
+  if (current?.address && !current.automatic && !current.tunnel) return current;
+  if (current && status.addresses.includes(current.address)) return current;
   const saved = status.endpoint ?? suggested;
   const address =
-    saved && status.addresses.includes(saved.address)
+    saved && !saved.publicOrigin && saved.address !== "auto" && !current
       ? saved.address
       : (status.addresses.find((value) => !value.includes(":")) ?? status.addresses[0]);
   return {
     address: address ?? "",
     port: current?.port ?? String(saved?.port ?? 48620),
+    automatic: current?.automatic ?? (!status.endpoint || status.endpoint.address === "auto"),
     tunnel: current?.tunnel ?? !!saved?.publicOrigin,
     publicOrigin: current?.publicOrigin ?? saved?.publicOrigin ?? "",
   };
@@ -51,7 +54,8 @@ function updatePairing(
   requestedAt: number,
 ): Pairing | null {
   if (!status.online || !status.endpoint) return null;
-  const origin = mobileOrigin(status.endpoint);
+  const local = status.localEndpoint && mobileOrigin(status.localEndpoint);
+  const origin = status.domainOnline || !local ? mobileOrigin(status.endpoint) : local;
   if (code && status.pairingCodeActive) {
     return {
       kind: "code",
@@ -65,7 +69,8 @@ function updatePairing(
   if (current.kind === "paired") {
     return status.devices.some((device) => device.id === current.id) ? current : null;
   }
-  if (current.origin !== origin) return null;
+  // An existing LAN code stays valid when the relay becomes available for new codes.
+  if (current.origin !== origin && current.origin !== local) return null;
   if (status.pairingCodeActive) return current;
   const added = status.devices.find((device) => !current.ids.includes(device.id));
   return added ? { kind: "paired", id: added.id } : { kind: "expired" };
@@ -94,7 +99,7 @@ export function usePhoneSettings() {
       setBusy(true);
       setError(undefined);
       setCopiedUntil(0);
-      if (action === "configure" || action === "pair") setPairing(null);
+      if (action === "configure") setPairing(null);
     }
     let requestedAt = Date.now();
     try {
@@ -159,6 +164,10 @@ export function usePhoneSettings() {
     status,
     draft,
     setDraft,
+    resetDraft: () => {
+      if (status) setDraft(updateDraft(null, status, null));
+      setError(undefined);
+    },
     run,
     busy,
     unavailable,

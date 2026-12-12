@@ -9,11 +9,11 @@ import {
   ChevronDownIcon,
   ClockIcon,
   CopyIcon,
+  LoaderCircleIcon,
   NetworkIcon,
   QrCodeIcon,
   RefreshCwIcon,
   SmartphoneIcon,
-  WifiIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
@@ -28,7 +28,7 @@ function problemMessage(status: MobileHostStatus): MessageKey | undefined {
     case "Selected port is already in use.":
       return "phones.error.port";
     case "Selected address is unavailable.":
-      return "phones.error.address";
+      return status.endpoint?.address === "auto" ? "phones.waiting" : "phones.error.address";
     case "Cannot inspect network addresses.":
       return "phones.error.network";
     case "Invalid desktop TLS identity.":
@@ -43,31 +43,34 @@ function problemMessage(status: MobileHostStatus): MessageKey | undefined {
   }
 }
 
-function PairingIllustration({ paired }: { paired: boolean }) {
+function PairingIllustration({ paired, expired }: { paired: boolean; expired: boolean }) {
   return (
-    <svg viewBox="0 0 204 144" className="w-full max-w-52 text-accent" aria-hidden="true">
-      <circle cx="104" cy="72" r="70" fill="currentColor" opacity=".07" />
-      <ellipse cx="101" cy="127" rx="86" ry="5" fill="currentColor" opacity=".1" />
+    <svg viewBox="0 0 172 130" className="w-full max-w-44 text-accent" aria-hidden="true">
+      <circle cx="86" cy="65" r="64" fill="currentColor" opacity=".07" />
       <g stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M76 96v20l-16 6h62l-16-6V96" fill="var(--accent-tint)" />
-        <rect x="15" y="25" width="151" height="79" rx="7" fill="var(--surface)" />
-        <path d="M15 93h150" />
+        <path d="M65 94h14v11H65z" fill="currentColor" opacity=".68" />
+        <path d="M51 106h42" />
+        <rect x="7" y="13" width="130" height="82" rx="9" fill="var(--paper)" />
         <path
-          d="M90 49q-16-11-36-5v34q20-6 36 5 16-11 36-5V44q-20-6-36 5Z"
+          d="M42 43q-7-5-16-3v26q9-2 16 3 7-5 16-3V40q-9-2-16 3Zm0 0v26"
           fill="var(--accent-tint)"
         />
-        <path
-          d="M90 49v34m-28-31q10-2 20 2m-20 6q10-2 20 2m-20 6q6-1 12 0m24-14q10-4 20-2m-20 10q10-4 20-2m-20 10q6-3 12-2"
-          strokeWidth="2"
-        />
-        <rect x="135" y="46" width="46" height="81" rx="8" fill="var(--surface)" />
-        <path d="M153 52h10m-12 69h14" />
+        <path d="M70 46h32M70 54h24M70 62h28" opacity=".48" strokeWidth="3" />
+        <rect x="115" y="41" width="45" height="81" rx="10" fill="var(--paper)" />
+        <path d="M132 49h11m-13 66h15" />
       </g>
-      <circle cx="158" cy="86" r="15" fill="currentColor" />
       {paired ? (
-        <CheckIcon x="148" y="76" width="20" height="20" color="var(--accent-fg)" />
+        <CheckIcon x="125" y="69" width="25" height="25" />
+      ) : expired ? (
+        <ClockIcon x="125" y="69" width="25" height="25" />
       ) : (
-        <WifiIcon x="148" y="76" width="20" height="20" color="var(--accent-fg)" />
+        <path
+          d="M138 74q-5-3-11-1v16q6-2 11 1 5-3 11-1V73q-6-2-11 1Zm0 0v16"
+          stroke="currentColor"
+          strokeWidth="2"
+          fill="none"
+          strokeLinejoin="round"
+        />
       )}
     </svg>
   );
@@ -133,6 +136,7 @@ export function PhoneSettings() {
     status,
     draft,
     setDraft,
+    resetDraft,
     run,
     busy,
     unavailable,
@@ -148,22 +152,25 @@ export function PhoneSettings() {
   const addressId = useId();
   const hintId = useId();
   const originHintId = useId();
+  const missingAddress =
+    !!draft && !draft.tunnel && !draft.automatic && !status?.addresses.includes(draft.address);
   const problem =
     status &&
     (problemMessage(status) ??
-      (!draft?.tunnel && !status.addresses.length ? "phones.error.empty" : undefined));
+      (!draft?.tunnel && !status.addresses.length
+        ? "phones.error.empty"
+        : missingAddress
+          ? "phones.error.address"
+          : undefined));
   const port = draft && /^\d{1,5}$/u.test(draft.port) ? Number(draft.port) : 0;
   const invalid = !!draft && (port < 1024 || port > 65535);
   const publicOrigin = draft?.publicOrigin.trim().toLowerCase().replace(/\/$/u, "") ?? "";
   const invalidOrigin = !!draft?.tunnel && !isMobilePublicOrigin(publicOrigin);
+  const address = draft?.automatic ? "auto" : draft?.tunnel ? "127.0.0.1" : draft?.address;
   const endpoint =
-    !draft || invalid || invalidOrigin
+    !address || invalid || invalidOrigin
       ? null
-      : draft.tunnel
-        ? { address: "127.0.0.1", port, publicOrigin }
-        : draft.address && status?.addresses.includes(draft.address)
-          ? { address: draft.address, port }
-          : null;
+      : { address, port, ...(draft?.tunnel ? { publicOrigin } : {}) };
 
   const saved = status?.endpoint;
   const unchanged =
@@ -191,7 +198,10 @@ export function PhoneSettings() {
   }
   const { enabled, online, devices } = status;
   const disabled = busy || unavailable;
+  const canConfigure =
+    !!endpoint && !missingAddress && (status.addresses.length > 0 || !!endpoint.publicOrigin);
   const time = `${String(Math.floor(remaining / 60))}:${String(remaining % 60).padStart(2, "0")}`;
+  const changed = enabled && !unchanged;
   const title = paired
     ? t("phones.paired", { name: paired.name })
     : image
@@ -202,8 +212,8 @@ export function PhoneSettings() {
 
   return (
     <>
-      <section className="settings-panel flex min-w-0 items-center gap-6 px-6 py-5 max-[540px]:flex-col max-[540px]:gap-3 max-[540px]:px-4">
-        <div className="flex w-[40%] max-w-60 shrink-0 justify-center max-[540px]:w-full">
+      <section className="settings-panel mobile-pairing" data-code={!!image} aria-busy={busy}>
+        <div className="mobile-pairing-visual">
           {image ? (
             <svg
               ref={qr}
@@ -211,36 +221,61 @@ export function PhoneSettings() {
               role="img"
               aria-label={t("phones.code")}
               shapeRendering="crispEdges"
-              className="aspect-square w-full rounded-md border border-line bg-white forced-color-adjust-none"
+              className="aspect-square w-full rounded-[10px] border border-line bg-white forced-color-adjust-none"
             >
               <path d={image.path} fill="black" />
             </svg>
           ) : (
-            <PairingIllustration paired={!!paired} />
+            <PairingIllustration paired={!!paired} expired={expired} />
           )}
         </div>
         <div className="grid min-w-0 flex-1 justify-items-start gap-3">
-          <div className="grid gap-1.5">
+          <div className="grid w-full min-w-0 gap-1.5">
             <h2 className="text-[17px] font-semibold wrap-anywhere" aria-live="polite">
               {title}
             </h2>
             <p className="text-[13px] leading-relaxed text-ink2">
-              {t(paired ? "phones.success" : image ? "phones.scanHint" : "phones.description")}
+              {t(
+                paired
+                  ? "phones.success"
+                  : image
+                    ? "phones.scanHint"
+                    : expired
+                      ? "phones.expiredHint"
+                      : "phones.description",
+              )}
             </p>
           </div>
           {image && (
             <span
               role="timer"
-              className="flex items-center gap-1.5 text-[13px] font-medium text-accent tabular-nums"
+              className={`flex items-center gap-2 text-[13px] font-medium tabular-nums ${remaining <= 20 ? "text-warn" : "text-accent"}`}
             >
-              <ClockIcon className="size-3.5" aria-hidden="true" />
+              <svg
+                className="size-4 -rotate-90"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="6" opacity=".18" />
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  pathLength="120"
+                  strokeDasharray={String(remaining) + " 120"}
+                  strokeLinecap="round"
+                />
+              </svg>
               {t("phones.expires", { time })}
             </span>
           )}
           <div className="flex flex-wrap gap-2">
             {image && (
               <Button
-                variant="prominent"
+                variant="outline"
                 disabled={disabled}
                 onClick={() => void run({ action: "copy", codeId: image.id })}
               >
@@ -263,13 +298,15 @@ export function PhoneSettings() {
             )}
             <Button
               variant={image ? "outline" : "prominent"}
-              disabled={disabled || !endpoint || (!online && enabled)}
+              disabled={disabled || !canConfigure}
               onClick={() => {
                 if (online && unchanged) void run({ action: "pair" });
                 else if (endpoint) void run({ action: "configure", endpoint }, true);
               }}
             >
-              {image || expired ? (
+              {busy ? (
+                <LoaderCircleIcon aria-hidden="true" className="motion-safe:animate-spin" />
+              ) : image || expired || (enabled && !online) ? (
                 <RefreshCwIcon aria-hidden="true" />
               ) : (
                 <QrCodeIcon aria-hidden="true" />
@@ -279,11 +316,13 @@ export function PhoneSettings() {
                   ? "phones.enablePair"
                   : !unchanged
                     ? "phones.applyPair"
-                    : paired
-                      ? "phones.another"
-                      : image || expired
-                        ? "phones.renew"
-                        : "phones.show",
+                    : !online
+                      ? "phones.retryPair"
+                      : paired
+                        ? "phones.another"
+                        : image || expired
+                          ? "phones.renew"
+                          : "phones.show",
               )}
             </Button>
           </div>
@@ -307,7 +346,7 @@ export function PhoneSettings() {
                     : !enabled
                       ? "phones.off"
                       : online
-                        ? saved?.publicOrigin
+                        ? (status.domainOnline ?? !!saved?.publicOrigin)
                           ? "phones.tunnelReady"
                           : "phones.online"
                         : "phones.offline",
@@ -319,7 +358,7 @@ export function PhoneSettings() {
           <Switch
             checked={enabled}
             aria-label={t("phones.access")}
-            disabled={disabled || (!enabled && !endpoint)}
+            disabled={disabled || (!enabled && !canConfigure)}
             onCheckedChange={(checked) =>
               void run({ action: "configure", endpoint: checked ? endpoint : null })
             }
@@ -333,7 +372,13 @@ export function PhoneSettings() {
             </span>
             <span className="flex min-w-0 items-center gap-3 text-ink2">
               <span className="truncate tabular-nums">
-                {enabled && saved ? mobileOrigin(saved) : endpoint && mobileOrigin(endpoint)}
+                {!endpoint
+                  ? t("phones.attention")
+                  : changed
+                    ? t("phones.unsaved")
+                    : draft?.automatic
+                      ? t(draft.tunnel ? "phones.both" : "phones.automatic")
+                      : mobileOrigin(endpoint)}
               </span>
               <ChevronDownIcon
                 className="size-4 shrink-0 group-open:rotate-180 motion-safe:transition-transform"
@@ -352,10 +397,24 @@ export function PhoneSettings() {
                 className="flex flex-wrap items-end gap-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (enabled && endpoint && !disabled && !(online && unchanged))
+                  if (enabled && endpoint && canConfigure && !disabled && !(online && unchanged))
                     void run({ action: "configure", endpoint });
                 }}
               >
+                <div className="flex w-full items-center justify-between gap-3">
+                  <div className="grid gap-1">
+                    <span>{t("phones.automatic")}</span>
+                    <span className="text-xs text-ink2">{t("phones.automaticHint")}</span>
+                  </div>
+                  <Switch
+                    checked={draft.automatic}
+                    disabled={disabled}
+                    aria-label={t("phones.automatic")}
+                    onCheckedChange={(automatic) => {
+                      setDraft({ ...draft, automatic });
+                    }}
+                  />
+                </div>
                 <div className="flex w-full items-center justify-between gap-3">
                   <span>{t("phones.tunnel")}</span>
                   <Switch
@@ -376,8 +435,9 @@ export function PhoneSettings() {
                       maxLength={262}
                       spellCheck={false}
                       disabled={disabled}
+                      autoFocus
                       value={draft.publicOrigin}
-                      aria-invalid={invalidOrigin}
+                      aria-invalid={invalidOrigin && !!draft.publicOrigin}
                       aria-describedby={originHintId}
                       onChange={(event) => {
                         setDraft({ ...draft, publicOrigin: event.target.value });
@@ -385,7 +445,8 @@ export function PhoneSettings() {
                     />
                   </label>
                 ) : (
-                  status.addresses.length > 0 && (
+                  !draft.automatic &&
+                  draft.address && (
                     <div className="grid min-w-0 flex-[1_1_11rem] gap-1.5">
                       <label htmlFor={addressId}>{t("phones.address")}</label>
                       <PreferenceSelect
@@ -394,10 +455,15 @@ export function PhoneSettings() {
                         fullWidth
                         value={draft.address}
                         disabled={disabled}
-                        options={status.addresses.map((address) => ({
-                          label: address,
-                          value: address,
-                        }))}
+                        options={[
+                          ...(missingAddress
+                            ? [{ label: draft.address, value: draft.address, disabled: true }]
+                            : []),
+                          ...status.addresses.map((address) => ({
+                            label: address,
+                            value: address,
+                          })),
+                        ]}
                         onValueChange={(address) => {
                           setDraft({ ...draft, address });
                         }}
@@ -419,12 +485,13 @@ export function PhoneSettings() {
                     }}
                   />
                 </label>
-                {enabled && (
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    disabled={disabled || !endpoint || (online && unchanged)}
-                  >
+                {changed && (
+                  <Button type="button" variant="outline" disabled={disabled} onClick={resetDraft}>
+                    {t("phones.reset")}
+                  </Button>
+                )}
+                {enabled && (!online || changed) && (
+                  <Button type="submit" variant="prominent" disabled={disabled || !canConfigure}>
                     {t(unchanged && !online ? "phones.retry" : "phones.apply")}
                   </Button>
                 )}
@@ -446,6 +513,14 @@ export function PhoneSettings() {
                   </div>
                 )}
               </form>
+            )}
+            {enabled && unchanged && draft?.automatic && status.localEndpoint && (
+              <p className="flex min-w-0 items-center gap-2 text-xs text-ink2">
+                <NetworkIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="select-text tabular-nums wrap-anywhere">
+                  {mobileOrigin(status.localEndpoint)}
+                </span>
+              </p>
             )}
             {invalid && (
               <p role="alert" id={hintId} className="text-warn">

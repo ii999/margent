@@ -5,6 +5,21 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
+/** Restrict discovery to physical LAN interfaces. Windows supplies the private profile allowlist. */
+export function automaticAddresses(windowsPrivate: readonly string[]): string[] {
+  const addresses: string[] = [];
+  for (const [name, entries] of Object.entries(networkInterfaces())) {
+    if (process.platform === "darwin" && !/^en\d+$/u.test(name)) continue;
+    for (const { address, internal } of entries ?? []) {
+      if (internal || (process.platform === "win32" && !windowsPrivate.includes(address))) continue;
+      if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:)/iu.test(address)) {
+        addresses.push(address);
+      }
+    }
+  }
+  return addresses.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
+}
+
 /** Node exposes assigned addresses, but not the OS flags that distinguish a temporary IPv6 address. */
 export async function mobileAddresses(
   stableWindowsIPv6: readonly string[] = [],

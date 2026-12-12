@@ -737,6 +737,7 @@
   --color-agent-tint: var(--agent-tint);
   --color-warn: var(--warn);
   --color-warn-tint: var(--warn-tint);
+  --font-serif: "Iowan Old Style", "Songti SC", Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
 }
 
@@ -1218,6 +1219,17 @@ body {
   cursor: default;
   pointer-events: none;
 }
+/* Page-turn targets must end before the selectable text begins. */
+:root[data-ios-chrome]:not([data-android-client]) .reader-scroll[data-view="pages"] .reader-page {
+  padding-inline: 44px;
+}
+
+@media (min-height: 540px) {
+  :root[data-ios-chrome]:not([data-android-client]) .reader-page {
+    padding-top: 64px;
+  }
+}
+
 :root[data-ios-chrome] .page-edge {
   bottom: 0;
   width: 44px;
@@ -1664,15 +1676,42 @@ body {
     opacity 150ms ease,
     filter 150ms ease;
 }
-.chat-send-button:hover:not(:disabled) {
-  filter: brightness(1.06);
-  box-shadow:
-    0 3px 10px color-mix(in oklab, var(--accent) 38%, transparent),
-    0 1px 2px rgb(0 0 0 / 14%),
-    inset 0 1px 0 rgb(255 255 255 / 44%);
+@media (hover: hover) and (pointer: fine) {
+  .chat-send-button:hover:not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow:
+      0 3px 10px color-mix(in oklab, var(--accent) 38%, transparent),
+      0 1px 2px rgb(0 0 0 / 14%),
+      inset 0 1px 0 rgb(255 255 255 / 44%);
+  }
 }
-.chat-send-button:active:not(:disabled) {
-  transform: scale(0.92);
+@media (prefers-reduced-motion: no-preference) {
+  .chat-send-button:active:not(:disabled) {
+    transition-duration: 100ms;
+    transform: scale(0.96);
+  }
+}
+@media (pointer: coarse) {
+  :root[data-mobile-client]:not([data-android-client]) .chat-send-button {
+    width: 44px;
+    height: 44px;
+  }
+  :root[data-mobile-client]:not([data-android-client]) .chat-compose textarea {
+    font-size: 16px;
+  }
+  :root[data-mobile-client]:not([data-android-client])
+    :is(.margent-selection-pill, .chat-panel)
+    .margent-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .margent-button:active,
+  :root:not([data-windows-reader]) button.preference-select:active:not(:disabled) {
+    scale: none;
+    transform: none;
+  }
 }
 .chat-send-button:focus-visible {
   outline: 2px solid var(--accent);
@@ -2407,6 +2446,17 @@ body {
   will-change: transform, opacity;
 }
 
+/* Native phone tools leave the top edge free while full-text search is open. */
+:root[data-ios-chrome]:not([data-android-client]) .margent-find-dialog {
+  top: calc(var(--safe-area-top) + 10px);
+  max-height: min(660px, calc(100dvh - var(--safe-area-top) - var(--safe-area-bottom) - 24px));
+}
+
+:root[data-ios-chrome] .find-dialog-header input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
 /* Keep text legible over busy covers and put results within reach above the keyboard. */
 :root[data-android-client] .margent-find-dialog {
   background: var(--surface);
@@ -2416,11 +2466,6 @@ body {
 
 :root[data-android-client] .margent-find-dialog::backdrop {
   background: rgb(12 12 10 / 22%);
-}
-
-:root[data-android-client] .find-dialog-header input {
-  min-height: 44px;
-  font-size: 16px;
 }
 
 /* Keep the first line clear of the toolbar without reflowing when the controls disappear. */
@@ -2583,9 +2628,8 @@ body {
     animation: margent-pill-in 145ms var(--ease-out) both;
   }
 
-  :where(:root:not([data-windows-reader])) .margent-chat-sheet {
-    transform-origin: bottom right;
-    animation: margent-pop-in 175ms var(--ease-out) both;
+  :root[data-mobile-client] .margent-chat-sheet {
+    animation: margent-sheet-in 180ms var(--ease-out) both;
   }
 
   :where(:root:not([data-windows-reader])) .margent-bottom-sheet {
@@ -2599,7 +2643,7 @@ body {
   .margent-dialog-overlay[data-state="open"],
   .margent-popover-panel,
   .margent-selection-pill,
-  .margent-chat-sheet,
+  [data-mobile-client] .margent-chat-sheet,
   .margent-bottom-sheet {
     animation: margent-fade-in 130ms ease-out both;
   }
@@ -2938,11 +2982,8 @@ body {
   }
 
   .source-card:not(.source-row):has(.source-card-link:active) .source-cover {
+    transition-duration: 100ms;
     transform: scale(0.985);
-  }
-
-  .source-row:has(.source-card-link:active) {
-    transform: scale(0.995);
   }
 }
 

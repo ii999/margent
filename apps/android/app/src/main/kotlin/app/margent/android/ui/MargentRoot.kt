@@ -86,6 +86,12 @@ fun MargentRoot(
           ComputersSheet(
             desktops = ui.desktops,
             activePin = ui.session?.desktop?.pin,
+            connectionStatus = when {
+              readerState.findingDesktop || readerState.phase == ReaderSession.Phase.Checking ||
+                readerState.phase == ReaderSession.Phase.Loading -> R.string.desktops_finding
+              isLive && !readerState.streamOffline -> R.string.desktops_connected
+              else -> R.string.desktops_offline
+            },
             pairing = ui.pairing,
             onSelect = { viewModel.switchTo(it) },
             onPair = { viewModel.showScanner(true) },

@@ -13,6 +13,7 @@ final class AppModel {
     }
 
     enum PairingProblem: Equatable {
+        case missingClipboardCode
         case invalidCode
         case update(UpdateTarget)
         case refused
@@ -36,6 +37,7 @@ final class AppModel {
     var showingComputers = false
     var scanning = false
     private(set) var pairing = false
+    private(set) var successfulPairings = 0
     var pairingProblem: PairingProblem?
     var identityChoice: IdentityChoice?
     /// Covers the reader before the app-switcher snapshot.
@@ -48,7 +50,12 @@ final class AppModel {
 
     private func reloadDesktops() {
         do {
-            desktops = try PairedDesktops.all()
+            desktops = try PairedDesktops.all().map { saved in
+                guard saved.customName == nil, saved.usesGeneratedName else { return saved }
+                var updated = saved
+                updated.name = String(format: L("desktop.defaultName"), saved.endpoint.displayHost)
+                return updated
+            }
         } catch {
             desktops = []
             notice = .storageFailed
@@ -70,10 +77,28 @@ final class AppModel {
         session?.retire()
         let next = ReaderSession(desktop: desktop)
         next.onRevoked = { [weak self] revoked in self?.handleRevoked(revoked) }
+        next.onVerified = { [weak self] updated in self?.saveVerified(updated) ?? updated }
         next.onShowComputers = { [weak self] in self?.showingComputers = true }
         session = next
         ReaderPlace.lastDesktop = desktop.pin
         next.start()
+    }
+
+    private func saveVerified(_ updated: PairedDesktop) -> PairedDesktop {
+        guard let current = desktops.first(where: { $0.pin == updated.pin }),
+              current.credential == updated.credential else { return updated }
+        var merged = updated
+        merged.customName = !current.usesGeneratedName
+        merged.name = current.name
+        if merged.customName != true, let name = updated.routes?.name, !name.isEmpty {
+            merged.name = String(name.prefix(100))
+        }
+        guard merged != current else { return merged }
+        do {
+            try PairedDesktops.save(merged)
+            reloadDesktops()
+        } catch { notice = .storageFailed }
+        return merged
     }
 
     /// Reads from `desktop` instead of the current one. The current reader's latest position goes
@@ -107,7 +132,8 @@ final class AppModel {
     func rename(_ desktop: PairedDesktop, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        var renamed = desktop
+        guard var renamed = desktops.first(where: { $0.pin == desktop.pin }) else { return }
+        renamed.customName = true
         renamed.name = String(trimmed.prefix(100))
         do {
             try PairedDesktops.save(renamed)
@@ -162,7 +188,7 @@ final class AppModel {
         case .invalid: pairingProblem = .invalidCode
         case .update(let target): pairingProblem = .update(target)
         case .pair(let code):
-            if let previous = desktops.first(where: { $0.endpoint == code.endpoint && $0.pin != code.pin }) {
+            if let previous = desktops.first(where: { $0.recognizes(code.endpoint) && $0.pin != code.pin }) {
                 identityChoice = IdentityChoice(code: code, previous: previous)
             } else {
                 await pair(code)
@@ -217,7 +243,8 @@ final class AppModel {
                 endpoint: code.endpoint,
                 name: saved?.name ?? String(format: L("desktop.defaultName"), code.endpoint.displayHost),
                 deviceID: deviceID,
-                credential: credential
+                credential: credential,
+                customName: saved.map { !$0.usesGeneratedName } ?? false
             )
             do {
                 try PairedDesktops.save(desktop)
@@ -226,6 +253,7 @@ final class AppModel {
                 return
             }
             reloadDesktops()
+            successfulPairings &+= 1
             showingComputers = false
             if session?.desktop.pin == desktop.pin {
                 // A fresh credential replaces the reader that used the earlier one.

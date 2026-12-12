@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Paired mobile devices can find the same computer after it changes Wi-Fi networks. To enable this for an existing pairing, turn on Automatic LAN discovery in Settings › Mobile on the computer.
+- Mobile access can use a local connection and an HTTPS domain together. A trusted domain on the local network also works.
 - Find searches original passages, reader notes and pinned AI explanations within a document or across the local library.
 - Reading answers can cite exact words from the source and identify additional background. Quoted text that fails to match its cited passage is marked in the answer.
 - Documents open at the saved chapter while nearby chapters load in the background.
@@ -32,3 +34,13 @@ All notable changes to this project are documented in this file. The format foll
 - The application checks GitHub once a day for a newer release and shows a notice with a link; a setting switches the check off.
 - A welcome panel leads a new reader to add a model provider and to import a first document.
 - The settings show measurements of reading over a chosen period beside their targets, export them as a file without document text or names, and show the usage of model calls by operation and by document.
+
+### Changed
+
+- On iOS 26 and later, Settings groups paired computers, language, library display and reading appearance in a native panel. The panels follow the selected paper theme even when the system uses a different appearance.
+- The macOS reader and Settings share paper and text size controls. Press Option–Command–F to search the library.
+
+### Fixed
+
+- Returning from a book restores the library filter, search query and scroll position.
+- Switching between scrolling and paginated reading updates the text and navigation controls together.

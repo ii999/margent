@@ -9,6 +9,7 @@ export default tseslint.config(
       "**/node_modules/",
       "**/coverage/",
       "apps/",
+      "prototypes/*/build/**/*.app/",
       "docs/",
       "packages/service/corpus/",
       ".dev/",

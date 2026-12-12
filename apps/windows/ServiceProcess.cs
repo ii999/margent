@@ -17,6 +17,7 @@ internal sealed class ServiceProcess : IAsyncDisposable
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
     private readonly Task _stdout;
     private readonly Task _stderr;
+    private readonly MobilePublication _publication = new();
     private bool _watchingNetwork;
     private Timer? _networkPoll;
 
@@ -174,14 +175,20 @@ internal sealed class ServiceProcess : IAsyncDisposable
         {
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
             Trace.WriteLine("Network change notifications unavailable. Polling mobile addresses.", "Margent service");
-            _networkPoll = new Timer(_ => OnNetworkChanged(null, EventArgs.Empty), null,
-                TimeSpan.Zero, TimeSpan.FromSeconds(5));
         }
+        // A profile can change category without changing its IP addresses.
+        _networkPoll = new Timer(_ => OnNetworkChanged(null, EventArgs.Empty), null,
+            TimeSpan.Zero, TimeSpan.FromSeconds(5));
     }
 
     private async void OnNetworkChanged(object? sender, EventArgs args)
     {
-        try { await SendAsync(new { type = "networkAddresses", stableIPv6 = AvailableIPv6() }, CancellationToken.None); }
+        try
+        {
+            var networks = PrivateNetworks.Addresses();
+            await SendAsync(new { type = "networkAddresses", stableIPv6 = AvailableIPv6(),
+                privateAddresses = networks.Keys.ToArray() }, CancellationToken.None);
+        }
         catch (Exception error) when (error is IOException or InvalidOperationException or NetworkInformationException)
         {
             Debug.WriteLine("The service could not refresh mobile addresses.");
@@ -200,6 +207,16 @@ internal sealed class ServiceProcess : IAsyncDisposable
                 {
                     var id = message.GetProperty("id").GetString();
                     _ = ReplyIdentityAsync(id);
+                    continue;
+                }
+                if (message.GetProperty("event").GetString() == "mobilePublication")
+                {
+                    await _publication.StopAsync();
+                    if (message.TryGetProperty("name", out var name))
+                    {
+                        _publication.Start(name.GetString()!, message.GetProperty("address").GetString()!,
+                            message.GetProperty("port").GetUInt16());
+                    }
                     continue;
                 }
                 if (Listening.Task.IsCompleted) continue;
@@ -224,6 +241,10 @@ internal sealed class ServiceProcess : IAsyncDisposable
             or KeyNotFoundException)
         {
             Listening.TrySetException(new InvalidOperationException("The Margent service could not report its status.", error));
+        }
+        finally
+        {
+            await _publication.StopAsync();
         }
     }
 

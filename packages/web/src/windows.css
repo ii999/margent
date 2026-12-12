@@ -420,6 +420,70 @@
   gap: 6px;
 }
 
+[data-windows-reader] .settings-panel.mobile-pairing {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: clamp(18px, 4vw, 30px);
+  padding: 20px 24px;
+  background:
+    linear-gradient(
+      110deg,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      color-mix(in srgb, var(--accent) 2%, transparent)
+    ),
+    var(--flyout-card);
+  overflow: hidden;
+}
+
+.mobile-pairing-visual {
+  display: grid;
+  flex: 0 0 min(32%, 174px);
+  justify-items: center;
+}
+
+.mobile-pairing[data-code="true"] .mobile-pairing-visual {
+  flex-basis: clamp(176px, 38%, 212px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-pairing-visual > svg {
+    animation: mobile-pairing-reveal 160ms ease-out;
+  }
+
+  @keyframes mobile-pairing-reveal {
+    from {
+      opacity: 0;
+      transform: scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}
+
+@media (max-width: 560px) {
+  [data-windows-reader] .settings-panel.mobile-pairing {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .mobile-pairing .mobile-pairing-visual,
+  .mobile-pairing[data-code="true"] .mobile-pairing-visual {
+    flex-basis: auto;
+    width: 100%;
+    max-width: 206px;
+    margin-inline: auto;
+  }
+
+  .mobile-pairing[data-code="false"] .mobile-pairing-visual {
+    max-width: 116px;
+  }
+}
+
 /* TextBox / Input unification inside dialogs & popovers (uniform 4-sided 1px border, no bottom bar). */
 [data-windows-reader]
   :is(.margent-dialog-content, dialog[popover])
