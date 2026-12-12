@@ -26,6 +26,7 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.WebSocket
 
 /**
  * Extracts and hashes the uncompressed 65-byte X9.63 P-256 public key point from a leaf
@@ -82,13 +83,20 @@ object P256Pin {
  * 3. A strict `HostnameVerifier` verifying the canonical bare IP host, `session.peerPort`, and leaf
  *    certificate pin.
  */
-class PinnedConnection(
-  val endpoint: CanonicalEndpoint,
+class PinnedConnection internal constructor(
+  endpoint: CanonicalEndpoint,
   val pin: String,
   private val disableSessionResumption: Boolean = false,
+  relayFactory: WebSocket.Factory? = null,
 ) {
+  val pairingVersion = if (endpoint.tunneled) MobileVersions.TUNNEL else MobileVersions.PAIRING
+  private val tunnel = if (endpoint.tunneled) MobileTunnel(endpoint, relayFactory) else null
+  // Persist only the scanned origin. HTTPS and WSS always use the pinned inner endpoint.
+  private val selected = endpoint
+  val endpoint: CanonicalEndpoint get() = tunnel?.local ?: selected
+  internal fun prepare(): Boolean = tunnel?.start() ?: true
   private val mismatchCount = AtomicInteger(0)
-  private val expectedAddress: InetAddress = endpoint.address
+  private val expectedAddress: InetAddress by lazy { this.endpoint.address }
 
   /** Number of handshakes rejected specifically because the peer presented a different key. */
   val mismatches: Int
@@ -151,6 +159,7 @@ class PinnedConnection(
   }
 
   fun invalidate() {
+    tunnel?.close()
     httpClient.dispatcher.cancelAll()
     webSocketClient.dispatcher.cancelAll()
     val pool = httpClient.connectionPool

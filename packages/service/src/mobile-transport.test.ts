@@ -7,13 +7,14 @@ import { request as https } from "node:https";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WebSocket } from "ws";
+import { createWebSocketStream, WebSocket } from "ws";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   MOBILE_ADMIN_PATH,
   MOBILE_CODE_TTL_MS,
   MOBILE_PAIR_PATH,
   MOBILE_SESSION_PATH,
+  MOBILE_TUNNEL_PATH,
   MOBILE_VERSIONS,
   decodeMobileCode,
   mobileOrigin,
@@ -622,3 +623,121 @@ it("throttles failed redemptions independently for each source address", () => {
   expect(failures.blocked("192.0.2.2", 1001)).toBe(false);
   expect(failures.blocked("192.0.2.1", 61000)).toBe(false);
 });
+
+it("carries pinned TLS and device events through an unprivileged WebSocket relay", async () => {
+  const host = "books.example.com";
+  const selected = {
+    address: "127.0.0.1",
+    port: await unusedPort(),
+    publicOrigin: "https://" + host,
+  };
+  const target = "127.0.0.1:" + String(selected.port);
+  const outer = "ws://" + target + MOBILE_TUNNEL_PATH;
+  const direct = { address: "127.0.0.1", port: await unusedPort() };
+  expect((await call(local, MOBILE_ADMIN_PATH, "PUT", direct)).status).toBe(204);
+  origin = mobileOrigin(direct);
+  const previous = await enroll("Migrating phone");
+  for (const invalid of [
+    { ...selected, address: "192.0.2.1" },
+    { ...selected, publicOrigin: "https://user@books.example.com" },
+    { ...selected, publicOrigin: "http://" + host },
+  ])
+    expect((await call(local, MOBILE_ADMIN_PATH, "PUT", invalid)).status).toBe(400);
+  expect((await call(local, MOBILE_ADMIN_PATH, "PUT", selected)).status).toBe(204);
+  const qr = await code();
+  expect(decodeMobileCode(qr)).toMatchObject({ version: 2, endpoint: selected.publicOrigin });
+  for (const path of [MOBILE_ADMIN_PATH, MOBILE_SESSION_PATH, MOBILE_PAIR_PATH, "/", "/events"]) {
+    expect((await call("http://" + target, path, "GET", undefined, { host })).status).toBe(404);
+  }
+  const headers = { host, "x-margent-port": "4321" };
+  for (const options of [
+    { ...headers, host: "wrong.example" },
+    { ...headers, origin: "https://evil.example" },
+    { host },
+  ]) {
+    const denied = new WebSocket(outer, { headers: options });
+    expect(String((await once(denied, "error"))[0])).toContain("403");
+  }
+  const invalid = new WebSocket(outer, { headers });
+  await once(invalid, "open");
+  invalid.send("Plaintext is not a TLS record.");
+  await once(invalid, "close");
+  // Simulate the native phone's ephemeral loopback adapter. The relay sees ciphertext only.
+  const frames: Buffer[] = [];
+  const adapter = createServer((phone) => {
+    const ws = new WebSocket(outer, {
+      headers: { host, "x-margent-port": String(phone.localPort) },
+      perMessageDeflate: false,
+    });
+    const link = createWebSocketStream(ws);
+    phone.on("data", (chunk: Buffer) => frames.push(chunk));
+    link.on("data", (chunk: Buffer) => frames.push(chunk));
+    phone.on("error", () => link.destroy());
+    link.on("error", () => phone.destroy());
+    phone.on("close", () => link.destroy());
+    ws.on("close", () => phone.destroy());
+    phone.pipe(link).pipe(phone);
+  }).listen(0, "127.0.0.1");
+  await once(adapter, "listening");
+  origin = "https://127.0.0.1:" + String((adapter.address() as AddressInfo).port);
+  try {
+    const session = () =>
+      call(origin, MOBILE_SESSION_PATH, "POST", MOBILE_VERSIONS, auth(previous));
+    expect((await session()).status).toBe(200);
+    const pair = (version: number) =>
+      call(
+        origin,
+        MOBILE_PAIR_PATH,
+        "POST",
+        { version, name: "Remote", secret: qr.secret, versions: MOBILE_VERSIONS },
+        auth(previous),
+      );
+    expect((await pair(1)).status).toBe(403);
+    expect(JSON.parse((await pair(2)).text)).toMatchObject(previous);
+    expect((await pair(2)).status).toBe(403);
+    expect((await call(origin, "/", "GET", undefined, { ...auth(previous), host })).status).toBe(
+      403,
+    );
+    expect((await call(origin, MOBILE_ADMIN_PATH, "GET", undefined, auth(previous))).status).toBe(
+      403,
+    );
+    const page = await call(origin, "/", "GET", undefined, auth(previous));
+    expect(page.status).toBe(200);
+    expect(page.headers["content-security-policy"]).toContain(origin);
+    const large = "private-reader-content".repeat(100000);
+    await writeFile(join(dir, "web", "large.js"), large);
+    const resource = await call(origin, "/large.js", "GET", undefined, auth(previous));
+    expect(resource.text.length).toBe(large.length);
+    expect(resource.text === large).toBe(true);
+    expect(Math.max(...frames.map((frame) => frame.length))).toBeLessThanOrEqual(65536);
+    const beforeRestart = await subscribe(previous);
+    const disconnected = once(beforeRestart, "close");
+    await transport.close();
+    expect((await disconnected)[0]).not.toBe(4001);
+    await start();
+    await expect
+      .poll(async () => JSON.parse((await call(local, MOBILE_ADMIN_PATH)).text) as MobileHostStatus)
+      .toMatchObject({ online: true, endpoint: selected });
+    expect((await session()).status).toBe(200);
+    const stream = await subscribe(previous);
+    const close = once(stream, "close");
+    expect(
+      (await call(local, MOBILE_ADMIN_PATH + "/devices/" + previous.deviceId, "DELETE")).status,
+    ).toBe(204);
+    expect((await close)[0]).toBe(4001);
+    expect((await session()).status).toBe(401);
+    const wire = Buffer.concat(frames);
+    for (const secret of [
+      qr.secret,
+      previous.credential,
+      "Bearer ",
+      "subscribeLayer",
+      "GET /",
+      "private-reader-content",
+    ])
+      expect(wire.includes(secret)).toBe(false);
+  } finally {
+    await call(local, MOBILE_ADMIN_PATH, "PUT", null);
+    adapter.close();
+  }
+}, 20000);

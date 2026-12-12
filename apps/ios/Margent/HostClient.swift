@@ -26,6 +26,7 @@ nonisolated struct HostClient: Sendable {
     let connection: PinnedConnection
 
     func checkSession(credential: String) async -> Check {
+        guard await connection.prepare() else { return .unreachable(.cannotConnectToHost) }
         var request = post("mobile/session", body: MobileVersions.body)
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         let mismatches = connection.mismatches
@@ -48,8 +49,9 @@ nonisolated struct HostClient: Sendable {
     /// `proof` is the saved credential for this pin, sent only after it checked out at this
     /// endpoint, so that the desktop keeps the phone's device ID and positions.
     func pair(secret: String, name: String, proof: String?) async -> Pairing {
+        guard await connection.prepare() else { return .unreachable(.cannotConnectToHost) }
         var request = post("mobile/pair", body: [
-            "version": MobileVersions.pairing,
+            "version": connection.pairingVersion,
             "name": name,
             "secret": secret,
             "versions": MobileVersions.body,

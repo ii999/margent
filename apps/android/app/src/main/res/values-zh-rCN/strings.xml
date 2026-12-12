@@ -10,7 +10,7 @@
 
     <string name="desktop_default_name">位于 %1$s 的电脑</string>
     <string name="desktops_current">正在从这台电脑阅读</string>
-    <string name="desktops_footer">电脑上的 Margent 正在运行且两台设备在同一网络中时，手机才能从该电脑阅读。</string>
+    <string name="desktops_footer">请保持电脑上的 Margent 运行，手机可以通过局域网或公网隧道连接。</string>
     <string name="desktops_forget">忽略</string>
     <string name="desktops_forget_body">这部手机会忘记“%1$s”，之后需要新的配对码才能再次从它阅读。若要同时在电脑上移除这部手机，请在电脑上的 Margent 设置中移除。</string>
     <string name="desktops_forget_title">要忽略这台电脑吗？</string>
@@ -38,7 +38,7 @@
     <string name="pair_problem_invalid">这不是 Margent 配对码。请在电脑上的 Margent 设置中显示配对码。</string>
     <string name="pair_problem_refused">配对码已过期或已被使用。请在电脑上显示新的配对码后重新扫描。</string>
     <string name="pair_problem_title">无法配对</string>
-    <string name="pair_problem_unreachable">无法连接电脑。请确认电脑上的 Margent 正在运行且已开启手机访问，并且两台设备在同一网络中。</string>
+    <string name="pair_problem_unreachable">无法连接电脑。请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。</string>
     <string name="pair_scan_again">扫描新的配对码</string>
 
     <string name="reader_connecting">正在连接“%1$s”…</string>
@@ -46,7 +46,7 @@
     <string name="reader_failed_title">阅读器无法启动</string>
     <string name="reader_identity_body">%1$s 上的电脑提供了不同的身份，因此 Margent 在发送任何内容之前已停止。如果你在那台电脑上重新安装了 Margent，请扫描新的配对码。</string>
     <string name="reader_identity_title">电脑身份已更改</string>
-    <string name="reader_unreachable_body">请确认电脑上的 Margent 正在运行且已开启手机访问，并且两台设备在同一网络中。Margent 会继续尝试连接。</string>
+    <string name="reader_unreachable_body">请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。Margent 会继续尝试连接。</string>
     <string name="reader_unreachable_title">无法连接“%1$s”</string>
 
     <string name="scan_camera_denied">请在“设置”中允许 Margent 使用相机以扫描配对码。</string>

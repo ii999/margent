@@ -8,20 +8,21 @@ import kotlinx.serialization.json.doubleOrNull
 import okhttp3.HttpUrl
 
 /**
- * Canonical HTTPS origin of a desktop's mobile listener: an IPv4 or bracketed IPv6 literal with an
- * explicit port from 1024 to 65535, and no path, query, fragment, or userinfo.
+ * Direct IP origins carry an explicit port. Tunnel origins use a DNS name and implicit HTTPS port.
  */
 data class CanonicalEndpoint(
   val origin: String,
   val bareHost: String,
   val port: Int,
 ) {
+  val tunneled: Boolean get() = port == 443
+
   /** Host formatted for readers and HTTP headers, with brackets around IPv6 literals. */
   val displayHost: String
     get() = if (bareHost.contains(':')) "[$bareHost]" else bareHost
 
   val authority: String
-    get() = "$displayHost:$port"
+    get() = if (tunneled) displayHost else "$displayHost:$port"
 
   val address: InetAddress by lazy { InetAddress.getByName(bareHost) }
 
@@ -39,6 +40,8 @@ data class CanonicalEndpoint(
   }
 
   companion object {
+    private val PUBLIC_ORIGIN =
+      Regex("https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")
     private val ORIGIN_REGEX =
       Regex("^https://(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9a-f:]+]):([1-9]\\d{3,4})$")
     private val IPV4_LITERAL = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
@@ -55,6 +58,9 @@ data class CanonicalEndpoint(
     }
 
     fun parse(text: String): CanonicalEndpoint? {
+      if (text.length <= 261 && PUBLIC_ORIGIN.matches(text)) {
+        return CanonicalEndpoint(text, text.removePrefix("https://"), 443)
+      }
       val match = ORIGIN_REGEX.matchEntire(text) ?: return null
       val hostToken = match.groupValues[1]
       val port = match.groupValues[2].toIntOrNull() ?: return null
@@ -98,7 +104,7 @@ data class CanonicalEndpoint(
 }
 
 /**
- * A version 1 pairing code: the desktop's HTTPS origin, the SHA-256 pin of its TLS public key,
+ * A pairing code: the desktop's HTTPS origin, the SHA-256 pin of its TLS public key,
  * and a single-use secret. `docs/mobile-pairing-protocol.md` describes the encoding.
  */
 data class PairingCode(
@@ -136,9 +142,9 @@ data class PairingCode(
       val version = doubleVal.toInt()
       if (version.toDouble() != doubleVal) return Scan.Invalid
 
-      if (version != MobileVersions.PAIRING) {
+      if (version != MobileVersions.PAIRING && version != MobileVersions.TUNNEL) {
         return Scan.Update(
-          if (version > MobileVersions.PAIRING) UpdateTarget.PHONE else UpdateTarget.DESKTOP,
+          if (version > MobileVersions.TUNNEL) UpdateTarget.PHONE else UpdateTarget.DESKTOP,
         )
       }
 
@@ -150,6 +156,7 @@ data class PairingCode(
         ?: return Scan.Invalid
       if (!isHex64(pin) || !isHex64(secret)) return Scan.Invalid
       val endpoint = CanonicalEndpoint.parse(endpointText) ?: return Scan.Invalid
+      if (endpoint.tunneled != (version == MobileVersions.TUNNEL)) return Scan.Invalid
       return Scan.Pair(PairingCode(endpoint = endpoint, pin = pin, secret = secret))
     }
 

@@ -1,3 +1,4 @@
+/* global window */
 (() => {
     const bridge = window.webkit.messageHandlers.readerSocket;
     let nextID = 0;

@@ -6,15 +6,15 @@ import Security
 /// pairing secret, credential, request body and WebSocket upgrade goes through it, so nothing
 /// reaches a host that does not present the pinned key at the selected address and port.
 nonisolated final class PinnedConnection: Sendable {
-    let endpoint: URL
+    var endpoint: URL { trust.endpoint }
+    var pairingVersion: Int { trust.tunnel == nil ? MobileVersions.pairing : MobileVersions.tunnel }
     let pin: String
     let session: URLSession
     private let trust: PinnedTrust
 
     init(endpoint: URL, pin: String) {
-        self.endpoint = endpoint
         self.pin = pin
-        trust = PinnedTrust(host: endpoint.bareHost ?? "", port: endpoint.port ?? -1, pin: pin)
+        trust = PinnedTrust(endpoint: endpoint, pin: pin)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -24,6 +24,11 @@ nonisolated final class PinnedConnection: Sendable {
         configuration.timeoutIntervalForRequest = 8
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration, delegate: trust, delegateQueue: nil)
+    }
+
+    func prepare() async -> Bool {
+        guard let tunnel = trust.tunnel else { return true }
+        return await tunnel.ready.value
     }
 
     /// Whether `url` names exactly this endpoint, over HTTPS or WSS.
@@ -38,19 +43,21 @@ nonisolated final class PinnedConnection: Sendable {
 
     func invalidate() {
         session.invalidateAndCancel()
+        trust.tunnel?.close()
     }
 }
 
 private nonisolated final class PinnedTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    let host: String
-    let port: Int
+    let tunnel: MobileTunnel?
+    private let direct: URL
+    var endpoint: URL { tunnel?.local ?? direct }
     let pin: String
     private let lock = NSLock()
     private var mismatchCount = 0
 
-    init(host: String, port: Int, pin: String) {
-        self.host = host
-        self.port = port
+    init(endpoint: URL, pin: String) {
+        direct = endpoint
+        tunnel = endpoint.port == nil ? MobileTunnel(remote: endpoint) : nil
         self.pin = pin
     }
 
@@ -60,9 +67,10 @@ private nonisolated final class PinnedTrust: NSObject, URLSessionTaskDelegate, @
         URLSession.AuthChallengeDisposition, URLCredential?
     ) {
         let space = challenge.protectionSpace
+        let selected = endpoint
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              space.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) == host,
-              space.port == port,
+              space.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) == selected.bareHost,
+              space.port == selected.port,
               let trust = space.serverTrust
         else { return (.cancelAuthenticationChallenge, nil) }
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
