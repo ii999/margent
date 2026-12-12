@@ -1,14 +1,21 @@
 package app.margent.android.reader
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Message
 import android.os.SystemClock
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -27,6 +34,13 @@ import app.margent.android.protocol.PinnedConnection
 import app.margent.android.protocol.UpdateTarget
 import app.margent.android.storage.PairedDesktop
 import app.margent.android.storage.ReaderPlaceStore
+import app.margent.android.ui.ActiveChromeSheet
+import app.margent.android.ui.MobileChromeState
+import app.margent.android.ui.MobilePreferences
+import app.margent.android.ui.boolValue
+import app.margent.android.ui.resolveSystemAccentColors
+import app.margent.android.ui.stringValue
+import app.margent.android.ui.toCssHex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +53,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The reader for one paired desktop: its pinned connection, its isolated WebView, and the checks
@@ -70,6 +87,11 @@ class ReaderSession(
     val route: String = "/",
     val localNetworkDenied: Boolean = false,
     val webView: WebView? = null,
+    val chromeState: MobileChromeState? = null,
+    val preferences: MobilePreferences = MobilePreferences(),
+    val readerChromeVisible: Boolean = true,
+    val activeSheet: ActiveChromeSheet? = null,
+    val librarySearchFocused: Boolean = false,
   )
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -86,6 +108,8 @@ class ReaderSession(
   private var retired = false
   private var checkJob: Job? = null
   private var startupJob: Job? = null
+  private var chromeAutoHideJob: Job? = null
+  private var activeReaderKey: String? = null
   private var lastInsets: InsetsPx? = null
 
   data class InsetsPx(val top: Int, val right: Int, val bottom: Int, val left: Int)
@@ -146,6 +170,151 @@ class ReaderSession(
 
   fun navigateLibrary() {
     transport?.sendNavigateLibrary()
+  }
+
+  fun dispatchAction(action: JsonObject) {
+    if (retired) return
+    transport?.sendDispatchAction(action)
+  }
+
+  fun applyPreferences(changes: JsonObject) {
+    if (retired) return
+    _state.update { it.copy(preferences = it.preferences.withApplied(changes)) }
+    transport?.sendApplyPreferences(changes)
+  }
+
+  fun setActiveSheet(sheet: ActiveChromeSheet?) {
+    if (retired) return
+    val previous = _state.value.activeSheet
+    _state.update { it.copy(activeSheet = sheet) }
+    if (sheet != null) {
+      cancelReaderChromeAutoHide()
+    } else if (
+      previous != null &&
+      _state.value.chromeState is MobileChromeState.Reader &&
+      _state.value.readerChromeVisible
+    ) {
+      keepReaderChromeAlive(SHEET_CLOSE_HIDE_MS)
+    }
+  }
+
+  fun setLibrarySearchFocused(focused: Boolean) {
+    if (retired) return
+    _state.update { it.copy(librarySearchFocused = focused) }
+  }
+
+  fun clearLibrarySearch() {
+    if (retired) return
+    _state.update { current ->
+      val updatedChrome = when (val cs = current.chromeState) {
+        is MobileChromeState.Library -> cs.copy(state = cs.state.copy(search = ""))
+        else -> cs
+      }
+      current.copy(librarySearchFocused = false, chromeState = updatedChrome)
+    }
+    dispatchAction(
+      buildJsonObject {
+        put("type", "setLibrarySearch")
+        put("query", "")
+      },
+    )
+  }
+
+  fun toggleReaderChrome() {
+    if (retired) return
+    cancelReaderChromeAutoHide()
+    if (_state.value.readerChromeVisible) {
+      _state.update { it.copy(readerChromeVisible = false) }
+    } else {
+      _state.update { it.copy(readerChromeVisible = true) }
+      scheduleReaderChromeAutoHide(INTERACTIVE_HIDE_MS)
+    }
+  }
+
+  fun hideReaderChrome() {
+    if (retired) return
+    cancelReaderChromeAutoHide()
+    if (_state.value.readerChromeVisible) {
+      _state.update { it.copy(readerChromeVisible = false) }
+    }
+  }
+
+  fun keepReaderChromeAlive(delayMs: Long = INTERACTIVE_HIDE_MS) {
+    if (retired) return
+    _state.update { it.copy(readerChromeVisible = true) }
+    scheduleReaderChromeAutoHide(delayMs)
+  }
+
+  fun cancelReaderChromeAutoHide() {
+    chromeAutoHideJob?.cancel()
+    chromeAutoHideJob = null
+  }
+
+  private fun scheduleReaderChromeAutoHide(delayMs: Long) {
+    cancelReaderChromeAutoHide()
+    val accessibility = appContext.getSystemService(AccessibilityManager::class.java)
+    if (accessibility?.isTouchExplorationEnabled == true) return
+    val timeout = accessibility?.getRecommendedTimeoutMillis(
+      delayMs.toInt(),
+      AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or
+        AccessibilityManager.FLAG_CONTENT_ICONS,
+    )?.toLong() ?: delayMs
+    chromeAutoHideJob = scope.launch {
+      delay(timeout)
+      if (retired) return@launch
+      val current = _state.value
+      val reader = current.chromeState as? MobileChromeState.Reader ?: return@launch
+      if (!reader.state.overlayOpen && current.activeSheet == null) {
+        _state.update { it.copy(readerChromeVisible = false) }
+      }
+    }
+  }
+
+  private fun handleChromeMessage(payload: JsonObject) {
+    if (retired) return
+    when (payload.stringValue("event")) {
+      "toggleReaderChrome" -> {
+        toggleReaderChrome()
+        return
+      }
+      "hideReaderChrome" -> {
+        hideReaderChrome()
+        return
+      }
+    }
+    val nextState = MobileChromeState.parse(payload) ?: return
+    val previousOverlayOpen = _state.value.chromeState?.overlayOpen == true
+    val prefDict = payload["preferences"] as? JsonObject
+    _state.update { current ->
+      current.copy(
+        chromeState = nextState,
+        preferences = if (prefDict != null) current.preferences.withApplied(prefDict) else current.preferences,
+        activeSheet = if (nextState.overlayOpen) null else current.activeSheet,
+      )
+    }
+    when (nextState) {
+      is MobileChromeState.Library -> {
+        cancelReaderChromeAutoHide()
+        activeReaderKey = null
+        _state.update { it.copy(readerChromeVisible = true) }
+      }
+      is MobileChromeState.Reader -> {
+        val reader = nextState.state
+        if (reader.overlayOpen) {
+          cancelReaderChromeAutoHide()
+        } else if (reader.ready) {
+          val routeKey = _state.value.route.takeIf { it.startsWith("/read/") } ?: reader.title
+          val key = routeKey.ifEmpty { "__ready__" }
+          if (activeReaderKey != key) {
+            activeReaderKey = key
+            _state.update { it.copy(readerChromeVisible = true) }
+            scheduleReaderChromeAutoHide(INITIAL_OPEN_HIDE_MS)
+          } else if (previousOverlayOpen && _state.value.readerChromeVisible) {
+            scheduleReaderChromeAutoHide(SHEET_CLOSE_HIDE_MS)
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -265,12 +434,38 @@ class ReaderSession(
           _state.update { it.copy(route = route, hasModal = hasModal) }
         }
       },
+      onChromeMessage = { payload ->
+        scope.launch(Dispatchers.Main.immediate) { handleChromeMessage(payload) }
+      },
+      onHello = {
+        scope.launch(Dispatchers.Main.immediate) {
+          if (retired) return@launch
+          resolveSystemAccentColors(appContext)?.let { (light, dark) ->
+            transport?.sendSystemAccent(light.toCssHex(), dark.toCssHex())
+          }
+          lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
+        }
+      },
+      onCopyText = { text ->
+        scope.launch(Dispatchers.Main.immediate) {
+          if (retired) return@launch
+          val clipboard = appContext.getSystemService(ClipboardManager::class.java)
+          clipboard?.setPrimaryClip(ClipData.newPlainText("Margent", text))
+        }
+      },
     )
 
     val contextWrapper = MutableContextWrapper(appContext)
     webViewContext = contextWrapper
 
-    val view = WebView(contextWrapper).apply {
+    val view = ReaderWebView(
+      context = contextWrapper,
+      shouldSuppressSystemSelectionMenu = {
+        val current = _state.value
+        val reader = (current.chromeState as? MobileChromeState.Reader)?.state
+        reader != null && !reader.readOnly && !current.hasModal
+      },
+    ).apply {
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -466,13 +661,25 @@ class ReaderSession(
 
   private fun reloadAfter(next: Phase) {
     tearDownWebView()
-    _state.update { it.copy(phase = next, hasModal = false, route = "/") }
+    _state.update {
+      it.copy(
+        phase = next,
+        hasModal = false,
+        route = "/",
+        chromeState = null,
+        readerChromeVisible = true,
+        activeSheet = null,
+        librarySearchFocused = false,
+      )
+    }
     start()
   }
 
   private fun tearDownWebView() {
     startupJob?.cancel()
     startupJob = null
+    cancelReaderChromeAutoHide()
+    activeReaderKey = null
     transport?.invalidate()
     transport = null
     webViewContext?.baseContext = appContext
@@ -508,6 +715,9 @@ class ReaderSession(
     const val SAVE_BOUND_MS = 3_000L
     private const val STARTUP_BOUND_MS = 20_000L
     private const val RETRY_DELAY_MS = 3_000L
+    private const val INITIAL_OPEN_HIDE_MS = 1_500L
+    private const val INTERACTIVE_HIDE_MS = 5_500L
+    private const val SHEET_CLOSE_HIDE_MS = 3_500L
 
     private val FailClosedWebViewClient = object : WebViewClient() {
       override fun shouldInterceptRequest(
@@ -536,5 +746,77 @@ class ReaderSession(
       }
       runCatching { WebStorage.getInstance().deleteAllData() }
     }
+  }
+}
+
+/**
+ * Custom [WebView] that suppresses Android's duplicate floating text-selection toolbar (`Copy /
+ * Share / Translate`) while reading a writable document where Margent's own `SelectionPill` owns
+ * selection actions, keeping the native touch drag handles active. Selections inside editable
+ * inputs (`Cut / Paste`) or read-only documents retain the native system menu untouched.
+ */
+private class ReaderWebView(
+  context: Context,
+  private val shouldSuppressSystemSelectionMenu: () -> Boolean,
+) : WebView(context) {
+  override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+    if (callback == null || type != ActionMode.TYPE_FLOATING) {
+      return super.startActionMode(callback, type)
+    }
+    var suppressMenu = false
+    val wrapped = object : ActionMode.Callback2() {
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        val created = callback.onCreateActionMode(mode, menu)
+        if (!created) return false
+        suppressMenu = !hasEditableActions(menu) && shouldSuppressSystemSelectionMenu()
+        if (suppressMenu) {
+          menu.clear()
+        }
+        return true
+      }
+
+      override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+        val prepared = callback.onPrepareActionMode(mode, menu)
+        if (hasEditableActions(menu)) {
+          suppressMenu = false
+          return prepared
+        }
+        suppressMenu = shouldSuppressSystemSelectionMenu()
+        if (suppressMenu) {
+          menu.clear()
+          return true
+        }
+        return prepared
+      }
+
+      override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean =
+        callback.onActionItemClicked(mode, item)
+
+      override fun onDestroyActionMode(mode: ActionMode) {
+        suppressMenu = false
+        callback.onDestroyActionMode(mode)
+      }
+
+      override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+        if (callback is ActionMode.Callback2) {
+          callback.onGetContentRect(mode, view, outRect)
+        } else {
+          super.onGetContentRect(mode, view, outRect)
+        }
+      }
+    }
+    return super.startActionMode(wrapped, type)
+  }
+
+  private fun hasEditableActions(menu: Menu): Boolean {
+    if (
+      menu.findItem(android.R.id.paste) != null ||
+      menu.findItem(android.R.id.cut) != null ||
+      menu.findItem(android.R.id.pasteAsPlainText) != null ||
+      menu.findItem(android.R.id.replaceText) != null
+    ) {
+      return true
+    }
+    return false
   }
 }

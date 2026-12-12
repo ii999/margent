@@ -67,7 +67,7 @@ export function ReadingFindDialog({
       ref={dialog}
       popover="auto"
       aria-labelledby={titleId}
-      className="margent-find-dialog fixed inset-auto top-[max(3.75rem,calc(env(safe-area-inset-top,0px)+3.5rem))] right-[max(1rem,calc(env(safe-area-inset-right,0px)+1rem))] z-50 m-0 max-h-[min(72dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5rem),560px)] overflow-hidden rounded-[20px] border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)] max-sm:left-[max(1rem,calc(env(safe-area-inset-left,0px)+1rem))] max-sm:w-auto sm:w-[min(430px,calc(100vw-24px))] [&:is(:popover-open,[open])]:flex [&:is(:popover-open,[open])]:flex-col"
+      className="margent-find-dialog fixed inset-auto top-[max(3.75rem,calc(var(--safe-area-top)+3.5rem))] right-[max(1rem,calc(var(--safe-area-right)+1rem))] z-50 m-0 max-h-[min(72dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-5rem),560px)] overflow-hidden rounded-[20px] border border-line-strong bg-surface p-0 text-ink shadow-[var(--shadow)] max-sm:left-[max(1rem,calc(var(--safe-area-left)+1rem))] max-sm:w-auto sm:w-[min(430px,calc(100vw-24px))] [&:is(:popover-open,[open])]:flex [&:is(:popover-open,[open])]:flex-col"
       onToggle={(event) => {
         if (event.newState === "closed") onClose();
       }}

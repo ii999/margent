@@ -2,6 +2,7 @@ import type { Anchor } from "@margent/document";
 import { SELECTION_ACTIONS, type Action, type ConversationSeed } from "@margent/protocol";
 import {
   ChevronDownIcon,
+  CopyIcon,
   HighlighterIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
@@ -54,7 +55,7 @@ function clampPosition(
   const width = element.offsetWidth;
   const height = element.offsetHeight;
   const margin = 10;
-  const topClearance = shell.usesWindowsChrome ? margin : 58;
+  const topClearance = shell.usesWindowsChrome || shell.usesIOSChrome ? margin : 58;
   const maxLeft = Math.max(margin, bounds.width - width - margin);
   const maxTop = Math.max(topClearance, bounds.height - height - margin);
   if (anchor === undefined) {
@@ -63,6 +64,11 @@ function clampPosition(
       top: Math.max(topClearance, bounds.height - height - 20),
     };
   }
+  const coarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const belowGap = coarsePointer ? 26 : 10;
   const localLeft = anchor.left - bounds.originLeft;
   const localRight = anchor.right - bounds.originLeft;
   const localTop = anchor.top - bounds.originTop;
@@ -70,7 +76,7 @@ function clampPosition(
   const centerX = (localLeft + localRight) / 2;
   const left = Math.max(margin, Math.min(centerX - width / 2, maxLeft));
   const above = localTop - height - 10;
-  const below = localBottom + 10;
+  const below = localBottom + belowGap;
   const preferred =
     above >= topClearance ? above : below + height + margin <= bounds.height ? below : above;
   const top = Math.max(topClearance, Math.min(preferred, maxTop));
@@ -264,14 +270,24 @@ export function SelectionPill({
         event.preventDefault();
       }}
     >
-      <GlassPill className="flex-wrap gap-1 p-1.5">
+      <GlassPill
+        className={
+          compact
+            ? "max-w-full flex-nowrap gap-0.5 overflow-x-auto p-1.5 scrollbar-hidden"
+            : "flex-wrap gap-1 p-1.5"
+        }
+      >
         {firstSelectionAction}
         {selection !== undefined && (
           <>
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+              className={
+                compact
+                  ? "h-8 shrink-0 gap-1 rounded-full px-2 text-[12px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+                  : "h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+              }
               onClick={() => {
                 onHighlight(selection.anchor);
               }}
@@ -282,7 +298,11 @@ export function SelectionPill({
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+              className={
+                compact
+                  ? "h-8 shrink-0 gap-1 rounded-full px-2 text-[12px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+                  : "h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink hover:bg-reader-tint/70 hover:text-reader"
+              }
               onClick={() => {
                 onAddNote(selection.anchor);
               }}
@@ -301,7 +321,7 @@ export function SelectionPill({
                       <Button
                         variant="prominent"
                         size="sm"
-                        className="group h-8 rounded-full px-2.5 text-[12.5px]"
+                        className="group h-8 shrink-0 gap-1 rounded-full px-2.5 text-[12px]"
                       >
                         {actionLabel(t, selectionActions.default)}
                         <ChevronDownIcon className="size-3.5 transition-transform duration-150 group-data-[state=open]:rotate-180" />
@@ -324,7 +344,7 @@ export function SelectionPill({
                   <Button
                     variant="prominent"
                     size="sm"
-                    className="h-8 rounded-full px-2.5 text-[12.5px]"
+                    className="h-8 shrink-0 rounded-full px-2.5 text-[12px]"
                     onClick={() => {
                       onAgentAction(selectionActions.default);
                     }}
@@ -336,7 +356,7 @@ export function SelectionPill({
                 <Button
                   variant="inset"
                   size="sm"
-                  className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                  className="h-8 shrink-0 gap-1 rounded-full px-2 text-[12px] font-medium text-ink"
                   onClick={() => {
                     onOpenAsk(selection.anchor);
                   }}
@@ -345,13 +365,30 @@ export function SelectionPill({
                   {t("chat.ask")}
                 </Button>
 
+                {shell.usesAndroidChrome && (
+                  <Button
+                    variant="inset"
+                    size="icon"
+                    className="size-8 shrink-0 rounded-full text-ink"
+                    aria-label={t("action.copy")}
+                    title={t("action.copy")}
+                    onClick={() => {
+                      void shell.copyText(selection.text);
+                      window.getSelection()?.removeAllRanges();
+                      onClearSelection();
+                    }}
+                  >
+                    <CopyIcon className="size-3.5" aria-hidden="true" />
+                  </Button>
+                )}
+
                 {hasCompactOverflow && (
                   <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="inset"
                         size="icon"
-                        className="size-8 rounded-full text-ink"
+                        className="size-8 shrink-0 rounded-full text-ink"
                         aria-label={t("patch.moreActions")}
                         title={t("patch.moreActions")}
                       >
@@ -430,6 +467,22 @@ export function SelectionPill({
                   >
                     <SlidersHorizontalIcon className="size-3.5 text-agent" aria-hidden="true" />
                     {t("rules.make")}
+                  </Button>
+                )}
+
+                {shell.usesAndroidChrome && (
+                  <Button
+                    variant="inset"
+                    size="sm"
+                    className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                    onClick={() => {
+                      void shell.copyText(selection.text);
+                      window.getSelection()?.removeAllRanges();
+                      onClearSelection();
+                    }}
+                  >
+                    <CopyIcon className="size-3.5" aria-hidden="true" />
+                    {t("action.copy")}
                   </Button>
                 )}
               </>

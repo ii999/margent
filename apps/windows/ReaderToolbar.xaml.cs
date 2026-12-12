@@ -83,6 +83,14 @@ public sealed partial class ReaderToolbar : UserControl
         ToolTipService.SetToolTip(SettingsButton, strings.SettingsTooltip);
         AutomationProperties.SetName(SettingsButton, strings.Settings);
 
+        ToolTipService.SetToolTip(MoreTools, strings.MoreActions);
+        AutomationProperties.SetName(MoreTools, strings.MoreActions);
+        MorePatches.Text = strings.Patches;
+        MoreRules.Text = strings.Rules;
+        MoreVersions.Text = strings.Versions;
+        MoreCommands.Text = strings.CommandPalette;
+        MoreSettings.Text = strings.Settings;
+
         // Appearance flyout
         AppearanceTitle.Text = strings.Appearance;
         ResetButton.Content = strings.ResetTypography;
@@ -157,8 +165,10 @@ public sealed partial class ReaderToolbar : UserControl
         ContentsIcon.Glyph = state.IsFileSet ? "\uE8B7" : "\uE8FD";
         var contentsLabel = state.IsFileSet ? _strings.Files : _strings.Contents;
         AutomationProperties.SetName(Contents, contentsLabel);
+        ToolTipService.SetToolTip(Contents, state.IsFileSet ? contentsLabel : _strings.ContentsTooltip);
 
         Mode.IsEnabled = state.Ready;
+        PageTurnRow.Visibility = state.View == "pages" ? Visibility.Visible : Visibility.Collapsed;
         ModeIcon.Glyph = state.View == "pages" ? "\uE736" : "\uE8A5";
         ModeText.Text = !state.Ready ? _strings.ReadingMode : state.View == "pages" ? _strings.ModePages : _strings.ModeScroll;
 
@@ -184,6 +194,9 @@ public sealed partial class ReaderToolbar : UserControl
             ToolTipService.SetToolTip(DetachedButton, _strings.DetachedPatchesTooltip(state.DetachedCount));
         }
 
+        MorePatches.Text = state.PatchCount > 0 ? $"{_strings.Patches} ({state.PatchCount})" : _strings.Patches;
+        MoreRules.Text = state.RuleCount > 0 ? $"{_strings.Rules} ({state.RuleCount})" : _strings.Rules;
+        MoreRules.Visibility = state.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
         PatchesDot.Visibility = state.PatchCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         RulesButton.Visibility = state.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -267,9 +280,12 @@ public sealed partial class ReaderToolbar : UserControl
         var compact = _toolbarWidth > 0 && _toolbarWidth < 920;
         var veryCompact = _toolbarWidth > 0 && _toolbarWidth < 770;
 
+        FolioGroup.Visibility = ToolsGroup.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        MoreTools.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        Mode.Visibility = veryCompact ? Visibility.Collapsed : Visibility.Visible;
         LibraryButtonText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ModeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        DetachedText.Visibility = veryCompact ? Visibility.Collapsed : Visibility.Visible;
+        DetachedText.Visibility = _toolbarWidth < 1100 ? Visibility.Collapsed : Visibility.Visible;
         Authors.Visibility = _hasAuthors && !veryCompact ? Visibility.Visible : Visibility.Collapsed;
         LeftZone.Spacing = veryCompact ? 1 : 3;
         RightZone.Spacing = veryCompact ? 1 : 3;

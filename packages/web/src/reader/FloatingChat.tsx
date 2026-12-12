@@ -1,12 +1,13 @@
 import type { ComposedDocument, PatchLayer } from "@margent/document";
 import type { ConversationSummary } from "@margent/protocol";
 import { ArrowLeftIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassSurface } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
+import { shell } from "../shell.js";
 import { Composer } from "./Conversations.js";
 
 /**
@@ -51,6 +52,24 @@ export function FloatingChat({
 }) {
   const t = useT();
   const compact = useCompactLayout();
+  const mobileChrome = shell.usesIOSChrome;
+
+  useEffect(() => {
+    if (!open || !shell.isMobileClient) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        if (document.querySelector('[aria-modal="true"], dialog[open], [popover]:popover-open')) {
+          return;
+        }
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -70,9 +89,11 @@ export function FloatingChat({
         <div
           className={cn(
             "flex w-full flex-col",
-            abovePageFoot
-              ? "max-h-[min(560px,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-144px))]"
-              : "max-h-[min(600px,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-104px))]",
+            mobileChrome
+              ? "max-h-[min(600px,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-48px))]"
+              : abovePageFoot
+                ? "max-h-[min(560px,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-144px))]"
+                : "max-h-[min(600px,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-104px))]",
           )}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 px-1 pb-2">

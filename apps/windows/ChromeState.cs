@@ -9,19 +9,22 @@ public sealed record LibraryRow(string Id, string Title, string Detail, string K
     internal string Size { get; init; } = "medium";
     public double CoverWidth => Size switch { "small" => 104, "large" => 160, _ => 132 };
     public double CoverHeight => CoverWidth * 1.5;
-    public double TileWidth => CoverWidth + 32;
-    public double ShelfHeight => CoverHeight + 16;
-    public double TileHeight => ShelfHeight + 64;
+    public string MenuLabel { get; init; } = "";
+    public string Caption => $"{Title}\n{Detail}";
+    public double ShelfHeight => CoverHeight + 4;
+    public double TileHeight => ShelfHeight + 86;
     public double CoverFontSize => Size switch { "small" => 13, "large" => 17, _ => 15 };
+    public string Initial => System.Globalization.StringInfo.GetNextTextElement(Title.TrimStart());
     public double ThumbnailWidth => Size switch { "small" => 32, "large" => 48, _ => 40 };
     public double ThumbnailHeight => ThumbnailWidth * 1.5;
-    public bool HasCover => !string.IsNullOrEmpty(CoverPath);
     public SolidColorBrush CoverFill => new(WindowsPalette.ParseHex(CoverColor));
-    public SolidColorBrush CoverLightFill => new(WindowsPalette.Mix(WindowsPalette.ParseHex(CoverColor), WindowsPalette.ParseHex("#FFFFFF"), 0.86));
-    public SolidColorBrush CoverDarkFill => new(WindowsPalette.Mix(WindowsPalette.ParseHex(CoverColor), WindowsPalette.ParseHex("#000000"), 0.76));
 }
 
-public sealed record LibraryNotice(int Id, string Text, bool CanDismiss);
+public sealed record LibraryNotice(int Id, string Text, bool CanDismiss)
+{
+    public string DismissLabel { get; init; } = "";
+    public Visibility DismissVisibility => CanDismiss ? Visibility.Visible : Visibility.Collapsed;
+}
 
 internal sealed record LibraryChrome(
     bool ShowWebDialog, bool SettingsOpen, string Filter, string Search, string Layout, string Size, string Sort,

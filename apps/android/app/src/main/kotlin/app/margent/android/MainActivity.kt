@@ -19,6 +19,7 @@ import app.margent.android.reader.ReaderSession
 import app.margent.android.reader.ReaderTransport
 import app.margent.android.ui.AppViewModel
 import app.margent.android.ui.MargentRoot
+import app.margent.android.ui.MobileChromeState
 import app.margent.android.ui.theme.MargentTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -32,11 +33,18 @@ class MainActivity : ComponentActivity() {
         ui.scanning -> viewModel.showScanner(false)
         ui.showingComputers -> viewModel.showComputers(false)
         ui.session != null -> {
-          val readerState = ui.session.state.value
+          val session = ui.session
+          val readerState = session.state.value
           if (readerState.phase == ReaderSession.Phase.Live) {
+            val libraryState = (readerState.chromeState as? MobileChromeState.Library)?.state
             when {
-              readerState.hasModal -> ui.session.dismissModal()
-              readerState.route.startsWith("/read/") -> ui.session.navigateLibrary()
+              readerState.activeSheet != null -> session.setActiveSheet(null)
+              readerState.hasModal || readerState.chromeState?.overlayOpen == true ->
+                session.dismissModal()
+              readerState.librarySearchFocused || !libraryState?.search.isNullOrEmpty() ->
+                session.clearLibrarySearch()
+              readerState.route.startsWith("/read/") ||
+                readerState.chromeState is MobileChromeState.Reader -> session.navigateLibrary()
             }
           }
         }
@@ -71,22 +79,28 @@ class MainActivity : ComponentActivity() {
         val systemDark = isSystemInDarkTheme()
 
         // Keep predictive back enabled synchronously only when an in-app back destination is visible.
+        val librarySearchActive =
+          readerState.librarySearchFocused ||
+            !(readerState.chromeState as? MobileChromeState.Library)?.state?.search.isNullOrEmpty()
+        val hasReaderDestination =
+          readerState.activeSheet != null ||
+            readerState.hasModal ||
+            readerState.chromeState?.overlayOpen == true ||
+            librarySearchActive ||
+            readerState.route.startsWith("/read/") ||
+            readerState.chromeState is MobileChromeState.Reader
+
         LaunchedEffect(
           ui.scanning,
           ui.showingComputers,
           session,
           readerState.phase,
-          readerState.hasModal,
-          readerState.route,
+          hasReaderDestination,
         ) {
           backCallback.isEnabled =
             ui.scanning ||
               ui.showingComputers ||
-              (
-                session != null &&
-                  readerState.phase == ReaderSession.Phase.Live &&
-                  (readerState.hasModal || readerState.route.startsWith("/read/"))
-                )
+              (session != null && readerState.phase == ReaderSession.Phase.Live && hasReaderDestination)
         }
 
         // Sync status bar and navigation bar icon contrast to the reader's published paper color.

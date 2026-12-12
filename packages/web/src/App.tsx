@@ -127,7 +127,7 @@ export function App() {
         action.type === "openFind" &&
         !document.querySelector('[aria-modal="true"], dialog:modal')
       )
-        openFind();
+        openFind(action.query);
     });
     return () => {
       window.removeEventListener("keydown", keyDown);
@@ -221,7 +221,8 @@ export function App() {
     if (shell.usesWindowsChrome) document.documentElement.dataset["windowsReader"] = "";
     if (shell.isMobileClient) document.documentElement.dataset["mobileClient"] = "";
     if (shell.usesIOSChrome) document.documentElement.dataset["iosChrome"] = "";
-    applyTypographyToRoot(document.documentElement, preferences, shell.usesWindowsChrome);
+    if (shell.usesAndroidChrome) document.documentElement.dataset["androidClient"] = "";
+    applyTypographyToRoot(document.documentElement, preferences, shell);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";
@@ -249,8 +250,8 @@ export function App() {
         <div
           className={
             shell.usesIOSChrome
-              ? "pointer-events-none fixed inset-x-4 bottom-[max(4.5rem,calc(env(safe-area-inset-bottom)+3.75rem))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
-              : "pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
+              ? "pointer-events-none fixed inset-x-4 bottom-[max(4.5rem,calc(var(--safe-area-bottom)+3.75rem))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
+              : "pointer-events-none fixed inset-x-4 bottom-[max(1rem,var(--safe-area-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
           }
         >
           <ConnectionNotice state={connectionState} />

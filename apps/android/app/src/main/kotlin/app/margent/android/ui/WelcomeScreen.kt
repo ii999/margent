@@ -1,24 +1,52 @@
 package app.margent.android.ui
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -31,28 +59,30 @@ import app.margent.android.R
 fun WelcomeScreen(
   pairing: Boolean,
   onPair: () -> Unit,
+  onPaste: (String) -> Unit,
 ) {
-  Surface(
-    modifier = Modifier.fillMaxSize(),
-    color = MaterialTheme.colorScheme.background,
-  ) {
-    Column(
+  val context = LocalContext.current
+  var emptyClipboard by remember { mutableStateOf(false) }
+  Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
-        .systemBarsPadding()
-        .padding(horizontal = 28.dp, vertical = 24.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
+        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+      contentAlignment = Alignment.Center,
     ) {
-      Spacer(modifier = Modifier.weight(1f))
+      val compact = maxHeight < 640.dp
       Column(
+        modifier = Modifier
+          .widthIn(max = 440.dp)
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+        Image(
+          painter = painterResource(R.drawable.library_books),
           contentDescription = null,
-          modifier = Modifier.size(56.dp),
-          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.width(if (compact) 148.dp else 220.dp),
         )
         Text(
           text = stringResource(R.string.app_name),
@@ -60,40 +90,85 @@ fun WelcomeScreen(
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
           ),
+          modifier = Modifier.padding(top = 14.dp),
         )
         Text(
           text = stringResource(R.string.welcome_body),
           style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center,
-          modifier = Modifier.widthIn(max = 340.dp),
+          modifier = Modifier.widthIn(max = 340.dp).padding(top = 10.dp),
         )
-      }
-      Spacer(modifier = Modifier.weight(1f))
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.widthIn(max = 340.dp),
-      ) {
-        Button(
-          onClick = onPair,
-          enabled = !pairing,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp),
+        Surface(
+          modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 20.dp else 32.dp),
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
+            SetupStep(Icons.Outlined.Wifi, stringResource(R.string.welcome_network))
+            SetupStep(Icons.Outlined.Computer, stringResource(R.string.welcome_footer))
+          }
+        }
+        Button(
+          onClick = {
+            emptyClipboard = false
+            onPair()
+          },
+          enabled = !pairing,
+          shape = CircleShape,
+          modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 54.dp),
+        ) {
+          Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(21.dp))
+          Spacer(Modifier.width(10.dp))
           Text(
-            text = stringResource(R.string.desktops_pair),
-            style = MaterialTheme.typography.titleMedium,
+            text = stringResource(R.string.welcome_scan),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
           )
         }
-        Text(
-          text = stringResource(R.string.welcome_footer),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-        )
+        TextButton(
+          onClick = {
+            val code = clipboardPairingCode(context)
+            emptyClipboard = code == null
+            if (code != null) onPaste(code)
+          },
+          enabled = !pairing,
+          modifier = Modifier.padding(top = 6.dp),
+        ) {
+          Text(stringResource(R.string.welcome_paste))
+        }
+        if (emptyClipboard) {
+          Text(
+            text = stringResource(R.string.scan_empty_clipboard),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+          )
+        }
       }
     }
   }
+}
+
+@Composable
+private fun SetupStep(icon: ImageVector, text: String) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+    Text(text, style = MaterialTheme.typography.bodyMedium)
+  }
+}
+
+// Read plain text only on explicit paste. A URI on the clipboard is not a pairing code.
+internal fun clipboardPairingCode(context: Context): String? {
+  val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
+  if (clip.itemCount == 0) return null
+  return clip.getItemAt(0).text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
 }

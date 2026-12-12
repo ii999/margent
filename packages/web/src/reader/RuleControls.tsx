@@ -430,7 +430,7 @@ export function MakeRulePanel({
   const body = (
     <div className="grid w-full gap-2.5">
       <strong className="px-0.5 text-[13.5px] font-semibold text-ink">{t("rules.make")}</strong>
-      <div className="max-h-[min(64dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-152px),500px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
+      <div className="max-h-[min(64dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-152px),500px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-3">
         <RuleForm
           options={options}
           submitLabel={t("rules.preview")}

@@ -66,6 +66,10 @@ test("Windows native library and reader receive snapshots and drive the shared r
     rows: [{ id: sourceId, coverColor: expect.stringMatching(/^#[\da-f]{6}$/iu) }],
   });
   await expect(page.getByRole("link", { name: "A fixed chapter" })).toHaveCount(0);
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "openFind", query: "中文" }));
+  await expect(page.getByRole("searchbox")).toHaveValue("中文");
+  await page.keyboard.press("Escape");
+  await expect.poll(snapshot).toMatchObject({ showWebDialog: false });
   await page.evaluate(() => window.margent?.dispatchAction({ type: "openLibrarySettings" }));
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();

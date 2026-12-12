@@ -12,6 +12,10 @@
  *   UIGlassEffect and `glisse` (`--glass-*`, `--lg-*`).
  */
 :root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -756,8 +760,7 @@ body,
  */
 :root[data-mobile-client] #root {
   position: fixed;
-  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  inset: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
   height: auto;
   transform: translateZ(0);
 }
@@ -907,6 +910,14 @@ body {
   display: inline-block;
   max-width: 100%;
   height: auto;
+}
+
+/* Transparent title pages and line drawings often assume a white page behind the ink. */
+:root:is([data-windows-reader], [data-android-client]):is([data-theme="dark"], [data-theme="oled"])
+  .doc
+  figure
+  img {
+  background-color: #faf8f3;
 }
 
 .doc figcaption {
@@ -2316,6 +2327,144 @@ body {
   --lg-gain: 0.96;
 }
 
+/* On mobile WebViews, bypass SVG url() displacement filters inside backdrop-filter so the mobile
+   GPU compositor always applies hardware-accelerated blur with high-contrast surface legibility. */
+:root[data-mobile-client] :is(.lg-glass.margent-glass-pill, .lg-glass.margent-glass-surface) {
+  --lg-glass: color-mix(in oklab, var(--surface) 90%, transparent);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) var(--lg-finish);
+  backdrop-filter: blur(var(--lg-blur, 22px)) var(--lg-finish);
+}
+
+/*
+ * Android WebView surface & 120Hz motion calibration:
+ * - Replace heavy full-screen backdrop-filter blur and SVG displacement/grain filters with crisp,
+ *   high-opacity elevated surfaces so floating bars, sheets, and dialogs stay clearly legible over
+ *   prose and animate strictly on the GPU compositor without dropping frames.
+ */
+:root[data-android-client] {
+  --android-surface-bg: rgb(255 255 255 / 97%);
+  --android-surface-border: rgb(30 28 25 / 16%);
+  --android-surface-shadow: 0 10px 28px rgb(34 26 12 / 16%), 0 2px 6px rgb(34 26 12 / 9%);
+  --scrim: rgb(24 20 15 / 42%);
+}
+
+:root[data-android-client][data-theme="sepia"] {
+  --android-surface-bg: rgb(252 247 236 / 97%);
+  --android-surface-border: rgb(52 42 30 / 20%);
+  --android-surface-shadow: 0 10px 28px rgb(52 38 14 / 18%), 0 2px 6px rgb(52 38 14 / 10%);
+  --scrim: rgb(36 28 16 / 44%);
+}
+
+:root[data-android-client][data-theme="dark"] {
+  --android-surface-bg: rgb(42 40 36 / 97%);
+  --android-surface-border: rgb(234 229 220 / 20%);
+  --android-surface-shadow: 0 12px 32px rgb(0 0 0 / 56%), 0 2px 8px rgb(0 0 0 / 34%);
+  --scrim: rgb(0 0 0 / 60%);
+}
+
+:root[data-android-client][data-theme="oled"] {
+  --android-surface-bg: rgb(26 26 24 / 98%);
+  --android-surface-border: rgb(255 255 255 / 22%);
+  --android-surface-shadow: 0 12px 34px rgb(0 0 0 / 72%), 0 2px 8px rgb(0 0 0 / 48%);
+  --scrim: rgb(0 0 0 / 68%);
+}
+
+:root[data-android-client] .paper-canvas::before {
+  display: none;
+}
+
+:root[data-android-client] .margent-android-pill,
+:root[data-android-client] .margent-android-surface {
+  color: var(--ink);
+  background: var(--android-surface-bg);
+  border: 1px solid var(--android-surface-border);
+  box-shadow: var(--android-surface-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-android-client] .glass-pill,
+:root[data-android-client] .glass-surface,
+:root[data-android-client] .margent-menu-content,
+:root[data-android-client] .margent-select-content,
+:root[data-android-client] .margent-dialog-content,
+:root[data-android-client] .margent-find-dialog {
+  color: var(--ink);
+  background: var(--android-surface-bg);
+  border-color: var(--android-surface-border);
+  box-shadow: var(--android-surface-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-android-client] .margent-dialog-overlay {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-android-client]
+  :is(.margent-dialog-content, .margent-selection-pill, .margent-menu-content) {
+  will-change: transform, opacity;
+}
+
+/* Keep text legible over busy covers and put results within reach above the keyboard. */
+:root[data-android-client] .margent-find-dialog {
+  background: var(--surface);
+  top: calc(var(--safe-area-top) + 12px);
+  max-height: min(660px, calc(100dvh - var(--safe-area-top) - var(--safe-area-bottom) - 24px));
+}
+
+:root[data-android-client] .margent-find-dialog::backdrop {
+  background: rgb(12 12 10 / 22%);
+}
+
+:root[data-android-client] .find-dialog-header input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* Keep the first line clear of the toolbar without reflowing when the controls disappear. */
+@media (min-height: 540px) {
+  :root[data-android-client] .reader-page {
+    padding-top: 68px;
+  }
+}
+
+/* The native Android search bar floats over the bottom edge of the shelf. */
+:root[data-android-client] main:has(ul[data-layout]) {
+  padding-top: 80px;
+  scroll-padding-block: 80px 92px;
+}
+
+:root[data-android-client] .source-card-menu-trigger {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+:root[data-android-client] .source-card:not(.source-row) .source-card-menu-trigger {
+  margin: -10px -10px 0 -6px;
+}
+
+:root[data-android-client] .source-card:not(.source-row) h2 {
+  font-family: var(--font-sans);
+  line-height: 1.4;
+}
+
+:root[data-android-client] .source-card .source-cover {
+  contain: paint;
+}
+
+:root[data-android-client] ul[data-layout="grid"][data-size="large"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  max-width: 1080px;
+}
+
+@media (max-width: 450px) {
+  :root[data-android-client] ul[data-layout="grid"][data-size="large"] {
+    max-width: 250px;
+  }
+}
+
 /* Refine Glisse SegmentedControl and TabBar typography for Margent's UI scale. */
 .margent-glisse-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
   font-size: 12px;
@@ -2440,7 +2589,8 @@ body {
   }
 
   :where(:root:not([data-windows-reader])) .margent-bottom-sheet {
-    animation: margent-sheet-in 210ms var(--ease-drawer) both;
+    /* Release transform after entry so the drag gesture owns it. */
+    animation: margent-sheet-in 210ms var(--ease-drawer) backwards;
   }
 }
 
@@ -2924,11 +3074,10 @@ body {
     right: 0;
     width: 100%;
     max-width: 100%;
-    max-height: calc(100dvh - max(52px, calc(env(safe-area-inset-top, 0px) + 10px)));
+    max-height: calc(100dvh - max(52px, calc(var(--safe-area-top) + 10px)));
     padding-top: 20px;
-    padding-inline: max(20px, env(safe-area-inset-left, 0px))
-      max(20px, env(safe-area-inset-right, 0px));
-    padding-bottom: max(26px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+    padding-inline: max(20px, var(--safe-area-left)) max(20px, var(--safe-area-right));
+    padding-bottom: max(26px, calc(var(--safe-area-bottom) + 16px));
     gap: 16px;
     border-radius: 28px 28px 0 0;
     border-bottom-width: 0;
@@ -2943,7 +3092,7 @@ body {
   }
 
   :where(:root:not([data-windows-reader])) .margent-dialog-content > [role="tabpanel"] {
-    padding-bottom: max(28px, calc(env(safe-area-inset-bottom, 0px) + 18px));
+    padding-bottom: max(28px, calc(var(--safe-area-bottom) + 18px));
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -2989,8 +3138,7 @@ body {
 
 @media (max-width: 350px) {
   :where(:root:not([data-windows-reader])) .margent-dialog-content {
-    padding-inline: max(14px, env(safe-area-inset-left, 0px))
-      max(14px, env(safe-area-inset-right, 0px));
+    padding-inline: max(14px, var(--safe-area-left)) max(14px, var(--safe-area-right));
   }
 
   :where(:root:not([data-windows-reader])) .settings-row,

@@ -126,11 +126,8 @@
                 <Border Width="22" Height="22" CornerRadius="5" VerticalAlignment="Center">
                     <Image Source="ms-appx:///Assets/LibraryMark.svg" Stretch="Uniform" />
                 </Border>
-                <TextBlock x:Name="HeaderTitle" Text="Library" FontSize="15" FontWeight="SemiBold"
-                           VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock x:Name="CountText" FontSize="12" Margin="2,1,0,0"
-                           VerticalAlignment="Center" Visibility="Collapsed"
-                           Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                <TextBlock Text="Margent" FontSize="14" FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
             </StackPanel>
 
             <!-- Dedicated Window Drag Region (never overlaps buttons) -->
@@ -141,50 +138,43 @@
                         Style="{StaticResource MargentToolbarIconButtonStyle}"
                         AutomationProperties.Name="Find passages">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE721;" FontSize="13.5"
-                                  VerticalAlignment="Center" Margin="0,1,0,0" />
+                        <FontIcon Glyph="&#xE721;" FontSize="14" VerticalAlignment="Center" />
                         <TextBlock x:Name="FindPassagesLabel" Text="Find passages" FontSize="12.5"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-
-                <Button x:Name="DisplayButton" Flyout="{StaticResource DisplayFlyout}"
-                        Style="{StaticResource MargentToolbarIconButtonStyle}"
-                        AutomationProperties.Name="Library view">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <FontIcon x:Name="DisplayIcon" Glyph="&#xF0E2;" FontSize="13.5"
-                                  VerticalAlignment="Center" Margin="0,1,0,0" />
-                        <TextBlock x:Name="DisplayLabel" Text="View" FontSize="12.5" VerticalAlignment="Center" />
-                        <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.72"
-                                  VerticalAlignment="Center" Margin="1,1,0,0" />
+                                   TextLineBounds="Tight" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
 
                 <Button x:Name="ImportButton" Flyout="{StaticResource ImportMenu}"
                         CornerRadius="6" Padding="11,5" MinHeight="32" VerticalAlignment="Center"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                         Style="{StaticResource AccentButtonStyle}"
                         AutomationProperties.Name="Import">
-                    <StackPanel Orientation="Horizontal" Spacing="5.5" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE710;" FontSize="12"
-                                  VerticalAlignment="Center" Margin="0,2,0,0" />
-                        <TextBlock x:Name="ImportLabel" Text="Import" FontSize="12.5"
-                                   FontWeight="SemiBold" VerticalAlignment="Center"
-                                   Margin="0,-1.5,0,1.5" />
-                        <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.88"
-                                  VerticalAlignment="Center" Margin="1,1,0,0" />
-                    </StackPanel>
+                    <Grid ColumnSpacing="6" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="12" />
+                        </Grid.ColumnDefinitions>
+                        <PathIcon Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Data="M 4.35,0 H 5.65 V 4.35 H 10 V 5.65 H 5.65 V 10 H 4.35 V 5.65 H 0 V 4.35 H 4.35 Z" />
+                        <TextBlock x:Name="ImportLabel" Grid.Column="1" Text="Import" FontSize="12.5"
+                                   FontWeight="SemiBold" TextLineBounds="Tight" VerticalAlignment="Center" />
+                        <PathIcon Grid.Column="2" Width="8" Height="5" Opacity="0.9"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Data="M 0,0.85 L 0.85,0 L 4,3.15 L 7.15,0 L 8,0.85 L 4,4.85 Z" />
+                    </Grid>
                 </Button>
 
                 <Button x:Name="SettingsButton" Click="OpenSettings"
                         Style="{StaticResource MargentToolbarIconButtonStyle}"
                         AutomationProperties.Name="Settings">
-                    <FontIcon Glyph="&#xE713;" FontSize="14.5" />
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
             </StackPanel>
         </Grid>
 
         <!-- Unified Paper Bookshelf Surface -->
-        <Grid x:Name="BookshelfSurface" Grid.Row="1" Padding="28,18,28,10" RowSpacing="14"
+        <Grid x:Name="BookshelfSurface" Grid.Row="1" MaxWidth="1520" Padding="30,18,30,6" RowSpacing="10"
               Background="{StaticResource MargentPaperBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -192,54 +182,79 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Filter Pills + Instant Search Bar -->
-            <Grid x:Name="ToolbarRowGrid" ColumnSpacing="12">
+            <Grid x:Name="ToolbarRowGrid" RowSpacing="12" ColumnSpacing="12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitle" Text="Library" FontFamily="Georgia, Microsoft YaHei UI"
+                               FontSize="29" FontWeight="SemiBold" VerticalAlignment="Center"
+                               AutomationProperties.HeadingLevel="Level1" />
+                    <Border x:Name="CountBadge" Padding="9,3" CornerRadius="12" Margin="0,4,0,0"
+                            VerticalAlignment="Center" Background="{StaticResource MargentChromeBrush}">
+                        <TextBlock x:Name="CountText" FontSize="12" FontWeight="Medium"
+                                   AutomationProperties.LiveSetting="Polite"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button x:Name="SwitchLayout" Click="SwitchLayoutClicked"
+                            Style="{StaticResource MargentToolbarIconButtonStyle}">
+                        <FontIcon x:Name="SwitchLayoutIcon" FontSize="15" />
+                    </Button>
+                    <Border Width="1" Height="16" Background="{StaticResource MargentStrokeBrush}" />
+                    <Button x:Name="DisplayButton" Flyout="{StaticResource DisplayFlyout}"
+                            Style="{StaticResource MargentToolbarIconButtonStyle}"
+                            AutomationProperties.Name="Library view">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE9E9;" FontSize="13.5"
+                                      VerticalAlignment="Center" Margin="0,1,0,0" />
+                            <TextBlock x:Name="DisplayLabel" Text="View" FontSize="12.5" VerticalAlignment="Center" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.72"
+                                      VerticalAlignment="Center" Margin="1,1,0,0" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <ScrollViewer Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,150,0" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="FilterBar" Orientation="Horizontal" Spacing="4"
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="Filter sources">
                         <local:SegmentPillButton x:Name="FilterAllButton" Tag="all" Click="FilterPillClicked"
-                                                 Background="Transparent" CornerRadius="6" Padding="11,5" MinHeight="28" BorderThickness="0"
+                                                 Background="Transparent" CornerRadius="16" Padding="14,6" MinHeight="32" BorderThickness="0"
                                                  Content="All sources" FontSize="12.5" />
                         <local:SegmentPillButton x:Name="FilterBooksButton" Tag="books" Click="FilterPillClicked"
-                                                 Background="Transparent" CornerRadius="6" Padding="11,5" MinHeight="28" BorderThickness="0"
+                                                 Background="Transparent" CornerRadius="16" Padding="14,6" MinHeight="32" BorderThickness="0"
                                                  Content="Books" FontSize="12.5" />
                         <local:SegmentPillButton x:Name="FilterDocsButton" Tag="docs" Click="FilterPillClicked"
-                                                 Background="Transparent" CornerRadius="6" Padding="11,5" MinHeight="28" BorderThickness="0"
+                                                 Background="Transparent" CornerRadius="16" Padding="14,6" MinHeight="32" BorderThickness="0"
                                                  Content="Documents" FontSize="12.5" />
                         <local:SegmentPillButton x:Name="FilterOwnButton" Tag="own" Click="FilterPillClicked"
-                                                 Background="Transparent" CornerRadius="6" Padding="11,5" MinHeight="28" BorderThickness="0"
+                                                 Background="Transparent" CornerRadius="16" Padding="14,6" MinHeight="32" BorderThickness="0"
                                                  Content="My writing" FontSize="12.5" />
                     </StackPanel>
                 </ScrollViewer>
 
-                <Grid x:Name="SearchBoxContainer" Grid.Column="2" Width="248" VerticalAlignment="Center">
+                <Grid x:Name="SearchBoxContainer" Grid.Column="1" Width="280" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBox x:Name="Search" PlaceholderText="Search library"
                              AutomationProperties.Name="Search library"
-                             CornerRadius="8" Padding="32,6,30,6" FontSize="13"
+                             CornerRadius="9" Padding="34,7,6,7" FontSize="13" KeyDown="SearchKeyDown"
                              TextChanged="SearchChanged" />
                     <FontIcon Glyph="&#xE721;" FontSize="13" IsHitTestVisible="False"
                               HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
                               Foreground="{StaticResource MargentSecondaryInkBrush}" />
-                    <Button x:Name="ClearSearchButton" Visibility="Collapsed" Click="ClearSearch"
-                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
-                            Width="24" Height="24" Padding="0" CornerRadius="6"
-                            Background="Transparent" BorderThickness="0"
-                            AutomationProperties.Name="Clear search">
-                        <FontIcon Glyph="&#xE711;" FontSize="10.5"
-                                  Foreground="{StaticResource MargentSecondaryInkBrush}" />
-                    </Button>
+                    <Border x:Name="SearchShortcut" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            IsHitTestVisible="False" Margin="0,0,9,0" Padding="5,1" CornerRadius="4"
+                            BorderThickness="1" BorderBrush="{StaticResource MargentStrokeBrush}">
+                        <TextBlock Text="Ctrl+E" FontSize="11" Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                    </Border>
                 </Grid>
             </Grid>
 
@@ -264,7 +279,7 @@
                                     <TextBlock Grid.Column="1" Text="{x:Bind Text}" TextWrapping="Wrap"
                                                VerticalAlignment="Center" FontSize="13"
                                                AutomationProperties.LiveSetting="Polite" />
-                                    <Button Grid.Column="2" Content="Dismiss" IsEnabled="{x:Bind CanDismiss}"
+                                    <Button Grid.Column="2" Content="{x:Bind DismissLabel}" Visibility="{x:Bind DismissVisibility}"
                                             CornerRadius="6" Padding="10,4" FontSize="12"
                                             Tag="{x:Bind Id}" Click="DismissNotice" />
                                 </Grid>
@@ -280,38 +295,30 @@
                 <GridView x:Name="Tiles" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OpenSource"
                           ItemContainerStyle="{StaticResource MargentBookTileContainerStyle}"
                           ContextRequested="SourceContextRequested" AutomationProperties.Name="Library grid"
-                          Padding="0,4,10,24">
+                          Padding="0,2,10,24" SizeChanged="ShelfSizeChanged">
                     <GridView.ItemContainerTransitions>
                         <TransitionCollection />
                     </GridView.ItemContainerTransitions>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="local:LibraryRow">
-                            <Grid Width="{x:Bind TileWidth}" Height="{x:Bind TileHeight}" Padding="10,10,10,8"
+                            <Grid Height="{x:Bind TileHeight}" Padding="10,10,10,8"
                                   CornerRadius="10" Background="Transparent"
-                                  AutomationProperties.Name="{x:Bind Title}">
+                                  AutomationProperties.Name="{x:Bind Title}" ToolTipService.ToolTip="{x:Bind Caption}">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
                                 <!-- Book Cover Stage -->
-                                <Grid Height="{x:Bind ShelfHeight}" VerticalAlignment="Bottom">
+                                <Grid Height="{x:Bind ShelfHeight}" VerticalAlignment="Bottom"
+                                      Background="Transparent" PointerEntered="CoverPointerEntered"
+                                      PointerExited="CoverPointerExited" Unloaded="CoverUnloaded">
                                     <Grid Width="{x:Bind CoverWidth}" Height="{x:Bind CoverHeight}"
                                           HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                           CornerRadius="3,8,8,3"
                                           Shadow="{StaticResource CoverShadow}"
                                           Translation="0,0,12">
 
-                                        <!-- Editorial Fallback Cover -->
-                                        <Border CornerRadius="3,8,8,3">
-                                            <Border.Background>
-                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.85,1">
-                                                    <GradientStop Color="#26FFFFFF" Offset="0" />
-                                                    <GradientStop Color="Transparent" Offset="0.48" />
-                                                    <GradientStop Color="#44000000" Offset="1" />
-                                                </LinearGradientBrush>
-                                            </Border.Background>
-                                        </Border>
                                         <Grid Background="{x:Bind CoverFill}" CornerRadius="3,8,8,3">
                                             <Border>
                                                 <Border.Background>
@@ -339,11 +346,7 @@
 
                                         <!-- Raster Cover Image (fades in smoothly when loaded) -->
                                         <Image Stretch="UniformToFill" Opacity="0"
-                                               Loaded="LoadCover" DataContextChanged="CoverChanged">
-                                            <Image.OpacityTransition>
-                                                <ScalarTransition Duration="0:0:0.16" />
-                                            </Image.OpacityTransition>
-                                        </Image>
+                                               Loaded="LoadCover" DataContextChanged="CoverChanged" />
 
                                         <!-- Realistic Book Spine Crease & Specular Rim -->
                                         <Border CornerRadius="3,8,8,3" IsHitTestVisible="False"
@@ -361,24 +364,26 @@
                                 </Grid>
 
                                 <!-- Title, Author & Overflow Menu -->
-                                <Grid Grid.Row="1" Margin="4,8,2,0" ColumnSpacing="4">
+                                <Grid Grid.Row="1" Margin="5,9,3,0" ColumnSpacing="2">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="{x:Bind Title}" FontSize="13.5" FontWeight="SemiBold"
-                                                   LineHeight="18" TextWrapping="Wrap" MaxLines="2"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind Detail}" FontSize="11.5"
-                                                   Foreground="{StaticResource MargentSecondaryInkBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <Button x:Name="MoreButton" Grid.Column="1" VerticalAlignment="Top"
-                                            Width="26" Height="26" Padding="0" CornerRadius="6"
+                                    <TextBlock Text="{x:Bind Title}" FontSize="13.5" FontWeight="SemiBold"
+                                               LineHeight="18" TextWrapping="Wrap" MaxLines="2"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{x:Bind Detail}" FontSize="12"
+                                               Margin="0,2,0,0" Foreground="{StaticResource MargentSecondaryInkBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <Button x:Name="MoreButton" Grid.Column="1" VerticalAlignment="Top" Margin="0,-4,0,-4"
+                                            Width="28" Height="28" Padding="0" CornerRadius="6"
                                             Background="Transparent" BorderThickness="0"
                                             Click="OpenItemMenuButton"
-                                            AutomationProperties.Name="{x:Bind Title}">
+                                            AutomationProperties.Name="{x:Bind MenuLabel}" ToolTipService.ToolTip="{x:Bind MenuLabel}">
                                         <FontIcon Glyph="&#xE712;" FontSize="13"
                                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
                                     </Button>
@@ -404,7 +409,7 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:LibraryRow">
                             <Grid Padding="8,8" ColumnSpacing="16" Background="Transparent"
-                                  AutomationProperties.Name="{x:Bind Title}">
+                                  AutomationProperties.Name="{x:Bind Title}" ToolTipService.ToolTip="{x:Bind Caption}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -422,12 +427,11 @@
                                             </LinearGradientBrush>
                                         </Border.Background>
                                     </Border>
+                                    <TextBlock Text="{x:Bind Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               FontFamily="Georgia" FontSize="{x:Bind CoverFontSize}" Foreground="#ECFFFFFF"
+                                               AutomationProperties.AccessibilityView="Raw" />
                                     <Image Stretch="UniformToFill" Opacity="0"
-                                           Loaded="LoadThumbnail" DataContextChanged="ThumbnailChanged">
-                                        <Image.OpacityTransition>
-                                            <ScalarTransition Duration="0:0:0.16" />
-                                        </Image.OpacityTransition>
-                                    </Image>
+                                           Loaded="LoadThumbnail" DataContextChanged="ThumbnailChanged" />
                                     <Border CornerRadius="2,5,5,2" IsHitTestVisible="False"
                                             BorderBrush="#22FFFFFF" BorderThickness="1">
                                         <Border.Background>
@@ -452,7 +456,7 @@
                                         Width="30" Height="30" Padding="0" CornerRadius="6"
                                         Background="Transparent" BorderThickness="0"
                                         Click="OpenItemMenuButton"
-                                        AutomationProperties.Name="{x:Bind Title}">
+                                        AutomationProperties.Name="{x:Bind MenuLabel}" ToolTipService.ToolTip="{x:Bind MenuLabel}">
                                     <FontIcon Glyph="&#xE712;" FontSize="14"
                                               Foreground="{StaticResource MargentSecondaryInkBrush}" />
                                 </Button>
@@ -464,21 +468,19 @@
                 <local:SlimScrollBar x:Name="TilesScrollBar" Margin="0,2,0,4" />
                 <local:SlimScrollBar x:Name="RowsScrollBar" Margin="0,2,0,4" />
 
-                <!-- Empty / Error State Card -->
-                <Border x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center"
-                        MaxWidth="440" Padding="36,32" CornerRadius="16" Visibility="Collapsed"
-                        Background="{StaticResource MargentSurfaceBrush}"
-                        BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
-                    <StackPanel Spacing="12" HorizontalAlignment="Center">
-                        <Border x:Name="LibraryMark" Width="64" Height="64" CornerRadius="16" Margin="0,0,0,4"
-                                HorizontalAlignment="Center">
-                            <Image Source="ms-appx:///Assets/LibraryMark.svg" />
-                        </Border>
+                <ScrollViewer x:Name="EmptyState" Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                              VerticalAlignment="Center">
+                    <StackPanel Spacing="12" MaxWidth="410" Padding="20,16" HorizontalAlignment="Center">
+                        <Image x:Name="LibraryMark" Source="ms-appx:///Assets/Books.svg"
+                               Width="182" Height="112" Margin="0,0,0,4" />
+                        <FontIcon x:Name="StateIcon" FontSize="32" Margin="0,0,0,6"
+                                  Foreground="{StaticResource MargentSecondaryInkBrush}" />
                         <TextBlock x:Name="Message" TextWrapping="Wrap" TextAlignment="Center"
-                                   FontSize="17" FontWeight="SemiBold"
+                                   FontSize="22" FontWeight="SemiBold"
                                    AutomationProperties.LiveSetting="Polite" />
                         <TextBlock x:Name="EmptySubtitle" TextWrapping="Wrap" TextAlignment="Center"
-                                   FontSize="13" LineHeight="20"
+                                   FontSize="14" LineHeight="22"
                                    Foreground="{StaticResource MargentSecondaryInkBrush}" />
                         <Button x:Name="FirstImport"
                                 Flyout="{StaticResource ImportMenu}"
@@ -495,10 +497,11 @@
                         <Button x:Name="Reload" Content="Retry" Click="RetryLibrary"
                                 Margin="0,4,0,0" Padding="18,7" CornerRadius="8"
                                 HorizontalAlignment="Center" />
+                        <Button x:Name="ResetFilters" Click="ResetFiltersClicked" CornerRadius="8"
+                                HorizontalAlignment="Center" Padding="16,7" />
                     </StackPanel>
-                </Border>
+                </ScrollViewer>
 
-                <!-- Drag-and-Drop Visual Overlay -->
                 <Border x:Name="DropOverlay" Visibility="Collapsed" CornerRadius="12" Margin="4"
                         IsHitTestVisible="False"
                         Background="{StaticResource MargentAccentTintBrush}"

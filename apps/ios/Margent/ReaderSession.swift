@@ -277,6 +277,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                 return
             }
             if let nextState = IOSChromeState(message: dict) {
+                let overlayWasOpen = chromeState?.overlayOpen == true
                 if let prefDict = dict["preferences"] as? [String: Any] {
                     preferences.apply(prefDict)
                 }
@@ -297,6 +298,9 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                             activeReaderKey = key
                             readerChromeVisible = true
                             scheduleReaderChromeAutoHide(after: .milliseconds(1500))
+                        } else if overlayWasOpen, readerChromeVisible {
+                            // The overlay stopped the timer, and closing it must start it again.
+                            scheduleReaderChromeAutoHide(after: .milliseconds(3500))
                         }
                     }
                 }

@@ -98,13 +98,52 @@
       }
       case "dismissModal": {
         const target = document.activeElement || document;
-        target.dispatchEvent(
+        const escaped = !target.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
         );
+        if (!escaped) {
+          const openPopover = document.querySelector("[popover]:popover-open");
+          if (openPopover && typeof openPopover.hidePopover === "function") {
+            openPopover.hidePopover();
+          } else {
+            const closeBtn = document.querySelector(
+              ".answer-popover button[aria-label], .explanation-card button[aria-label]",
+            );
+            if (closeBtn instanceof HTMLElement) {
+              closeBtn.click();
+            } else if (!(window.getSelection()?.isCollapsed ?? true)) {
+              window.getSelection()?.removeAllRanges();
+            }
+          }
+        }
+        scheduleUiState();
         break;
       }
       case "navigateLibrary": {
         window.location.hash = "#/";
+        break;
+      }
+      case "dispatchAction": {
+        if (msg.action && typeof msg.action === "object") {
+          window.margent?.dispatchAction?.(msg.action);
+        }
+        break;
+      }
+      case "applyPreferences": {
+        if (msg.preferences && typeof msg.preferences === "object") {
+          window.margent?.applyPreferences?.(msg.preferences);
+        }
+        break;
+      }
+      case "systemAccent": {
+        if (typeof msg.light === "string" && typeof msg.dark === "string") {
+          const systemAccent = { light: msg.light, dark: msg.dark };
+          window.__margentInitialPreferences = {
+            ...(window.__margentInitialPreferences || {}),
+            systemAccent,
+          };
+          window.margent?.preferencesChanged?.({ systemAccent });
+        }
         break;
       }
       case "safeAreaInsets": {
@@ -136,11 +175,33 @@
         send({ type: "openExternal", url });
       }
     },
+    copyText(text) {
+      if (typeof text === "string" && text.length > 0) {
+        send({ type: "copyText", text });
+      }
+    },
   };
   window.__margentMobile = mobileHandle;
   window.webkit = window.webkit || {};
   window.webkit.messageHandlers = window.webkit.messageHandlers || {};
   window.webkit.messageHandlers.margentConnection = mobileHandle;
+
+  // 1b. Native mobile floating chrome handle (platform-neutral + iOS alias for earlier desktop bundles).
+  const chromeHandle = {
+    postMessage(payload) {
+      if (payload && typeof payload === "object") {
+        send({ type: "chrome", payload });
+      }
+      return Promise.resolve(true);
+    },
+  };
+  window.__margentMobileChrome = chromeHandle;
+  window.__margentIOSChrome = true;
+  window.__margentAndroidChrome = true;
+  window.webkit.messageHandlers.margentIOS = chromeHandle;
+  if (document.documentElement) {
+    document.documentElement.setAttribute("data-android-client", "");
+  }
 
   // 2. Intercept same-origin `/api/*` fetch calls and block all non-origin fetches.
   window.fetch = async (input, init) => {
@@ -306,7 +367,11 @@
   function reportUiState() {
     const hash = window.location.hash || "";
     const route = hash.startsWith("#/read/") ? hash.slice(1) : "/";
-    const hasModal = Boolean(document.querySelector('[aria-modal="true"], dialog[open]'));
+    const hasModal = Boolean(
+      document.querySelector(
+        '[aria-modal="true"], dialog[open], [popover]:popover-open, .chat-panel, .answer-popover, .explanation-card',
+      ),
+    );
     if (route !== lastRoute || hasModal !== lastModal) {
       lastRoute = route;
       lastModal = hasModal;
@@ -316,43 +381,20 @@
 
   let safeAreaStyleEl = null;
   function applySafeAreaFallback(top, right, bottom, left) {
-    if (!document.head) return;
-    // Measure whether WebView natively supplies each `env(safe-area-inset-*)` edge.
-    const probe = document.createElement("div");
-    probe.style.cssText =
-      "position:fixed;visibility:hidden;pointer-events:none;" +
-      "padding-top:env(safe-area-inset-top);padding-right:env(safe-area-inset-right);" +
-      "padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);";
-    (document.body || document.documentElement).appendChild(probe);
-    const cs = getComputedStyle(probe);
-    const envTop = parseFloat(cs.paddingTop) || 0;
-    const envRight = parseFloat(cs.paddingRight) || 0;
-    const envBottom = parseFloat(cs.paddingBottom) || 0;
-    const envLeft = parseFloat(cs.paddingLeft) || 0;
-    probe.remove();
-
-    const needsTop = top > 0 && envTop === 0;
-    const needsRight = right > 0 && envRight === 0;
-    const needsBottom = bottom > 0 && envBottom === 0;
-    const needsLeft = left > 0 && envLeft === 0;
-    if (!needsTop && !needsRight && !needsBottom && !needsLeft) {
-      if (safeAreaStyleEl) {
-        safeAreaStyleEl.remove();
-        safeAreaStyleEl = null;
-      }
-      return;
+    const rootEl = document.documentElement;
+    if (rootEl) {
+      rootEl.style.setProperty("--safe-area-top", `${top}px`);
+      rootEl.style.setProperty("--safe-area-right", `${right}px`);
+      rootEl.style.setProperty("--safe-area-bottom", `${bottom}px`);
+      rootEl.style.setProperty("--safe-area-left", `${left}px`);
     }
-
-    const useTop = needsTop ? `${top}px` : "env(safe-area-inset-top)";
-    const useRight = needsRight ? `${right}px` : "env(safe-area-inset-right)";
-    const useBottom = needsBottom ? `${bottom}px` : "env(safe-area-inset-bottom)";
-    const useLeft = needsLeft ? `${left}px` : "env(safe-area-inset-left)";
+    if (!document.head) return;
     if (!safeAreaStyleEl) {
       safeAreaStyleEl = document.createElement("style");
       safeAreaStyleEl.id = "margent-android-safe-area";
       document.head.appendChild(safeAreaStyleEl);
     }
-    safeAreaStyleEl.textContent = `:root[data-mobile-client] #root { inset: ${useTop} ${useRight} ${useBottom} ${useLeft}; }`;
+    safeAreaStyleEl.textContent = `:root[data-mobile-client] #root { inset: ${top}px ${right}px ${bottom}px ${left}px; }`;
   }
 
   let uiStateQueued = false;
@@ -366,6 +408,7 @@
   }
 
   function startObservers() {
+    document.documentElement?.setAttribute("data-android-client", "");
     reportThemeColor();
     reportUiState();
     const headObserver = new MutationObserver(reportThemeColor);
@@ -389,6 +432,7 @@
   }
 
   window.addEventListener("hashchange", reportUiState);
+  document.addEventListener("toggle", scheduleUiState, true);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", startObservers, { once: true });
   } else {

@@ -7,13 +7,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -35,8 +39,13 @@ fun ReaderScreen(
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
   val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  val imeInsets = WindowInsets.ime
   val topPx = insets.getTop(density)
   val bottomPx = insets.getBottom(density)
+  val imeVisible by remember(imeInsets, density) {
+    derivedStateOf { imeInsets.getBottom(density) > 0 }
+  }
+  val effectiveBottomPx = if (imeVisible) 0 else bottomPx
   val leftPx = insets.getLeft(density, layoutDirection)
   val rightPx = insets.getRight(density, layoutDirection)
 
@@ -47,12 +56,12 @@ fun ReaderScreen(
     }
   }
 
-  LaunchedEffect(session, topPx, rightPx, bottomPx, leftPx, state.phase) {
+  LaunchedEffect(session, topPx, rightPx, effectiveBottomPx, leftPx, state.phase) {
     val scale = density.density.coerceAtLeast(1f)
     session.updateSafeAreaInsets(
       topPx = ceil(topPx / scale).toInt(),
       rightPx = ceil(rightPx / scale).toInt(),
-      bottomPx = ceil(bottomPx / scale).toInt(),
+      bottomPx = ceil(effectiveBottomPx / scale).toInt(),
       leftPx = ceil(leftPx / scale).toInt(),
     )
   }
@@ -69,7 +78,9 @@ fun ReaderScreen(
       .background(paperColor),
   ) {
     AndroidView(
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier
+        .fillMaxSize()
+        .imePadding(),
       factory = { context -> FrameLayout(context) },
       update = { container ->
         val webView = state.webView
@@ -88,6 +99,13 @@ fun ReaderScreen(
         }
       },
     )
+
+    if (state.phase == ReaderSession.Phase.Live) {
+      MobileChromeOverlay(
+        session = session,
+        onShowComputers = onShowComputers,
+      )
+    }
 
     ConnectionStateOverlay(
       desktopName = session.desktop.name,

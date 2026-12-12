@@ -43,6 +43,16 @@ export function GlassPill({
       />
     );
   }
+  if (shell.usesAndroidChrome) {
+    const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
+    return (
+      <div
+        className={cn("margent-android-pill inline-flex items-center", className)}
+        style={mergedStyle}
+        {...props}
+      />
+    );
+  }
   const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
   return (
     <Glass
@@ -68,6 +78,12 @@ export function GlassSurface({
 }: SurfaceProps) {
   if (shell.usesWindowsChrome) {
     return <div className={cn("fluent-flyout", className)} style={style} {...props} />;
+  }
+  if (shell.usesAndroidChrome) {
+    const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
+    return (
+      <div className={cn("margent-android-surface", className)} style={mergedStyle} {...props} />
+    );
   }
   const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
   return (
@@ -204,6 +220,11 @@ export function BottomSheetGlass({
     if (isInteractiveDragExcluded(event.target)) return;
     const host = hostRef.current;
     if (host === null) return;
+    if (event.target instanceof Element && event.target.closest("[data-sheet-grabber]")) {
+      // Capture before the first move so native text dragging cannot cancel a fast swipe.
+      event.preventDefault();
+      host.setPointerCapture(event.pointerId);
+    }
     const now = performance.now();
     dragRef.current = {
       pointerId: event.pointerId,
@@ -236,7 +257,8 @@ export function BottomSheetGlass({
         return;
       }
       state.dragging = true;
-      state.startY = event.clientY;
+      // Only discard the dead zone, even when a fast swipe delivers one large first move.
+      state.startY += Math.sign(dy) * DRAG_LOCK_PX;
       state.lastY = event.clientY;
       state.lastTime = performance.now();
       host.setPointerCapture(event.pointerId);
@@ -302,7 +324,7 @@ export function BottomSheetGlass({
           <div
             aria-hidden="true"
             data-sheet-grabber=""
-            className="mx-auto mb-2 h-1 w-9 shrink-0 rounded-full bg-ink/20"
+            className="relative mx-auto mb-2 h-1 w-9 shrink-0 cursor-grab touch-none rounded-full bg-ink/20 select-none before:absolute before:-inset-x-5 before:-inset-y-2 active:cursor-grabbing"
           />
         )}
         {children}
