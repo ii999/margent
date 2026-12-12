@@ -274,3 +274,39 @@ test("Windows responds to network changes and hides a code when status is lost",
   await expect(access).toBeEnabled();
   await expect(code).toHaveCount(0);
 });
+
+test("Windows keeps a fixed address selected while it is unavailable", async ({ page }) => {
+  const { status, settings, access } = await openSettings(page);
+  await settings.getByText("Network settings").click();
+  await settings.getByRole("switch", { name: "Automatic LAN discovery" }).click();
+  await access.click();
+  await expect(access).toBeChecked();
+  const address = settings.getByRole("combobox", { name: "Listen address" });
+  await expect(address).toHaveText("192.0.2.7");
+  status.addresses = ["2001:db8::1"];
+  status.online = false;
+  status.problem = "Selected address is unavailable.";
+  await expect(settings.getByRole("alert")).toContainText("Choose another address");
+  await expect(address).toHaveText("192.0.2.7");
+  await expect(settings.getByRole("button", { name: "Discard changes" })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Retry and show code" })).toBeDisabled();
+  status.addresses.push("192.0.2.7");
+  status.online = true;
+  delete status.problem;
+  await expect(settings.getByRole("button", { name: "Show pairing code" })).toBeEnabled();
+  await expect(address).toHaveText("192.0.2.7");
+});
+
+test("Windows keeps a valid LAN code when the domain listener recovers", async ({ page }) => {
+  const { status, settings, code } = await openSettings(page);
+  await settings.getByText("Network settings").click();
+  await settings.getByRole("switch", { name: "Use an HTTPS domain" }).click();
+  await settings.getByRole("textbox", { name: "HTTPS address" }).fill("https://books.home.arpa");
+  status.domainOnline = false;
+  status.localEndpoint = { address: "192.0.2.7", port: 18620 };
+  await settings.getByRole("button", { name: "Turn on access and show code" }).click();
+  await expect(code).toBeVisible();
+  status.domainOnline = true;
+  await expect(settings.getByText("Local listener ready")).toBeVisible();
+  await expect(code).toBeVisible();
+});

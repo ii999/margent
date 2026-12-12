@@ -677,6 +677,10 @@ it("moves a published listener without changing the enrolled identity or taking 
     });
     expect(publish.mock.calls.at(-1)).toHaveLength(0);
     expect((await call("http://127.0.0.1:" + String(port), "/")).status).toBe(404);
+    expect((await call(local, MOBILE_ADMIN_PATH, "PUT", null)).status).toBe(204);
+    const stopped = await status();
+    expect(stopped).toMatchObject({ enabled: false, online: false, pairingCodeActive: false });
+    expect(stopped.problem).toBeUndefined();
   } finally {
     enabled = ["127.0.0.1", "::1"];
     await call(local, MOBILE_ADMIN_PATH, "PUT", null);

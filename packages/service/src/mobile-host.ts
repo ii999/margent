@@ -283,6 +283,7 @@ export class MobileHost {
   }
   async #bind(): Promise<void> {
     this.#stop();
+    this.#problem = undefined;
     const selected = this.#state.endpoint;
     if (!this.#state.enabled || !selected) return;
     if (!this.#identity) {

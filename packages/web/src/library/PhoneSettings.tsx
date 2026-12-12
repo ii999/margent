@@ -152,22 +152,25 @@ export function PhoneSettings() {
   const addressId = useId();
   const hintId = useId();
   const originHintId = useId();
+  const missingAddress =
+    !!draft && !draft.tunnel && !draft.automatic && !status?.addresses.includes(draft.address);
   const problem =
     status &&
     (problemMessage(status) ??
-      (!draft?.tunnel && !status.addresses.length ? "phones.error.empty" : undefined));
+      (!draft?.tunnel && !status.addresses.length
+        ? "phones.error.empty"
+        : missingAddress
+          ? "phones.error.address"
+          : undefined));
   const port = draft && /^\d{1,5}$/u.test(draft.port) ? Number(draft.port) : 0;
   const invalid = !!draft && (port < 1024 || port > 65535);
   const publicOrigin = draft?.publicOrigin.trim().toLowerCase().replace(/\/$/u, "") ?? "";
   const invalidOrigin = !!draft?.tunnel && !isMobilePublicOrigin(publicOrigin);
+  const address = draft?.automatic ? "auto" : draft?.tunnel ? "127.0.0.1" : draft?.address;
   const endpoint =
-    !draft || invalid || invalidOrigin
+    !address || invalid || invalidOrigin
       ? null
-      : draft.tunnel
-        ? { address: draft.automatic ? "auto" : "127.0.0.1", port, publicOrigin }
-        : draft.address && status?.addresses.includes(draft.address)
-          ? { address: draft.automatic ? "auto" : draft.address, port }
-          : null;
+      : { address, port, ...(draft?.tunnel ? { publicOrigin } : {}) };
 
   const saved = status?.endpoint;
   const unchanged =
@@ -195,6 +198,8 @@ export function PhoneSettings() {
   }
   const { enabled, online, devices } = status;
   const disabled = busy || unavailable;
+  const canConfigure =
+    !!endpoint && !missingAddress && (status.addresses.length > 0 || !!endpoint.publicOrigin);
   const time = `${String(Math.floor(remaining / 60))}:${String(remaining % 60).padStart(2, "0")}`;
   const changed = enabled && !unchanged;
   const title = paired
@@ -293,7 +298,7 @@ export function PhoneSettings() {
             )}
             <Button
               variant={image ? "outline" : "prominent"}
-              disabled={disabled || !endpoint}
+              disabled={disabled || !canConfigure}
               onClick={() => {
                 if (online && unchanged) void run({ action: "pair" });
                 else if (endpoint) void run({ action: "configure", endpoint }, true);
@@ -353,7 +358,7 @@ export function PhoneSettings() {
           <Switch
             checked={enabled}
             aria-label={t("phones.access")}
-            disabled={disabled || (!enabled && !endpoint)}
+            disabled={disabled || (!enabled && !canConfigure)}
             onCheckedChange={(checked) =>
               void run({ action: "configure", endpoint: checked ? endpoint : null })
             }
@@ -392,7 +397,7 @@ export function PhoneSettings() {
                 className="flex flex-wrap items-end gap-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (enabled && endpoint && !disabled && !(online && unchanged))
+                  if (enabled && endpoint && canConfigure && !disabled && !(online && unchanged))
                     void run({ action: "configure", endpoint });
                 }}
               >
@@ -441,7 +446,7 @@ export function PhoneSettings() {
                   </label>
                 ) : (
                   !draft.automatic &&
-                  status.addresses.length > 0 && (
+                  draft.address && (
                     <div className="grid min-w-0 flex-[1_1_11rem] gap-1.5">
                       <label htmlFor={addressId}>{t("phones.address")}</label>
                       <PreferenceSelect
@@ -450,10 +455,15 @@ export function PhoneSettings() {
                         fullWidth
                         value={draft.address}
                         disabled={disabled}
-                        options={status.addresses.map((address) => ({
-                          label: address,
-                          value: address,
-                        }))}
+                        options={[
+                          ...(missingAddress
+                            ? [{ label: draft.address, value: draft.address, disabled: true }]
+                            : []),
+                          ...status.addresses.map((address) => ({
+                            label: address,
+                            value: address,
+                          })),
+                        ]}
                         onValueChange={(address) => {
                           setDraft({ ...draft, address });
                         }}
@@ -481,7 +491,7 @@ export function PhoneSettings() {
                   </Button>
                 )}
                 {enabled && (!online || changed) && (
-                  <Button type="submit" variant="prominent" disabled={disabled || !endpoint}>
+                  <Button type="submit" variant="prominent" disabled={disabled || !canConfigure}>
                     {t(unchanged && !online ? "phones.retry" : "phones.apply")}
                   </Button>
                 )}
