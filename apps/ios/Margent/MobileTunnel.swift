@@ -4,19 +4,25 @@ import Network
 /// The outer session authenticates the public hostname with system trust. Each
 /// accepted loopback stream carries one independent, pinned TLS session. Only
 /// encrypted records cross this adapter, including for the reader event stream.
+///
+/// iOS reclaims the listening socket while the app is suspended, so the listener can be replaced,
+/// on another port, for as long as the tunnel is open.
 nonisolated final class MobileTunnel: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.margent.tunnel")
-    private let listener: NWListener?
     private let session: URLSession
     private let remote: URL
-    let ready: Task<Bool, Never>
+    private let lock = NSLock()
+    /// Guarded by `lock`. Zero while no listener is ready.
+    private var port: UInt16 = 0
     // Accessed exclusively on queue.
+    private var listener: NWListener?
+    private var waiting = [CheckedContinuation<Bool, Never>]()
     private var streams = [ObjectIdentifier: TunnelStream]()
     private var closed = false
 
     var local: URL {
         // A failed or stopped listener must never fall back to the public URL.
-        URL(string: "https://127.0.0.1:\(listener?.port?.rawValue ?? 0)")!
+        URL(string: "https://127.0.0.1:\(lock.withLock { port })")!
     }
 
     init(remote: URL) {
@@ -27,31 +33,64 @@ nonisolated final class MobileTunnel: @unchecked Sendable {
         config.urlCache = nil
         config.timeoutIntervalForRequest = 8
         session = URLSession(configuration: config, delegate: TunnelRedirectPolicy(), delegateQueue: nil)
+    }
+
+    /// Whether the loopback listener is ready, after starting one when there is none.
+    func prepare() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if closed {
+                    continuation.resume(returning: false)
+                } else if listener != nil, lock.withLock({ port }) != 0 {
+                    continuation.resume(returning: true)
+                } else {
+                    waiting.append(continuation)
+                    if listener == nil { listen() }
+                }
+            }
+        }
+    }
+
+    /// Drops the listener whose port refused a connection, so that the next `prepare` replaces it.
+    /// The refusal of a listener that has already been replaced changes nothing.
+    func discard(refusedPort: Int?) {
+        queue.async { [self] in
+            guard let refusedPort, refusedPort != 0, refusedPort == Int(lock.withLock { port }) else { return }
+            stopListening()
+        }
+    }
+
+    func close() {
+        queue.async { [self] in
+            // No task may be created after the session is invalidated.
+            closed = true
+            stopListening()
+            for stream in Array(streams.values) { stream.stop() }
+            session.invalidateAndCancel()
+        }
+    }
+
+    private func listen() {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        listener = try? NWListener(using: parameters)
-        let (states, continuation) = AsyncStream<Bool>.makeStream()
-        ready = Task {
-            for await success in states { return success }
-            return false
-        }
-        guard let listener, PairingCode.publicOrigin(remote.absoluteString) != nil else {
-            continuation.finish()
-            return
-        }
-        listener.stateUpdateHandler = { [weak self] state in
+        guard PairingCode.publicOrigin(remote.absoluteString) != nil,
+              let next = try? NWListener(using: parameters)
+        else { return settle(false) }
+        listener = next
+        next.stateUpdateHandler = { [weak self, weak next] state in
+            guard let self, let next, self.listener === next else { return }
             switch state {
             case .ready:
-                continuation.yield((self?.listener?.port?.rawValue ?? 0) >= 1024)
-                continuation.finish()
-            case .failed, .cancelled:
-                continuation.finish()
+                guard let port = next.port?.rawValue, port >= 1024 else { return self.stopListening() }
+                self.lock.withLock { self.port = port }
+                self.settle(true)
+            case .failed, .cancelled: self.stopListening()
             default: break
             }
         }
-        listener.newConnectionHandler = { [weak self] connection in
-            guard let self, !self.closed, self.streams.count < 16, let port = self.listener?.port,
-                  var url = URLComponents(url: self.remote, resolvingAgainstBaseURL: false)
+        next.newConnectionHandler = { [weak self, weak next] connection in
+            guard let self, let next, self.listener === next, !self.closed, self.streams.count < 16,
+                  let port = next.port, var url = URLComponents(url: self.remote, resolvingAgainstBaseURL: false)
             else { connection.cancel(); return }
             url.scheme = "wss"
             url.path = "/mobile/tunnel"
@@ -65,18 +104,25 @@ nonisolated final class MobileTunnel: @unchecked Sendable {
             self.streams[key] = stream
             stream.start()
         }
-        listener.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 5) { continuation.finish() }
+        next.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 5) { [weak self, weak next] in
+            guard let self, let next, self.listener === next, self.lock.withLock({ self.port }) == 0 else { return }
+            self.stopListening()
+        }
     }
 
-    func close() {
-        listener?.cancel()
-        ready.cancel()
-        session.invalidateAndCancel()
-        queue.async { [self] in
-            closed = true
-            for stream in Array(streams.values) { stream.stop() }
-        }
+    private func stopListening() {
+        let previous = listener
+        listener = nil
+        lock.withLock { port = 0 }
+        previous?.cancel()
+        settle(false)
+    }
+
+    private func settle(_ ready: Bool) {
+        let continuations = waiting
+        waiting = []
+        for continuation in continuations { continuation.resume(returning: ready) }
     }
 }
 

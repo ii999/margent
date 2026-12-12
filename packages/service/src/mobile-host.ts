@@ -353,6 +353,8 @@ export class MobileHost {
         });
       });
       inner.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        // Node detaches its own error listener here. A peer reset must not end the service.
+        socket.on("error", () => socket.destroy());
         this.#admissions.set(req, active);
         const valid = validOrigin(req);
         const device = valid && this.device(req);

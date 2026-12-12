@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
-import { createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWebSocketStream, WebSocket } from "ws";
@@ -622,6 +622,38 @@ it("throttles failed redemptions independently for each source address", () => {
   expect(failures.blocked("192.0.2.1", 1001)).toBe(true);
   expect(failures.blocked("192.0.2.2", 1001)).toBe(false);
   expect(failures.blocked("192.0.2.1", 61000)).toBe(false);
+});
+
+it("survives clients that reset the connection while their upgrade is refused", async () => {
+  const endpoint = {
+    address: "127.0.0.1",
+    port: await unusedPort(),
+    publicOrigin: "https://books.example.com",
+  };
+  expect((await call(local, MOBILE_ADMIN_PATH, "PUT", endpoint)).status).toBe(204);
+  const crash = vi.fn();
+  process.on("uncaughtException", crash);
+  try {
+    for (const port of [endpoint.port, transport.port]) {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const client = connect(port, "127.0.0.1").on("error", () => undefined);
+        await once(client, "connect");
+        // Unread bytes make the refusal fail with EPIPE or ECONNRESET on the service side.
+        client.write(
+          `GET ${MOBILE_TUNNEL_PATH} HTTP/1.1\r\nHost: refused.example\r\n` +
+            `Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n${"x".repeat(attempt * 500)}`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, attempt % 3));
+        client.resetAndDestroy();
+        await once(client, "close");
+      }
+    }
+    expect((await call(local, MOBILE_ADMIN_PATH)).status).toBe(200);
+    expect(crash).not.toHaveBeenCalled();
+  } finally {
+    process.off("uncaughtException", crash);
+    await call(local, MOBILE_ADMIN_PATH, "PUT", null);
+  }
 });
 
 it("carries pinned TLS and device events through an unprivileged WebSocket relay", async () => {

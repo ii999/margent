@@ -96,17 +96,19 @@ final class MobileAccessModel {
     func refresh() async {
         guard let client else { return }
         let current = generation
+        let shown = code
         do {
             let next = try await client.mobileStatus()
             guard current == generation else { return }
-            apply(next)
+            // An answer requested before the code on screen was issued says nothing about that code.
+            apply(next, codeIsCurrent: shown == code)
         } catch {
             guard current == generation else { return }
             self.error = Localized.string("settings.mobile.error.status")
         }
     }
 
-    private func apply(_ next: MobileHostStatusDTO) {
+    private func apply(_ next: MobileHostStatusDTO, codeIsCurrent: Bool) {
         let wasHosting = status?.enabled
         if status == nil, let endpoint = next.endpoint {
             // The fields start at the saved endpoint; later polls leave the reader's edits alone.
@@ -119,7 +121,7 @@ final class MobileAccessModel {
         if draftAddress.map(next.addresses.contains) != true {
             draftAddress = next.addresses.first(where: { !$0.contains(":") }) ?? next.addresses.first
         }
-        if !next.online || !next.pairingCodeActive { clearCode() }
+        if !next.online || (codeIsCurrent && !next.pairingCodeActive) { clearCode() }
         if let count = deviceCountAtCode, next.devices.count > count {
             // A phone redeemed the code, which the service has already invalidated.
             clearCode()

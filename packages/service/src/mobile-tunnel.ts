@@ -55,6 +55,8 @@ export function mobileTunnel(publicOrigin: string, identity: MobileIdentity) {
     perMessageDeflate: false,
   });
   listener.on("upgrade", (req, socket, head) => {
+    // Node detaches its own error listener here. A peer reset must not end the service.
+    socket.on("error", () => socket.destroy());
     const port = Number(req.headers["x-margent-port"]);
     if (
       req.url !== MOBILE_TUNNEL_PATH ||

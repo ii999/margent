@@ -31,7 +31,7 @@ nonisolated struct HostClient: Sendable {
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         let mismatches = connection.mismatches
         do {
-            let (data, response) = try await connection.session.data(for: request)
+            let (data, response) = try await connection.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200: return .ready
             case 401: return .revoked
@@ -42,7 +42,9 @@ nonisolated struct HostClient: Sendable {
             }
         } catch {
             if connection.mismatches > mismatches { return .identityChanged }
-            return .unreachable((error as? URLError)?.code)
+            let code = (error as? URLError)?.code
+            connection.unanswered(request.url, code: code)
+            return .unreachable(code)
         }
     }
 
@@ -59,7 +61,7 @@ nonisolated struct HostClient: Sendable {
         if let proof { request.setValue("Bearer " + proof, forHTTPHeaderField: "Authorization") }
         let mismatches = connection.mismatches
         do {
-            let (data, response) = try await connection.session.data(for: request)
+            let (data, response) = try await connection.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard let body = try? JSONDecoder().decode(Enrollment.self, from: data),
@@ -74,7 +76,9 @@ nonisolated struct HostClient: Sendable {
             }
         } catch {
             if connection.mismatches > mismatches { return .identityChanged }
-            return .unreachable((error as? URLError)?.code)
+            let code = (error as? URLError)?.code
+            connection.unanswered(request.url, code: code)
+            return .unreachable(code)
         }
     }
 
