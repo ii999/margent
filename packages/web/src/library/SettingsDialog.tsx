@@ -44,7 +44,7 @@ import {
   CONTENT_WIDTH_PRESETS,
   DEFAULT_TYPOGRAPHY_PREFERENCES,
   FONT_FAMILIES,
-  FONT_STACKS,
+  fontStacksFor,
   isDefaultTypography,
   LETTER_SPACING_PRESETS,
   LINE_HEIGHT_PRESETS,
@@ -54,7 +54,6 @@ import {
   resolveTypography,
   TEXT_ALIGN_PRESETS,
   TEXT_SIZES,
-  WINDOWS_FONT_STACKS,
 } from "../typography.js";
 import { AgentSettings, useAgentStatus } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings, useMeasurementData } from "./MeasurementSettings.js";
@@ -208,7 +207,8 @@ export function SettingsDialog({
   const theme = resolveTheme(app.preferences.theme);
   const windows = shell.usesWindowsChrome;
   const compact = useCompactLayout();
-  const typography = resolveTypography(app.preferences, windows);
+  const typography = resolveTypography(app.preferences, shell);
+  const fontKey = windows ? "windowsFont" : shell.usesAndroidChrome ? "androidFont" : "font";
   const typographyDefault = isDefaultTypography(app.preferences);
   const stepTextSize = (direction: 1 | -1): void => {
     const sizes: readonly number[] = TEXT_SIZES;
@@ -425,7 +425,7 @@ export function SettingsDialog({
                         }}
                         options={FONT_FAMILIES.map((family) => ({
                           value: family,
-                          label: t(`appearance.font.${family}`),
+                          label: t(`appearance.${fontKey}.${family}`),
                         }))}
                       />
                     ) : (
@@ -457,19 +457,13 @@ export function SettingsDialog({
                               <span
                                 className="text-[15px] leading-tight"
                                 style={{
-                                  fontFamily: windows
-                                    ? WINDOWS_FONT_STACKS[family]
-                                    : FONT_STACKS[family],
+                                  fontFamily: fontStacksFor(shell)[family],
                                 }}
                               >
                                 {t("appearance.fontPreview")}
                               </span>
                               <span className="max-w-full truncate text-[11px] font-medium">
-                                {t(
-                                  windows
-                                    ? `appearance.windowsFont.${family}`
-                                    : `appearance.font.${family}`,
-                                )}
+                                {t(`appearance.${fontKey}.${family}`)}
                               </span>
                             </button>
                           );

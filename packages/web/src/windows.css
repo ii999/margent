@@ -346,8 +346,10 @@
   letter-spacing: -0.01em;
 }
 
-[data-windows-reader] .margent-dialog-content > .margent-dialog-title {
-  padding-inline-end: 32px;
+[data-windows-reader] .margent-dialog-content > .margent-dialog-title,
+[data-windows-reader] .margent-dialog-content > div > .margent-dialog-title {
+  margin-inline-end: 36px;
+  overflow-wrap: anywhere;
 }
 
 /* Windows 11 Fluent 2 sentence-case SemiBold section headings inside Settings & Folio dialogs. */

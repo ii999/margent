@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private bool _readOnly;
     private string _viewMode = "scroll";
     private bool _readerReady;
+    private bool _showPagination;
     private bool _readerRevealFallbackElapsed;
     private bool _sideSheetClosing;
     private int _sideSheetOpenGeneration;
@@ -61,7 +62,15 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         OutlineScrollBar.Attach(Outline);
         ReadingArea.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty,
-            (_, _) => Toolbar.SetContentsOpen(ReadingArea.IsPaneOpen));
+            (_, _) =>
+            {
+                Toolbar.SetContentsOpen(ReadingArea.IsPaneOpen);
+                Pagination.Visibility = _showPagination && !ReadingArea.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+                if (!ReadingArea.IsPaneOpen && _screen == "reader" && Reader.IsTabStop)
+                {
+                    Reader.Focus(FocusState.Programmatic);
+                }
+            });
         _dataFolder = dataFolder;
 
         _sideSheetCleanupTimer = DispatcherQueue.CreateTimer();
@@ -334,6 +343,9 @@ public sealed partial class MainWindow : Window
         _strings = strings;
         Library.ApplyLocalization(strings);
         Toolbar.ApplyLocalization(strings);
+        OutlineSearch.PlaceholderText = strings.FilterContents;
+        AutomationProperties.SetName(OutlineSearch, strings.FilterContents);
+        NoSections.Text = strings.NoSections;
         ContentsPaneTitle.Text = strings.Contents;
         AutomationProperties.SetName(Outline, strings.Contents);
         ToolTipService.SetToolTip(CloseContentsButton, strings.Close);
@@ -379,6 +391,9 @@ public sealed partial class MainWindow : Window
             ? null
             : (Brush)Application.Current.Resources["MargentPaperBrush"];
         Library.HighContrast = highContrast;
+        Library.AnimationsEnabled = _preferences.AnimationsEnabled;
+        SetFrameTransitions(_preferences.AnimationsEnabled);
+        LibraryScrim.OpacityTransition = _preferences.AnimationsEnabled ? _frameOpacityTransition : null;
 
         // Eliminate any white WebView2 flash during startup, resize, or theme switches.
         Reader.DefaultBackgroundColor = highContrast ? Colors.Transparent : colors.Paper;
@@ -570,10 +585,15 @@ public sealed partial class MainWindow : Window
                 Title = string.IsNullOrWhiteSpace(reading.Title)
                     ? _strings.AppName
                     : $"{reading.Title} — {_strings.AppName}";
+                ContentsPaneTitle.Text = reading.IsFileSet ? _strings.Files : _strings.Contents;
+                AutomationProperties.SetName(Outline, ContentsPaneTitle.Text);
+                ToolTipService.SetToolTip(PageContents, ContentsPaneTitle.Text);
                 UpdateOutline(reading);
+                PageContents.IsHitTestVisible = PageContents.IsTabStop = _outline.Length > 0;
                 Toolbar.Apply(reading, _outline.Length > 0);
                 var page = reading.Ready ? reading.Page : null;
                 PageLabel.Text = page?.Label ?? "";
+                AutomationProperties.SetName(PageContents, $"{PageLabel.Text} · {ContentsPaneTitle.Text}");
                 PreviousPage.IsEnabled = page?.CanTurnBack == true;
                 NextPage.IsEnabled = page?.CanTurnForward == true;
                 SetPaginationVisible(reading.Ready && reading.View == "pages" && !reading.OverlayOpen);
@@ -584,7 +604,8 @@ public sealed partial class MainWindow : Window
 
     private void SetPaginationVisible(bool visible)
     {
-        Pagination.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        _showPagination = visible;
+        Pagination.Visibility = visible && !ReadingArea.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateOutline(ReadingChrome reading)
@@ -614,10 +635,10 @@ public sealed partial class MainWindow : Window
                 }
             }
             _outline = entries.ToArray();
-            Outline.ItemsSource = _outline;
+            OutlineSearch.Visibility = _outline.Length > 4 ? Visibility.Visible : Visibility.Collapsed;
+            OutlineSearch.Text = "";
+            ApplyOutlineFilter();
             _outlineJson = json;
-            ChapterCountText.Visibility = _chapterCount > 1 ? Visibility.Visible : Visibility.Collapsed;
-            ChapterCountText.Text = _chapterCount.ToString();
             if (_outline.Length == 0)
             {
                 ReadingArea.IsPaneOpen = false;
@@ -626,8 +647,47 @@ public sealed partial class MainWindow : Window
         if (changed || reading.ChapterId != _activeChapter)
         {
             _activeChapter = reading.ChapterId;
-            Outline.SelectedItem = _outline.FirstOrDefault(entry => entry.ChapterId == _activeChapter);
+            Outline.SelectedItem = Outline.Items.OfType<OutlineEntry>().FirstOrDefault(entry => entry.ChapterId == _activeChapter);
         }
+    }
+
+    private void FilterOutline(object sender, TextChangedEventArgs args) => ApplyOutlineFilter();
+
+    private void ApplyOutlineFilter()
+    {
+        var query = OutlineSearch.Text.Trim();
+        var matches = query.Length == 0 ? _outline : _outline.Where(entry =>
+            entry.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+            entry.Detail.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        ChapterCountText.Visibility = query.Length > 0 || _chapterCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        ChapterCountText.Text = (query.Length > 0 ? matches.Length : _chapterCount).ToString();
+        Outline.ItemsSource = matches;
+        NoSections.Visibility = matches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Outline.SelectedItem = matches.FirstOrDefault(entry => entry.ChapterId == _activeChapter);
+        if (matches.Length > 0 && ReadingArea.IsPaneOpen)
+        {
+            Outline.ScrollIntoView(query.Length == 0 ? Outline.SelectedItem ?? matches[0] : matches[0]);
+        }
+    }
+
+    private void OutlineSearchKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Escape && OutlineSearch.Text.Length > 0)
+        {
+            OutlineSearch.Text = "";
+            args.Handled = true;
+        }
+        else if (args.Key == VirtualKey.Enter && Outline.Items.Count > 0 && Outline.Items[0] is OutlineEntry entry)
+        {
+            NavigateToEntry(entry);
+            args.Handled = true;
+        }
+    }
+
+    private void SetFrameTransitions(bool enabled)
+    {
+        ReaderFrame.OpacityTransition = enabled ? _frameOpacityTransition : null;
+        ReaderFrame.TranslationTransition = enabled ? _frameTranslationTransition : null;
     }
 
     private void SnapReaderFrameFullBleedHidden()
@@ -640,8 +700,7 @@ public sealed partial class MainWindow : Window
         ReaderFrame.Width = double.NaN;
         ReaderFrame.Opacity = 0;
         ReaderFrame.Translation = Vector3.Zero;
-        ReaderFrame.OpacityTransition = _frameOpacityTransition;
-        ReaderFrame.TranslationTransition = _frameTranslationTransition;
+        SetFrameTransitions(_preferences?.AnimationsEnabled ?? true);
     }
 
     private void RefreshChrome(
@@ -675,8 +734,7 @@ public sealed partial class MainWindow : Window
             ReaderFrame.Width = double.NaN;
             ReaderFrame.Translation = Vector3.Zero;
             ReaderFrame.Opacity = (_connected && !waitingForReaderLoad) ? 1.0 : 0.0;
-            ReaderFrame.OpacityTransition = _frameOpacityTransition;
-            ReaderFrame.TranslationTransition = _frameTranslationTransition;
+            SetFrameTransitions(animate);
 
             Toolbar.Visibility = waitingForReaderLoad ? Visibility.Collapsed : Visibility.Visible;
             var interactive = _connected && !waitingForReaderLoad;
@@ -711,8 +769,7 @@ public sealed partial class MainWindow : Window
                 ReaderFrame.TranslationTransition = null;
                 ReaderFrame.Opacity = 0.0;
                 ReaderFrame.Translation = new Vector3(18f, 0f, 24f);
-                ReaderFrame.OpacityTransition = _frameOpacityTransition;
-                ReaderFrame.TranslationTransition = _frameTranslationTransition;
+                SetFrameTransitions(animate);
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -778,8 +835,13 @@ public sealed partial class MainWindow : Window
     private void DismissLibraryPane(object sender, TappedRoutedEventArgs args) =>
         _host?.SendAction(new { type = "dismissLibraryPane" });
 
-    private void CloseContentsPane(object sender, RoutedEventArgs args) =>
+    private void CloseContentsPane(object sender, RoutedEventArgs args)
+    {
         ReadingArea.IsPaneOpen = false;
+        Reader.Focus(FocusState.Programmatic);
+    }
+
+    private void OpenPageContents(object sender, RoutedEventArgs args) => ToggleContents();
 
     private void ToggleContents()
     {
@@ -790,6 +852,7 @@ public sealed partial class MainWindow : Window
         ReadingArea.IsPaneOpen = !ReadingArea.IsPaneOpen;
         if (ReadingArea.IsPaneOpen)
         {
+            OutlineSearch.Text = "";
             if (Outline.SelectedItem is { } entry)
             {
                 Outline.ScrollIntoView(entry);
@@ -806,9 +869,14 @@ public sealed partial class MainWindow : Window
     {
         if (args.ClickedItem is OutlineEntry entry)
         {
-            ReadingArea.IsPaneOpen = false;
-            SendReadingAction(new { type = "openChapter", chapterId = entry.ChapterId, blockId = entry.BlockId }, true);
+            NavigateToEntry(entry);
         }
+    }
+
+    private void NavigateToEntry(OutlineEntry entry)
+    {
+        ReadingArea.IsPaneOpen = false;
+        SendReadingAction(new { type = "openChapter", chapterId = entry.ChapterId, blockId = entry.BlockId }, true);
     }
 
     private void TurnPage(object sender, RoutedEventArgs args)
@@ -868,7 +936,15 @@ public sealed partial class MainWindow : Window
 
         if (ctrl && !alt && !shift && args.Key == VirtualKey.F)
         {
-            SendReadingAction(new { type = "openFind" }, focusReader: true);
+            if (ReadingArea.IsPaneOpen && OutlineSearch.Visibility == Visibility.Visible)
+            {
+                OutlineSearch.Focus(FocusState.Keyboard);
+                OutlineSearch.SelectAll();
+            }
+            else
+            {
+                SendReadingAction(new { type = "openFind", query = _screen == "library" ? Library.SearchQuery : null }, focusReader: true);
+            }
             args.Handled = true;
             return;
         }

@@ -127,7 +127,7 @@ export function App() {
         action.type === "openFind" &&
         !document.querySelector('[aria-modal="true"], dialog:modal')
       )
-        openFind();
+        openFind(action.query);
     });
     return () => {
       window.removeEventListener("keydown", keyDown);
@@ -222,7 +222,7 @@ export function App() {
     if (shell.isMobileClient) document.documentElement.dataset["mobileClient"] = "";
     if (shell.usesIOSChrome) document.documentElement.dataset["iosChrome"] = "";
     if (shell.usesAndroidChrome) document.documentElement.dataset["androidClient"] = "";
-    applyTypographyToRoot(document.documentElement, preferences, shell.usesWindowsChrome);
+    applyTypographyToRoot(document.documentElement, preferences, shell);
     document.documentElement.dataset["insertedBlockStyle"] =
       preferences?.insertedBlockStyle ?? "rule";
     document.documentElement.dataset["marginNoteStyle"] = preferences?.marginNoteStyle ?? "rule";

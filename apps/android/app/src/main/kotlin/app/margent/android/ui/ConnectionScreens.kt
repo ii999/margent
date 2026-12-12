@@ -40,6 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,7 +86,7 @@ fun ConnectionStateOverlay(
         OutlinedButton(
           onClick = onShowComputers,
           shape = CircleShape,
-          modifier = Modifier.defaultMinSize(minHeight = 42.dp),
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         ) {
           Icon(
             imageVector = Icons.Outlined.Computer,
@@ -193,16 +196,18 @@ private fun StatusMessage(
   onSecondary: (() -> Unit)? = null,
 ) {
   Column(
-    modifier = modifier.widthIn(max = 360.dp),
+    modifier = modifier.widthIn(max = 360.dp).semantics { liveRegion = LiveRegionMode.Polite },
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      modifier = Modifier.size(46.dp),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        modifier = Modifier.padding(18.dp).size(32.dp),
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    }
     Text(
       text = title,
       style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -219,7 +224,7 @@ private fun StatusMessage(
       Button(
         onClick = onPrimary,
         shape = CircleShape,
-        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 44.dp),
+        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 48.dp),
       ) {
         Text(primaryLabel)
       }
@@ -228,7 +233,7 @@ private fun StatusMessage(
       OutlinedButton(
         onClick = onSecondary,
         shape = CircleShape,
-        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 44.dp),
+        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 48.dp),
       ) {
         Text(secondaryLabel)
       }

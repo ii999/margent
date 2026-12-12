@@ -10,6 +10,8 @@
     <string name="action_retry">Try Again</string>
     <string name="action_save">Save</string>
 
+    <string name="appearance_reading">Reading</string>
+    <string name="appearance_styles">Styles</string>
     <string name="appearance_accent">Accent Color</string>
     <string name="appearance_agent_color">Agent Annotations</string>
     <string name="appearance_color_cobalt">Cobalt</string>
@@ -25,12 +27,12 @@
     <string name="appearance_content_width_standard">Standard</string>
     <string name="appearance_content_width_wide">Wide</string>
     <string name="appearance_font">Font</string>
-    <string name="appearance_font_charter">Charter</string>
-    <string name="appearance_font_kai">Palatino</string>
-    <string name="appearance_font_mono">Menlo</string>
+    <string name="appearance_font_charter">Slab</string>
+    <string name="appearance_font_kai">Script</string>
+    <string name="appearance_font_mono">Mono</string>
     <string name="appearance_font_preview">Aa</string>
-    <string name="appearance_font_sans">Avenir</string>
-    <string name="appearance_font_serif">Iowan</string>
+    <string name="appearance_font_sans">Sans</string>
+    <string name="appearance_font_serif">Serif</string>
     <string name="appearance_inserted_blocks">Inserted Blocks</string>
     <string name="appearance_letter_spacing">Letter Spacing</string>
     <string name="appearance_letter_spacing_normal">Normal</string>
@@ -66,7 +68,7 @@
     <string name="appearance_theme_light">Light</string>
     <string name="appearance_theme_oled">OLED</string>
     <string name="appearance_theme_sepia">Sepia</string>
-    <string name="appearance_typography">Typography</string>
+    <string name="appearance_typography">Text</string>
     <string name="appearance_view">Reading View</string>
     <string name="appearance_view_pages">Pages</string>
     <string name="appearance_view_scroll">Scrolling</string>
@@ -178,6 +180,11 @@
     <string name="update_phone">Update Margent on this phone to read from this computer. Your pairing is kept.</string>
     <string name="update_title">Update required</string>
 
-    <string name="welcome_body">Read your library on this phone. Your books and documents stay on your Mac or PC, and Margent reads them from there over your network.</string>
-    <string name="welcome_footer">On the computer, open Margent Settings › Phones, turn on phone access, and show a pairing code.</string>
+    <string name="welcome_body">Read on your phone while your books and documents stay on your computer.</string>
+    <string name="welcome_footer">On your computer, open Margent › Settings › General › Phones. Turn on access and show the QR code.</string>
+    <string name="welcome_network">Connect both devices to the same Wi-Fi network.</string>
+    <string name="welcome_scan">Scan pairing code</string>
+    <string name="welcome_paste">Paste pairing code</string>
+    <string name="scan_empty_clipboard">Copy a pairing code first, then try again.</string>
+    <string name="action_clear_search">Clear search</string>
 </resources>

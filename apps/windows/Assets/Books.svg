@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="144" viewBox="0 0 240 144">
+  <path fill="#9A8566" fill-opacity="0.16" d="M12 131 Q12 125 118 125 Q228 125 228 131 Q228 137 118 137 Q12 137 12 131Z" />
+  <path fill="#DEBA79" fill-opacity="0.16" d="M42 91 A64 64 0 1 1 170 91 L170 108 H42Z" />
+  <path fill="#D69956" fill-opacity="1" d="M60 44 A12 12 0 1 1 84 44 A12 12 0 1 1 60 44Z" />
+  <path fill="#8EA99A" fill-opacity="1" d="M42 99 Q83 22 133 93 L140 104 H42Z" />
+  <path fill="#416F6E" fill-opacity="1" d="M33 93 Q49 70 73 80 Q91 84 112 66 L159 88 V107 H33Z" />
+  <path fill="#284F4D" fill-opacity="1" d="M31 111 H159 V131 H31 Q22 131 22 121 Q22 111 31 111Z" />
+  <path fill="#F9E8C7" fill-opacity="1" d="M32 114 H156 Q151 121 156 128 H32 Q26 128 26 121 Q26 114 32 114Z" />
+  <path fill="#C9AC84" fill-opacity="1" d="M30 118 H154 V119 H30Z M43 123 H154 V124 H43Z" />
+  <path fill="#AB573E" fill-opacity="1" d="M41 93 H151 Q160 93 160 102 Q160 111 151 111 H41Z" />
+  <path fill="#FFEDCF" fill-opacity="1" d="M44 96 H150 Q156 96 156 102 Q156 108 150 108 H44 Q48 102 44 96Z" />
+  <path fill="#D7B889" fill-opacity="1" d="M46 101 H144 V102 H46Z" />
+  <path fill="#DB9B41" fill-opacity="1" d="M66 100 H78 V122 L72 117 L66 122Z" />
+  <path fill="#B87933" fill-opacity="1" d="M78 100 H81 V108 H78Z" />
+  <path fill="#285655" fill-opacity="1" d="M100 33 L163 21 Q167 20 168 24 L186 115 Q187 119 183 120 L119 132 Q114 133 113 128 L95 39 Q94 34 100 33Z" />
+  <path fill="#397774" fill-opacity="1" d="M108 32 L163 21 Q167 20 168 24 L186 115 Q187 119 183 120 L126 131Z" />
+  <path fill="#204B4D" fill-opacity="1" d="M110 32 L111 31.8 L130 130 L129 130Z" />
+  <path fill="#EDCE8F" fill-opacity="1" d="M99 47 L108 45 L108.4 47 L99.4 49Z M100 52 L109 50 L109.3 51 L100.3 53Z M112 115 L121 113 L121.4 115 L112.4 117Z M113 120 L122 118 L122.3 119 L113.3 121Z" />
+  <path fill="#F7DFA8" fill-opacity="1" d="M125 50 L158 44 L158.5 46 L125.5 52Z M132 55 L154 51 L154.2 52 L132.2 56Z M147 67 Q151 77 161 76 Q152 80 152 91 Q147 81 137 81 Q146 77 147 67Z M141 109 L168 104 L168.3 105.5 L141.3 110.5Z" />
+  <path fill="#E39664" fill-opacity="1" d="M147 24 L157 22 L160 39 L154 36 L150 41Z" />
+  <path fill="#C2893B" fill-opacity="1" d="M189 29 Q190 38 198 39 Q190 40 189 49 Q188 40 180 39 Q188 38 189 29Z M206 52 Q207 57 212 58 Q207 59 206 64 Q205 59 200 58 Q205 57 206 52Z M35 48 Q36 54 42 55 Q36 56 35 62 Q34 56 28 55 Q34 54 35 48Z" />
+</svg>

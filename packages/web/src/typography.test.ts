@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANDROID_FONT_STACKS,
+  WINDOWS_FONT_STACKS,
   CONTENT_WIDTH_PIXELS,
   DEFAULT_TEXT_SIZE,
   DEFAULT_TYPOGRAPHY_PREFERENCES,
@@ -39,6 +41,20 @@ function makeFakeRoot() {
 }
 
 describe("reading typography configuration", () => {
+  it("uses the same native font stacks for reading and page measurement", () => {
+    for (const android of [true, false]) {
+      const platform = { usesWindowsChrome: !android, usesAndroidChrome: android };
+      const root = makeFakeRoot();
+      for (const fontFamily of FONT_FAMILIES) {
+        const preferences = { ...DEFAULT_TYPOGRAPHY_PREFERENCES, fontFamily };
+        applyTypographyToRoot(root as unknown as HTMLElement, preferences, platform);
+        const { fontStack } = resolveTypography(preferences, platform);
+        expect(root.props.get("--doc-font")).toBe(fontStack);
+        expect(fontStack).toBe((android ? ANDROID_FONT_STACKS : WINDOWS_FONT_STACKS)[fontFamily]);
+      }
+    }
+  });
+
   it("uses named font stacks without system-ui or -apple-system for Pretext parity", () => {
     const uniqueStacks = new Set<string>();
     for (const family of FONT_FAMILIES) {

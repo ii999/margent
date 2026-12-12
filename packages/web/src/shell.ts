@@ -215,7 +215,7 @@ export type ShellAction =
   | { readonly type: "openFolio"; readonly tab: FolioTab }
   | { readonly type: "toggleChat" }
   | { readonly type: "openCommandPalette" }
-  | { readonly type: "openFind" }
+  | { readonly type: "openFind"; readonly query?: string }
   | { readonly type: "stepTextSize"; readonly direction: 1 | -1 }
   | { readonly type: "setView"; readonly view: "scroll" | "pages" }
   | {
@@ -672,9 +672,14 @@ function parseAction(value: unknown): ShellAction | null {
     case "goBack":
     case "toggleChat":
     case "openCommandPalette":
-    case "openFind":
     case "checkForUpdates":
       return { type };
+    case "openFind": {
+      const query = record["query"];
+      return typeof query === "string" && query.trim() !== ""
+        ? { type, query: query.trim() }
+        : { type };
+    }
     case "openSource":
     case "showSourceDetails": {
       const sourceId = record["sourceId"];

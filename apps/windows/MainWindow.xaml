@@ -30,14 +30,44 @@
         <!-- Library Full-Window Experience (owns its own 48px HeaderBar + Bookshelf in Rows 0-1) -->
         <local:LibraryPane x:Name="Library" Grid.RowSpan="2" Visibility="Collapsed" />
 
+        <!-- Keep the native page controls ahead of WebView2 in the automation tree. -->
+        <Border x:Name="Pagination" Grid.Row="1" Canvas.ZIndex="1" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                CornerRadius="20" Padding="3" Margin="0,0,0,7"
+                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1"
+                Background="{StaticResource MargentFlyoutBrush}" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button x:Name="PreviousPage" Tag="-1" Click="TurnPage"
+                        Width="36" Height="32" Padding="0" CornerRadius="16"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource MargentSecondaryInkBrush}"
+                        AutomationProperties.Name="Previous page">
+                    <FontIcon Glyph="&#xE76B;" FontSize="11.5" />
+                </Button>
+                <Button x:Name="PageContents" Click="OpenPageContents"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}" CornerRadius="16" Padding="8,4">
+                    <TextBlock x:Name="PageLabel" MinWidth="84" TextAlignment="Center"
+                               FontSize="12" FontWeight="Medium" AutomationProperties.LiveSetting="Polite" />
+                </Button>
+                <Button x:Name="NextPage" Tag="1" Click="TurnPage"
+                        Width="36" Height="32" Padding="0" CornerRadius="16"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource MargentSecondaryInkBrush}"
+                        AutomationProperties.Name="Next page">
+                    <FontIcon Glyph="&#xE76C;" FontSize="11.5" />
+                </Button>
+            </StackPanel>
+        </Border>
+
         <!-- Reading & Side-Sheet Workspace (sits below the 48px Titlebar so sheets never collide with caption buttons) -->
-        <SplitView x:Name="ReadingArea" Grid.Row="1" DisplayMode="Overlay" OpenPaneLength="328"
+        <SplitView x:Name="ReadingArea" Grid.Row="1" DisplayMode="Overlay" OpenPaneLength="352"
+                   LightDismissOverlayMode="On"
                    PaneBackground="{StaticResource MargentFlyoutBrush}">
             <SplitView.Pane>
                 <Border BorderThickness="0,0,1,0"
                         BorderBrush="{StaticResource MargentStrokeBrush}">
                     <Grid RowSpacing="10" Padding="14,14,12,12">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
@@ -58,7 +88,7 @@
                                        Foreground="{StaticResource MargentSecondaryInkBrush}" />
                             <Button x:Name="CloseContentsButton" Grid.Column="2"
                                     Click="CloseContentsPane"
-                                    Width="28" Height="28" Padding="0" CornerRadius="6"
+                                    Width="32" Height="32" Padding="0" CornerRadius="6"
                                     Background="Transparent" BorderThickness="0"
                                     AutomationProperties.Name="Close">
                                 <FontIcon Glyph="&#xE711;" FontSize="11.5"
@@ -66,7 +96,12 @@
                             </Button>
                         </Grid>
 
-                        <ListView x:Name="Outline" Grid.Row="1" SelectionMode="Single"
+                        <TextBox x:Name="OutlineSearch" Grid.Row="1" FontSize="13" CornerRadius="8"
+                                 TextChanged="FilterOutline" KeyDown="OutlineSearchKeyDown" />
+                        <TextBlock x:Name="NoSections" Grid.Row="2" Margin="8,24" TextWrapping="Wrap"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}"
+                                   AutomationProperties.LiveSetting="Polite" TextAlignment="Center" />
+                        <ListView x:Name="Outline" Grid.Row="2" SelectionMode="Single"
                                   IsItemClickEnabled="True" ItemClick="OpenOutlineEntry"
                                   Padding="0,0,8,0"
                                   Foreground="{StaticResource MargentInkBrush}"
@@ -93,7 +128,7 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <local:SlimScrollBar x:Name="OutlineScrollBar" Grid.Row="1" />
+                        <local:SlimScrollBar x:Name="OutlineScrollBar" Grid.Row="2" />
                     </Grid>
                 </Border>
             </SplitView.Pane>
@@ -120,39 +155,11 @@
                     </Border.TranslationTransition>
                     <controls:WebView2 x:Name="Reader" IsHitTestVisible="False" IsTabStop="False" />
                 </Border>
-
-                <!-- Transparent Bottom Pagination Controls (sits directly on the reading paper margin) -->
-                <Grid x:Name="Pagination" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                      Height="52" Margin="0,0,0,2"
-                      Background="Transparent"
-                      Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button x:Name="PreviousPage" Tag="-1" Click="TurnPage"
-                                Width="30" Height="28" Padding="0" CornerRadius="6"
-                                Background="Transparent" BorderThickness="0"
-                                Foreground="{StaticResource MargentSecondaryInkBrush}"
-                                AutomationProperties.Name="Previous page">
-                            <FontIcon Glyph="&#xE76B;" FontSize="11.5" />
-                        </Button>
-                        <TextBlock x:Name="PageLabel" MinWidth="96" Padding="4,0"
-                                   FontSize="12" FontWeight="Normal"
-                                   Foreground="{StaticResource MargentSecondaryInkBrush}"
-                                   TextAlignment="Center" VerticalAlignment="Center"
-                                   AutomationProperties.LiveSetting="Polite" />
-                        <Button x:Name="NextPage" Tag="1" Click="TurnPage"
-                                Width="30" Height="28" Padding="0" CornerRadius="6"
-                                Background="Transparent" BorderThickness="0"
-                                Foreground="{StaticResource MargentSecondaryInkBrush}"
-                                AutomationProperties.Name="Next page">
-                            <FontIcon Glyph="&#xE76C;" FontSize="11.5" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
             </Grid>
         </SplitView>
 
         <!-- Startup / Reconnecting / Error Status Overlay (with its own 48px Draggable Titlebar) -->
-        <Grid x:Name="StatusPanel" Grid.RowSpan="2"
+        <Grid x:Name="StatusPanel" Grid.RowSpan="2" Canvas.ZIndex="2"
               Background="{StaticResource MargentPaperBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="48" />

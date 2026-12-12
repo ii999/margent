@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -60,7 +60,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
@@ -68,7 +67,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -103,6 +101,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -118,7 +117,7 @@ import kotlinx.serialization.json.put
 
 private val ReaderAmberLight = Color(0xFF9A5E06)
 private val ReaderAmberDark = Color(0xFFE09F2D)
-private val ChromeEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+internal val ChromeEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Composable
 fun MobileChromeOverlay(
@@ -237,24 +236,22 @@ private fun LibraryChromeOverlay(
   val configuration = LocalConfiguration.current
 
   var filterMenuOpen by remember { mutableStateOf(false) }
-  var importMenuOpen by remember { mutableStateOf(false) }
+  var moreMenuOpen by remember { mutableStateOf(false) }
   var searchText by remember { mutableStateOf(library.search) }
   var searchFocused by remember { mutableStateOf(false) }
 
-  // Sync external search changes only when the field does not own active IME input.
-  LaunchedEffect(library.search, searchFocused) {
-    if (!searchFocused && library.search != searchText) {
+  // The IME owns the field until it loses focus. Back can also clear it from the session.
+  LaunchedEffect(library.search, externalSearchFocused) {
+    if (!externalSearchFocused) {
+      if (searchFocused) focusManager.clearFocus()
       searchText = library.search
     }
   }
-
-  // Clear local text & focus when predictive back resets library search.
-  LaunchedEffect(externalSearchFocused, library.search) {
-    if (!externalSearchFocused && searchFocused) {
+  LaunchedEffect(visible) {
+    if (!visible) {
+      moreMenuOpen = false
+      filterMenuOpen = false
       focusManager.clearFocus()
-    }
-    if (!externalSearchFocused && library.search.isEmpty() && searchText.isNotEmpty()) {
-      searchText = ""
     }
   }
 
@@ -262,17 +259,19 @@ private fun LibraryChromeOverlay(
     .union(WindowInsets.displayCutout)
     .union(WindowInsets.ime)
 
-  val maxWidth = configuration.screenWidthDp.dp
-  val compactWidth = maxWidth < 350.dp
-  val outerHorizontal = if (compactWidth) 12.dp else 16.dp
   val hideTopForKeyboard = searchFocused && configuration.screenHeightDp < 440
+  val searchLabel = stringResource(R.string.mobile_search_library_placeholder)
 
-  Box(
+  BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
       .windowInsetsPadding(safeInsets),
   ) {
-    // Top floating bar
+    val compactWidth = maxWidth < 360.dp
+    val outerHorizontal = if (compactWidth) 12.dp else 18.dp
+    val all = library.filter == LibraryFilter.All
+    val title = stringResource(if (all) R.string.toolbar_back_to_library else library.filter.titleRes)
+
     AnimatedVisibility(
       visible = visible && !hideTopForKeyboard,
       modifier = Modifier.align(Alignment.TopCenter),
@@ -283,11 +282,11 @@ private fun LibraryChromeOverlay(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .height(72.dp)
             .background(
               Brush.verticalGradient(
-                0f to theme.paperColor.copy(alpha = 0.95f),
-                0.65f to theme.paperColor.copy(alpha = 0.60f),
+                0f to theme.paperColor,
+                0.72f to theme.paperColor.copy(alpha = 0.98f),
                 1f to Color.Transparent,
               ),
             ),
@@ -299,89 +298,72 @@ private fun LibraryChromeOverlay(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-        // Filter dropdown pill (bounded with weight(fill = false) so it never collides with right tools)
-        Box(modifier = Modifier.weight(1f, fill = false)) {
-          GlassPillButton(
-            theme = theme,
-            height = 42.dp,
-            contentDescription = stringResource(R.string.toolbar_filter),
-            onClick = { filterMenuOpen = true },
-          ) {
+          Box(modifier = Modifier.weight(1f)) {
+            val filterLabel = stringResource(R.string.toolbar_filter)
             Row(
-              modifier = Modifier.padding(horizontal = 13.dp),
+              modifier = Modifier
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = filterLabel) { filterMenuOpen = true }
+                .padding(horizontal = 4.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Icon(
-                imageVector = library.filter.icon(),
-                contentDescription = null,
-                tint = theme.inkColor,
-                modifier = Modifier.size(17.dp),
-              )
               Text(
-                text = stringResource(library.filter.titleRes),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                  fontFamily = FontFamily.Serif,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = if (compactWidth) 20.sp else 23.sp,
+                ),
                 color = theme.inkColor,
+                modifier = Modifier.weight(1f, fill = false),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              Icon(
-                imageVector = Icons.Outlined.UnfoldMore,
-                contentDescription = null,
-                tint = theme.secondaryInkColor,
-                modifier = Modifier.size(15.dp),
-              )
+              Icon(Icons.Outlined.ExpandMore, null, Modifier.size(20.dp), tint = theme.secondaryInkColor)
             }
-          }
 
-          DropdownMenu(
-            expanded = filterMenuOpen,
-            onDismissRequest = { filterMenuOpen = false },
-            containerColor = theme.surfaceColor,
-          ) {
-            ProvideMargentLocale {
-            for (option in LibraryFilter.entries) {
-              val selected = option == library.filter
-              DropdownMenuItem(
-                text = {
-                  Text(
-                    text = stringResource(option.titleRes),
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) accentColor else theme.inkColor,
-                  )
-                },
-                leadingIcon = {
-                  Icon(
-                    imageVector = if (selected) Icons.Outlined.Check else option.icon(),
-                    contentDescription = null,
-                    tint = if (selected) accentColor else theme.secondaryInkColor,
-                    modifier = Modifier.size(18.dp),
-                  )
-                },
-                onClick = {
-                  filterMenuOpen = false
-                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  session.dispatchAction(
-                    buildJsonObject {
-                      put("type", "setLibraryFilter")
-                      put("filter", option.id)
+            DropdownMenu(
+              expanded = filterMenuOpen,
+              onDismissRequest = { filterMenuOpen = false },
+              containerColor = theme.surfaceColor,
+            ) {
+              ProvideMargentLocale {
+                for (option in LibraryFilter.entries) {
+                  val selected = option == library.filter
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        text = stringResource(option.titleRes),
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) accentColor else theme.inkColor,
+                      )
+                    },
+                    leadingIcon = {
+                      Icon(
+                        imageVector = if (selected) Icons.Outlined.Check else option.icon(),
+                        contentDescription = null,
+                        tint = if (selected) accentColor else theme.secondaryInkColor,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    },
+                    onClick = {
+                      filterMenuOpen = false
+                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      session.dispatchAction(
+                        buildJsonObject {
+                          put("type", "setLibraryFilter")
+                          put("filter", option.id)
+                        },
+                      )
                     },
                   )
-                },
-              )
-            }
+                }
+              }
             }
           }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Right tool group: [Display | Computers | Settings] capsule + (+) prominent import circle
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          GlassCapsuleGroup(theme = theme, height = 42.dp) {
+          GlassCapsuleGroup(theme = theme, height = 48.dp) {
             ChromeToolIconButton(
               icon = if (preferences.libraryLayout == "list") {
                 Icons.AutoMirrored.Outlined.FormatListBulleted
@@ -390,256 +372,175 @@ private fun LibraryChromeOverlay(
               },
               label = stringResource(R.string.toolbar_display),
               tint = theme.inkColor,
-              buttonWidth = if (compactWidth) 35.dp else 38.dp,
               onClick = onOpenDisplay,
             )
-            ChromeToolIconButton(
-              icon = Icons.Outlined.Computer,
-              label = stringResource(R.string.desktops_title),
-              tint = theme.inkColor,
-              buttonWidth = if (compactWidth) 35.dp else 38.dp,
-              onClick = onShowComputers,
-            )
-            ChromeToolIconButton(
-              icon = Icons.Outlined.Settings,
-              label = stringResource(R.string.toolbar_settings),
-              tint = theme.inkColor,
-              buttonWidth = if (compactWidth) 35.dp else 38.dp,
-              onClick = {
-                session.dispatchAction(
-                  buildJsonObject { put("type", "openLibrarySettings") },
-                )
-              },
-            )
-          }
-
-          Box {
-            ProminentCircleButton(
-              fill = accentColor,
-              foreground = preferences.accent.foregroundFor(accentColor),
-              size = 42.dp,
-              label = stringResource(R.string.toolbar_import),
-              icon = Icons.Outlined.Add,
-              onClick = { importMenuOpen = true },
-            )
-
-            DropdownMenu(
-              expanded = importMenuOpen,
-              onDismissRequest = { importMenuOpen = false },
-              containerColor = theme.surfaceColor,
-            ) {
-              ProvideMargentLocale {
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.mobile_import_web_page), color = theme.inkColor) },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Outlined.Language,
-                    contentDescription = null,
-                    tint = theme.secondaryInkColor,
-                  )
-                },
-                onClick = {
-                  importMenuOpen = false
-                  session.dispatchAction(
-                    buildJsonObject {
-                      put("type", "import")
-                      put("kind", "address")
+            Box {
+              ChromeToolIconButton(
+                icon = Icons.Outlined.MoreHoriz,
+                label = stringResource(R.string.mobile_more_tools),
+                tint = theme.inkColor,
+                onClick = { moreMenuOpen = true },
+              )
+              DropdownMenu(
+                expanded = moreMenuOpen,
+                onDismissRequest = { moreMenuOpen = false },
+                containerColor = theme.surfaceColor,
+              ) {
+                ProvideMargentLocale {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.mobile_refresh_library)) },
+                    leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                    onClick = {
+                      moreMenuOpen = false
+                      session.dispatchAction(buildJsonObject { put("type", "refreshLibrary") })
                     },
                   )
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.mobile_find_in_library), color = theme.inkColor) },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Outlined.FindInPage,
-                    contentDescription = null,
-                    tint = theme.secondaryInkColor,
+                  HorizontalDivider(color = theme.borderColor)
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.desktops_title)) },
+                    leadingIcon = { Icon(Icons.Outlined.Computer, null) },
+                    onClick = {
+                      moreMenuOpen = false
+                      focusManager.clearFocus()
+                      onShowComputers()
+                    },
                   )
-                },
-                onClick = {
-                  importMenuOpen = false
-                  session.dispatchAction(
-                    buildJsonObject { put("type", "openFind") },
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.toolbar_settings)) },
+                    leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                    onClick = {
+                      moreMenuOpen = false
+                      session.dispatchAction(buildJsonObject { put("type", "openLibrarySettings") })
+                    },
                   )
-                },
-              )
-              HorizontalDivider(color = theme.borderColor)
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.mobile_refresh_library), color = theme.inkColor) },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    tint = theme.secondaryInkColor,
-                  )
-                },
-                onClick = {
-                  importMenuOpen = false
-                  session.dispatchAction(
-                    buildJsonObject { put("type", "refreshLibrary") },
-                  )
-                },
-              )
+                }
               }
             }
           }
-        }
+          ProminentCircleButton(
+            fill = accentColor,
+            foreground = preferences.accent.foregroundFor(accentColor),
+            size = 48.dp,
+            label = stringResource(R.string.mobile_import_web_page),
+            icon = Icons.Outlined.Add,
+            onClick = {
+              session.dispatchAction(buildJsonObject {
+                put("type", "import")
+                put("kind", "address")
+              })
+            },
+          )
         }
       }
     }
 
-    // Bottom floating search capsule (rises cleanly above soft keyboard via WindowInsets.ime)
     AnimatedVisibility(
       visible = visible,
       modifier = Modifier.align(Alignment.BottomCenter),
       enter = fadeIn(tween(150, easing = ChromeEaseOut)),
       exit = fadeOut(tween(110, easing = ChromeEaseOut)),
     ) {
-      Box(modifier = Modifier.fillMaxWidth()) {
+      Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         Box(
-          modifier = Modifier
-            .align(Alignment.BottomCenter)
+          Modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .height(84.dp)
             .background(
               Brush.verticalGradient(
                 0f to Color.Transparent,
-                0.36f to theme.paperColor.copy(alpha = 0.60f),
-                1f to theme.paperColor.copy(alpha = 0.95f),
+                0.5f to theme.paperColor.copy(alpha = 0.86f),
+                1f to theme.paperColor,
               ),
             ),
         )
         Row(
           modifier = Modifier
+            .widthIn(max = 600.dp)
             .fillMaxWidth()
-            .padding(horizontal = outerHorizontal, vertical = 8.dp),
+            .padding(horizontal = outerHorizontal, vertical = 10.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-        Surface(
-          modifier = Modifier
-            .weight(1f)
-            .height(46.dp),
-          shape = CircleShape,
-          color = theme.glassFillColor,
-          border = BorderStroke(1.dp, if (searchFocused) accentColor else theme.glassBorderColor),
-          shadowElevation = 4.dp,
-        ) {
-        Row(
-          modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = null,
-            tint = theme.secondaryInkColor,
-            modifier = Modifier.size(18.dp),
-          )
-
-          Box(
+          Surface(
             modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart,
+            shape = CircleShape,
+            color = theme.glassFillColor,
+            border = BorderStroke(if (searchFocused) 2.dp else 1.dp, if (searchFocused) accentColor else theme.glassBorderColor),
+            shadowElevation = 3.dp,
           ) {
-            if (searchText.isEmpty()) {
-              Text(
-                text = stringResource(R.string.mobile_search_library_placeholder),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                color = theme.secondaryInkColor.copy(alpha = 0.8f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
             BasicTextField(
               value = searchText,
               onValueChange = { next ->
+                // Send every edit, including a rapid deletion back to the last acknowledged value.
                 searchText = next
-                if (next != library.search) {
-                  session.dispatchAction(
-                    buildJsonObject {
-                      put("type", "setLibrarySearch")
-                      put("query", next)
-                    },
-                  )
-                }
+                session.dispatchAction(buildJsonObject {
+                  put("type", "setLibrarySearch")
+                  put("query", next)
+                })
               },
               singleLine = true,
-              textStyle = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 15.sp,
-                color = theme.inkColor,
-              ),
+              textStyle = MaterialTheme.typography.bodyLarge.copy(color = theme.inkColor),
               cursorBrush = SolidColor(accentColor),
-              keyboardOptions = KeyboardOptions(
-                autoCorrectEnabled = false,
-                imeAction = ImeAction.Search,
-              ),
-              keyboardActions = KeyboardActions(
-                onSearch = { focusManager.clearFocus() },
-              ),
+              keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+              keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
               modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { focusState ->
-                  searchFocused = focusState.isFocused
-                  session.setLibrarySearchFocused(focusState.isFocused)
+                .semantics { contentDescription = searchLabel }
+                .onFocusChanged {
+                  searchFocused = it.isFocused
+                  session.setLibrarySearchFocused(it.isFocused)
                 },
-            )
-          }
-
-          if (searchText.isNotEmpty()) {
-            ChromeToolIconButton(
-              icon = Icons.Outlined.FindInPage,
-              label = stringResource(R.string.mobile_find_in_library),
-              tint = accentColor,
-              buttonWidth = 32.dp,
-              buttonHeight = 32.dp,
-              onClick = {
-                focusManager.clearFocus()
-                session.dispatchAction(
-                  buildJsonObject { put("type", "openFind") },
-                )
+              decorationBox = { input ->
+                Row(
+                  Modifier.defaultMinSize(minHeight = 52.dp).padding(start = 16.dp, end = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Icon(Icons.Outlined.Search, null, Modifier.size(21.dp), tint = theme.secondaryInkColor)
+                  Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (searchText.isEmpty()) {
+                      Text(
+                        text = searchLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = theme.secondaryInkColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    input()
+                  }
+                  if (searchText.isNotEmpty()) {
+                    ChromeToolIconButton(
+                      icon = Icons.Outlined.Close,
+                      label = stringResource(R.string.action_clear_search),
+                      tint = theme.secondaryInkColor,
+                      onClick = {
+                        searchText = ""
+                        session.dispatchAction(buildJsonObject {
+                          put("type", "setLibrarySearch")
+                          put("query", "")
+                        })
+                      },
+                    )
+                  }
+                }
               },
             )
-            ChromeToolIconButton(
-              icon = Icons.Outlined.Cancel,
-              label = stringResource(R.string.action_dismiss),
-              tint = theme.secondaryInkColor,
-              buttonWidth = 30.dp,
-              buttonHeight = 32.dp,
-              onClick = {
-                searchText = ""
-                session.dispatchAction(
-                  buildJsonObject {
-                    put("type", "setLibrarySearch")
-                    put("query", "")
-                  },
-                )
-              },
-            )
           }
+          GlassCircleButton(
+            theme = theme,
+            size = 52.dp,
+            icon = Icons.Outlined.FindInPage,
+            label = stringResource(R.string.mobile_find_in_library),
+            onClick = {
+              focusManager.clearFocus()
+              session.dispatchAction(buildJsonObject {
+                put("type", "openFind")
+                if (searchText.isNotBlank()) put("query", searchText.trim())
+              })
+            },
+          )
         }
-      }
-
-      AnimatedVisibility(
-        visible = searchFocused || searchText.isNotEmpty(),
-        enter = fadeIn(tween(140, easing = ChromeEaseOut)),
-        exit = fadeOut(tween(110, easing = ChromeEaseOut)),
-      ) {
-        GlassCircleButton(
-          theme = theme,
-          size = 44.dp,
-          icon = Icons.Outlined.Close,
-          label = stringResource(R.string.action_cancel),
-          onClick = {
-            searchText = ""
-            focusManager.clearFocus()
-            session.clearLibrarySearch()
-          },
-        )
-      }
-      }
       }
     }
   }
@@ -668,29 +569,24 @@ private fun ReaderChromeOverlay(
   }
 
   val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-  val maxWidth = LocalConfiguration.current.screenWidthDp.dp
-  val compactWidth = maxWidth < 360.dp
-  val outerHorizontal = if (compactWidth) 10.dp else 16.dp
-  val circleSize = if (compactWidth) 38.dp else 42.dp
-  val toolButtonWidth = if (compactWidth) 34.dp else 38.dp
-
-  val leftEstimatedWidth = circleSize +
-    (if (reader.canGoBack) circleSize + 6.dp else 0.dp) +
-    6.dp +
-    (toolButtonWidth * 2 + 8.dp)
-  val trailingToolCount = if (reader.readOnly) 2 else 3
-  val rightEstimatedWidth = toolButtonWidth * trailingToolCount + 8.dp
-  val remainingCenterWidth = maxWidth - outerHorizontal * 2 - leftEstimatedWidth - rightEstimatedWidth - 16.dp
-  val showFilePicker = reader.isFileSet && reader.chapters.size > 1 && remainingCenterWidth >= 156.dp
   val currentChapterTitle = reader.chapters.firstOrNull { it.id == reader.chapterId }?.title
     ?.takeIf { it.isNotBlank() }
     ?: reader.title
 
-  Box(
+  BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
       .windowInsetsPadding(safeInsets),
   ) {
+    // Use the actual safe width, including in split screen and beside a landscape cutout.
+    val outerHorizontal = if (maxWidth < 380.dp) 8.dp else 16.dp
+    val circleSize = 48.dp
+    val toolButtonWidth = if (maxWidth < 300.dp) 40.dp else 48.dp
+    val innerWidth = maxWidth - outerHorizontal * 2
+    val showHistory = reader.canGoBack && innerWidth >= 336.dp
+    val showFolio = innerWidth >= (if (showHistory) 386.dp else 332.dp)
+    val showFilePicker = reader.isFileSet && reader.chapters.size > 1 && innerWidth >= 560.dp
+
     // Top floating reader toolbar
     AnimatedVisibility(
       visible = visible,
@@ -720,7 +616,7 @@ private fun ReaderChromeOverlay(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-        // Left: Back to Library + optional History Back + [Contents/Files | Appearance]
+        // Navigation and reading controls
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -736,7 +632,7 @@ private fun ReaderChromeOverlay(
           )
 
           AnimatedVisibility(
-            visible = reader.canGoBack,
+            visible = showHistory,
             enter = fadeIn(tween(140, easing = ChromeEaseOut)),
             exit = fadeOut(tween(110, easing = ChromeEaseOut)),
           ) {
@@ -783,7 +679,7 @@ private fun ReaderChromeOverlay(
           ) {
             GlassPillButton(
               theme = theme,
-              height = 38.dp,
+              height = 48.dp,
               contentDescription = stringResource(R.string.toolbar_switch_file),
               onClick = onOpenIndex,
             ) {
@@ -815,7 +711,7 @@ private fun ReaderChromeOverlay(
 
         // Right: [Folio (with badges) | Chat | More]
         GlassCapsuleGroup(theme = theme, height = circleSize) {
-          FolioToolButton(
+          if (showFolio) FolioToolButton(
             reader = reader,
             theme = theme,
             accentColor = accentColor,
@@ -868,6 +764,17 @@ private fun ReaderChromeOverlay(
               containerColor = theme.surfaceColor,
             ) {
               ProvideMargentLocale {
+              if (reader.canGoBack && !showHistory) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.toolbar_go_back)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) },
+                  onClick = {
+                    moreMenuOpen = false
+                    session.keepReaderChromeAlive()
+                    session.dispatchAction(buildJsonObject { put("type", "goBack") })
+                  },
+                )
+              }
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.mobile_find_in_document), color = theme.inkColor) },
                 leadingIcon = {
@@ -1064,14 +971,12 @@ private fun ReaderChromeOverlay(
             .padding(horizontal = outerHorizontal, vertical = 8.dp)
             .widthIn(max = maxWidth - outerHorizontal * 2),
         ) {
-          GlassCapsuleGroup(theme = theme, height = 40.dp) {
+          GlassCapsuleGroup(theme = theme, height = 48.dp) {
             ChromeToolIconButton(
               icon = Icons.Outlined.ChevronLeft,
               label = stringResource(R.string.mobile_previous_page),
               tint = theme.inkColor,
               enabled = page.canTurnBack,
-              buttonWidth = 36.dp,
-              buttonHeight = 36.dp,
               onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 session.keepReaderChromeAlive()
@@ -1087,7 +992,7 @@ private fun ReaderChromeOverlay(
             Box(
               modifier = Modifier
                 .weight(1f, fill = false)
-                .defaultMinSize(minWidth = 104.dp, minHeight = 36.dp)
+                .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
                 .clip(CircleShape)
                 .clickable(
                   role = Role.Button,
@@ -1115,8 +1020,6 @@ private fun ReaderChromeOverlay(
               label = stringResource(R.string.mobile_next_page),
               tint = theme.inkColor,
               enabled = page.canTurnForward,
-              buttonWidth = 36.dp,
-              buttonHeight = 36.dp,
               onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 session.keepReaderChromeAlive()
@@ -1148,18 +1051,22 @@ private fun FolioToolButton(
   buttonWidth: Dp,
   onClick: () -> Unit,
 ) {
-  val label = stringResource(R.string.menu_folio)
+  val label = if (reader.detachedCount > 0) {
+    stringResource(R.string.toolbar_detached_tooltip, reader.detachedCount)
+  } else {
+    stringResource(R.string.menu_folio)
+  }
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
     targetValue = if (pressed) 0.94f else 1f,
-    animationSpec = tween(120),
+    animationSpec = tween(120, easing = ChromeEaseOut),
     label = "folioPress",
   )
 
   Box(
     modifier = Modifier
-      .size(width = buttonWidth, height = 36.dp)
+      .size(width = buttonWidth, height = 48.dp)
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
@@ -1243,7 +1150,7 @@ private fun CountBadgePill(
 @Composable
 internal fun GlassCapsuleGroup(
   theme: PaperTheme,
-  height: Dp = 42.dp,
+  height: Dp = 48.dp,
   modifier: Modifier = Modifier,
   content: @Composable RowScope.() -> Unit,
 ) {
@@ -1252,7 +1159,7 @@ internal fun GlassCapsuleGroup(
     shape = CircleShape,
     color = theme.glassFillColor,
     border = BorderStroke(1.dp, theme.glassBorderColor),
-    shadowElevation = 4.dp,
+    shadowElevation = 3.dp,
   ) {
     Row(
       modifier = Modifier.padding(horizontal = 4.dp),
@@ -1266,7 +1173,7 @@ internal fun GlassCapsuleGroup(
 @Composable
 internal fun GlassPillButton(
   theme: PaperTheme,
-  height: Dp = 42.dp,
+  height: Dp = 48.dp,
   shape: Shape = CircleShape,
   contentDescription: String? = null,
   enabled: Boolean = true,
@@ -1277,7 +1184,7 @@ internal fun GlassPillButton(
   val pressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
     targetValue = if (pressed && enabled) 0.96f else 1f,
-    animationSpec = tween(120),
+    animationSpec = tween(120, easing = ChromeEaseOut),
     label = "pillPress",
   )
 
@@ -1288,21 +1195,15 @@ internal fun GlassPillButton(
         scaleX = scale
         scaleY = scale
       }
-      .alpha(if (enabled) 1f else 0.4f)
-      .then(
-        if (contentDescription != null) {
-          Modifier.semantics { this.contentDescription = contentDescription }
-        } else {
-          Modifier
-        },
-      ),
+      .alpha(if (enabled) 1f else 0.4f),
     shape = shape,
     color = theme.glassFillColor,
     border = BorderStroke(1.dp, theme.glassBorderColor),
-    shadowElevation = 4.dp,
+    shadowElevation = 3.dp,
   ) {
     Box(
       modifier = Modifier
+        .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
         .clickable(
           interactionSource = interactionSource,
           indication = androidx.compose.material3.ripple(),
@@ -1320,7 +1221,7 @@ internal fun GlassPillButton(
 @Composable
 internal fun GlassCircleButton(
   theme: PaperTheme,
-  size: Dp = 42.dp,
+  size: Dp = 48.dp,
   icon: ImageVector,
   label: String,
   onClick: () -> Unit,
@@ -1358,7 +1259,7 @@ private fun ProminentCircleButton(
   val pressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
     targetValue = if (pressed) 0.95f else 1f,
-    animationSpec = tween(120),
+    animationSpec = tween(120, easing = ChromeEaseOut),
     label = "prominentPress",
   )
 
@@ -1368,15 +1269,15 @@ private fun ProminentCircleButton(
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
-      }
-      .semantics { contentDescription = label },
+      },
     shape = CircleShape,
     color = fill,
-    shadowElevation = 4.dp,
+    shadowElevation = 3.dp,
   ) {
     Box(
       modifier = Modifier
         .fillMaxSize()
+        .semantics { contentDescription = label }
         .clickable(
           interactionSource = interactionSource,
           indication = androidx.compose.material3.ripple(),
@@ -1389,7 +1290,8 @@ private fun ProminentCircleButton(
         imageVector = icon,
         contentDescription = null,
         tint = foreground,
-        modifier = Modifier.size(21.dp),
+        // Round both insets identically, including at fractional display densities.
+        modifier = Modifier.fillMaxSize().padding(size / 4),
       )
     }
   }
@@ -1402,15 +1304,15 @@ internal fun ChromeToolIconButton(
   tint: Color,
   activeBackground: Color = Color.Transparent,
   enabled: Boolean = true,
-  buttonWidth: Dp = 38.dp,
-  buttonHeight: Dp = 36.dp,
+  buttonWidth: Dp = 48.dp,
+  buttonHeight: Dp = 48.dp,
   onClick: () -> Unit,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
     targetValue = if (pressed && enabled) 0.94f else 1f,
-    animationSpec = tween(120),
+    animationSpec = tween(120, easing = ChromeEaseOut),
     label = "toolIconPress",
   )
 

@@ -15,6 +15,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -250,9 +251,16 @@ class ReaderSession(
   }
 
   private fun scheduleReaderChromeAutoHide(delayMs: Long) {
-    chromeAutoHideJob?.cancel()
+    cancelReaderChromeAutoHide()
+    val accessibility = appContext.getSystemService(AccessibilityManager::class.java)
+    if (accessibility?.isTouchExplorationEnabled == true) return
+    val timeout = accessibility?.getRecommendedTimeoutMillis(
+      delayMs.toInt(),
+      AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or
+        AccessibilityManager.FLAG_CONTENT_ICONS,
+    )?.toLong() ?: delayMs
     chromeAutoHideJob = scope.launch {
-      delay(delayMs)
+      delay(timeout)
       if (retired) return@launch
       val current = _state.value
       val reader = current.chromeState as? MobileChromeState.Reader ?: return@launch

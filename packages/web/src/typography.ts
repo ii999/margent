@@ -50,6 +50,26 @@ export const WINDOWS_FONT_STACKS: Readonly<Record<FontFamily, string>> = {
   mono: 'Consolas, "Microsoft YaHei", monospace',
 };
 
+// Keep stored preference IDs portable, but use families Android can resolve locally.
+export const ANDROID_FONT_STACKS: Readonly<Record<FontFamily, string>> = {
+  serif: "serif",
+  charter: '"serif-monospace", monospace',
+  sans: "sans-serif",
+  kai: "cursive, serif",
+  mono: "monospace",
+};
+
+interface TypographyPlatform {
+  readonly usesWindowsChrome: boolean;
+  readonly usesAndroidChrome: boolean;
+}
+
+export function fontStacksFor(platform?: TypographyPlatform) {
+  if (platform?.usesWindowsChrome) return WINDOWS_FONT_STACKS;
+  if (platform?.usesAndroidChrome) return ANDROID_FONT_STACKS;
+  return FONT_STACKS;
+}
+
 export const LINE_HEIGHT_RATIOS: Readonly<Record<LineHeightPreset, number>> = {
   compact: 1.4,
   standard: 1.6,
@@ -168,7 +188,7 @@ export function resolveTextAlign(value: unknown): TextAlignPreset {
 
 export function resolveTypography(
   preferences: Preferences | undefined,
-  windows = false,
+  platform?: TypographyPlatform,
 ): TypographyConfig {
   const fontFamily = resolveFontFamily(preferences?.fontFamily);
   const textSize = resolveTextSize(preferences?.textSize);
@@ -180,7 +200,7 @@ export function resolveTypography(
 
   return {
     fontFamily,
-    fontStack: (windows ? WINDOWS_FONT_STACKS : FONT_STACKS)[fontFamily],
+    fontStack: fontStacksFor(platform)[fontFamily],
     textSize,
     lineHeight,
     lineHeightRatio: LINE_HEIGHT_RATIOS[lineHeight],
@@ -235,9 +255,9 @@ export function applyTypographyVars(element: HTMLElement, typography: Typography
 export function applyTypographyToRoot(
   root: HTMLElement,
   preferences: Preferences | undefined,
-  windows = false,
+  platform?: TypographyPlatform,
 ): void {
-  const typography = resolveTypography(preferences, windows);
+  const typography = resolveTypography(preferences, platform);
   root.dataset["fontFamily"] = typography.fontFamily;
   root.dataset["lineHeight"] = typography.lineHeight;
   root.dataset["paragraphSpacing"] = typography.paragraphSpacing;

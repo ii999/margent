@@ -945,7 +945,8 @@ export class DocumentSurface {
       this.#options.host.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    const foot = shell.usesIOSChrome ? 20 : PAGE_FOOT;
+    // Android's page buttons and title bar occupy matching margins on tall screens.
+    const foot = shell.usesAndroidChrome ? top : shell.usesIOSChrome ? 20 : PAGE_FOOT;
     return Math.max(120, Math.floor(container.clientHeight - top - foot));
   }
 

@@ -912,6 +912,14 @@ body {
   height: auto;
 }
 
+/* Transparent title pages and line drawings often assume a white page behind the ink. */
+:root:is([data-windows-reader], [data-android-client]):is([data-theme="dark"], [data-theme="oled"])
+  .doc
+  figure
+  img {
+  background-color: #faf8f3;
+}
+
 .doc figcaption {
   margin-top: 6px;
   font-size: 0.85em;
@@ -2399,6 +2407,64 @@ body {
   will-change: transform, opacity;
 }
 
+/* Keep text legible over busy covers and put results within reach above the keyboard. */
+:root[data-android-client] .margent-find-dialog {
+  background: var(--surface);
+  top: calc(var(--safe-area-top) + 12px);
+  max-height: min(660px, calc(100dvh - var(--safe-area-top) - var(--safe-area-bottom) - 24px));
+}
+
+:root[data-android-client] .margent-find-dialog::backdrop {
+  background: rgb(12 12 10 / 22%);
+}
+
+:root[data-android-client] .find-dialog-header input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* Keep the first line clear of the toolbar without reflowing when the controls disappear. */
+@media (min-height: 540px) {
+  :root[data-android-client] .reader-page {
+    padding-top: 68px;
+  }
+}
+
+/* The native Android search bar floats over the bottom edge of the shelf. */
+:root[data-android-client] main:has(ul[data-layout]) {
+  padding-top: 80px;
+  scroll-padding-block: 80px 92px;
+}
+
+:root[data-android-client] .source-card-menu-trigger {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+:root[data-android-client] .source-card:not(.source-row) .source-card-menu-trigger {
+  margin: -10px -10px 0 -6px;
+}
+
+:root[data-android-client] .source-card:not(.source-row) h2 {
+  font-family: var(--font-sans);
+  line-height: 1.4;
+}
+
+:root[data-android-client] .source-card .source-cover {
+  contain: paint;
+}
+
+:root[data-android-client] ul[data-layout="grid"][data-size="large"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  max-width: 1080px;
+}
+
+@media (max-width: 450px) {
+  :root[data-android-client] ul[data-layout="grid"][data-size="large"] {
+    max-width: 250px;
+  }
+}
+
 /* Refine Glisse SegmentedControl and TabBar typography for Margent's UI scale. */
 .margent-glisse-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
   font-size: 12px;
@@ -2523,7 +2589,8 @@ body {
   }
 
   :where(:root:not([data-windows-reader])) .margent-bottom-sheet {
-    animation: margent-sheet-in 210ms var(--ease-drawer) both;
+    /* Release transform after entry so the drag gesture owns it. */
+    animation: margent-sheet-in 210ms var(--ease-drawer) backwards;
   }
 }
 

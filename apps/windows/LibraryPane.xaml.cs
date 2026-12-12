@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Collections.ObjectModel;
 using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml;
@@ -22,7 +23,35 @@ public sealed partial class LibraryPane : UserControl
     private readonly ObservableCollection<LibraryNotice> _noticeItems = [];
     private int _coverCacheGeneration;
     private bool _applying;
+    private (string Filter, string Search, string Sort)? _lastQuery;
     private WindowsStrings _strings = WindowsStrings.English;
+    private readonly ScalarTransition _coverTransition = new() { Duration = TimeSpan.FromMilliseconds(150) };
+    private readonly Vector3Transition _liftTransition = new() { Duration = TimeSpan.FromMilliseconds(140) };
+
+    // Only move the artwork. Its hit target and the title stay still.
+    private void CoverPointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (AnimationsEnabled && !HighContrast && args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && sender is Grid stage && stage.Children[0] is Grid cover)
+        {
+            cover.TranslationTransition = _liftTransition;
+            cover.Translation = new Vector3(0, -3, 12);
+        }
+    }
+
+    private void CoverPointerExited(object sender, PointerRoutedEventArgs args) => ResetCover(sender, AnimationsEnabled);
+    private void CoverUnloaded(object sender, RoutedEventArgs args) => ResetCover(sender, false);
+
+    private static void ResetCover(object sender, bool animate)
+    {
+        if (sender is Grid stage && stage.Children.Count > 0 && stage.Children[0] is Grid cover)
+        {
+            if (!animate) cover.TranslationTransition = null;
+            cover.Translation = new Vector3(0, 0, 12);
+        }
+    }
+
+    internal bool AnimationsEnabled { get; set; } = true;
     internal bool HighContrast { get; set; }
 
     public LibraryPane()
@@ -64,26 +93,62 @@ public sealed partial class LibraryPane : UserControl
         FindPassagesLabel.Visibility = compactHeader ? Visibility.Collapsed : Visibility.Visible;
         DisplayLabel.Visibility = compactHeader ? Visibility.Collapsed : Visibility.Visible;
 
-        var stackedToolbar = width < 740;
-        if (stackedToolbar)
+        SearchBoxContainer.Width = compactHeader ? 235 : 288;
+        SearchShortcut.Visibility = !compactHeader && Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        BookshelfSurface.Padding = new Thickness(compactHeader ? 18 : 30, args.NewSize.Height < 600 ? 8 : 18, compactHeader ? 18 : 30, 6);
+    }
+
+    private void ShelfSizeChanged(object sender, SizeChangedEventArgs args) => FitTiles();
+
+    private void FitTiles()
+    {
+        if (Tiles.ItemsPanelRoot is not ItemsWrapGrid panel || _items.Count == 0)
         {
-            Grid.SetRow(SearchBoxContainer, 1);
-            Grid.SetColumn(SearchBoxContainer, 0);
-            Grid.SetColumnSpan(SearchBoxContainer, 3);
-            SearchBoxContainer.Width = double.NaN;
-            SearchBoxContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-            SearchBoxContainer.Margin = new Thickness(0, 8, 0, 0);
+            return;
         }
-        else
+        // Give every column an equal share of the shelf without recreating the bound rows.
+        var available = Tiles.ActualWidth - Tiles.Padding.Right;
+        var minWidth = _items[0].CoverWidth + 44;
+        var columns = Math.Max(1, Math.Floor(available / minWidth));
+        panel.ItemWidth = Math.Max(minWidth, Math.Floor(available / columns));
+        panel.ItemHeight = _items[0].TileHeight + 16;
+    }
+
+    private void SwitchLayoutClicked(object sender, RoutedEventArgs args) =>
+        PreferenceRequested?.Invoke("libraryLayout", LayoutListButton.IsChecked == true ? "grid" : "list");
+
+    private void ResetFiltersClicked(object sender, RoutedEventArgs args)
+    {
+        Search.Text = "";
+        ActionRequested?.Invoke(new { type = "setLibraryFilter", filter = "all" });
+        FilterAllButton.Focus(FocusState.Programmatic);
+    }
+
+    private void SearchKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == Windows.System.VirtualKey.Escape && Search.Text.Length > 0)
         {
-            Grid.SetRow(SearchBoxContainer, 0);
-            Grid.SetColumn(SearchBoxContainer, 2);
-            Grid.SetColumnSpan(SearchBoxContainer, 1);
-            SearchBoxContainer.Width = 248;
-            SearchBoxContainer.HorizontalAlignment = HorizontalAlignment.Right;
-            SearchBoxContainer.Margin = default;
+            Search.Text = "";
+            args.Handled = true;
+        }
+        else if (args.Key == Windows.System.VirtualKey.Enter && _items.Count > 0 &&
+            _lastQuery?.Search == Search.Text)
+        {
+            if (_items.Count == 1)
+            {
+                ActionRequested?.Invoke(new { type = "openSource", sourceId = _items[0].Id });
+            }
+            else
+            {
+                ListViewBase shelf = Tiles.Visibility == Visibility.Visible ? Tiles : Rows;
+                shelf.ScrollIntoView(_items[0]);
+                shelf.Focus(FocusState.Keyboard);
+            }
+            args.Handled = true;
         }
     }
+
+    internal string SearchQuery => Search.Text.Trim();
 
     internal void FocusSearch()
     {
@@ -139,9 +204,13 @@ public sealed partial class LibraryPane : UserControl
         FilterOwnButton.Content = strings.FilterOwn;
 
         Search.PlaceholderText = strings.SearchLibraryPlaceholder;
+        ToolTipService.SetToolTip(Search, $"{strings.SearchLibraryPlaceholder} (Ctrl+E)");
         AutomationProperties.SetName(Search, strings.SearchLibraryPlaceholder);
-        ToolTipService.SetToolTip(ClearSearchButton, strings.ClearSearch);
-        AutomationProperties.SetName(ClearSearchButton, strings.ClearSearch);
+        AutomationProperties.SetName(FilterBar, strings.FilterSources);
+        AutomationProperties.SetName(DisplayButton, strings.DisplayOptionsTitle);
+        AutomationProperties.SetName(Tiles, strings.LayoutGrid);
+        AutomationProperties.SetName(Rows, strings.LayoutList);
+        ResetFilters.Content = strings.ResetFilters;
 
         FirstImportLabel.Text = strings.ImportFirst;
         AutomationProperties.SetName(FirstImport, strings.ImportFirst);
@@ -165,13 +234,16 @@ public sealed partial class LibraryPane : UserControl
                     Search.Text = state.Search;
                 }
             }
-            ClearSearchButton.Visibility = Search.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SearchShortcut.Visibility = ActualWidth >= 820 && Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             SyncFilterPills(state.Filter);
 
             LayoutGridButton.IsChecked = state.Layout == "grid";
             LayoutListButton.IsChecked = state.Layout == "list";
-            DisplayIcon.Glyph = state.Layout == "list" ? "\uE8FD" : "\uF0E2";
+            SwitchLayoutIcon.Glyph = state.Layout == "list" ? "\uF0E2" : "\uE8FD";
+            var nextLayout = state.Layout == "list" ? _strings.LayoutGrid : _strings.LayoutList;
+            ToolTipService.SetToolTip(SwitchLayout, nextLayout);
+            AutomationProperties.SetName(SwitchLayout, nextLayout);
 
             SizeSmallButton.IsChecked = state.Size == "small";
             SizeMediumButton.IsChecked = state.Size == "medium";
@@ -179,13 +251,17 @@ public sealed partial class LibraryPane : UserControl
 
             SelectTag(Sort, state.Sort);
 
-            var targetRows = state.Rows.Select(row => row with { Size = state.Size }).ToArray();
+            var targetRows = state.Rows.Select(row => row with
+            {
+                Size = state.Size,
+                MenuLabel = $"{_strings.MoreActions} · {row.Title}",
+            }).ToArray();
             SyncRows(targetRows);
 
-            CountText.Visibility = targetRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            CountBadge.Visibility = !state.EmptyLibrary && !state.CanRetry && (targetRows.Length > 0 || state.Message.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
             CountText.Text = _strings.ItemCount(targetRows.Length);
 
-            SyncNotices(state.Notices);
+            SyncNotices(state.Notices.Select(notice => notice with { DismissLabel = _strings.Dismiss }).ToArray());
 
             Tiles.Visibility = state.Layout == "grid" && state.Message.Length == 0
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -193,6 +269,19 @@ public sealed partial class LibraryPane : UserControl
                 ? Visibility.Visible : Visibility.Collapsed;
             NoticeScroll.Visibility = _noticeItems.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
+            FitTiles();
+            var query = (state.Filter, state.Search, state.Sort);
+            if (query != _lastQuery && _items.Count > 0)
+            {
+                ListViewBase shelf = state.Layout == "grid" ? Tiles : Rows;
+                shelf.ScrollIntoView(_items[0], ScrollIntoViewAlignment.Leading);
+            }
+            _lastQuery = query;
+            ToolbarRowGrid.Visibility = state.EmptyLibrary ? Visibility.Collapsed : Visibility.Visible;
+            StateIcon.Visibility = state.EmptyLibrary ? Visibility.Collapsed : Visibility.Visible;
+            StateIcon.Glyph = state.CanRetry ? "\uE7BA" : "\uE721";
+            ResetFilters.Visibility = !state.CanRetry && !state.EmptyLibrary &&
+                (state.Search.Length > 0 || state.Filter != "all") ? Visibility.Visible : Visibility.Collapsed;
             Message.Text = state.Message;
             EmptyState.Visibility = state.Message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             LibraryMark.Visibility = FirstImport.Visibility = EmptySubtitle.Visibility =
@@ -303,17 +392,11 @@ public sealed partial class LibraryPane : UserControl
 
     private void SearchChanged(object sender, TextChangedEventArgs args)
     {
-        ClearSearchButton.Visibility = Search.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchShortcut.Visibility = ActualWidth >= 820 && Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!_applying)
         {
             ActionRequested?.Invoke(new { type = "setLibrarySearch", query = Search.Text });
         }
-    }
-
-    private void ClearSearch(object sender, RoutedEventArgs args)
-    {
-        Search.Text = "";
-        Search.Focus(FocusState.Programmatic);
     }
 
     private void DisplayChanged(object sender, SelectionChangedEventArgs args)
@@ -468,6 +551,7 @@ public sealed partial class LibraryPane : UserControl
 
     private async Task SetCoverAsync(Image image, bool thumbnail)
     {
+        image.OpacityTransition = AnimationsEnabled ? _coverTransition : null;
         if (image.DataContext is not LibraryRow { CoverPath: { Length: > 0 } path } row
             || (GetCoverAsync is null && RasterizeCoverAsync is null))
         {
@@ -693,7 +777,7 @@ public sealed partial class LibraryPane : UserControl
         ActionRequested?.Invoke(new { type = "refreshLibrary" });
 
     private void FindInLibrary(object sender, RoutedEventArgs args) =>
-        ActionRequested?.Invoke(new { type = "openFind" });
+        ActionRequested?.Invoke(new { type = "openFind", query = SearchQuery });
 
     private void OpenSettings(object sender, RoutedEventArgs args) =>
         ActionRequested?.Invoke(new { type = "openLibrarySettings" });

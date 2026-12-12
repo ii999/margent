@@ -117,6 +117,9 @@ internal sealed class WindowsStrings
 
     public string SearchLibraryPlaceholder => IsChinese ? "搜索书名、作者或来源…" : "Search title, author, or origin…";
     public string ClearSearch => IsChinese ? "清除搜索" : "Clear search";
+    public string ResetFilters => IsChinese ? "显示全部" : "Show all sources";
+    public string FilterContents => IsChinese ? "搜索章节或标题" : "Search chapters and headings";
+    public string NoSections => IsChinese ? "没有匹配的章节或标题" : "No matching sections";
     public string FilterSources => IsChinese ? "筛选来源" : "Filter sources";
     public string FilterAll => IsChinese ? "全部" : "All sources";
     public string FilterBooks => IsChinese ? "书籍" : "Books";
@@ -138,8 +141,8 @@ internal sealed class WindowsStrings
     public string DropHintTitle => IsChinese ? "松开即可导入到书库" : "Drop to import into Library";
     public string DropHintSubtitle => IsChinese ? "支持 EPUB、AZW3、MOBI、Markdown 文件或文件夹、纯文本" : "EPUB, AZW3, MOBI, Markdown files or folders, and plain text";
     public string EmptyLibrarySubtitle => IsChinese
-        ? "导入 EPUB、AZW3、MOBI 电子书，Markdown 文件或文件夹，纯文本或网页。也可以直接将文件拖入此窗口。"
-        : "Import EPUB, AZW3, or MOBI books, Markdown files or folders, plain text, or web pages — or drag files straight into this window.";
+        ? "将电子书、Markdown 或文本文件拖到这里，也可以从文件夹或网页导入。"
+        : "Drop an ebook, Markdown or text file here, or import a folder or web page.";
     public string ItemCount(int count) => IsChinese ? $"{count} 项" : count == 1 ? "1 item" : $"{count} items";
 
     // Context menu

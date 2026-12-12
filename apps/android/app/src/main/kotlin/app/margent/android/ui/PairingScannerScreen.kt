@@ -1,8 +1,6 @@
 package app.margent.android.ui
 
 import android.Manifest
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +12,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +43,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,9 +56,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,6 +87,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -124,10 +136,15 @@ fun PairingScannerScreen(
     }
   }
 
+  var cameraFailed by remember { mutableStateOf(false) }
+  val messages = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
+  val emptyMessage = stringResource(R.string.scan_empty_clipboard)
   val pasteFromClipboard: () -> Unit = {
-    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val text = manager?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-    if (!text.isNullOrBlank()) {
+    val text = clipboardPairingCode(context)
+    if (text == null) {
+      if (messages.currentSnackbarData == null) scope.launch { messages.showSnackbar(emptyMessage) }
+    } else {
       haptics.performHapticFeedback(HapticFeedbackType.LongPress)
       onScan(text)
     }
@@ -137,6 +154,7 @@ fun PairingScannerScreen(
 
   Scaffold(
     contentWindowInsets = safeInsets,
+    snackbarHost = { SnackbarHost(messages) },
     topBar = {
       TopAppBar(
         windowInsets = safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
@@ -169,7 +187,7 @@ fun PairingScannerScreen(
         .fillMaxSize()
         .padding(innerPadding),
     ) {
-      if (!hasCameraFeature || (!hasPermission && askedPermission)) {
+      if (!hasCameraFeature || cameraFailed || (!hasPermission && askedPermission)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val minBodyHeight = maxHeight
           Box(
@@ -181,7 +199,7 @@ fun PairingScannerScreen(
             contentAlignment = Alignment.Center,
           ) {
             CameraUnavailable(
-              supported = hasCameraFeature,
+              supported = hasCameraFeature && !cameraFailed,
               onOpenSettings = onOpenSettings,
               onPaste = pasteFromClipboard,
             )
@@ -189,12 +207,14 @@ fun PairingScannerScreen(
         }
       } else if (hasPermission) {
         CameraQrPreview(
+          onUnavailable = { cameraFailed = true },
           onScan = { payload ->
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onScan(payload)
           },
           modifier = Modifier.fillMaxSize(),
         )
+        ScannerFrame()
         Surface(
           shape = CircleShape,
           tonalElevation = 4.dp,
@@ -288,9 +308,26 @@ private fun CameraUnavailable(
   }
 }
 
+@Composable
+private fun ScannerFrame() {
+  Canvas(Modifier.fillMaxSize().padding(bottom = 72.dp)) {
+    val side = minOf(300.dp.toPx(), size.minDimension * 0.78f)
+    val origin = center - Offset(side / 2, side / 2)
+    val radius = CornerRadius(24.dp.toPx())
+    val frame = Path().apply {
+      addRoundRect(RoundRect(origin.x, origin.y, origin.x + side, origin.y + side, radius))
+    }
+    clipPath(frame, ClipOp.Difference) {
+      drawRect(Color.Black.copy(alpha = 0.46f), size = Size(size.width, size.height + 72.dp.toPx()))
+    }
+    drawRoundRect(Color.White, origin, Size(side, side), radius, style = Stroke(2.dp.toPx()))
+  }
+}
+
 @OptIn(ExperimentalGetImage::class)
 @Composable
 private fun CameraQrPreview(
+  onUnavailable: () -> Unit,
   onScan: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -325,7 +362,11 @@ private fun CameraQrPreview(
       providerFuture.addListener(
         {
           if (disposed.get()) return@addListener
-          val provider = runCatching { providerFuture.get() }.getOrNull() ?: return@addListener
+          val provider = runCatching { providerFuture.get() }.getOrNull()
+          if (provider == null) {
+            onUnavailable()
+            return@addListener
+          }
           cameraProviderRef.value = provider
           val preview = Preview.Builder().build().also {
             it.surfaceProvider = previewView.surfaceProvider
@@ -362,7 +403,7 @@ private fun CameraQrPreview(
               preview,
               analysis,
             )
-          }
+          }.onFailure { onUnavailable() }
         },
         ContextCompat.getMainExecutor(ctx),
       )

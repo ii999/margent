@@ -17,7 +17,7 @@
                 FlyoutPresenterStyle="{StaticResource MargentFlyoutPresenterStyle}">
             <Grid>
                 <ScrollViewer x:Name="AppearanceScroll" MaxHeight="520" VerticalScrollBarVisibility="Hidden">
-                    <StackPanel x:Name="AppearanceFlyoutRoot" Width="316" Spacing="14" Padding="2,2,8,2">
+                    <StackPanel x:Name="AppearanceFlyoutRoot" Width="344" Spacing="14" Padding="2,2,8,2">
                         <StackPanel.Resources>
                             <ResourceDictionary Source="ControlResources.xaml" />
                         </StackPanel.Resources>
@@ -113,6 +113,33 @@
                         </Grid>
                     </StackPanel>
 
+                    <!-- Text Size Stepper -->
+                    <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TextSizeHeaderLabel" Text="Text size" VerticalAlignment="Center"
+                                   FontSize="13" />
+                        <Border Grid.Column="1" Padding="3" CornerRadius="8"
+                                Background="{StaticResource MargentChromeBrush}"
+                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Button x:Name="SmallerTextButton" Content="A−" Tag="-1" Click="StepTextSize"
+                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
+                                        Background="Transparent" FontWeight="SemiBold"
+                                        AutomationProperties.Name="Decrease text size" />
+                                <TextBlock x:Name="TextSizeValue" Text="18 px" Width="52"
+                                           TextAlignment="Center" VerticalAlignment="Center"
+                                           FontSize="12.5" FontWeight="SemiBold" />
+                                <Button x:Name="LargerTextButton" Content="A+" Tag="1" Click="StepTextSize"
+                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
+                                        Background="Transparent" FontWeight="SemiBold"
+                                        AutomationProperties.Name="Increase text size" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
                     <!-- Reading View Mode Pill -->
                     <StackPanel Spacing="6">
                         <TextBlock x:Name="ModeHeaderLabel" Text="Reading mode"
@@ -155,7 +182,7 @@
                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FontSerifSample" Text="Ag" FontFamily="Cambria, SimSun"
                                                FontSize="14.5" HorizontalAlignment="Center" />
-                                    <TextBlock x:Name="FontSerifLabel" Text="Cambria" FontSize="10"
+                                    <TextBlock x:Name="FontSerifLabel" Text="Cambria" FontSize="11.5"
                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </local:SegmentPillButton>
@@ -165,7 +192,7 @@
                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FontCharterSample" Text="Ag" FontFamily="Georgia, FangSong"
                                                FontSize="14.5" HorizontalAlignment="Center" />
-                                    <TextBlock x:Name="FontCharterLabel" Text="Georgia" FontSize="10"
+                                    <TextBlock x:Name="FontCharterLabel" Text="Georgia" FontSize="11.5"
                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </local:SegmentPillButton>
@@ -175,7 +202,7 @@
                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FontSansSample" Text="Ag" FontFamily="Segoe UI, Microsoft YaHei"
                                                FontSize="14.5" HorizontalAlignment="Center" />
-                                    <TextBlock x:Name="FontSansLabel" Text="Segoe UI" FontSize="10"
+                                    <TextBlock x:Name="FontSansLabel" Text="Segoe UI" FontSize="11.5"
                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </local:SegmentPillButton>
@@ -185,7 +212,7 @@
                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FontKaiSample" Text="Ag" FontFamily="Palatino Linotype, KaiTi"
                                                FontSize="14.5" HorizontalAlignment="Center" />
-                                    <TextBlock x:Name="FontKaiLabel" Text="Palatino" FontSize="10"
+                                    <TextBlock x:Name="FontKaiLabel" Text="Palatino" FontSize="11.5"
                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </local:SegmentPillButton>
@@ -195,39 +222,12 @@
                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FontMonoSample" Text="Ag" FontFamily="Consolas"
                                                FontSize="14.5" HorizontalAlignment="Center" />
-                                    <TextBlock x:Name="FontMonoLabel" Text="Consolas" FontSize="10"
+                                    <TextBlock x:Name="FontMonoLabel" Text="Consolas" FontSize="11.5"
                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </local:SegmentPillButton>
                         </Grid>
                     </StackPanel>
-
-                    <!-- Text Size Stepper -->
-                    <Grid ColumnSpacing="8" VerticalAlignment="Center">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TextSizeHeaderLabel" Text="Text size" VerticalAlignment="Center"
-                                   FontSize="13" />
-                        <Border Grid.Column="1" Padding="3" CornerRadius="8"
-                                Background="{StaticResource MargentChromeBrush}"
-                                BorderBrush="{StaticResource MargentStrokeBrush}" BorderThickness="1">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <Button x:Name="SmallerTextButton" Content="A−" Tag="-1" Click="StepTextSize"
-                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
-                                        Background="Transparent" FontWeight="SemiBold"
-                                        AutomationProperties.Name="Decrease text size" />
-                                <TextBlock x:Name="TextSizeValue" Text="18 px" Width="52"
-                                           TextAlignment="Center" VerticalAlignment="Center"
-                                           FontSize="12.5" FontWeight="SemiBold" />
-                                <Button x:Name="LargerTextButton" Content="A+" Tag="1" Click="StepTextSize"
-                                        MinWidth="40" Padding="8,4" CornerRadius="6" BorderThickness="0"
-                                        Background="Transparent" FontWeight="SemiBold"
-                                        AutomationProperties.Name="Increase text size" />
-                            </StackPanel>
-                        </Border>
-                    </Grid>
 
                     <!-- Column Width & Line Spacing Segmented Pills -->
                     <StackPanel Spacing="6">
@@ -343,7 +343,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Grid ColumnSpacing="8">
+                            <Grid x:Name="PageTurnRow" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="136" />
@@ -434,10 +434,10 @@
             <Border x:Name="DragRegion" Background="Transparent" />
             <StackPanel x:Name="CenterStack" IsHitTestVisible="False" VerticalAlignment="Center"
                         HorizontalAlignment="Center" MaxWidth="420" Padding="6,0">
-                <TextBlock x:Name="Title" Text="Reader" FontSize="12.5" FontWeight="SemiBold"
+                <TextBlock x:Name="Title" Text="Reader" FontSize="14" FontWeight="SemiBold"
                            MaxLines="1" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                            AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock x:Name="Authors" FontSize="11" TextAlignment="Center"
+                <TextBlock x:Name="Authors" FontSize="12" TextAlignment="Center"
                            Foreground="{StaticResource MargentSecondaryInkBrush}"
                            MaxLines="1" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
             </StackPanel>
@@ -454,34 +454,36 @@
                 </StackPanel>
             </Button>
 
-            <Button x:Name="PatchesButton" Tag="patches" Click="OpenFolio"
-                    Style="{StaticResource MargentToolbarIconButtonStyle}"
-                    AutomationProperties.Name="Patches">
-                <Grid>
-                    <FontIcon Glyph="&#xE81E;" FontSize="14.5" />
-                    <Ellipse x:Name="PatchesDot" Width="6" Height="6" Visibility="Collapsed"
-                             Fill="#CF8F1B" HorizontalAlignment="Right" VerticalAlignment="Top"
-                             Margin="0,-2,-3,0" />
-                </Grid>
-            </Button>
+            <StackPanel x:Name="FolioGroup" Orientation="Horizontal" Spacing="3">
+                <Button x:Name="PatchesButton" Tag="patches" Click="OpenFolio"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}"
+                        AutomationProperties.Name="Patches">
+                    <Grid>
+                        <FontIcon Glyph="&#xE81E;" FontSize="14.5" />
+                        <Ellipse x:Name="PatchesDot" Width="6" Height="6" Visibility="Collapsed"
+                                 Fill="#CF8F1B" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                 Margin="0,-2,-3,0" />
+                    </Grid>
+                </Button>
 
-            <Button x:Name="RulesButton" Tag="rules" Click="OpenFolio"
-                    Style="{StaticResource MargentToolbarIconButtonStyle}"
-                    AutomationProperties.Name="Rules">
-                <StackPanel Orientation="Horizontal" Spacing="4">
-                    <FontIcon Glyph="&#xE9E9;" FontSize="14" />
-                    <TextBlock x:Name="RulesCountText" Visibility="Collapsed"
-                               FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
-                               Foreground="{StaticResource MargentAccentBrush}" />
-                </StackPanel>
-            </Button>
+                <Button x:Name="RulesButton" Tag="rules" Click="OpenFolio"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}"
+                        AutomationProperties.Name="Rules">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE9E9;" FontSize="14" />
+                        <TextBlock x:Name="RulesCountText" Visibility="Collapsed"
+                                   FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MargentAccentBrush}" />
+                    </StackPanel>
+                </Button>
 
-            <Button x:Name="VersionsButton" Tag="versions" Click="OpenFolio"
-                    Style="{StaticResource MargentToolbarIconButtonStyle}"
-                    AutomationProperties.Name="Versions">
-                <FontIcon Glyph="&#xE81C;" FontSize="14" />
-            </Button>
+                <Button x:Name="VersionsButton" Tag="versions" Click="OpenFolio"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}"
+                        AutomationProperties.Name="Versions">
+                    <FontIcon Glyph="&#xE81C;" FontSize="14" />
+                </Button>
 
+            </StackPanel>
             <ToggleButton x:Name="Conversation" Tag="toggleChat" Click="RunAction"
                           Style="{StaticResource MargentToolbarToggleButtonStyle}"
                           AutomationProperties.Name="Conversation">
@@ -497,16 +499,33 @@
                 <FontIcon Glyph="&#xE721;" FontSize="14" />
             </Button>
 
-            <Button x:Name="CommandsButton" Tag="openCommandPalette" Click="RunAction"
-                    Style="{StaticResource MargentToolbarIconButtonStyle}"
-                    AutomationProperties.Name="Command palette">
-                <FontIcon Glyph="&#xE945;" FontSize="14" />
-            </Button>
+            <StackPanel x:Name="ToolsGroup" Orientation="Horizontal" Spacing="3">
+                <Button x:Name="CommandsButton" Tag="openCommandPalette" Click="RunAction"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}"
+                        AutomationProperties.Name="Command palette">
+                    <FontIcon Glyph="&#xE945;" FontSize="14" />
+                </Button>
 
-            <Button x:Name="SettingsButton" Tag="openLibrarySettings" Click="RunAction"
-                    Style="{StaticResource MargentToolbarIconButtonStyle}"
-                    AutomationProperties.Name="Settings">
-                <FontIcon Glyph="&#xE713;" FontSize="14" />
+                <Button x:Name="SettingsButton" Tag="openLibrarySettings" Click="RunAction"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}"
+                        AutomationProperties.Name="Settings">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                </Button>
+            </StackPanel>
+            <Button x:Name="MoreTools" Visibility="Collapsed"
+                    Style="{StaticResource MargentToolbarIconButtonStyle}">
+                <FontIcon Glyph="&#xE712;" FontSize="16" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight"
+                                MenuFlyoutPresenterStyle="{StaticResource MargentMenuFlyoutPresenterStyle}">
+                        <MenuFlyoutItem x:Name="MorePatches" Tag="patches" Click="OpenFolio" />
+                        <MenuFlyoutItem x:Name="MoreRules" Tag="rules" Click="OpenFolio" />
+                        <MenuFlyoutItem x:Name="MoreVersions" Tag="versions" Click="OpenFolio" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MoreCommands" Tag="openCommandPalette" Click="RunAction" />
+                        <MenuFlyoutItem x:Name="MoreSettings" Tag="openLibrarySettings" Click="RunAction" />
+                    </MenuFlyout>
+                </Button.Flyout>
             </Button>
         </StackPanel>
     </Grid>

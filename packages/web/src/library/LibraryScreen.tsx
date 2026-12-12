@@ -324,6 +324,11 @@ export function LibraryScreen({ app }: { app: AppContext }) {
 
   const usesNative = shell.usesNativeChrome;
   const iosChrome = shell.usesIOSChrome;
+  const android = shell.usesAndroidChrome;
+  const shelf = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (android && shelf.current) shelf.current.scrollTop = 0;
+  }, [android, filter, search, sort]);
   const windows = shell.usesWindowsChrome;
   const details = sources?.find((source) => source.id === detailsId);
   const webDialogOpen =
@@ -632,6 +637,7 @@ export function LibraryScreen({ app }: { app: AppContext }) {
       )}
 
       <main
+        ref={shelf}
         hidden={windows}
         className={cn(
           "relative min-h-0 flex-1 overflow-y-auto px-4 sm:px-9 sm:pt-[74px]",
@@ -681,7 +687,18 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           )}
         </div>
 
-        {loadFailed && <p className="text-center text-warn">{t("library.loadFailed")}</p>}
+        {loadFailed && (
+          <div className="text-center">
+            <p role="alert" className="text-warn">
+              {t("library.loadFailed")}
+            </p>
+            {android && (
+              <Button className="mt-3 min-h-11" onClick={load}>
+                {t("find.retry")}
+              </Button>
+            )}
+          </div>
+        )}
 
         <WelcomePanel
           app={app}
@@ -692,32 +709,62 @@ export function LibraryScreen({ app }: { app: AppContext }) {
           }}
         />
 
-        {sources?.length === 0 && (
+        {sources?.length === 0 && !loadFailed && (
           <div className="mx-auto mt-20 max-w-md rounded-[18px] border border-line bg-surface/80 px-8 py-10 text-center text-ink2 shadow-[var(--card-shadow)]">
             <BookOpenIcon className="mx-auto mb-3.5 size-9 text-ink3" />
             <p className="mb-1.5 font-serif text-[17px] font-semibold text-ink">
               {t("library.empty.title")}
             </p>
-            <p className="m-0 text-[13.5px] leading-relaxed">{t("library.empty.body")}</p>
+            <p className="m-0 text-[13.5px] leading-relaxed">
+              {t(android ? "library.empty.android" : "library.empty.body")}
+            </p>
+            {android && (
+              <Button
+                className="mt-4 min-h-11"
+                variant="prominent"
+                onClick={() => {
+                  setDialog("address");
+                }}
+              >
+                {t("import.address.title")}
+              </Button>
+            )}
           </div>
         )}
 
-        {(search.trim() !== "" || (!usesNative && !iosChrome && sources && sources.length > 0)) && (
-          <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                app.openFind(search || undefined);
-              }}
-            >
-              <SearchIcon aria-hidden="true" />
-              {t("find.library")}
-            </Button>
-          </div>
-        )}
+        {!android &&
+          (search.trim() !== "" ||
+            (!usesNative && !iosChrome && sources && sources.length > 0)) && (
+            <div className="mx-auto mb-3 flex max-w-[1120px] justify-end">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  app.openFind(search || undefined);
+                }}
+              >
+                <SearchIcon aria-hidden="true" />
+                {t("find.library")}
+              </Button>
+            </div>
+          )}
         {sources !== undefined && sources.length > 0 && visibleSources?.length === 0 && (
-          <p className="mt-16 text-center text-[13.5px] text-ink3">{t("library.noMatches")}</p>
+          <div className="mt-16 text-center">
+            <p role="status" className="text-[14px] text-ink2">
+              {t("library.noMatches")}
+            </p>
+            {android && (
+              <Button
+                className="mt-3 min-h-11"
+                onClick={() => {
+                  setFilter("all");
+                  setSearch("");
+                }}
+              >
+                {t("library.resetFilters")}
+              </Button>
+            )}
+          </div>
         )}
 
         {!windows && visibleSources !== undefined && visibleSources.length > 0 && (
@@ -750,7 +797,12 @@ export function LibraryScreen({ app }: { app: AppContext }) {
       </main>
 
       {feedback !== undefined && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+        <div
+          className={cn(
+            "pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4",
+            android ? "bottom-24" : "bottom-5",
+          )}
+        >
           <GlassPill className="pointer-events-auto max-w-[min(560px,100%)] px-4 py-1.5">
             <div
               role={feedback.kind === "error" ? "alert" : "status"}
@@ -1424,6 +1476,8 @@ function SourceCard({
     (source.scan.state === "failed" ||
       (source.scan.state === "complete" && source.scan.flagged > 0));
   const origin = originLabel(source);
+  const subtitle =
+    source.authors.join(", ") || (shell.usesAndroidChrome ? kindLabel(t, source.kind) : "");
   const kindAndOrigin = `${kindLabel(t, source.kind)} · ${origin}`;
   const dateLine =
     source.updatedAt === undefined
@@ -1585,9 +1639,7 @@ function SourceCard({
         <span className={gridStyle.fallbackTitle}>{source.title}</span>
         <span className={gridStyle.fallbackRule} />
       </div>
-      {source.authors.length > 0 && (
-        <span className={gridStyle.fallbackAuthor}>{source.authors.join(", ")}</span>
-      )}
+      {subtitle && <span className={gridStyle.fallbackAuthor}>{subtitle}</span>}
       <span
         className="source-cover-sheen pointer-events-none absolute inset-0"
         aria-hidden="true"
@@ -1728,9 +1780,7 @@ function SourceCard({
                   {source.title}
                 </a>
               </h2>
-              {source.authors.length > 0 && (
-                <p className={listStyle.author}>{source.authors.join(", ")}</p>
-              )}
+              {subtitle && <p className={listStyle.author}>{subtitle}</p>}
             </div>
             {menuControl}
           </>
@@ -1745,9 +1795,7 @@ function SourceCard({
                   {source.title}
                 </a>
               </h2>
-              {source.authors.length > 0 && (
-                <p className={gridStyle.author}>{source.authors.join(", ")}</p>
-              )}
+              {subtitle && <p className={gridStyle.author}>{subtitle}</p>}
             </div>
             {menuControl}
           </div>

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.android.R
 import app.margent.android.reader.ReaderSession
@@ -77,6 +78,7 @@ fun MargentRoot(
           WelcomeScreen(
             pairing = ui.pairing,
             onPair = { viewModel.showScanner(true) },
+            onPaste = viewModel::scanned,
           )
         }
 
@@ -102,23 +104,24 @@ fun MargentRoot(
         }
 
         if (ui.pairing) {
-          Surface(
-            modifier = Modifier.align(Alignment.Center),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-          ) {
-            Column(
-              modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+          Dialog(onDismissRequest = {}) {
+            Surface(
+              shape = RoundedCornerShape(20.dp),
+              color = MaterialTheme.colorScheme.surface,
+              tonalElevation = 6.dp,
+              shadowElevation = 8.dp,
             ) {
-              CircularProgressIndicator()
-              Text(
-                text = stringResource(R.string.pair_in_progress),
-                style = MaterialTheme.typography.bodyMedium,
-              )
+              Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                CircularProgressIndicator()
+                Text(
+                  text = stringResource(R.string.pair_in_progress),
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+              }
             }
           }
         }

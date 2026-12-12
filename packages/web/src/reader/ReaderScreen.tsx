@@ -307,7 +307,7 @@ export function ReaderScreen({
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const typography = useMemo(
-    () => resolveTypography(app.preferences, shell.usesWindowsChrome),
+    () => resolveTypography(app.preferences, shell),
     [
       app.preferences.fontFamily,
       app.preferences.textSize,

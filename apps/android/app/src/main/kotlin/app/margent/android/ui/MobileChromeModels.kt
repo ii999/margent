@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import app.margent.android.R
 import java.util.Locale
@@ -37,6 +39,7 @@ val LocalMargentLocalizedContext = staticCompositionLocalOf<Context?> { null }
 @Composable
 fun rememberLocalizedContext(language: String): Context {
   val base = LocalContext.current
+  val configuration = LocalConfiguration.current
   val locale = remember(language) {
     when (language) {
       "en" -> Locale.ENGLISH
@@ -44,11 +47,11 @@ fun rememberLocalizedContext(language: String): Context {
       else -> null
     }
   }
-  return remember(base, locale) {
+  return remember(base, configuration, locale) {
     if (locale == null) {
       base
     } else {
-      val config = Configuration(base.resources.configuration)
+      val config = Configuration(configuration)
       config.setLocales(LocaleList(locale))
       base.createConfigurationContext(config)
     }
@@ -92,12 +95,11 @@ fun MargentAlertDialog(
 
 @Composable
 fun isChineseInterface(language: String): Boolean {
-  val context = LocalContext.current
   return when (language) {
     "zh-Hans" -> true
     "en" -> false
     else -> {
-      val primary = context.resources.configuration.locales[0]
+      val primary = LocalConfiguration.current.locales[0]
       primary?.language?.startsWith("zh") == true
     }
   }
@@ -284,9 +286,9 @@ enum class ReaderFontChoice(
   val previewFontFamily: FontFamily,
 ) {
   Serif("serif", R.string.appearance_font_serif, FontFamily.Serif),
-  Charter("charter", R.string.appearance_font_charter, FontFamily.Serif),
+  Charter("charter", R.string.appearance_font_charter, FontFamily(Font(DeviceFontFamilyName("serif-monospace")))),
   Sans("sans", R.string.appearance_font_sans, FontFamily.SansSerif),
-  Kai("kai", R.string.appearance_font_kai, FontFamily.Serif),
+  Kai("kai", R.string.appearance_font_kai, FontFamily.Cursive),
   Mono("mono", R.string.appearance_font_mono, FontFamily.Monospace),
   ;
 

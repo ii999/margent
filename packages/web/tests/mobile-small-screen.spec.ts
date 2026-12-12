@@ -361,8 +361,9 @@ test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode an
 
   // Switch to compact mobile viewport and test bottom-sheet drag snap-back and drag-to-dismiss.
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(appearance.locator("[data-sheet-grabber]")).toBeVisible();
-  const grabberBox = await appearance.locator("[data-sheet-grabber]").boundingBox();
+  const grabber = appearance.locator("[data-sheet-grabber]");
+  await grabber.hover();
+  const grabberBox = await grabber.boundingBox();
   if (grabberBox === null) throw new Error("Missing sheet grabber");
   const startX = grabberBox.x + grabberBox.width / 2;
   const startY = grabberBox.y + grabberBox.height / 2;
@@ -373,6 +374,9 @@ test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode an
   await page.mouse.move(startX, startY + 24, { steps: 4 });
   await page.mouse.up();
   await expect(appearance).toBeVisible();
+
+  // Verify that snap-back has finished before using the original pointer coordinates.
+  await expect.poll(async () => (await grabber.boundingBox())?.y).toBeCloseTo(grabberBox.y, 0);
 
   // Deep downward drag dismisses the bottom sheet.
   await page.mouse.move(startX, startY);
@@ -590,4 +594,53 @@ test("Android __margentMobileChrome bridge synchronizes state, applies --safe-ar
     .locator('[role="tabpanel"]')
     .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
   expect(tabPanelPaddingBottom).toBeGreaterThanOrEqual(48 + 18);
+});
+
+test("Android library recovers from empty filters and carries the query into full text search", async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __margentAndroidChrome: true,
+      __margentMobile: { postMessage: () => Promise.resolve(true) },
+      __margentMobileChrome: { postMessage: () => undefined },
+    });
+  });
+  await library(context, [], { kind: "epub" });
+  await page.goto("/#/");
+  const book = page.getByRole("link", { name: "A fixed chapter" });
+  await expect(book).toBeVisible();
+  const menu = page.getByRole("button", { name: /Actions for/u });
+  const bounds = await menu.boundingBox();
+  expect(bounds?.width).toBeGreaterThanOrEqual(44);
+  expect(bounds?.height).toBeGreaterThanOrEqual(44);
+  expect(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.evaluate(() => {
+    window.margent?.dispatchAction({ type: "setLibraryFilter", filter: "docs" });
+    window.margent?.dispatchAction({ type: "setLibrarySearch", query: "missing" });
+  });
+  await expect(book).not.toBeVisible();
+  await page.getByRole("button", { name: "Show all sources" }).click();
+  await expect(book).toBeVisible();
+  await page.evaluate(() => {
+    window.margent?.dispatchAction({ type: "openFind", query: "  passage  " });
+  });
+  await expect(page.getByRole("searchbox")).toHaveValue("passage");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("searchbox")).not.toBeVisible();
+  await book.click();
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  const surface = page.locator(".reader-scroll");
+  await expect(surface).toHaveAttribute("data-view", "pages");
+  const margins = await surface.evaluate((el) => {
+    const article = el.querySelector("article.doc");
+    if (!article) throw new Error("Missing chapter");
+    const page = article.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { top: page.top - box.top, bottom: box.bottom - page.bottom };
+  });
+  expect(margins.top).toBeGreaterThanOrEqual(64);
+  expect(margins.bottom).toBeGreaterThanOrEqual(64);
 });
