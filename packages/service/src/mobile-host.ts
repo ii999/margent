@@ -6,8 +6,8 @@ import {
   X509Certificate,
 } from "node:crypto";
 import { once } from "node:events";
-import { createServer, type Server } from "node:https";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type Server as HttpsServer } from "node:https";
+import type { IncomingMessage, ServerResponse, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { realpath } from "node:fs/promises";
@@ -20,9 +20,11 @@ import {
   MOBILE_PAIR_PATH,
   MOBILE_PAIR_VERSION,
   MOBILE_SESSION_PATH,
+  MOBILE_TUNNEL_VERSION,
   MobileEndpoint,
   MobilePairRequest,
   MobileVersions,
+  isMobilePublicOrigin,
   mobileOrigin,
   negotiateMobileVersions,
   type MobileHostStatus,
@@ -30,6 +32,16 @@ import {
 } from "@margent/protocol";
 import { readTextIfExists, syncFolder, writeFileAtomic } from "./library/files.js";
 import { mobileAddresses } from "./mobile-addresses.js";
+import { mobileTunnel } from "./mobile-tunnel.js";
+
+type Server = HttpServer | HttpsServer;
+
+function validEndpoint(value: MobileEndpoint): boolean {
+  return (
+    value.publicOrigin === undefined ||
+    (value.address === "127.0.0.1" && isMobilePublicOrigin(value.publicOrigin))
+  );
+}
 
 export interface MobileIdentity {
   key: string;
@@ -192,7 +204,12 @@ export class MobileHost {
       const text = await readTextIfExists(this.#file);
       if (text !== undefined) {
         const saved: unknown = { endpoint: null, ...parse(text) };
-        if (!stateSchema.Check(saved) || (saved.enabled && !saved.endpoint)) throw new Error();
+        if (
+          !stateSchema.Check(saved) ||
+          (saved.enabled && !saved.endpoint) ||
+          (saved.endpoint && !validEndpoint(saved.endpoint))
+        )
+          throw new Error();
         this.#state = saved;
       }
     } catch {
@@ -278,7 +295,7 @@ export class MobileHost {
   async #refreshEndpoint(selected: MobileEndpoint): Promise<void> {
     let addresses: string[] | undefined;
     try {
-      addresses = await this.#addresses();
+      addresses = selected.publicOrigin ? ["127.0.0.1"] : await this.#addresses();
     } catch {
       this.#problem = "Cannot inspect network addresses.";
     }
@@ -301,39 +318,55 @@ export class MobileHost {
   async #listen(selected: MobileEndpoint): Promise<void> {
     let server: Server | undefined;
     try {
-      const origin = mobileOrigin(selected);
-      const authority = new URL(origin).host;
-      server = createServer({ ...this.#identity, minVersion: "TLSv1.2", requireHostHeader: false });
+      if (!this.#identity) throw new Error("Missing TLS identity.");
+      const tunnel = selected.publicOrigin
+        ? mobileTunnel(selected.publicOrigin, this.#identity)
+        : undefined;
+      const directOrigin = mobileOrigin(selected);
+      server =
+        tunnel?.listener ??
+        createServer({ ...this.#identity, minVersion: "TLSv1.2", requireHostHeader: false });
+      const inner = tunnel?.inner ?? server;
       const active = server;
-      const valid = (req: IncomingMessage) =>
-        this.#server === active &&
-        req.headersDistinct["host"]?.length === 1 &&
-        req.headers.host === authority &&
-        (req.headers.origin === undefined || req.headers.origin === origin);
-      server.on("request", (req, res) => {
-        if (!valid(req)) {
+      const validOrigin = (req: IncomingMessage) => {
+        const origin = tunnel ? tunnel.peers.get(req.socket)?.origin : directOrigin;
+        return this.#server === active &&
+          origin &&
+          req.headersDistinct["host"]?.length === 1 &&
+          req.headers.host === new URL(origin).host &&
+          (req.headers.origin === undefined || req.headers.origin === origin)
+          ? origin
+          : undefined;
+      };
+      inner.on("request", (req: IncomingMessage, res: ServerResponse) => {
+        const origin = validOrigin(req);
+        if (!origin) {
           mobileReply(res, 403);
           return;
         }
         this.#admissions.set(req, active);
-        void this.#handle(req, res, origin, active).catch(() => {
+        const address = tunnel?.peers.get(req.socket)?.address ?? req.socket.remoteAddress ?? "";
+        void this.#handle(req, res, origin, active, address).catch(() => {
           this.dispatch.log("mobile request failed");
           if (!res.headersSent) mobileReply(res, 500, { error: "internal" });
           else res.destroy();
         });
       });
-      server.on("upgrade", (req, socket, head) => {
+      inner.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        // Node detaches its own error listener here. A peer reset must not end the service.
+        socket.on("error", () => socket.destroy());
         this.#admissions.set(req, active);
-        const device = valid(req) && this.device(req);
+        const valid = validOrigin(req);
+        const device = valid && this.device(req);
         if (!device) {
           socket.end(
-            `HTTP/1.1 ${valid(req) ? "401 Unauthorized" : "403 Forbidden"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+            `HTTP/1.1 ${valid ? "401 Unauthorized" : "403 Forbidden"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
           );
           return;
         }
         this.dispatch.upgrade(req, socket, head, device.id);
       });
-      server.on("connection", (socket) => {
+      server.on("connection", (socket: Duplex) => {
         this.#connections.add(socket);
         socket.on("close", () => this.#connections.delete(socket));
       });
@@ -376,10 +409,10 @@ export class MobileHost {
     res: ServerResponse,
     origin: string,
     server: Server,
+    ip: string,
   ): Promise<void> {
     if (req.url === MOBILE_PAIR_PATH && req.method === "POST") {
-      const address = req.socket.remoteAddress ?? "";
-      if (this.#failures.blocked(address, Date.now())) {
+      if (this.#failures.blocked(ip, Date.now())) {
         res.setHeader("Connection", "close");
         mobileReply(res, 403);
         return;
@@ -390,7 +423,6 @@ export class MobileHost {
           mobileReply(res, 403);
           return;
         }
-        const ip = req.socket.remoteAddress ?? "";
         const now = Date.now();
         const existing = this.device(req);
         const presented = req.headers.authorization?.slice(7);
@@ -399,7 +431,8 @@ export class MobileHost {
           this.#failures.blocked(ip, now) ||
           !pair.Check(input) ||
           !rangesValid(input.versions) ||
-          input.version !== MOBILE_PAIR_VERSION ||
+          input.version !==
+            (this.#state.endpoint?.publicOrigin ? MOBILE_TUNNEL_VERSION : MOBILE_PAIR_VERSION) ||
           !pin ||
           !this.#code ||
           this.#code.expires <= now ||
@@ -485,7 +518,9 @@ export class MobileHost {
       if (path === MOBILE_ADMIN_PATH && req.method === "PUT") {
         if (
           input !== null &&
-          (!endpoint.Check(input) || !(await this.#addresses()).includes(input.address))
+          (!endpoint.Check(input) ||
+            !validEndpoint(input) ||
+            (!input.publicOrigin && !(await this.#addresses()).includes(input.address)))
         ) {
           mobileReply(res, 400);
           return;
@@ -512,7 +547,7 @@ export class MobileHost {
         const secret = token();
         this.#code = { digest: hash(secret), expires: Date.now() + MOBILE_CODE_TTL_MS };
         const code: MobilePairCode = {
-          version: MOBILE_PAIR_VERSION,
+          version: this.#state.endpoint.publicOrigin ? MOBILE_TUNNEL_VERSION : MOBILE_PAIR_VERSION,
           endpoint: mobileOrigin(this.#state.endpoint),
           pin: this.#pin,
           secret,

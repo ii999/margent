@@ -11,7 +11,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * The two native HTTPS requests of the version 1 mobile pairing protocol, executed strictly over
+ * The two native HTTPS requests of the mobile pairing protocol, executed strictly over
  * a [PinnedConnection].
  */
 class HostClient(val connection: PinnedConnection) {
@@ -32,6 +32,7 @@ class HostClient(val connection: PinnedConnection) {
   }
 
   suspend fun checkSession(credential: String): Check = withContext(Dispatchers.IO) {
+    if (!connection.prepare()) return@withContext Check.Unreachable()
     val body = json.encodeToString(MobileVersions.SUPPORTED).toRequestBody(JSON_MEDIA_TYPE)
     val request = Request.Builder()
       .url(connection.endpoint.url("/mobile/session"))
@@ -65,8 +66,9 @@ class HostClient(val connection: PinnedConnection) {
    */
   suspend fun pair(secret: String, name: String, proof: String?): Pairing =
     withContext(Dispatchers.IO) {
+      if (!connection.prepare()) return@withContext Pairing.Unreachable()
       val payload = PairRequest(
-        version = MobileVersions.PAIRING,
+        version = connection.pairingVersion,
         name = MobileVersions.sanitizeDeviceName(name),
         secret = secret,
         versions = MobileVersions.SUPPORTED,

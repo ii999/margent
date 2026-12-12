@@ -239,7 +239,8 @@ final class AppModel {
         case .incompatible(let target): pairingProblem = .update(target)
         case .identityChanged: pairingProblem = .identityChanged
         case .unreachable(let code):
-            pairingProblem = .unreachable(localNetworkDenied: code == .notConnectedToInternet)
+            pairingProblem = .unreachable(localNetworkDenied:
+                connection.pairingVersion == MobileVersions.pairing && code == .notConnectedToInternet)
         }
     }
 }

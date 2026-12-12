@@ -790,7 +790,7 @@ button.preference-select[data-state="open"] .preference-select-chevron {
   gap: 4px;
 }
 
-@media (max-width: 580px) {
+@media (max-width: 680px) {
   [data-windows-reader] .margent-dialog-content .segmented[role="tablist"] {
     display: flex;
     flex-wrap: wrap;

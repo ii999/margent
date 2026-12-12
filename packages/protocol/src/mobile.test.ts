@@ -15,8 +15,33 @@ const code = {
 const saved = { pin: code.pin, credential: "cc".repeat(32) };
 describe("mobile pairing before network I/O", () => {
   it("identifies the outdated side before inspecting version-specific secrets", () => {
-    expect(prepareMobilePairing({ version: 2 }, "phone", saved)).toEqual({ update: "phone" });
+    expect(prepareMobilePairing({ version: 3 }, "phone", saved)).toEqual({ update: "phone" });
     expect(prepareMobilePairing({ version: 0 }, "phone", saved)).toEqual({ update: "desktop" });
+  });
+  it("keeps tunnel origins and direct endpoints in separate code versions", () => {
+    const tunnel = { ...code, version: 2, endpoint: "https://books.example.com" };
+    expect(decodeMobileCode(tunnel)).toEqual(tunnel);
+    expect(prepareMobilePairing(tunnel, "phone", saved)).toMatchObject({
+      body: { version: 2 },
+      authorization: "Bearer " + saved.credential,
+    });
+    expect(decodeMobileCode({ ...tunnel, version: 1 })).toBeUndefined();
+    for (const endpoint of [
+      code.endpoint,
+      "https://127.0.0.1",
+      "https://localhost",
+      "http://example.com",
+      "https://user@example.com",
+      "https://-host.example.com",
+      "https://a..example.com",
+      "https://Books.example.com",
+      "https://example.com:443",
+      "https://example.com/",
+      "https://example.com?x",
+      "https://example.com#x",
+    ]) {
+      expect(decodeMobileCode({ ...tunnel, endpoint })).toBeUndefined();
+    }
   });
   it("encodes only a complete canonical HTTPS IP endpoint", () => {
     const endpoint = mobileOrigin({ address: "fd12::a", port: 4321 });

@@ -353,7 +353,7 @@ internal sealed class ReaderHost
                     "updateWindowsChrome" => UpdateWindowsChrome(message),
                     "toggleWindowsContents" => ToggleWindowsContents(),
                     "openCredentials" => OpenCredentials(StringProperty(message, "provider")),
-                    "openPhoneSettings" => OpenPhoneSettings(),
+                    "phoneSettings" when PhoneSettingsRequested is { } request => await request(message),
                     "chooseFiles" => await ChooseFilesAsync(),
                     "chooseFolder" => await ChooseFolderAsync(),
                     "openExternal" => OpenExternal(StringProperty(message, "url")),
@@ -415,17 +415,11 @@ internal sealed class ReaderHost
     public event Action<JsonElement>? ChromeChanged;
     public event Action? ContentsRequested;
     public event Action<string?>? CredentialsRequested;
-    public event Action? PhoneSettingsRequested;
+    public Func<JsonElement, Task<object?>>? PhoneSettingsRequested { get; set; }
 
     private bool OpenCredentials(string? provider)
     {
         CredentialsRequested?.Invoke(provider);
-        return true;
-    }
-
-    private bool OpenPhoneSettings()
-    {
-        PhoneSettingsRequested?.Invoke();
         return true;
     }
 

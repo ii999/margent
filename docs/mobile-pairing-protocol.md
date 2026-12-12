@@ -1,10 +1,30 @@
-# Mobile service protocol, version 1
+# Mobile service protocol
 
-The installed desktop serves the same web core, library and event stream over two listeners. The desktop listener keeps its loopback address and launch cookie. The mobile listener is off on a new installation. An enabled host binds TLS to one assigned address and port and requires a device credential on the reader, API, image and event routes. The protocol types, QR decoder and client-side exchange preparation are in the [shared package](../packages/protocol/src/mobile.ts).
+The desktop listener keeps its loopback address and launch cookie. The mobile listener is off on a new installation. Enable one of two transports for phones. Both use the same pinned desktop identity, enrollment records and authenticated reader, API, image and event routes. The [shared package](../packages/protocol/src/mobile.ts) defines the QR codes and wire types.
+
+## Cloudflare Tunnel setup
+
+1. Run `cloudflared` on the computer running Margent. In **Settings › Phones**, turn on **Use Cloudflare Tunnel** (under **Network settings** on Windows). Enter the public HTTPS address, for example `https://books.example.com`, and choose an available local port. Apply the change or turn on phone access. The displayed listener status only checks the local bind.
+2. Configure a [published application](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/) for that hostname. Set the service type to **HTTP** and use the exact target shown by Margent, for example `http://127.0.0.1:48620`. Keep the [original Host header](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#httphostheader) and enable [WebSockets](https://developers.cloudflare.com/network/websockets/). Keep the desktop administration port private. The mobile listener accepts only a WebSocket upgrade on `/mobile/tunnel`. An ordinary browser request returns 404.
+3. Use a hostname that permits the native WebSocket upgrade without an interactive sign-in or browser challenge. Margent does not implement a Cloudflare Access login. The phone needs the updated Margent app and Internet access. No WARP client is needed.
+4. Show a fresh code on the computer and scan it on the phone. Try opening a book on cellular data, make a desktop edit and check the update on the phone. Stop and restart the tunnel to verify reconnection. Keep the computer awake and both programs running.
+
+Tunnel mode replaces the direct listener with a loopback-only relay. To go back, turn off **Use Cloudflare Tunnel**, select a LAN address, apply, and scan again. Each phone saves one endpoint per desktop key. On an address or mode change, scan a new code on each phone to keep its device ID and reading position. Never post the pairing code or include it in diagnostic logs.
+
+## Transport and trust
+
+| QR version | Saved endpoint | Connection |
+| --- | --- | --- |
+| 1 | Canonical HTTPS origin with an IP literal and explicit port 1024–65535. IPv6 literals use brackets. | The native client connects directly to the pinned HTTPS listener. |
+| 2 | Canonical HTTPS DNS origin with lowercase ASCII labels, a letter-only final label and implicit port 443. No userinfo, path, query or fragment. | The native client connects to `wss://<host>/mobile/tunnel` using system trust, then establishes pinned TLS 1.3 inside this WebSocket. |
+
+For v2, the phone opens an ephemeral TCP adapter on `127.0.0.1` for the lifetime of the pinned connection. iOS can reclaim the adapter's listening socket while the app is suspended, so the iOS client opens a new adapter on another port when the earlier one no longer accepts connections. Each inner HTTPS or WSS connection uses a separate outer WebSocket. The only application header on the outer request is `X-Margent-Port`, the phone's ephemeral port. The desktop validates the public Host and optional Origin, accepts binary WebSocket messages of at most 64 KiB and feeds the byte stream directly to its in-process TLS server. The port specifies the expected inner Host and CSP origin (`https://127.0.0.1:<port>`). It never selects a forwarding destination. The loopback address is transient and stays out of saved desktop records.
+
+The edge can see connection metadata, traffic sizes and timing. Only the pinned inner channel carries the one-time secret, device credential, reader content and events. The proxy can interrupt connections. Its HTTP errors and WebSocket close codes cannot revoke a device. The desktop uses the proxy's `CF-Connecting-IP` only for failed pairing throttling. Proxies omitting it share a throttle bucket.
 
 ## Pairing and reconnect
 
-The desktop encodes a UTF-8 JSON object in the QR. Its fields are `version` (integer 1), `endpoint` (canonical HTTPS origin with an IP literal and explicit port from 1024 to 65535), `pin` and `secret`. IPv6 literals use brackets. The pin is lowercase hexadecimal SHA-256 of the uncompressed 65-byte X9.63 P-256 point. The pairing secret is 32 random bytes encoded as lowercase hex. Issuing a new code replaces any previous one. It expires after 120 seconds or one successful redemption.
+The desktop encodes a UTF-8 JSON object in the QR with `version`, `endpoint`, `pin` and `secret`. Pairing requests must carry the version for the selected transport. The pin is lowercase hexadecimal SHA-256 of the uncompressed 65-byte X9.63 P-256 point. The pairing secret is 32 random bytes encoded as lowercase hex. Issuing a new code replaces any previous one. It expires after 120 seconds or one successful redemption.
 
 Inspect the version before exchanging secrets. A newer QR version requires a phone update; an older one requires a desktop update. Before sending any pairing secret, credential or request body, the native client must check the selected host, port and TLS key. Keep the credential in the native shell. A certificate renewal with the same key still matches. The pairing protocol requires no system trust change.
 
@@ -28,7 +48,7 @@ These routes are available through the authenticated desktop loopback listener. 
 | Loopback request | Effect |
 | --- | --- |
 | `GET /api/mobile` | Returns enabled state, selected endpoint, online state, available addresses, enrolled device IDs and display names, and any startup or binding problem. `pairingCodeActive` reports whether an unexpired code is still available for redemption without returning its secret. |
-| `PUT /api/mobile` | A JSON object with `address` and `port` selects and enables that endpoint. JSON `null` disables mobile access and retains the selection and enrollment records. A bind conflict returns 409 and leaves desktop access available. |
+| `PUT /api/mobile` | Use `address` and `port` for direct TLS. For a tunnel, send `{"address":"127.0.0.1","port":48620,"publicOrigin":"https://books.example.com"}` with your hostname and local port. JSON `null` disables mobile access and retains the selection and enrollment records. A bind conflict returns 409 and leaves desktop access available. |
 | `POST /api/mobile/code` | Returns a fresh QR payload while the mobile listener is online. |
 | `DELETE /api/mobile/devices/:deviceId` | Revokes one enrollment and retires its active HTTP responses and event streams. |
 

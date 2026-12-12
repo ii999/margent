@@ -22,6 +22,8 @@ final class MobileAccessModel {
     private(set) var status: MobileHostStatusDTO?
     var draftAddress: String?
     var draftPort = String(MobileAccessModel.defaultPort)
+    var useTunnel = false
+    var publicAddress = ""
     private(set) var code: PairingCode?
     private(set) var codeCopied = false
     private(set) var busy = false
@@ -40,9 +42,22 @@ final class MobileAccessModel {
 
     var hosting: Bool { status?.enabled == true }
 
-    var draftEndpoint: MobileEndpointDTO? {
-        guard let address = draftAddress, let port = Int(draftPort), (1024...65535).contains(port)
+    var publicOrigin: String? {
+        var text = publicAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasSuffix("/") { text.removeLast() }
+        guard text.utf8.count <= 261,
+              text.wholeMatch(of: /https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/) != nil
         else { return nil }
+        return text
+    }
+
+    var draftEndpoint: MobileEndpointDTO? {
+        guard let port = Int(draftPort), (1024...65535).contains(port) else { return nil }
+        if useTunnel {
+            guard let publicOrigin else { return nil }
+            return MobileEndpointDTO(address: "127.0.0.1", port: port, publicOrigin: publicOrigin)
+        }
+        guard let address = draftAddress else { return nil }
         return MobileEndpointDTO(address: address, port: port)
     }
 
@@ -81,28 +96,32 @@ final class MobileAccessModel {
     func refresh() async {
         guard let client else { return }
         let current = generation
+        let shown = code
         do {
             let next = try await client.mobileStatus()
             guard current == generation else { return }
-            apply(next)
+            // An answer requested before the code on screen was issued says nothing about that code.
+            apply(next, codeIsCurrent: shown == code)
         } catch {
             guard current == generation else { return }
             self.error = Localized.string("settings.mobile.error.status")
         }
     }
 
-    private func apply(_ next: MobileHostStatusDTO) {
+    private func apply(_ next: MobileHostStatusDTO, codeIsCurrent: Bool) {
         let wasHosting = status?.enabled
         if status == nil, let endpoint = next.endpoint {
             // The fields start at the saved endpoint; later polls leave the reader's edits alone.
             draftAddress = endpoint.address
             draftPort = String(endpoint.port)
+            useTunnel = endpoint.publicOrigin != nil
+            publicAddress = endpoint.publicOrigin ?? ""
         }
         status = next
         if draftAddress.map(next.addresses.contains) != true {
             draftAddress = next.addresses.first(where: { !$0.contains(":") }) ?? next.addresses.first
         }
-        if !next.online { clearCode() }
+        if !next.online || (codeIsCurrent && !next.pairingCodeActive) { clearCode() }
         if let count = deviceCountAtCode, next.devices.count > count {
             // A phone redeemed the code, which the service has already invalidated.
             clearCode()
@@ -252,6 +271,7 @@ final class MobileAccessModel {
     }
 
     static func origin(_ endpoint: MobileEndpointDTO) -> String {
+        if let publicOrigin = endpoint.publicOrigin { return publicOrigin }
         let host = endpoint.address.contains(":") ? "[\(endpoint.address)]" : endpoint.address
         return "https://\(host):\(endpoint.port)"
     }
@@ -330,7 +350,26 @@ struct MobileSettingsTab: View {
             }
             .disabled(model.busy || (!status.enabled && model.draftEndpoint == nil))
 
-            if status.addresses.isEmpty {
+            Toggle(Localized.string("settings.mobile.tunnel"), isOn: Binding(
+                get: { model.useTunnel }, set: { model.useTunnel = $0 }
+            ))
+            .disabled(model.busy)
+            if model.useTunnel {
+                TextField(Localized.string("settings.mobile.publicOrigin"), text: Binding(
+                    get: { model.publicAddress }, set: { model.publicAddress = $0 }
+                ), prompt: Text(verbatim: "https://books.example.com"))
+                if model.publicOrigin == nil && !model.publicAddress.isEmpty {
+                    Text(verbatim: Localized.string("settings.mobile.invalidOrigin"))
+                        .foregroundStyle(.orange)
+                }
+                if let port = Int(model.draftPort), (1024...65535).contains(port) {
+                    Text(verbatim: Localized.string("settings.mobile.tunnelHint", "http://127.0.0.1:\(port)"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if status.addresses.isEmpty {
                 Text(verbatim: Localized.string("settings.mobile.noAddresses"))
                     .foregroundStyle(.secondary)
             } else {
@@ -392,7 +431,9 @@ struct MobileSettingsTab: View {
                 .fill(status.online ? Color.green : Color.orange)
                 .frame(width: 8, height: 8)
             if status.online, let endpoint = status.endpoint {
-                Text(verbatim: Localized.string("settings.mobile.online", MobileAccessModel.origin(endpoint)))
+                Text(verbatim: Localized.string(
+                    endpoint.publicOrigin == nil ? "settings.mobile.online" : "settings.mobile.tunnelReady",
+                    MobileAccessModel.origin(endpoint)))
                     .textSelection(.enabled)
             } else {
                 Text(verbatim: MobileAccessModel.describe(problem: status.problem)
@@ -405,7 +446,10 @@ struct MobileSettingsTab: View {
     @ViewBuilder
     private func pairingSection(_ status: MobileHostStatusDTO) -> some View {
         Section(Localized.string("settings.mobile.pair")) {
-            if let code = model.code {
+            if model.draftDiffers {
+                Text(verbatim: Localized.string("settings.mobile.applyFirst"))
+                    .foregroundStyle(.secondary)
+            } else if let code = model.code {
                 HStack(alignment: .top, spacing: 20) {
                     Image(nsImage: code.image)
                         .interpolation(.none)

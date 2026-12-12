@@ -453,7 +453,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     /// An offline error alone cannot distinguish Wi-Fi loss from a denied Local Network
     /// permission; a direct connection attempt reports the denial.
     private func checkLocalNetwork(after code: URLError.Code?) {
-        guard code == .notConnectedToInternet || code == .cannotConnectToHost || code == .timedOut,
+        guard connection.pairingVersion == MobileVersions.pairing,
+              code == .notConnectedToInternet || code == .cannotConnectToHost || code == .timedOut,
               pathCheck == nil, let host = connection.endpoint.bareHost,
               let port = connection.endpoint.port.flatMap(UInt16.init(exactly:)).flatMap(NWEndpoint.Port.init(rawValue:))
         else { return }

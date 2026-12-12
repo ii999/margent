@@ -1180,13 +1180,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The phone reads from a computer while Margent runs there and both are on the same network."
+            "value" : "Keep Margent running on the computer. Connect over the same network or use a public tunnel."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电脑上的 Margent 正在运行且两台设备在同一网络中时，手机才能从该电脑阅读。"
+            "value" : "请保持电脑上的 Margent 运行，手机可以通过局域网或公网隧道连接。"
           }
         }
       }
@@ -2081,13 +2081,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t reach the computer. Make sure Margent is running there with phone access on, and that both devices are on the same network."
+            "value" : "Couldn’t reach the computer. Check that phone access is on and your local network or tunnel is available."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法连接电脑。请确认电脑上的 Margent 正在运行且已开启手机访问，并且两台设备在同一网络中。"
+            "value" : "无法连接电脑。请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。"
           }
         }
       }
@@ -2200,13 +2200,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make sure Margent is running on the computer with phone access on, and that both devices are on the same network. Margent keeps trying."
+            "value" : "Check that phone access is on and your local network or tunnel is available. Margent keeps trying."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请确认电脑上的 Margent 正在运行且已开启手机访问，并且两台设备在同一网络中。Margent 会继续尝试连接。"
+            "value" : "请确认电脑上的 Margent 已开启手机访问，并检查局域网或公网隧道是否可用。Margent 会继续尝试连接。"
           }
         }
       }

@@ -5,6 +5,8 @@ import { Settings } from "./settings.js";
 import { SourceSummary, SourceOrigin } from "./library.js";
 
 export const MOBILE_PAIR_VERSION = 1;
+export const MOBILE_TUNNEL_VERSION = 2;
+export const MOBILE_TUNNEL_PATH = "/mobile/tunnel";
 export const MOBILE_CODE_TTL_MS = 120_000;
 export const MOBILE_REVOKED_CLOSE = 4001;
 export const MOBILE_PAIR_PATH = "/mobile/pair";
@@ -36,7 +38,15 @@ export const MobileIncompatible = Type.Object({
 });
 export type MobileUpdate = Static<typeof MobileIncompatible>["update"];
 
-/** Classify the version before reading v1 fields or making a credential-bearing request. */
+/** Version 2 uses a canonical ASCII DNS origin on the default HTTPS port only. */
+export function isMobilePublicOrigin(text: string): boolean {
+  return (
+    text.length <= 261 &&
+    /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u.test(text)
+  );
+}
+
+/** Classify the version before reading fields or making a credential-bearing request. */
 export function decodeMobileCode(
   input: unknown,
 ): MobilePairCode | { update: MobileUpdate } | undefined {
@@ -49,9 +59,11 @@ export function decodeMobileCode(
     input.version < 0
   )
     return undefined;
-  if (input.version !== MOBILE_PAIR_VERSION)
-    return { update: input.version > MOBILE_PAIR_VERSION ? "phone" : "desktop" };
+  if (input.version !== MOBILE_PAIR_VERSION && input.version !== MOBILE_TUNNEL_VERSION)
+    return { update: input.version > MOBILE_TUNNEL_VERSION ? "phone" : "desktop" };
   if (!Check(MobilePairCode, input)) return undefined;
+  if (input.version === MOBILE_TUNNEL_VERSION)
+    return isMobilePublicOrigin(input.endpoint) ? input : undefined;
   try {
     const url = new URL(input.endpoint);
     if (
@@ -127,11 +139,13 @@ export const MobileEndpoint = Type.Object(
   {
     address: Type.String({ minLength: 1, maxLength: 64 }),
     port: Type.Integer({ minimum: 1024, maximum: 65535 }),
+    publicOrigin: Type.Optional(Type.String({ maxLength: 261 })),
   },
   { additionalProperties: false },
 );
 export type MobileEndpoint = Static<typeof MobileEndpoint>;
-export function mobileOrigin({ address, port }: MobileEndpoint): string {
+export function mobileOrigin({ address, port, publicOrigin }: MobileEndpoint): string {
+  if (publicOrigin) return publicOrigin;
   return `https://${address.includes(":") ? "[" + address + "]" : address}:${String(port)}`;
 }
 export interface MobileDevice {

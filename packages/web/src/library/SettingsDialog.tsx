@@ -59,6 +59,7 @@ import {
 import { AgentSettings, useAgentStatus } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings, useMeasurementData } from "./MeasurementSettings.js";
 import { MemorySettings, useMemoryData } from "./MemorySettings.js";
+import { PhoneSettings } from "./PhoneSettings.js";
 
 const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
   en: "English",
@@ -207,6 +208,8 @@ export function SettingsDialog({
   const language = app.preferences.language ?? "system";
   const theme = resolveTheme(app.preferences.theme);
   const windows = shell.usesWindowsChrome;
+  const tabs: SettingsTab[] = ["general", "models", "memory", "safety", "insights"];
+  if (windows) tabs.splice(1, 0, "phones");
   const compact = useCompactLayout();
   const typography = resolveTypography(app.preferences, windows);
   const typographyDefault = isDefaultTypography(app.preferences);
@@ -244,54 +247,32 @@ export function SettingsDialog({
               ariaLabel={t("settings.tabs")}
               value={tab}
               onValueChange={setTab}
-              options={[
-                {
-                  value: "general",
-                  label: t("settings.tab.general"),
-                  selectLabel: t("settings.tab.general"),
-                },
-                {
-                  value: "models",
-                  label: t("settings.tab.models"),
-                  selectLabel: t("settings.tab.models"),
-                },
-                {
-                  value: "memory",
-                  label: t("settings.tab.memory"),
-                  selectLabel: t("settings.tab.memory"),
-                },
-                {
-                  value: "safety",
-                  label: t("settings.tab.safety"),
-                  selectLabel: t("settings.tab.safety"),
-                },
-                {
-                  value: "insights",
-                  label: t("settings.tab.insights"),
-                  selectLabel: t("settings.tab.insights"),
-                },
-              ]}
+              options={tabs.map((value) => {
+                const label = t(`settings.tab.${value}`);
+                return { value, label, selectLabel: label };
+              })}
             />
           </div>
         </div>
 
-        <div ref={tabpanelRef} role="tabpanel" className="grid gap-5 max-[560px]:gap-6">
+        <div
+          ref={tabpanelRef}
+          role="tabpanel"
+          className={cn("grid gap-5 max-[560px]:gap-6", tab === "phones" && "auto-rows-max")}
+        >
+          {windows && tab === "phones" && open && <PhoneSettings />}
           {tab === "general" && (
             <>
-              {(shell.isMobileClient || windows) && (
+              {shell.isMobileClient && (
                 <section className="grid gap-2">
                   <div className="settings-group">
                     <div className="settings-row">
                       <span className="grid gap-1">
                         <span className="text-[13.5px] font-medium text-ink">
-                          {t(windows ? "settings.phones" : "settings.computers")}
+                          {t("settings.computers")}
                         </span>
                         <span className="text-[12px] leading-relaxed text-ink2">
-                          {t(
-                            windows
-                              ? "settings.phones.description"
-                              : "settings.computers.description",
-                          )}
+                          {t("settings.computers.description")}
                         </span>
                       </span>
                       <Button
@@ -300,11 +281,10 @@ export function SettingsDialog({
                         className="h-8 shrink-0 rounded-full px-3.5"
                         onClick={() => {
                           onOpenChange(false);
-                          if (windows) shell.openPhoneSettings();
-                          else shell.showComputers();
+                          shell.showComputers();
                         }}
                       >
-                        {actionLabel(t("settings.computers.manage"), windows)}
+                        {t("settings.computers.manage")}
                       </Button>
                     </div>
                   </div>
