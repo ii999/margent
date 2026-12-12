@@ -43,6 +43,16 @@ export function GlassPill({
       />
     );
   }
+  if (shell.usesAndroidChrome) {
+    const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
+    return (
+      <div
+        className={cn("margent-android-pill inline-flex items-center", className)}
+        style={mergedStyle}
+        {...props}
+      />
+    );
+  }
   const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
   return (
     <Glass
@@ -68,6 +78,12 @@ export function GlassSurface({
 }: SurfaceProps) {
   if (shell.usesWindowsChrome) {
     return <div className={cn("fluent-flyout", className)} style={style} {...props} />;
+  }
+  if (shell.usesAndroidChrome) {
+    const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
+    return (
+      <div className={cn("margent-android-surface", className)} style={mergedStyle} {...props} />
+    );
   }
   const mergedStyle: CSSProperties = { borderRadius: radius, ...style };
   return (

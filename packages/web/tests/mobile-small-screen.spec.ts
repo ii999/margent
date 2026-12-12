@@ -482,3 +482,112 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   });
   await expect.poll(readEvents).toEqual(["hideReaderChrome"]);
 });
+
+test("Android __margentMobileChrome bridge synchronizes state, applies --safe-area-* fallbacks to sheets, and reports selection overlays", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => {
+    const states: unknown[] = [];
+    const copied: string[] = [];
+    Object.assign(window, {
+      __margentMobileStates: states,
+      __margentCopied: copied,
+      __margentAndroidChrome: true,
+      __margentInitialPreferences: {
+        systemAccent: { light: "#23684a", dark: "#75c79f" },
+      },
+      __margentMobile: {
+        postMessage: () => Promise.resolve(true),
+        copyText: (text: string) => {
+          copied.push(text);
+        },
+      },
+      __margentMobileChrome: {
+        postMessage: (msg: unknown) => {
+          states.push(msg);
+        },
+      },
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.style.setProperty("--safe-area-top", "44px");
+      document.documentElement.style.setProperty("--safe-area-bottom", "48px");
+    });
+  });
+
+  await library(context, [], { kind: "epub" });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+
+  // Web chrome bars are omitted when __margentMobileChrome is present.
+  await expect(page.locator("header")).toHaveCount(0);
+  await expect(page.locator(".page-foot")).toHaveCount(0);
+
+  // #root honors the CSS --safe-area-* custom properties when WebView omits env(safe-area-inset-*).
+  const rootBox = await page.locator("#root").boundingBox();
+  if (rootBox === null) throw new Error("Missing #root");
+  expect(rootBox.y).toBe(44);
+  expect(Math.round(rootBox.y + rootBox.height)).toBe(800 - 48);
+
+  // Selecting text marks overlayOpen = true so native floating bars clear out of the way.
+  const visibleBlockId = await page
+    .locator(".doc [data-block]:not(.off-page)")
+    .first()
+    .getAttribute("data-block");
+  if (!visibleBlockId) throw new Error("Missing visible block");
+  await selectPassage(page, visibleBlockId, 0, 18);
+  const selectionToolbar = page.getByRole("toolbar", { name: "Actions for the selection" });
+  await expect(selectionToolbar).toBeVisible();
+
+  // Android selection pill renders an opaque high-contrast surface without heavy backdrop-filter
+  // blur and includes a Copy button wired to the native clipboard bridge.
+  const pillStyle = await selectionToolbar.locator(".margent-android-pill").evaluate((el) => ({
+    backdropFilter: getComputedStyle(el).backdropFilter,
+    backgroundColor: getComputedStyle(el).backgroundColor,
+  }));
+  expect(pillStyle.backdropFilter).toBe("none");
+  expect(pillStyle.backgroundColor).toContain("0.97");
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const list = (
+          window as unknown as {
+            __margentMobileStates: { screen?: string; overlayOpen?: boolean }[];
+          }
+        ).__margentMobileStates;
+        return list.at(-1)?.overlayOpen ?? false;
+      }),
+    )
+    .toBe(true);
+
+  await selectionToolbar.getByRole("button", { name: "Copy" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { __margentCopied: string[] }).__margentCopied),
+    )
+    .toHaveLength(1);
+
+  // Portaled Settings bottom sheet respects --safe-area-bottom padding so Android nav bars never cover controls.
+  await page.evaluate(() => {
+    window.getSelection()?.removeAllRanges();
+    (
+      window as unknown as {
+        margent?: { dispatchAction?: (action: { type: string }) => void };
+      }
+    ).margent?.dispatchAction?.({ type: "openLibrarySettings" });
+  });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  const settingsStyle = await settings.evaluate((el) => ({
+    backdropFilter: getComputedStyle(el).backdropFilter,
+    backgroundColor: getComputedStyle(el).backgroundColor,
+  }));
+  expect(settingsStyle.backdropFilter).toBe("none");
+  expect(settingsStyle.backgroundColor).toContain("0.97");
+  const tabPanelPaddingBottom = await settings
+    .locator('[role="tabpanel"]')
+    .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+  expect(tabPanelPaddingBottom).toBeGreaterThanOrEqual(48 + 18);
+});

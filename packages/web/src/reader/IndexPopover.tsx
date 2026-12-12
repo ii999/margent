@@ -339,7 +339,7 @@ export function IndexPopover({
         viewportClassName={cn(
           "p-1.5",
           compact
-            ? "max-h-[min(60dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-184px))]"
+            ? "max-h-[min(60dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-184px))]"
             : "max-h-[min(74dvh,calc(100dvh-176px),620px)]",
         )}
       >

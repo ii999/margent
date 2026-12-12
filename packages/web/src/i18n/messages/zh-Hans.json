@@ -74,6 +74,7 @@
   "chat.error.provider": "模型提供商未能完成回答：{message} 请发送回复以重试。",
   "app.name": "Margent",
   "action.close": "关闭",
+  "action.copy": "复制",
   "action.dismiss": "知道了",
   "connection.lost": "与 Margent 服务的连接已断开，正在重新连接…",
   "library.title": "书库",

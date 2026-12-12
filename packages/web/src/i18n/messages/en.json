@@ -74,6 +74,7 @@
   "chat.error.provider": "The model provider did not finish the answer: {message} Send a reply to try again.",
   "app.name": "Margent",
   "action.close": "Close",
+  "action.copy": "Copy",
   "action.dismiss": "Dismiss",
   "connection.lost": "The connection to the Margent service was lost. Reconnecting…",
   "library.title": "Library",

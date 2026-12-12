@@ -53,6 +53,9 @@ class ReaderTransport(
   private val onOpenExternal: (String) -> Unit,
   private val onThemeColor: (String) -> Unit,
   private val onUiState: (route: String, hasModal: Boolean) -> Unit,
+  private val onChromeMessage: (JsonObject) -> Unit = {},
+  private val onHello: () -> Unit = {},
+  private val onCopyText: (String) -> Unit = {},
 ) : WebViewCompat.WebMessageListener {
   enum class PositionWrite { NONE, PENDING, SAVED, FAILED }
 
@@ -162,11 +165,19 @@ class ReaderTransport(
     val type = obj.stringOrNull("type") ?: return
 
     when (type) {
-      "hello" -> Unit
+      "hello" -> onHello()
       "connection" -> handleConnection(obj, replyProxy)
+      "chrome" -> {
+        val payload = obj["payload"] as? JsonObject ?: return
+        onChromeMessage(payload)
+      }
       "openExternal" -> {
         val url = obj.stringOrNull("url")
         if (url != null && isAllowedExternalUrl(url)) onOpenExternal(url)
+      }
+      "copyText" -> {
+        val text = obj.stringOrNull("text")
+        if (!text.isNullOrEmpty() && text.length <= MAX_BODY_BYTES) onCopyText(text)
       }
       "fetch" -> handleFetch(obj, replyProxy)
       "fetchAbort" -> {
@@ -490,6 +501,40 @@ class ReaderTransport(
   fun sendNavigateLibrary() {
     val proxy = replyProxyRef.get() ?: return
     postToPage(proxy, buildJsonObject { put("type", "navigateLibrary") })
+  }
+
+  fun sendDispatchAction(action: JsonObject) {
+    val proxy = replyProxyRef.get() ?: return
+    postToPage(
+      proxy,
+      buildJsonObject {
+        put("type", "dispatchAction")
+        put("action", action)
+      },
+    )
+  }
+
+  fun sendApplyPreferences(preferences: JsonObject) {
+    val proxy = replyProxyRef.get() ?: return
+    postToPage(
+      proxy,
+      buildJsonObject {
+        put("type", "applyPreferences")
+        put("preferences", preferences)
+      },
+    )
+  }
+
+  fun sendSystemAccent(lightHex: String, darkHex: String) {
+    val proxy = replyProxyRef.get() ?: return
+    postToPage(
+      proxy,
+      buildJsonObject {
+        put("type", "systemAccent")
+        put("light", lightHex)
+        put("dark", darkHex)
+      },
+    )
   }
 
   fun sendSafeAreaInsets(topPx: Int, rightPx: Int, bottomPx: Int, leftPx: Int) {

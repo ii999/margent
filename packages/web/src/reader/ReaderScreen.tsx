@@ -1702,13 +1702,23 @@ export function ReaderScreen({
   const hostReaderState = windowsChrome || iosChrome ? state : undefined;
   const hostPage = windowsChrome || iosChrome ? page : undefined;
   const iosPreferences = iosChrome ? app.preferences : undefined;
+  const selectionOverlayOpen =
+    !readOnly && (selection !== undefined || selectedMarker !== undefined);
+  const answerPopoverOpen =
+    !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
   const hostOverlayOpen =
     (windowsChrome || iosChrome) &&
     (app.findOpen ||
       settingsOpen ||
       folioTab !== undefined ||
       commandsOpen ||
-      (iosChrome && ((chatOpen && !readOnly) || draft !== undefined)) ||
+      (iosChrome &&
+        ((chatOpen && !readOnly) ||
+          draft !== undefined ||
+          selectionOverlayOpen ||
+          reanchoring !== undefined ||
+          openMarker !== undefined ||
+          answerPopoverOpen)) ||
       inspected !== undefined ||
       noteEditor !== undefined ||
       wordingRule !== undefined ||

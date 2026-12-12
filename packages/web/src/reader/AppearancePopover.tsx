@@ -130,7 +130,7 @@ export function AppearancePopover({
           </div>
 
           <PopoverScrollArea
-            viewportClassName="max-h-[min(65dvh,calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-148px))] w-full"
+            viewportClassName="max-h-[min(65dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-148px))] w-full"
             railClassName="-right-2.5"
           >
             <div className="grid w-full gap-3 pb-0.5">

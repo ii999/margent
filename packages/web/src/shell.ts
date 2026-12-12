@@ -291,10 +291,11 @@ interface MessageHandler {
 export interface MobileHost {
   postMessage(event: "authorize" | "offline" | "live" | "revoked" | "computers"): Promise<boolean>;
   openExternal?(url: string): void;
+  copyText?(text: string): void;
 }
 
-interface IOSChromeHandler {
-  postMessage(message: IOSChromeMessage): Promise<unknown>;
+interface MobileChromeHandler {
+  postMessage(message: IOSChromeMessage): unknown;
 }
 
 declare global {
@@ -303,17 +304,23 @@ declare global {
       messageHandlers?: {
         margent?: MessageHandler;
         margentConnection?: MobileHost;
-        margentIOS?: IOSChromeHandler;
+        margentIOS?: MobileChromeHandler;
       };
     };
     /** Installed at document start by the Android WebView host. */
     __margentMobile?: MobileHost;
+    /** Installed at document start by mobile hosts with native floating chrome. */
+    __margentMobileChrome?: MobileChromeHandler;
+    /** Initial device preferences (such as OS accent colors) seeded by a mobile shell. */
+    __margentInitialPreferences?: Preferences;
     /** Installed at document start by the Windows WebView2 host. */
     __margentWindows?: MessageHandler;
     /** Injected at document start by the macOS shell when native toolbar chrome is active. */
     __margentNativeChrome?: boolean;
     /** Injected at document start by the iOS 26+ shell when native Liquid Glass chrome is active. */
     __margentIOSChrome?: boolean;
+    /** Injected at document start by the Android shell when native Compose chrome is active. */
+    __margentAndroidChrome?: boolean;
     /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
     __margentNativeWheel?: boolean;
     /** Called by the shell before the application quits or the service stops. */
@@ -369,6 +376,13 @@ export function mobileHost(): MobileHost | undefined {
   return window.__margentMobile ?? window.webkit?.messageHandlers?.margentConnection;
 }
 
+function mobileChromeHandler(): MobileChromeHandler | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (window.__margentMobileChrome !== undefined) return window.__margentMobileChrome;
+  if (window.__margentIOSChrome === true) return window.webkit?.messageHandlers?.margentIOS;
+  return undefined;
+}
+
 function handler(): MessageHandler | undefined {
   return window.webkit?.messageHandlers?.margent ?? window.__margentWindows;
 }
@@ -392,13 +406,30 @@ export const shell = {
     return handler() !== undefined && window.__margentNativeChrome === true;
   },
 
-  /** Whether the host renders native iOS 26+ Liquid Glass floating toolbars and sheets. */
+  /** Whether the host renders native mobile floating toolbars and sheets (iOS 26+ or Android). */
   get usesIOSChrome(): boolean {
-    return (
-      typeof window !== "undefined" &&
-      window.__margentIOSChrome === true &&
-      window.webkit?.messageHandlers?.margentIOS !== undefined
-    );
+    return mobileChromeHandler() !== undefined;
+  },
+
+  /** Whether the host is the Android WebView shell. */
+  get usesAndroidChrome(): boolean {
+    return typeof window !== "undefined" && window.__margentAndroidChrome === true;
+  },
+
+  /** Copies plain text to the device clipboard through the native bridge or Web Clipboard API. */
+  async copyText(text: string): Promise<boolean> {
+    if (text.length === 0) return false;
+    const host = mobileHost();
+    if (host?.copyText !== undefined) {
+      host.copyText(text);
+      return true;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
   },
 
   get usesWindowsChrome(): boolean {
@@ -435,6 +466,9 @@ export const shell = {
   async preferences(): Promise<Preferences> {
     const native = handler();
     if (native === undefined) {
+      const seeded =
+        typeof window === "undefined" ? {} : (window.__margentInitialPreferences ?? {});
+      memoryPreferences = { ...seeded, ...memoryPreferences };
       return memoryPreferences;
     }
     const value = await native.postMessage({ command: "getPreferences" });
@@ -486,22 +520,19 @@ export const shell = {
     void window.__margentWindows?.postMessage({ command: "updateWindowsChrome", state });
   },
 
-  /** Pushes current library or reader state and active preferences to native iOS 26+ chrome. */
+  /** Pushes current library or reader state and active preferences to native mobile chrome. */
   updateIOSChrome(state: IOSChromeState): void {
-    if (!this.usesIOSChrome) return;
-    void window.webkit?.messageHandlers?.margentIOS?.postMessage(state);
+    void mobileChromeHandler()?.postMessage(state);
   },
 
-  /** Toggles native iOS reader toolbars when the reader taps neutral prose. */
+  /** Toggles native mobile reader toolbars when the reader taps neutral prose. */
   toggleIOSReaderChrome(): void {
-    if (!this.usesIOSChrome) return;
-    void window.webkit?.messageHandlers?.margentIOS?.postMessage({ event: "toggleReaderChrome" });
+    void mobileChromeHandler()?.postMessage({ event: "toggleReaderChrome" });
   },
 
-  /** Hides native iOS reader toolbars when scrolling or turning pages on the canvas. */
+  /** Hides native mobile reader toolbars when scrolling or turning pages on the canvas. */
   hideIOSReaderChrome(): void {
-    if (!this.usesIOSChrome) return;
-    void window.webkit?.messageHandlers?.margentIOS?.postMessage({ event: "hideReaderChrome" });
+    void mobileChromeHandler()?.postMessage({ event: "hideReaderChrome" });
   },
 
   toggleWindowsContents(): void {

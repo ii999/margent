@@ -2,15 +2,27 @@ package app.margent.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Lock
@@ -29,7 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.margent.android.R
 import app.margent.android.protocol.UpdateTarget
@@ -47,93 +61,121 @@ fun ConnectionStateOverlay(
 ) {
   if (phase == ReaderSession.Phase.Live) return
 
+  val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
   Surface(
     modifier = Modifier.fillMaxSize(),
     color = MaterialTheme.colorScheme.background,
   ) {
-    Box(
+    Column(
       modifier = Modifier
         .fillMaxSize()
-        .systemBarsPadding(),
+        .windowInsetsPadding(safeInsets),
     ) {
-      when (phase) {
-        ReaderSession.Phase.Checking, ReaderSession.Phase.Loading -> {
-          Column(
-            modifier = Modifier
-              .align(Alignment.Center)
-              .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-          ) {
-            CircularProgressIndicator()
-            Text(
-              text = stringResource(R.string.reader_connecting, desktopName),
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center,
-            )
-          }
-        }
-        ReaderSession.Phase.Unreachable -> {
-          StatusMessage(
-            modifier = Modifier.align(Alignment.Center),
-            icon = Icons.Outlined.WifiOff,
-            title = stringResource(R.string.reader_unreachable_title, desktopName),
-            body = stringResource(
-              if (localNetworkDenied) R.string.network_denied else R.string.reader_unreachable_body,
-            ),
-            primaryLabel = if (localNetworkDenied) stringResource(R.string.action_open_settings) else null,
-            onPrimary = if (localNetworkDenied) onOpenSettings else null,
-            secondaryLabel = stringResource(R.string.action_retry),
-            onSecondary = onRetry,
+      // Dedicated top action bar so "Computers" never overlaps centered status content in landscape
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = onShowComputers,
+          shape = CircleShape,
+          modifier = Modifier.defaultMinSize(minHeight = 42.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Computer,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = stringResource(R.string.desktops_title),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
-        is ReaderSession.Phase.Incompatible -> {
-          StatusMessage(
-            modifier = Modifier.align(Alignment.Center),
-            icon = Icons.Outlined.SystemUpdate,
-            title = stringResource(R.string.update_title),
-            body = updateTargetMessage(phase.target),
-            primaryLabel = stringResource(R.string.update_check),
-            onPrimary = onRetry,
-          )
-        }
-        ReaderSession.Phase.IdentityChanged -> {
-          StatusMessage(
-            modifier = Modifier.align(Alignment.Center),
-            icon = Icons.Outlined.Lock,
-            title = stringResource(R.string.reader_identity_title),
-            body = stringResource(R.string.reader_identity_body, displayHost),
-            primaryLabel = stringResource(R.string.action_retry),
-            onPrimary = onRetry,
-          )
-        }
-        ReaderSession.Phase.Failed -> {
-          StatusMessage(
-            modifier = Modifier.align(Alignment.Center),
-            icon = Icons.Outlined.WarningAmber,
-            title = stringResource(R.string.reader_failed_title),
-            body = stringResource(R.string.reader_failed_body),
-            primaryLabel = stringResource(R.string.action_retry),
-            onPrimary = onRetry,
-          )
-        }
-        ReaderSession.Phase.Live -> Unit
       }
 
-      OutlinedButton(
-        onClick = onShowComputers,
+      BoxWithConstraints(
         modifier = Modifier
-          .align(Alignment.TopEnd)
-          .padding(horizontal = 20.dp, vertical = 12.dp),
+          .fillMaxWidth()
+          .weight(1f),
       ) {
-        Icon(
-          imageVector = Icons.Outlined.Computer,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = stringResource(R.string.desktops_title))
+        val minBodyHeight = maxHeight
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .heightIn(min = minBodyHeight)
+            .padding(horizontal = 28.dp, vertical = 16.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          when (phase) {
+            ReaderSession.Phase.Checking, ReaderSession.Phase.Loading -> {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.widthIn(max = 340.dp),
+              ) {
+                CircularProgressIndicator()
+                Text(
+                  text = stringResource(R.string.reader_connecting, desktopName),
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                )
+              }
+            }
+            ReaderSession.Phase.Unreachable -> {
+              StatusMessage(
+                icon = Icons.Outlined.WifiOff,
+                title = stringResource(R.string.reader_unreachable_title, desktopName),
+                body = stringResource(
+                  if (localNetworkDenied) R.string.network_denied else R.string.reader_unreachable_body,
+                ),
+                primaryLabel = if (localNetworkDenied) {
+                  stringResource(R.string.action_open_settings)
+                } else {
+                  stringResource(R.string.action_retry)
+                },
+                onPrimary = if (localNetworkDenied) onOpenSettings else onRetry,
+                secondaryLabel = if (localNetworkDenied) stringResource(R.string.action_retry) else null,
+                onSecondary = if (localNetworkDenied) onRetry else null,
+              )
+            }
+            is ReaderSession.Phase.Incompatible -> {
+              StatusMessage(
+                icon = Icons.Outlined.SystemUpdate,
+                title = stringResource(R.string.update_title),
+                body = updateTargetMessage(phase.target),
+                primaryLabel = stringResource(R.string.update_check),
+                onPrimary = onRetry,
+              )
+            }
+            ReaderSession.Phase.IdentityChanged -> {
+              StatusMessage(
+                icon = Icons.Outlined.Lock,
+                title = stringResource(R.string.reader_identity_title),
+                body = stringResource(R.string.reader_identity_body, displayHost),
+                primaryLabel = stringResource(R.string.action_retry),
+                onPrimary = onRetry,
+              )
+            }
+            ReaderSession.Phase.Failed -> {
+              StatusMessage(
+                icon = Icons.Outlined.WarningAmber,
+                title = stringResource(R.string.reader_failed_title),
+                body = stringResource(R.string.reader_failed_body),
+                primaryLabel = stringResource(R.string.action_retry),
+                onPrimary = onRetry,
+              )
+            }
+            ReaderSession.Phase.Live -> Unit
+          }
+        }
       }
     }
   }
@@ -151,21 +193,19 @@ private fun StatusMessage(
   onSecondary: (() -> Unit)? = null,
 ) {
   Column(
-    modifier = modifier
-      .padding(horizontal = 32.dp)
-      .widthIn(max = 360.dp),
+    modifier = modifier.widthIn(max = 360.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Icon(
       imageVector = icon,
       contentDescription = null,
-      modifier = Modifier.size(48.dp),
+      modifier = Modifier.size(46.dp),
       tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Text(
       text = title,
-      style = MaterialTheme.typography.titleLarge,
+      style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
       textAlign = TextAlign.Center,
     )
     Text(
@@ -176,12 +216,20 @@ private fun StatusMessage(
     )
     Spacer(modifier = Modifier.height(4.dp))
     if (primaryLabel != null && onPrimary != null) {
-      Button(onClick = onPrimary) {
+      Button(
+        onClick = onPrimary,
+        shape = CircleShape,
+        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 44.dp),
+      ) {
         Text(primaryLabel)
       }
     }
     if (secondaryLabel != null && onSecondary != null) {
-      OutlinedButton(onClick = onSecondary) {
+      OutlinedButton(
+        onClick = onSecondary,
+        shape = CircleShape,
+        modifier = Modifier.defaultMinSize(minWidth = 148.dp, minHeight = 44.dp),
+      ) {
         Text(secondaryLabel)
       }
     }
