@@ -903,6 +903,12 @@ export class DocumentSurface {
     this.#layoutPage(pages, pages.forward(this.#page?.start ?? this.#firstStart(pages)), "jump");
   }
 
+  /** Lays the view out again after the space around the text changed without a resize. */
+  surroundingsChanged(): void {
+    if (this.#form === "pages") this.#schedulePageLayout();
+    else this.#keepAnchor();
+  }
+
   #schedulePageLayout(): void {
     if (this.#pageFrame !== 0 || this.#pages === undefined) return;
     this.#pageFrame = requestAnimationFrame(() => {
@@ -945,8 +951,9 @@ export class DocumentSurface {
       this.#options.host.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    // Match the floating controls’ margins without repaginating as they hide and reappear.
-    const foot = shell.usesIOSChrome ? top : PAGE_FOOT;
+    // Match the floating controls’ margins without repaginating as they hide and reappear. Bars in
+    // reserved space leave no toolbar margin to match, while the page capsule stays over the foot.
+    const foot = shell.usesIOSChrome && !shell.barsReserved ? top : PAGE_FOOT;
     return Math.max(120, Math.floor(container.clientHeight - top - foot));
   }
 

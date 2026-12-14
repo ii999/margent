@@ -44,6 +44,11 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     private(set) var preferences = IOSPreferences()
     /// Whether floating reader toolbars and the bottom pagination capsule are currently shown.
     private(set) var readerChromeVisible = true
+    /// Whether the floating bars sit in space the system reserves outside the page, so that the web
+    /// core leaves no room for them.
+    @ObservationIgnored var barsReserved = false {
+        didSet { if barsReserved != oldValue { sendBarsReserved() } }
+    }
     /// Called once when the desktop confirms that this phone's enrollment is gone.
     @ObservationIgnored var onRevoked: ((ReaderSession) -> Void)?
     /// Called when the web core's Settings asks for the paired computers.
@@ -387,6 +392,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
             streamOffline = false
             startupTask?.cancel()
             phase = .live
+            // A value that arrived while the page was loading found no web core to receive it.
+            sendBarsReserved()
             pageColor = webView.themeColor
             webView.isHidden = false
             replyHandler(true, nil)
@@ -495,6 +502,11 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
               let json = String(data: data, encoding: .utf8)
         else { return }
         webView.evaluateJavaScript("window.margent?.applyPreferences?.(\(json))") { _, _ in }
+    }
+
+    private func sendBarsReserved() {
+        guard !retired, let webView else { return }
+        webView.evaluateJavaScript("window.margent?.setBarsReserved?.(\(barsReserved))") { _, _ in }
     }
 
     // MARK: Navigation

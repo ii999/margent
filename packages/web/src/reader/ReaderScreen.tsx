@@ -1573,6 +1573,8 @@ export function ReaderScreen({
   const windowsChrome = shell.usesWindowsChrome;
   const iosChrome = shell.usesIOSChrome;
 
+  useEffect(() => shell.onBarsReservedChange(() => surfaceRef.current?.surroundingsChanged()), []);
+
   // Immersive iOS reader chrome: auto-hide on scroll, toggle only on deliberate tap on neutral prose.
   useEffect(() => {
     if (!iosChrome) return;

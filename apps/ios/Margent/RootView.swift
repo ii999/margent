@@ -445,10 +445,15 @@ struct ComputersList: View {
 private struct ReaderScreen: View {
     let session: ReaderSession
     let model: AppModel
+    @State private var placement = ChromePlacement()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
+            if #available(iOS 27.1, *) {
+                ChromePlacementReader(placement: $placement)
+                    .ignoresSafeArea()
+            }
             Color(uiColor: session.phase == .live ? session.pageColor ?? .systemBackground : .systemBackground)
                 .ignoresSafeArea()
             // The web core keeps its layout clear of the safe areas itself, so that its dialogs
@@ -458,6 +463,10 @@ private struct ReaderScreen: View {
             status
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: session.phase == .live)
+        .onChange(of: placement.bar.isReserved) { _, reserved in session.barsReserved = reserved }
+        .onChange(of: ObjectIdentifier(session), initial: true) {
+            session.barsReserved = placement.bar.isReserved
+        }
     }
 
     @ViewBuilder
@@ -473,7 +482,7 @@ private struct ReaderScreen: View {
             }
         case .live:
             if #available(iOS 26.0, *) {
-                IOSChromeOverlay(session: session, model: model)
+                IOSChromeOverlay(session: session, model: model, placement: placement)
             } else {
                 EmptyView()
             }

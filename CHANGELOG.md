@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- The iOS application adapts to iPhone Duo. Its library and reading tools use the space beside or above the page on both displays, and the search field and page controls stay clear of the crease while the display is partly folded.
 - Paired mobile devices can find the same computer after it changes Wi-Fi networks. To enable this for an existing pairing, turn on Automatic LAN discovery in Settings › Mobile on the computer.
 - Mobile access can use a local connection and an HTTPS domain together. A trusted domain on the local network also works.
 - Find searches original passages, reader notes and pinned AI explanations within a document or across the local library.

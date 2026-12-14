@@ -766,6 +766,16 @@ body,
   transform: translateZ(0);
 }
 
+/* The command palette renders inside `#root`. Its scrim reaches the edges of the screen, and the
+ * border keeps the palette where it would be without that extension. */
+:root[data-mobile-client] .margent-command-scrim {
+  inset: calc(-1 * var(--safe-area-top)) calc(-1 * var(--safe-area-right))
+    calc(-1 * var(--safe-area-bottom)) calc(-1 * var(--safe-area-left));
+  border: solid transparent;
+  border-width: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom)
+    var(--safe-area-left);
+}
+
 body {
   overflow: hidden;
   overscroll-behavior-x: none;
@@ -1225,9 +1235,14 @@ body {
 }
 
 @media (min-height: 540px) {
-  :root[data-ios-chrome]:not([data-android-client]) .reader-page {
+  :root[data-ios-chrome]:not([data-android-client], [data-ios-bars-reserved]) .reader-page {
     padding-top: 64px;
   }
+}
+
+/* The shell's bars sit in space the system reserves outside the page, so nothing covers its top. */
+:root[data-ios-bars-reserved] main:has(ul[data-layout]) {
+  padding-top: 20px;
 }
 
 :root[data-ios-chrome] .page-edge {

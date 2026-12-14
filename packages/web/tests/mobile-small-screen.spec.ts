@@ -598,6 +598,83 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   await expect.poll(readEvents).toEqual(["hideReaderChrome"]);
 });
 
+test("iOS bars in reserved space return the toolbar margin to the page and keep the passage", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 466, height: 678 });
+  await stubIOSChrome(page);
+  await library(context, [], { kind: "epub" });
+  await page.goto(`/#/read/${sourceId}`);
+  const shown = page.locator(".doc [data-block]:not(.off-page)");
+  await expect(shown.first()).toBeVisible();
+
+  const firstBlock = () => shown.first().getAttribute("data-block");
+  const metrics = () =>
+    page.locator(".reader-scroll").evaluate((scroll) => {
+      const article = scroll.querySelector(".doc")?.getBoundingClientRect();
+      const view = scroll.getBoundingClientRect();
+      if (!article) throw new Error("Missing chapter");
+      return { top: article.top - view.top, height: article.height };
+    });
+  const setBarsReserved = (reserved: boolean) =>
+    page.evaluate((value) => {
+      (
+        window as unknown as { margent: { setBarsReserved: (reserved: boolean) => void } }
+      ).margent.setBarsReserved(value);
+    }, reserved);
+
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect.poll(firstBlock).not.toBe("p0");
+  const passage = await firstBlock();
+  const floating = await metrics();
+
+  await setBarsReserved(true);
+  // The page is laid out again although the window kept its size.
+  await expect.poll(async () => (await metrics()).height).toBeGreaterThan(floating.height);
+  expect((await metrics()).top).toBeLessThan(floating.top);
+  expect(await firstBlock()).toBe(passage);
+
+  await setBarsReserved(false);
+  await expect.poll(metrics).toEqual(floating);
+  expect(await firstBlock()).toBe(passage);
+});
+
+for (const size of [
+  { width: 466, height: 678 },
+  { width: 678, height: 466 },
+]) {
+  test(`iOS dialogs stay clear of a system bar beside a ${String(size.width)}px wide page`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize(size);
+    await stubIOSChrome(page);
+    await page.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.documentElement.style.setProperty("--safe-area-left", "84px");
+        document.documentElement.style.setProperty("--safe-area-bottom", "34px");
+      });
+    });
+    await library(context, [], {});
+    await page.goto("/");
+    await expect(page.locator("ul[data-layout]")).toBeVisible();
+    await page.evaluate(() => {
+      (
+        window as unknown as { margent: { dispatchAction: (action: object) => void } }
+      ).margent.dispatchAction({ type: "openLibrarySettings", section: "models" });
+    });
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await dialog.boundingBox();
+        return box !== null && box.x >= 84 && box.x + box.width <= size.width && box.y >= 0;
+      })
+      .toBe(true);
+  });
+}
+
 test("Android __margentMobileChrome bridge synchronizes state, applies --safe-area-* fallbacks to sheets, and reports selection overlays", async ({
   page,
   context,
