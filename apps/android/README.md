@@ -39,6 +39,17 @@ The scanner also provides a **Paste** button that reads a pairing JSON payload f
 adb shell am start -S -n app.margent.android/.MainActivity --es pairing_code '<json>'
 ```
 
+## Gestures and foldable layouts
+
+The Android app handles window changes, toolbars and panels. The paired desktop serves the touch handlers for the library and document, so build and deploy the matching web core along with the APK.
+
+- Pull down from the top of the library to refresh. **More Tools › Refresh Library** remains available.
+- In **Pages**, swipe left to advance or right to go back. The page follows the drag using the selected transition. **None** turns on release. A tap on prose toggles the tools, and a long press selects text. Links, annotations and horizontally scrolling code keep their own gestures.
+- In **Appearance**, swipe between Reading, Text and Styles, or tap a tab. Font and color rows scroll independently.
+- Compact windows use bottom sheets. A flat window with space for a 300 dp panel and a 360 dp document opens tools alongside the live reader or library. Both panes share the same paper color across all four themes. Close the panel with **Done** or Back. A separating hinge places tools on the left in book posture or below the document in tabletop posture. The contents filter moves above the keyboard while typing in tabletop posture.
+
+For device checks, run `./gradlew connectedDebugAndroidTest` on an emulator. With a paired desktop, open a book on the cover display, unfold with Contents or Appearance open, then rotate in half-open posture. Check that the current passage remains visible, controls avoid the hinge and the contents filter stays usable with the keyboard open. The web gesture tests run from the repository root with `pnpm --filter @margent/web exec playwright test android-interactions.spec.ts mobile-small-screen.spec.ts --browser chromium`.
+
 ## What the shell does
 
 - **The application is the reader.** Before any computer is paired, a welcome screen explains where the library lives and offers pairing. Afterwards, every launch opens the last-used computer (or the first one paired) after an authenticated `POST /mobile/session` check, and the web core fills the screen edge to edge. `<meta name="theme-color">` synchronizes the status and navigation bar contrast with Light, Sepia, Dark, and OLED paper themes. The shell overlays native Jetpack Compose floating toolbars, bottom library search and reader pagination capsules, dropdown menus, and bottom sheets for Contents/Files, Appearance, and Display Options synchronized with the web core's paper theme, accent palette (including Android Material You system accent colors), language, and reading state over `__margentMobileChrome`; while reading, the top tool capsules and bottom pagination capsule hide automatically after opening, scrolling, or turning pages and reappear on a single tap on neutral prose. Predictive back moves cleanly across native sheets, web dialogs and chat, active library search, and the reader before exiting.

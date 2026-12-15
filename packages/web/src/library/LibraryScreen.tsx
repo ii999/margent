@@ -51,6 +51,7 @@ import { actionLabel, useT, type Translator } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { isBookKind } from "../reader/view-mode.js";
+import { usePullToRefresh } from "./pull-to-refresh.js";
 import {
   shell,
   type Language,
@@ -172,6 +173,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const sort: LibrarySort = app.preferences.librarySort ?? "recent";
 
   const libraryRequest = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(() => {
     const request = ++libraryRequest.current;
     setLoadFailed(false);
@@ -179,13 +181,22 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
       (response) => {
         if (request !== libraryRequest.current) return;
         setSources(response?.sources ?? []);
+        setRefreshing(false);
         setLoadFailed(false);
       },
       () => {
-        if (request === libraryRequest.current) setLoadFailed(true);
+        if (request === libraryRequest.current) {
+          setRefreshing(false);
+          setLoadFailed(true);
+        }
       },
     );
   }, []);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    load();
+  }, [load]);
 
   useEffect(() => {
     document.title = t("app.name");
@@ -285,7 +296,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           setDialog("settings");
           break;
         case "refreshLibrary":
-          load();
+          refresh();
           break;
         case "dismissImport":
           if (action.id === 0) setNotice(undefined);
@@ -295,7 +306,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           break;
       }
     });
-  }, [chooseAndImport, load, runImport, setNotice, sources]);
+  }, [chooseAndImport, refresh, runImport, setNotice, sources]);
 
   const requestRemove = useCallback(
     async (source: SourceSummary) => {
@@ -363,6 +374,11 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const details = sources?.find((source) => source.id === detailsId);
   const webDialogOpen =
     dialog !== undefined || details !== undefined || removing !== undefined || findOpen;
+  const pullIndicator = usePullToRefresh(
+    shelf,
+    android && (loaded || loadFailed) && !webDialogOpen && !refreshing,
+    refresh,
+  );
   useEffect(() => {
     if (!iosChrome) return;
     shell.updateIOSChrome({
@@ -683,6 +699,15 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
         />
       )}
 
+      {android && (
+        <div ref={pullIndicator} className="shelf-refresh" aria-hidden={!refreshing} role="status">
+          <RefreshCwIcon
+            aria-hidden="true"
+            className={cn("size-5", refreshing && "motion-safe:animate-spin")}
+          />
+          {refreshing && <span className="sr-only">{t("library.loading")}</span>}
+        </div>
+      )}
       <main
         ref={shelf}
         hidden={windows}

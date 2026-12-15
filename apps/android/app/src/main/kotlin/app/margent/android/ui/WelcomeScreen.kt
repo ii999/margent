@@ -3,12 +3,11 @@ package app.margent.android.ui
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
@@ -19,34 +18,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,7 +55,8 @@ import androidx.compose.ui.unit.dp
 import app.margent.android.R
 
 @Composable
-fun WelcomeScreen(
+internal fun WelcomeScreen(
+  panes: Panes,
   pairing: Boolean,
   onPair: () -> Unit,
   onPaste: (String) -> Unit,
@@ -62,21 +64,9 @@ fun WelcomeScreen(
   val context = LocalContext.current
   var emptyClipboard by remember { mutableStateOf(false) }
   Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-    BoxWithConstraints(
-      modifier = Modifier
-        .fillMaxSize()
-        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
-      contentAlignment = Alignment.Center,
-    ) {
-      val compact = maxHeight < 640.dp
-      Column(
-        modifier = Modifier
-          .widthIn(max = 440.dp)
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      val compact = maxHeight < 680.dp || panes.separated
+      val intro = @Composable {
         Image(
           painter = painterResource(R.drawable.library_books),
           contentDescription = null,
@@ -97,6 +87,8 @@ fun WelcomeScreen(
           textAlign = TextAlign.Center,
           modifier = Modifier.widthIn(max = 340.dp).padding(top = 10.dp),
         )
+      }
+      val actions = @Composable {
         Surface(
           modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 20.dp else 32.dp),
           shape = RoundedCornerShape(20.dp),
@@ -156,7 +148,46 @@ fun WelcomeScreen(
           )
         }
       }
+      val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+      if (panes.separated) {
+        val tools = checkNotNull(panes.tools)
+        val first = if (panes.tabletop) panes.primary else tools
+        val second = if (panes.tabletop) tools else panes.primary
+        Box(Modifier.fillMaxSize().inPane(first).windowInsetsPadding(safeInsets), Alignment.Center) {
+          WelcomeColumn(content = intro)
+        }
+        Box(Modifier.fillMaxSize().inPane(second).windowInsetsPadding(safeInsets), Alignment.Center) {
+          WelcomeColumn(content = actions)
+        }
+      } else if (maxWidth >= 640.dp) {
+        Row(
+          modifier = Modifier.windowInsetsPadding(safeInsets).widthIn(max = 900.dp).fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          WelcomeColumn(Modifier.weight(1f), intro)
+          WelcomeColumn(Modifier.weight(1.2f), actions)
+        }
+      } else {
+        WelcomeColumn(Modifier.windowInsetsPadding(safeInsets)) {
+          intro()
+          actions()
+        }
+      }
     }
+  }
+}
+
+@Composable
+private fun WelcomeColumn(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+  Column(
+    modifier = modifier
+      .widthIn(max = 440.dp)
+      .fillMaxWidth()
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 20.dp, vertical = 16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    content()
   }
 }
 

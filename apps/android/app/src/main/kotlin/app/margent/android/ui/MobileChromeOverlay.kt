@@ -93,7 +93,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,7 +119,8 @@ private val ReaderAmberDark = Color(0xFFE09F2D)
 internal val ChromeEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Composable
-fun MobileChromeOverlay(
+internal fun MobileChromeOverlay(
+  panes: Panes,
   session: ReaderSession,
   onShowComputers: () -> Unit,
 ) {
@@ -137,37 +137,58 @@ fun MobileChromeOverlay(
   )
 
   val chrome = state.chromeState
-  val chromeVisible = chrome != null && !chrome.overlayOpen && state.activeSheet == null
-
-  when (chrome) {
-    is MobileChromeState.Library -> {
-      LibraryChromeOverlay(
-        session = session,
-        library = chrome.state,
-        preferences = prefs,
-        accentColor = accentColor,
-        visible = chromeVisible,
-        externalSearchFocused = state.librarySearchFocused,
-        onOpenDisplay = { session.setActiveSheet(ActiveChromeSheet.LibraryDisplay) },
-        onShowComputers = onShowComputers,
-      )
-    }
-    is MobileChromeState.Reader -> {
-      ReaderChromeOverlay(
-        session = session,
-        reader = chrome.state,
-        preferences = prefs,
-        accentColor = accentColor,
-        visible = chromeVisible && state.readerChromeVisible,
-        onOpenIndex = { session.setActiveSheet(ActiveChromeSheet.Index) },
-        onOpenAppearance = { session.setActiveSheet(ActiveChromeSheet.Appearance) },
-        onShowComputers = onShowComputers,
-      )
-    }
-    null -> Unit
+  val inline = panes.tools != null
+  val chromeVisible = chrome != null && !chrome.overlayOpen && (inline || state.activeSheet == null)
+  val defaultSheet = when {
+    !panes.separated -> null
+    chrome is MobileChromeState.Library -> ActiveChromeSheet.LibraryDisplay
+    chrome is MobileChromeState.Reader -> ActiveChromeSheet.Index
+    else -> null
+  }
+  val sheet = state.activeSheet ?: defaultSheet
+  val pinned = defaultSheet != null && sheet == defaultSheet
+  val dismiss = { session.setActiveSheet(null) }
+  fun toggle(target: ActiveChromeSheet) {
+    session.setActiveSheet(target.takeUnless { it == sheet || it == defaultSheet })
   }
 
-  when (state.activeSheet) {
+  // An open sheet can become a permanent companion pane while folding. Back should then
+  // navigate the reader immediately, without first closing an invisible modal destination.
+  LaunchedEffect(session, defaultSheet, state.activeSheet) {
+    if (pinned && state.activeSheet != null) dismiss()
+  }
+
+  Box(Modifier.fillMaxSize().inPane(panes.primary)) {
+    when (chrome) {
+      is MobileChromeState.Library -> {
+        LibraryChromeOverlay(
+          session = session,
+          library = chrome.state,
+          preferences = prefs,
+          accentColor = accentColor,
+          visible = chromeVisible,
+          externalSearchFocused = state.librarySearchFocused,
+          onOpenDisplay = if (pinned) null else ({ toggle(ActiveChromeSheet.LibraryDisplay) }),
+          onShowComputers = onShowComputers,
+        )
+      }
+      is MobileChromeState.Reader -> {
+        ReaderChromeOverlay(
+          session = session,
+          reader = chrome.state,
+          preferences = prefs,
+          accentColor = accentColor,
+          visible = chromeVisible && state.readerChromeVisible,
+          onOpenIndex = if (pinned) null else ({ toggle(ActiveChromeSheet.Index) }),
+          onOpenAppearance = { toggle(ActiveChromeSheet.Appearance) },
+          onShowComputers = onShowComputers,
+        )
+      }
+      null -> Unit
+    }
+  }
+
+  when (sheet) {
     ActiveChromeSheet.Index -> {
       val readerState = (state.chromeState as? MobileChromeState.Reader)?.state
       if (readerState != null) {
@@ -185,10 +206,11 @@ fun MobileChromeOverlay(
                 if (blockId != null) put("blockId", blockId)
               },
             )
-            session.setActiveSheet(null)
+            if (!inline) dismiss()
             session.hideReaderChrome()
           },
-          onDismiss = { session.setActiveSheet(null) },
+          panes = panes,
+          onDismiss = if (pinned) null else dismiss,
         )
       } else {
         LaunchedEffect(Unit) { session.setActiveSheet(null) }
@@ -202,7 +224,8 @@ fun MobileChromeOverlay(
         activeView = activeView,
         accentColor = accentColor,
         systemAccents = systemAccents,
-        onDismiss = { session.setActiveSheet(null) },
+        panel = panes.tools,
+        onDismiss = dismiss,
       )
     }
     ActiveChromeSheet.LibraryDisplay -> {
@@ -210,7 +233,8 @@ fun MobileChromeOverlay(
         session = session,
         preferences = prefs,
         accentColor = accentColor,
-        onDismiss = { session.setActiveSheet(null) },
+        panel = panes.tools,
+        onDismiss = if (pinned) null else dismiss,
       )
     }
     null -> Unit
@@ -227,13 +251,12 @@ private fun LibraryChromeOverlay(
   accentColor: Color,
   visible: Boolean,
   externalSearchFocused: Boolean,
-  onOpenDisplay: () -> VoidUnit,
+  onOpenDisplay: (() -> Unit)?,
   onShowComputers: () -> VoidUnit,
 ) {
   val theme = preferences.theme
   val focusManager = LocalFocusManager.current
   val haptics = LocalHapticFeedback.current
-  val configuration = LocalConfiguration.current
 
   var filterMenuOpen by remember { mutableStateOf(false) }
   var moreMenuOpen by remember { mutableStateOf(false) }
@@ -259,7 +282,6 @@ private fun LibraryChromeOverlay(
     .union(WindowInsets.displayCutout)
     .union(WindowInsets.ime)
 
-  val hideTopForKeyboard = searchFocused && configuration.screenHeightDp < 440
   val searchLabel = stringResource(R.string.mobile_search_library_placeholder)
 
   BoxWithConstraints(
@@ -268,6 +290,8 @@ private fun LibraryChromeOverlay(
       .windowInsetsPadding(safeInsets),
   ) {
     val compactWidth = maxWidth < 360.dp
+    val hideTopForKeyboard = searchFocused && maxHeight < 240.dp
+    val showDisplay = maxWidth >= 320.dp
     val outerHorizontal = if (compactWidth) 12.dp else 18.dp
     val all = library.filter == LibraryFilter.All
     val title = stringResource(if (all) R.string.toolbar_back_to_library else library.filter.titleRes)
@@ -364,7 +388,7 @@ private fun LibraryChromeOverlay(
             }
           }
           GlassCapsuleGroup(theme = theme, height = 48.dp) {
-            ChromeToolIconButton(
+            if (onOpenDisplay != null && showDisplay) ChromeToolIconButton(
               icon = if (preferences.libraryLayout == "list") {
                 Icons.AutoMirrored.Outlined.FormatListBulleted
               } else {
@@ -387,6 +411,16 @@ private fun LibraryChromeOverlay(
                 containerColor = theme.surfaceColor,
               ) {
                 ProvideMargentLocale {
+                  if (!showDisplay && onOpenDisplay != null) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.toolbar_display)) },
+                      leadingIcon = { Icon(Icons.Outlined.GridView, null) },
+                      onClick = {
+                        moreMenuOpen = false
+                        onOpenDisplay()
+                      },
+                    )
+                  }
                   DropdownMenuItem(
                     text = { Text(stringResource(R.string.mobile_refresh_library)) },
                     leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
@@ -555,7 +589,7 @@ private fun ReaderChromeOverlay(
   preferences: MobilePreferences,
   accentColor: Color,
   visible: Boolean,
-  onOpenIndex: () -> VoidUnit,
+  onOpenIndex: (() -> Unit)?,
   onOpenAppearance: () -> VoidUnit,
   onShowComputers: () -> VoidUnit,
 ) {
@@ -581,11 +615,14 @@ private fun ReaderChromeOverlay(
     // Use the actual safe width, including in split screen and beside a landscape cutout.
     val outerHorizontal = if (maxWidth < 380.dp) 8.dp else 16.dp
     val circleSize = 48.dp
-    val toolButtonWidth = if (maxWidth < 300.dp) 40.dp else 48.dp
-    val innerWidth = maxWidth - outerHorizontal * 2
+    val innerWidth = (maxWidth - outerHorizontal * 2).coerceAtLeast(0.dp)
+    val showChat = !reader.readOnly && innerWidth >= 280.dp
+    val showAppearance = innerWidth >= 232.dp
+    val showIndex = onOpenIndex != null && innerWidth >= 184.dp
     val showHistory = reader.canGoBack && innerWidth >= 336.dp
     val showFolio = innerWidth >= (if (showHistory) 386.dp else 332.dp)
-    val showFilePicker = reader.isFileSet && reader.chapters.size > 1 && innerWidth >= 560.dp
+    val showFilePicker = onOpenIndex != null && reader.isFileSet &&
+      reader.chapters.size > 1 && innerWidth >= 560.dp
 
     // Top floating reader toolbar
     AnimatedVisibility(
@@ -647,8 +684,8 @@ private fun ReaderChromeOverlay(
             )
           }
 
-          GlassCapsuleGroup(theme = theme, height = circleSize) {
-            ChromeToolIconButton(
+          if (showIndex || showAppearance) GlassCapsuleGroup(theme = theme, height = circleSize) {
+            if (showIndex) ChromeToolIconButton(
               icon = if (reader.isFileSet) {
                 Icons.Outlined.Folder
               } else {
@@ -658,14 +695,12 @@ private fun ReaderChromeOverlay(
                 if (reader.isFileSet) R.string.index_files else R.string.toolbar_contents,
               ),
               tint = theme.inkColor,
-              buttonWidth = toolButtonWidth,
               onClick = onOpenIndex,
             )
-            ChromeToolIconButton(
+            if (showAppearance) ChromeToolIconButton(
               icon = Icons.Outlined.FormatSize,
               label = stringResource(R.string.toolbar_appearance),
               tint = theme.inkColor,
-              buttonWidth = toolButtonWidth,
               onClick = onOpenAppearance,
             )
           }
@@ -716,7 +751,7 @@ private fun ReaderChromeOverlay(
             theme = theme,
             accentColor = accentColor,
             amberColor = amberColor,
-            buttonWidth = toolButtonWidth,
+            buttonWidth = circleSize,
             onClick = {
               val tab = if (reader.detachedCount > 0) FolioTab.Detached else FolioTab.Patches
               session.hideReaderChrome()
@@ -729,13 +764,12 @@ private fun ReaderChromeOverlay(
             },
           )
 
-          if (!reader.readOnly) {
+          if (showChat) {
             ChromeToolIconButton(
               icon = if (reader.chatOpen) Icons.Filled.ChatBubble else Icons.AutoMirrored.Outlined.Chat,
               label = stringResource(R.string.toolbar_chat),
               tint = if (reader.chatOpen) accentColor else theme.inkColor,
               activeBackground = if (reader.chatOpen) accentColor.copy(alpha = 0.16f) else Color.Transparent,
-              buttonWidth = toolButtonWidth,
               onClick = {
                 session.hideReaderChrome()
                 session.dispatchAction(buildJsonObject { put("type", "toggleChat") })
@@ -748,7 +782,6 @@ private fun ReaderChromeOverlay(
               icon = Icons.Outlined.MoreHoriz,
               label = stringResource(R.string.mobile_more_tools),
               tint = theme.inkColor,
-              buttonWidth = toolButtonWidth,
               onClick = {
                 session.cancelReaderChromeAutoHide()
                 moreMenuOpen = true
@@ -764,6 +797,37 @@ private fun ReaderChromeOverlay(
               containerColor = theme.surfaceColor,
             ) {
               ProvideMargentLocale {
+              if (!showIndex && onOpenIndex != null) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(if (reader.isFileSet) R.string.index_files else R.string.toolbar_contents)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, null) },
+                  onClick = {
+                    moreMenuOpen = false
+                    onOpenIndex()
+                  },
+                )
+              }
+              if (!showAppearance) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.toolbar_appearance)) },
+                  leadingIcon = { Icon(Icons.Outlined.FormatSize, null) },
+                  onClick = {
+                    moreMenuOpen = false
+                    onOpenAppearance()
+                  },
+                )
+              }
+              if (!reader.readOnly && !showChat) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.toolbar_chat)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
+                  onClick = {
+                    moreMenuOpen = false
+                    session.hideReaderChrome()
+                    session.dispatchAction(buildJsonObject { put("type", "toggleChat") })
+                  },
+                )
+              }
               if (reader.canGoBack && !showHistory) {
                 DropdownMenuItem(
                   text = { Text(stringResource(R.string.toolbar_go_back)) },
@@ -969,7 +1033,7 @@ private fun ReaderChromeOverlay(
         Box(
           modifier = Modifier
             .padding(horizontal = outerHorizontal, vertical = 8.dp)
-            .widthIn(max = maxWidth - outerHorizontal * 2),
+            .widthIn(max = (maxWidth - outerHorizontal * 2).coerceAtLeast(0.dp)),
         ) {
           GlassCapsuleGroup(theme = theme, height = 48.dp) {
             ChromeToolIconButton(
@@ -994,10 +1058,12 @@ private fun ReaderChromeOverlay(
                 .weight(1f, fill = false)
                 .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
                 .clip(CircleShape)
-                .clickable(
-                  role = Role.Button,
-                  onClickLabel = stringResource(R.string.toolbar_contents),
-                  onClick = onOpenIndex,
+                .then(
+                  if (onOpenIndex == null) Modifier else Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.toolbar_contents),
+                    onClick = onOpenIndex,
+                  ),
                 )
                 .padding(horizontal = 10.dp),
               contentAlignment = Alignment.Center,

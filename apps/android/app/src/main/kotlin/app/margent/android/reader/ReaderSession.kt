@@ -60,6 +60,19 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** The web build shortens colors such as OLED black to #000. Android needs #RRGGBB. */
+internal fun parsePaperColor(cssColor: String): Int? {
+  val color = if (cssColor.length == 4 && cssColor.startsWith('#')) {
+    buildString(7) {
+      append('#')
+      for (digit in cssColor.drop(1)) append(digit).append(digit)
+    }
+  } else {
+    cssColor
+  }
+  return runCatching { Color.parseColor(color) }.getOrNull()
+}
+
 /**
  * The reader for one paired desktop: its pinned connection, its isolated WebView, and the checks
  * that decide whether the view may show. A retired session ignores every late callback.
@@ -298,7 +311,10 @@ class ReaderSession(
       current.copy(
         chromeState = nextState,
         preferences = if (prefDict != null) current.preferences.withApplied(prefDict) else current.preferences,
-        activeSheet = if (nextState.overlayOpen) null else current.activeSheet,
+        activeSheet = current.activeSheet?.takeIf { sheet ->
+          !nextState.overlayOpen &&
+            (sheet == ActiveChromeSheet.LibraryDisplay) == (nextState is MobileChromeState.Library)
+        },
       )
     }
     when (nextState) {
@@ -491,7 +507,7 @@ class ReaderSession(
       onOpenExternal = { url -> if (!retired) onOpenExternal(url) },
       onThemeColor = { cssColor ->
         if (!retired) {
-          val parsed = runCatching { Color.parseColor(cssColor) }.getOrNull()
+          val parsed = parsePaperColor(cssColor)
           if (parsed != null) _state.update { it.copy(pageColor = parsed) }
         }
       },

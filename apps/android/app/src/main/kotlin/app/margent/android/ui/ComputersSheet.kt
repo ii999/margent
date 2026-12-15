@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,17 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.margent.android.R
 import app.margent.android.storage.PairedDesktop
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ComputersSheet(
+internal fun ComputersSheet(
   desktops: List<PairedDesktop>,
   activePin: String?,
   connectionStatus: Int,
@@ -66,15 +69,31 @@ fun ComputersSheet(
   onRename: (PairedDesktop, String) -> Unit,
   onForget: (PairedDesktop) -> Unit,
   onDismiss: () -> Unit,
+  panes: Panes = Panes(),
 ) {
   var renaming by remember { mutableStateOf<PairedDesktop?>(null) }
   var renameText by remember { mutableStateOf("") }
   var forgetting by remember { mutableStateOf<PairedDesktop?>(null) }
-  val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+  val height = windowHeight()
+  val dialogPane = panes.primary.takeIf { panes.separated }
+  // Constrain the content, not the sheet's drag container. Its anchors use the full window.
+  val bodyHeight = if (panes.tabletop) {
+    val bottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val lowerPane = height - checkNotNull(panes.tools).calculateTopPadding()
+    (lowerPane - bottom - 48.dp).coerceAtLeast(0.dp)
+  } else {
+    height * 0.85f
+  }
 
   ModalBottomSheet(
+    modifier = if (dialogPane != null && !panes.tabletop) Modifier.padding(dialogPane) else Modifier,
+    sheetMaxWidth = if (dialogPane != null && !panes.tabletop) {
+      Dp.Unspecified
+    } else {
+      BottomSheetDefaults.SheetMaxWidth
+    },
     onDismissRequest = onDismiss,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = panes.separated || height < 480.dp),
     containerColor = MaterialTheme.colorScheme.surface,
     contentColor = MaterialTheme.colorScheme.onSurface,
     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -90,7 +109,7 @@ fun ComputersSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(max = screenHeightDp * 0.85f)
+        .heightIn(max = bodyHeight)
         .navigationBarsPadding()
         .padding(bottom = 16.dp),
     ) {
@@ -103,6 +122,9 @@ fun ComputersSheet(
       ) {
         Text(
           text = stringResource(R.string.desktops_title),
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         )
         TextButton(onClick = onDismiss) {
@@ -245,6 +267,7 @@ fun ComputersSheet(
 
   renaming?.let { desktop ->
     MargentAlertDialog(
+      pane = dialogPane,
       onDismissRequest = { renaming = null },
       title = { Text(stringResource(R.string.desktops_rename_title)) },
       text = {
@@ -276,6 +299,7 @@ fun ComputersSheet(
 
   forgetting?.let { desktop ->
     MargentAlertDialog(
+      pane = dialogPane,
       onDismissRequest = { forgetting = null },
       title = { Text(stringResource(R.string.desktops_forget_title)) },
       text = { Text(stringResource(R.string.desktops_forget_body, desktop.name)) },
