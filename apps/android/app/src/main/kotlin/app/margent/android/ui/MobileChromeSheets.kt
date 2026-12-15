@@ -16,27 +16,36 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,26 +74,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -104,20 +115,22 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import app.margent.android.R
 import app.margent.android.reader.ReaderSession
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 // MARK: - Contents & Folder-Grouped File Tree Sheet
 
 @Composable
-fun IndexSheet(
+internal fun IndexSheet(
   chapters: List<ChromeChapter>,
   currentChapterId: String?,
   isFileSet: Boolean,
   preferences: MobilePreferences,
   accentColor: Color,
   onSelect: (chapterId: String, blockId: String?) -> Unit,
-  onDismiss: () -> Unit,
+  panes: Panes,
+  onDismiss: (() -> Unit)?,
 ) {
   val theme = preferences.theme
   var query by remember { mutableStateOf("") }
@@ -155,19 +168,26 @@ fun IndexSheet(
       listState.scrollToItem(0)
     } else if (currentChapterId != null) {
       val index = rows.indexOfFirst { it is OutlineRow.File && it.item.chapter.id == currentChapterId }
-      if (index > 0) {
+      if (index >= 0) {
         val target = (index - 2).coerceAtLeast(0)
         listState.scrollToItem(target)
       }
     }
   }
 
-  val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
-  PaperSheet(theme, onDismiss) {
+  val height = windowHeight()
+  // In tabletop posture the keyboard can fill the lower pane. Move the existing field and
+  // results together, retaining focus, query and the scroll position until the IME closes.
+  var searchFocused by remember { mutableStateOf(false) }
+  val liftSearch = panes.tabletop && searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+  val panel = if (liftSearch) panes.primary else panes.tools
+  PaperSheet(theme, panel, onDismiss) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(max = screenHeightDp * 0.86f)
+        .then(
+          if (panel == null) Modifier.heightIn(max = height * 0.86f) else Modifier.fillMaxHeight(),
+        )
         .navigationBarsPadding(),
     ) {
       // Sheet header
@@ -204,7 +224,7 @@ fun IndexSheet(
           modifier = Modifier.weight(1f),
         )
 
-        TextButton(onClick = onDismiss) {
+        if (onDismiss != null) TextButton(onClick = onDismiss) {
           Text(
             text = stringResource(R.string.action_done),
             color = accentColor,
@@ -262,13 +282,18 @@ fun IndexSheet(
                 imeAction = ImeAction.Search,
               ),
               keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-              modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchLabel },
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .onFocusChanged { searchFocused = it.isFocused }
+                .semantics { contentDescription = searchLabel },
+              decorationBox = { field -> Box(contentAlignment = Alignment.CenterStart) { field() } },
             )
           }
           if (query.isNotEmpty()) {
             Box(
               modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .clickable(
                   role = Role.Button,
@@ -328,7 +353,10 @@ fun IndexSheet(
                   expandedFolders + path
                 }
               },
-              onSelect = onSelect,
+              onSelect = { chapter, block ->
+                focusManager.clearFocus()
+                onSelect(chapter, block)
+              },
             )
           }
         }
@@ -360,6 +388,7 @@ private fun OutlineRowItem(
         modifier = Modifier
           .fillMaxWidth()
           .clip(RoundedCornerShape(12.dp))
+          .heightIn(min = 48.dp)
           .clickable(enabled = !isFiltering) { onToggleFolder(row.path) }
           .padding(start = indent, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -403,7 +432,7 @@ private fun OutlineRowItem(
       val showFileName = tree.hasFolders && item.fileName != null && item.fileName != item.chapter.title
       val showPath = !tree.hasFolders && item.path != null && item.path != item.chapter.title
       val indent = if (tree.hasFolders) (22 + row.depth * 14).coerceAtMost(84).dp else 12.dp
-      val rowBg = if (isCurrent) {
+      val rowBg = if (isCurrent && !LocalInlinePanel.current) {
         accentColor.copy(alpha = if (theme.isDark) 0.20f else 0.12f)
       } else {
         Color.Transparent
@@ -414,6 +443,7 @@ private fun OutlineRowItem(
           .fillMaxWidth()
           .clip(RoundedCornerShape(12.dp))
           .background(rowBg, RoundedCornerShape(12.dp))
+          .heightIn(min = 48.dp)
           .clickable { onSelect(item.chapter.id, null) }
           .padding(start = indent, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -481,6 +511,7 @@ private fun OutlineRowItem(
         modifier = Modifier
           .fillMaxWidth()
           .clip(RoundedCornerShape(10.dp))
+          .heightIn(min = 48.dp)
           .clickable { onSelect(row.chapterId, row.heading.blockId) }
           .padding(start = indent, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -513,17 +544,27 @@ fun AppearanceSheet(
   activeView: String,
   accentColor: Color,
   systemAccents: Pair<Color, Color>?,
+  panel: PaddingValues?,
   onDismiss: () -> Unit,
 ) {
   val theme = preferences.theme
-  val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
-  var section by remember { mutableStateOf("reading") }
+  val height = windowHeight()
+  val sections = listOf(
+    "reading" to stringResource(R.string.appearance_reading),
+    "type" to stringResource(R.string.appearance_typography),
+    "style" to stringResource(R.string.appearance_styles),
+  )
+  val pager = rememberPagerState { sections.size }
+  val scope = rememberCoroutineScope()
 
-  PaperSheet(theme, onDismiss) {
+  PaperSheet(theme, panel, onDismiss) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .height(minOf(610.dp, screenHeightDp * 0.74f))
+        .then(
+          if (panel != null) Modifier.fillMaxHeight()
+          else Modifier.height(minOf(610.dp, height * if (height < 480.dp) 0.94f else 0.80f)),
+        )
         .navigationBarsPadding(),
     ) {
       // Header
@@ -538,6 +579,9 @@ fun AppearanceSheet(
           text = stringResource(R.string.toolbar_appearance),
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
           color = theme.inkColor,
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
         TextButton(onClick = onDismiss) {
           Text(
@@ -551,27 +595,28 @@ fun AppearanceSheet(
       Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         MargentSegmentedControl(
           theme = theme,
-          selectedKey = section,
-          options = listOf(
-            "reading" to stringResource(R.string.appearance_reading),
-            "type" to stringResource(R.string.appearance_typography),
-            "style" to stringResource(R.string.appearance_styles),
-          ),
-          onSelect = { section = it },
+          selectedKey = sections[pager.currentPage].first,
+          options = sections,
+          pagePosition = { pager.currentPage + pager.currentPageOffsetFraction },
+          onSelect = { key ->
+            scope.launch { pager.animateScrollToPage(sections.indexOfFirst { it.first == key }) }
+          },
         )
       }
 
-      // Start each section at the top. Changing a preference preserves its scroll position.
-      key(section) {
+      HorizontalPager(
+        state = pager,
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalAlignment = Alignment.Top,
+      ) { index ->
         Column(
           modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f)
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          when (section) {
+          when (sections[index].first) {
             "reading" -> ReadingOptions(session, preferences, accentColor, activeView)
             "type" -> TypographyOptions(session, preferences, accentColor)
             "style" -> AnnotationOptions(session, preferences, accentColor, systemAccents)
@@ -753,7 +798,6 @@ private fun TypographyOptions(
   val theme = preferences.theme
   val haptics = LocalHapticFeedback.current
   val previewGlyph = stringResource(R.string.appearance_font_preview)
-  val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
   val fontScale = LocalDensity.current.fontScale
 
   SheetInsetCard(theme = theme) {
@@ -786,8 +830,8 @@ private fun TypographyOptions(
     }
 
     // Preserve legible labels on narrow screens and at larger font scales.
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      val useHorizontalFontScroll = screenWidthDp < 64.dp * 5 * fontScale + 86.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val useHorizontalFontScroll = maxWidth < 64.dp * ReaderFontChoice.entries.size * fontScale + 24.dp
       Row(
         modifier = if (useHorizontalFontScroll) {
           Modifier
@@ -1068,12 +1112,13 @@ fun LibraryDisplaySheet(
   session: ReaderSession,
   preferences: MobilePreferences,
   accentColor: Color,
-  onDismiss: () -> Unit,
+  panel: PaddingValues?,
+  onDismiss: (() -> Unit)?,
 ) {
   val theme = preferences.theme
   val haptics = LocalHapticFeedback.current
 
-  PaperSheet(theme, onDismiss) {
+  PaperSheet(theme, panel, onDismiss) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -1092,8 +1137,11 @@ fun LibraryDisplaySheet(
           text = stringResource(R.string.toolbar_display),
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
           color = theme.inkColor,
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
-        TextButton(onClick = onDismiss) {
+        if (onDismiss != null) TextButton(onClick = onDismiss) {
           Text(
             text = stringResource(R.string.action_done),
             color = accentColor,
@@ -1159,15 +1207,35 @@ fun LibraryDisplaySheet(
 
 // MARK: - Sheet Building Blocks
 
+private val LocalInlinePanel = staticCompositionLocalOf { false }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaperSheet(
   theme: PaperTheme,
-  onDismiss: () -> Unit,
+  panel: PaddingValues?,
+  onDismiss: (() -> Unit)?,
   content: @Composable () -> Unit,
 ) {
+  if (panel != null) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .inPane(panel)
+        // Match the document and hinge gutter. Stay opaque when the keyboard lifts
+        // the contents filter over the document in tabletop posture.
+        .background(theme.paperColor)
+        .windowInsetsPadding(WindowInsets.safeDrawing),
+      contentAlignment = Alignment.TopCenter,
+    ) {
+      CompositionLocalProvider(LocalInlinePanel provides true) {
+        Box(Modifier.widthIn(max = 640.dp).padding(top = 8.dp)) { content() }
+      }
+    }
+    return
+  }
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = checkNotNull(onDismiss),
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     properties = ModalBottomSheetProperties(
       isAppearanceLightStatusBars = !theme.isDark,
@@ -1199,11 +1267,13 @@ private fun SheetInsetCard(
   theme: PaperTheme,
   content: @Composable ColumnScope.() -> Unit,
 ) {
+  val group = if (LocalInlinePanel.current) {
+    Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+  } else {
+    Modifier.background(theme.cardColor, RoundedCornerShape(18.dp)).padding(15.dp)
+  }
   Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .background(theme.cardColor, RoundedCornerShape(18.dp))
-      .padding(15.dp),
+    modifier = Modifier.fillMaxWidth().then(group),
     verticalArrangement = Arrangement.spacedBy(13.dp),
     content = content,
   )
@@ -1228,18 +1298,21 @@ private fun MargentSegmentedControl(
   theme: PaperTheme,
   selectedKey: String,
   options: List<Pair<String, String>>,
+  pagePosition: (() -> Float)? = null,
   onSelect: (String) -> Unit,
 ) {
   val index = options.indexOfFirst { it.first == selectedKey }
-  val position by animateFloatAsState(
-    targetValue = index.coerceAtLeast(0).toFloat(),
-    animationSpec = tween(180, easing = ChromeEaseOut),
-    label = "selectedSegment",
-  )
+  val position: () -> Float = pagePosition ?: run {
+    val animated = animateFloatAsState(
+      targetValue = index.coerceAtLeast(0).toFloat(),
+      animationSpec = tween(180, easing = ChromeEaseOut),
+      label = "selectedSegment",
+    )
+    animated::value
+  }
   val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
   val shape = RoundedCornerShape(10.dp)
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    if (title != null) SectionLabel(text = title, theme = theme)
+  val choices = @Composable {
     Box(
       Modifier
         .fillMaxWidth()
@@ -1252,7 +1325,7 @@ private fun MargentSegmentedControl(
             modifier = Modifier
               .fillMaxHeight()
               .fillMaxWidth(1f / options.size)
-              .graphicsLayer { translationX = direction * size.width * position },
+              .graphicsLayer { translationX = direction * size.width * position() },
             shape = shape,
             color = theme.surfaceColor,
             border = BorderStroke(1.dp, theme.borderColor),
@@ -1285,6 +1358,23 @@ private fun MargentSegmentedControl(
               overflow = TextOverflow.Ellipsis,
             )
           }
+        }
+      }
+    }
+  }
+  if (title == null) {
+    choices()
+  } else {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      if (maxWidth >= 480.dp && LocalDensity.current.fontScale <= 1.3f) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Box(Modifier.width(132.dp)) { SectionLabel(title, theme) }
+          choices()
+        }
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          SectionLabel(title, theme)
+          choices()
         }
       }
     }

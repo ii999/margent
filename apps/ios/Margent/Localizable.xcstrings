@@ -160,13 +160,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show the pairing code"
+            "value" : "Show or copy the pairing code"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示配对码"
+            "value" : "显示或复制配对码"
           }
         }
       }
@@ -2285,13 +2285,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer’s identity doesn’t match the code. Show a new code on the computer and scan it again."
+            "value" : "The computer’s identity doesn’t match the code. Generate a new code on your computer, then scan or paste it."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电脑身份与配对码不符。请在电脑上重新生成配对码后再扫描。"
+            "value" : "电脑身份与配对码不符。请在电脑上重新生成配对码，再扫描或粘贴。"
           }
         }
       }
@@ -2319,13 +2319,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Settings › Mobile in Margent on your computer and scan the pairing code shown there."
+            "value" : "Invalid pairing code. In Margent on your computer, open Settings › Mobile, then scan or paste the code shown there."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描那里显示的配对码。"
+            "value" : "配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描或粘贴那里显示的配对码。"
           }
         }
       }
@@ -2336,13 +2336,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The code has expired or been used. Generate a new code on your computer and scan it again."
+            "value" : "The code has expired or been used. Generate a new code on your computer, then scan or paste it."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配对码已过期或已使用。请在电脑上重新生成配对码后再扫描。"
+            "value" : "配对码已过期或已使用。请在电脑上重新生成配对码，再扫描或粘贴。"
           }
         }
       }

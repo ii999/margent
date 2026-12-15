@@ -87,6 +87,7 @@ import {
   type AgentSelection,
 } from "./AgentControls.js";
 import { AppearancePopover } from "./AppearancePopover.js";
+import { listenForMobileGestures } from "./mobile-gestures.js";
 import { ChapterWindow } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -1217,7 +1218,7 @@ export function ReaderScreen({
     };
     let swipe: { x: number; y: number; id: number } | undefined;
     const onDown = (event: PointerEvent): void => {
-      if (event.pointerType === "touch")
+      if (!shell.usesAndroidChrome && event.pointerType === "touch")
         swipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
     };
     const onUp = (event: PointerEvent): void => {
@@ -1575,137 +1576,6 @@ export function ReaderScreen({
 
   useEffect(() => shell.onBarsReservedChange(() => surfaceRef.current?.surroundingsChanged()), []);
 
-  // Immersive iOS reader chrome: auto-hide on scroll, toggle only on deliberate tap on neutral prose.
-  useEffect(() => {
-    if (!iosChrome) return;
-    const container = containerRef.current;
-    if (container === null) return;
-
-    const interactiveSelector = [
-      "a",
-      "button",
-      "summary",
-      "details",
-      "input",
-      "textarea",
-      "select",
-      "label",
-      "[role='button']",
-      "[role='link']",
-      "[role='dialog']",
-      "[role='menu']",
-      "[role='listbox']",
-      "[role='toolbar']",
-      "[popover]",
-      ".page-edge",
-      ".page-foot",
-      ".patch-mark",
-      ".patch-margin",
-      ".patch-popover",
-      ".inserted-block-actions",
-      ".origin-badge",
-      ".gloss-short",
-      ".verification-mark",
-      ".blocked-chip",
-      ".flagged-mark",
-      ".chat-panel",
-      ".answer-popover",
-      ".explanation-card",
-      ".location-preview",
-      "[data-reader-status-stack]",
-    ].join(", ");
-
-    let scrollAnchor = container.scrollTop;
-    const onScroll = (): void => {
-      if (viewForm !== "scroll") return;
-      if (Math.abs(container.scrollTop - scrollAnchor) > 12) {
-        scrollAnchor = container.scrollTop;
-        shell.hideIOSReaderChrome();
-      }
-    };
-
-    let tap:
-      | {
-          id: number;
-          x: number;
-          y: number;
-          time: number;
-          scrollTop: number;
-          blocked: boolean;
-        }
-      | undefined;
-    let verifyTimer = 0;
-
-    const hasActiveOverlayOrPopover = (): boolean =>
-      document.querySelector(
-        [
-          "[popover]:popover-open",
-          "dialog[open]",
-          "[role='dialog']:not([popover]):not(dialog)",
-          ".answer-popover:not([popover])",
-          ".explanation-card:not([popover])",
-          ".selection-actions",
-          "[role='menu']:not([popover])",
-          "[role='listbox']:not([popover])",
-        ].join(", "),
-      ) !== null;
-
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!event.isPrimary || event.button !== 0) {
-        tap = undefined;
-        return;
-      }
-      const hadSelection = !(window.getSelection()?.isCollapsed ?? true);
-      const targetElement =
-        event.target instanceof Element
-          ? event.target
-          : event.target instanceof Node
-            ? event.target.parentElement
-            : null;
-      const hitInteractive =
-        targetElement !== null && targetElement.closest(interactiveSelector) !== null;
-      tap = {
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        time: performance.now(),
-        scrollTop: container.scrollTop,
-        blocked: hadSelection || hitInteractive || hasActiveOverlayOrPopover(),
-      };
-    };
-
-    const onPointerUp = (event: PointerEvent): void => {
-      const started = tap;
-      if (started?.id !== event.pointerId) return;
-      tap = undefined;
-      if (started.blocked) return;
-      const elapsed = performance.now() - started.time;
-      const moved = Math.hypot(event.clientX - started.x, event.clientY - started.y);
-      const scrolled = Math.abs(container.scrollTop - started.scrollTop);
-      if (elapsed > 320 || moved >= 10 || scrolled >= 6) return;
-      window.clearTimeout(verifyTimer);
-      verifyTimer = window.setTimeout(() => {
-        if (!(window.getSelection()?.isCollapsed ?? true) || hasActiveOverlayOrPopover()) return;
-        shell.toggleIOSReaderChrome();
-      }, 0);
-    };
-
-    const onPointerCancel = (): void => {
-      tap = undefined;
-    };
-
-    container.addEventListener("scroll", onScroll, { passive: true });
-    container.addEventListener("pointerdown", onPointerDown, { passive: true });
-    container.addEventListener("pointerup", onPointerUp, { passive: true });
-    container.addEventListener("pointercancel", onPointerCancel, { passive: true });
-    return () => {
-      window.clearTimeout(verifyTimer);
-      container.removeEventListener("scroll", onScroll);
-      container.removeEventListener("pointerdown", onPointerDown);
-      container.removeEventListener("pointerup", onPointerUp);
-      container.removeEventListener("pointercancel", onPointerCancel);
-    };
-  }, [iosChrome, viewForm]);
   // Publish document navigation state to the desktop or native mobile shell.
   const chapters = document_?.chapters ?? [];
   const ruleCount = rules.rules?.length ?? 0;
@@ -1734,6 +1604,19 @@ export function ReaderScreen({
       wordingRule !== undefined ||
       ruleDraft !== undefined ||
       activeBlocked !== undefined);
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!iosChrome || container === null || hostOverlayOpen) return;
+    return listenForMobileGestures(container, {
+      pages: viewForm === "pages",
+      animation: pageTurnAnimation,
+      surface: () => surfaceRef.current,
+      turn: (direction) => {
+        turnPageRef.current(direction, { animate: false });
+      },
+      canSwipe: (target) => !scrollsAlongAxis(target, container, true),
+    });
+  }, [iosChrome, viewForm, pageTurnAnimation, hostOverlayOpen]);
   useEffect(() => {
     const chrome = {
       screen: "reader" as const,

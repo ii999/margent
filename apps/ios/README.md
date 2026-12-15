@@ -25,7 +25,7 @@ DEVELOPMENT_TEAM = ABCDE12345
 
 Then select the iPhone in Xcode and run the `Margent` scheme. The application icon is the macOS application's `AppIcon.icon`, which the project references from `apps/macos/Margent`.
 
-The scanner also provides a Paste button that reads a pairing code from the clipboard. In the simulator (or over Universal Clipboard), choose Copy code in Margent Settings › Mobile on the Mac, then choose Paste in the scanner.
+To pair without a camera, open **Settings › Mobile** on the computer and show a code. Choose **Copy pairing code** on Windows or **Copy code** on the Mac. Transfer the complete text privately to the iPhone or simulator clipboard. You can use Universal Clipboard on a Mac and iPhone. Tap **Paste** on the welcome screen or in **Computers**. The scanner also offers **Paste**. The code works once and expires after two minutes.
 
 ## What the shell does
 

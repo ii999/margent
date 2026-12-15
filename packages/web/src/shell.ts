@@ -518,7 +518,12 @@ export const shell = {
     if (native === undefined) {
       const seeded =
         typeof window === "undefined" ? {} : (window.__margentInitialPreferences ?? {});
-      memoryPreferences = { ...seeded, ...memoryPreferences };
+      // Keep the first page turn in sync with Android's native Appearance default.
+      memoryPreferences = {
+        ...(shell.usesAndroidChrome ? { pageTurnAnimation: "slide" as const } : {}),
+        ...seeded,
+        ...memoryPreferences,
+      };
       return memoryPreferences;
     }
     const value = await native.postMessage({ command: "getPreferences" });

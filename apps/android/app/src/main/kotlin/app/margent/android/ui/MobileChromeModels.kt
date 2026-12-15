@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -14,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -22,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import app.margent.android.R
 import java.util.Locale
 import kotlinx.serialization.json.JsonArray
@@ -83,8 +88,11 @@ fun MargentAlertDialog(
   dismissButton: (@Composable () -> Unit)? = null,
   title: (@Composable () -> Unit)? = null,
   text: (@Composable () -> Unit)? = null,
+  pane: PaddingValues? = null,
 ) {
   AlertDialog(
+    modifier = if (pane != null) Modifier.padding(pane).padding(horizontal = 12.dp) else Modifier,
+    properties = DialogProperties(usePlatformDefaultWidth = pane == null),
     onDismissRequest = onDismissRequest,
     confirmButton = { ProvideMargentLocale { confirmButton() } },
     dismissButton = dismissButton?.let { button -> { ProvideMargentLocale { button() } } },

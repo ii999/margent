@@ -374,6 +374,13 @@ export class DocumentSurface {
     return this.#pageTransition.isDragging;
   }
 
+  /** A touch down in prose is also a potential selection until the swipe locks horizontally. */
+  beginTouchPageDrag(onCommit: (direction: 1 | -1) => void, timestampMs: number): boolean {
+    if (window.getSelection()?.isCollapsed === false) return false;
+    this.#onDragEnd();
+    return this.beginPageDrag(onCommit, timestampMs);
+  }
+
   /**
    * Begins (or interrupts mid-spring) a 1:1 finger-tracked page-turn gesture in paginated mode.
    * Returns `false` when paginated mode is inactive, a text-selection drag is underway, or page

@@ -51,6 +51,7 @@ import { actionLabel, useT, type Translator } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { isBookKind } from "../reader/view-mode.js";
+import { usePullToRefresh } from "./pull-to-refresh.js";
 import {
   shell,
   type Language,
@@ -172,6 +173,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const sort: LibrarySort = app.preferences.librarySort ?? "recent";
 
   const libraryRequest = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(() => {
     const request = ++libraryRequest.current;
     setLoadFailed(false);
@@ -179,13 +181,22 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
       (response) => {
         if (request !== libraryRequest.current) return;
         setSources(response?.sources ?? []);
+        setRefreshing(false);
         setLoadFailed(false);
       },
       () => {
-        if (request === libraryRequest.current) setLoadFailed(true);
+        if (request === libraryRequest.current) {
+          setRefreshing(false);
+          setLoadFailed(true);
+        }
       },
     );
   }, []);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    load();
+  }, [load]);
 
   useEffect(() => {
     document.title = t("app.name");
@@ -285,7 +296,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           setDialog("settings");
           break;
         case "refreshLibrary":
-          load();
+          refresh();
           break;
         case "dismissImport":
           if (action.id === 0) setNotice(undefined);
@@ -295,7 +306,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           break;
       }
     });
-  }, [chooseAndImport, load, runImport, setNotice, sources]);
+  }, [chooseAndImport, refresh, runImport, setNotice, sources]);
 
   const requestRemove = useCallback(
     async (source: SourceSummary) => {
@@ -363,6 +374,11 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const details = sources?.find((source) => source.id === detailsId);
   const webDialogOpen =
     dialog !== undefined || details !== undefined || removing !== undefined || findOpen;
+  const pullIndicator = usePullToRefresh(
+    shelf,
+    android && (loaded || loadFailed) && !webDialogOpen && !refreshing,
+    refresh,
+  );
   useEffect(() => {
     if (!iosChrome) return;
     shell.updateIOSChrome({
@@ -683,6 +699,15 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
         />
       )}
 
+      {android && (
+        <div ref={pullIndicator} className="shelf-refresh" aria-hidden={!refreshing} role="status">
+          <RefreshCwIcon
+            aria-hidden="true"
+            className={cn("size-5", refreshing && "motion-safe:animate-spin")}
+          />
+          {refreshing && <span className="sr-only">{t("library.loading")}</span>}
+        </div>
+      )}
       <main
         ref={shelf}
         hidden={windows}
@@ -1621,16 +1646,15 @@ function SourceCard({
   const gridStyle = GRID_CARD_STYLE[size];
   const listStyle = LIST_ROW_STYLE[size];
   const isList = layout === "list";
+  const coverClass = cn(
+    "source-cover relative aspect-[2/3] overflow-hidden",
+    isList
+      ? `${listStyle.cover} shrink-0 rounded-[3px_6px_6px_3px]`
+      : "w-full rounded-[4px_9px_9px_4px]",
+  );
 
   const coverArt = showCoverImage ? (
-    <div
-      className={cn(
-        "source-cover relative aspect-[2/3] overflow-hidden bg-chrome",
-        isList
-          ? `${listStyle.cover} shrink-0 rounded-[3px_6px_6px_3px]`
-          : "w-full rounded-[4px_9px_9px_4px]",
-      )}
-    >
+    <div className={cn(coverClass, "bg-chrome")}>
       <img
         src={coverSrc}
         alt=""
@@ -1663,40 +1687,37 @@ function SourceCard({
       )}
       <span className="source-cover-sheen pointer-events-none absolute inset-0" />
     </div>
-  ) : isList ? (
-    <div
-      aria-hidden="true"
-      className={cn(
-        "source-cover relative flex aspect-[2/3] shrink-0 flex-col justify-between overflow-hidden rounded-[3px_6px_6px_3px] p-1.5",
-        listStyle.cover,
-      )}
-      style={{
-        background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
-      }}
-    >
-      <span className="mt-1 block h-px w-3/4 bg-white/45" />
-      <span className="mb-1 block h-px w-1/2 bg-white/30" />
-      <span
-        className="source-cover-sheen pointer-events-none absolute inset-0"
-        aria-hidden="true"
-      />
-    </div>
   ) : (
     <div
       aria-hidden="true"
-      className={cn(
-        "source-cover relative flex aspect-[2/3] w-full flex-col justify-between overflow-hidden rounded-[4px_9px_9px_4px] font-serif text-white/95",
-        gridStyle.fallbackPadding,
-      )}
+      className={coverClass}
       style={{
         background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
       }}
     >
-      <div className="min-w-0">
-        <span className={gridStyle.fallbackTitle}>{source.title}</span>
-        <span className={gridStyle.fallbackRule} />
+      <div
+        className={cn(
+          "source-cover-lines h-full flex-col justify-between p-1.5",
+          isList ? "flex" : "hidden",
+        )}
+      >
+        <span className="mt-1 block h-px w-3/4 bg-white/45" />
+        <span className="mb-1 block h-px w-1/2 bg-white/30" />
       </div>
-      {subtitle && <span className={gridStyle.fallbackAuthor}>{subtitle}</span>}
+      {!isList && (
+        <div
+          className={cn(
+            "source-cover-type flex h-full flex-col justify-between font-serif text-white/95",
+            gridStyle.fallbackPadding,
+          )}
+        >
+          <div className="min-w-0">
+            <span className={gridStyle.fallbackTitle}>{source.title}</span>
+            <span className={gridStyle.fallbackRule} />
+          </div>
+          {subtitle && <span className={gridStyle.fallbackAuthor}>{subtitle}</span>}
+        </div>
+      )}
       <span
         className="source-cover-sheen pointer-events-none absolute inset-0"
         aria-hidden="true"

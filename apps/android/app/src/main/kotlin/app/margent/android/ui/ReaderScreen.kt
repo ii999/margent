@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -29,8 +30,9 @@ import app.margent.android.reader.ReaderSession
 import kotlin.math.ceil
 
 @Composable
-fun ReaderScreen(
+internal fun ReaderScreen(
   session: ReaderSession,
+  panes: Panes,
   onOpenSettings: () -> Unit,
   onShowComputers: () -> Unit,
 ) {
@@ -38,7 +40,14 @@ fun ReaderScreen(
   val activityContext = LocalContext.current
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
-  val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  val primary = panes.primary
+  val paneInsets = WindowInsets(
+    left = primary.calculateLeftPadding(layoutDirection),
+    top = primary.calculateTopPadding(),
+    right = primary.calculateRightPadding(layoutDirection),
+    bottom = primary.calculateBottomPadding(),
+  )
+  val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).exclude(paneInsets)
   val imeInsets = WindowInsets.ime
   val topPx = insets.getTop(density)
   val bottomPx = insets.getBottom(density)
@@ -56,7 +65,7 @@ fun ReaderScreen(
     }
   }
 
-  LaunchedEffect(session, topPx, rightPx, effectiveBottomPx, leftPx, state.phase) {
+  LaunchedEffect(session, density, topPx, rightPx, effectiveBottomPx, leftPx, state.phase) {
     val scale = density.density.coerceAtLeast(1f)
     session.updateSafeAreaInsets(
       topPx = ceil(topPx / scale).toInt(),
@@ -80,6 +89,7 @@ fun ReaderScreen(
     AndroidView(
       modifier = Modifier
         .fillMaxSize()
+        .inPane(primary)
         .imePadding(),
       factory = { context -> FrameLayout(context) },
       update = { container ->
@@ -103,18 +113,21 @@ fun ReaderScreen(
     if (state.phase == ReaderSession.Phase.Live) {
       MobileChromeOverlay(
         session = session,
+        panes = panes,
         onShowComputers = onShowComputers,
       )
+    } else {
+      Box(Modifier.fillMaxSize().inPane(primary)) {
+        ConnectionStateOverlay(
+          desktopName = session.desktop.name,
+          displayHost = session.desktop.displayHost,
+          phase = state.phase,
+          localNetworkDenied = state.localNetworkDenied,
+          onRetry = { session.retry() },
+          onOpenSettings = onOpenSettings,
+          onShowComputers = onShowComputers,
+        )
+      }
     }
-
-    ConnectionStateOverlay(
-      desktopName = session.desktop.name,
-      displayHost = session.desktop.displayHost,
-      phase = state.phase,
-      localNetworkDenied = state.localNetworkDenied,
-      onRetry = { session.retry() },
-      onOpenSettings = onOpenSettings,
-      onShowComputers = onShowComputers,
-    )
   }
 }
