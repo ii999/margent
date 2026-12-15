@@ -134,9 +134,9 @@
     <string name="pair_identity_confirm">作为新电脑配对</string>
     <string name="pair_identity_title">电脑身份已更改</string>
     <string name="pair_in_progress">正在与电脑配对</string>
-    <string name="pair_problem_identity">电脑身份与配对码不符。请在电脑上重新生成配对码后再扫描。</string>
-    <string name="pair_problem_invalid">配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描那里显示的配对码。</string>
-    <string name="pair_problem_refused">配对码已过期或已使用。请在电脑上重新生成配对码后再扫描。</string>
+    <string name="pair_problem_identity">电脑身份与配对码不符。请在电脑上重新生成配对码，再扫描或粘贴。</string>
+    <string name="pair_problem_invalid">配对码格式不正确。请在电脑上打开 Margent 的「设置 → 移动端」，扫描或粘贴那里显示的配对码。</string>
+    <string name="pair_problem_refused">配对码已过期或已使用。请在电脑上重新生成配对码，再扫描或粘贴。</string>
     <string name="pair_problem_title">无法配对</string>
     <string name="pair_problem_unreachable">无法连接电脑。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。</string>
     <string name="pair_scan_again">扫描新的配对码</string>
@@ -185,7 +185,7 @@
     <string name="welcome_body">配对后即可在这里阅读。书籍和文档仍保存在电脑上。</string>
     <string name="welcome_settings_title">在电脑上打开 Margent</string>
     <string name="welcome_settings">前往「设置 → 移动端」。</string>
-    <string name="welcome_code_title">显示配对码</string>
+    <string name="welcome_code_title">显示或复制配对码</string>
     <string name="welcome_footer">首次配对时请同时开启访问。配对码在两分钟内有效。</string>
     <string name="welcome_scan">扫描配对码</string>
     <string name="welcome_paste">粘贴配对码</string>

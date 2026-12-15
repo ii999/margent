@@ -136,9 +136,9 @@
     <string name="pair_identity_confirm">Pair as New Computer</string>
     <string name="pair_identity_title">New computer identity</string>
     <string name="pair_in_progress">Pairing with your computer</string>
-    <string name="pair_problem_identity">The computer’s identity doesn’t match the code. Show a new code on the computer and scan it again.</string>
-    <string name="pair_problem_invalid">Open Settings › Mobile in Margent on your computer and scan the pairing code shown there.</string>
-    <string name="pair_problem_refused">The code has expired or been used. Generate a new code on your computer and scan it again.</string>
+    <string name="pair_problem_identity">The computer’s identity doesn’t match the code. Generate a new code on your computer, then scan or paste it.</string>
+    <string name="pair_problem_invalid">Invalid pairing code. In Margent on your computer, open Settings › Mobile, then scan or paste the code shown there.</string>
+    <string name="pair_problem_refused">The code has expired or been used. Generate a new code on your computer, then scan or paste it.</string>
     <string name="pair_problem_title">Couldn’t pair</string>
     <string name="pair_problem_unreachable">Check your connection. In Margent on the computer, open Settings › Mobile and make sure access is on.</string>
     <string name="pair_scan_again">Scan a New Code</string>
@@ -187,7 +187,7 @@
     <string name="welcome_body">Pair your computer to read here. Your books and documents stay on the computer.</string>
     <string name="welcome_settings_title">Open Margent on your computer</string>
     <string name="welcome_settings">Go to Settings › Mobile.</string>
-    <string name="welcome_code_title">Show the pairing code</string>
+    <string name="welcome_code_title">Show or copy the pairing code</string>
     <string name="welcome_footer">Enable access if prompted. The code is valid for two minutes.</string>
     <string name="welcome_scan">Scan pairing code</string>
     <string name="welcome_paste">Paste pairing code</string>

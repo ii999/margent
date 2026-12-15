@@ -101,6 +101,7 @@ fun MargentRoot(
             pairing = ui.pairing,
             onSelect = { viewModel.switchTo(it) },
             onPair = { viewModel.showScanner(true) },
+            onPaste = viewModel::scanned,
             onRename = { desktop, name -> viewModel.rename(desktop, name) },
             onForget = { viewModel.forget(it) },
             onDismiss = { viewModel.showComputers(false) },

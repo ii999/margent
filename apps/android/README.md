@@ -33,7 +33,9 @@ adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n app.margent.android/.MainActivity
 ```
 
-The scanner also provides a **Paste** button that reads a pairing JSON payload from the clipboard. Debug builds additionally accept a pairing payload directly on launch for emulator testing:
+To pair without a camera, open **Settings › Mobile** on the computer and show a code. Choose **Copy pairing code** on Windows or **Copy code** on the Mac. Transfer the complete text privately to your Android device and copy it there. Tap **Paste pairing code** on the welcome screen or in **Computers**. The scanner also offers **Paste**. The code works once and expires after two minutes.
+
+Debug builds also accept a pairing payload directly on launch for emulator testing:
 
 ```sh
 adb shell am start -S -n app.margent.android/.MainActivity --es pairing_code '<json>'

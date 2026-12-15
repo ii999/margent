@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
@@ -48,8 +49,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,6 +71,7 @@ internal fun ComputersSheet(
   pairing: Boolean,
   onSelect: (PairedDesktop) -> Unit,
   onPair: () -> Unit,
+  onPaste: (String) -> Unit,
   onRename: (PairedDesktop, String) -> Unit,
   onForget: (PairedDesktop) -> Unit,
   onDismiss: () -> Unit,
@@ -252,6 +258,36 @@ internal fun ComputersSheet(
               )
             },
           )
+          val context = LocalContext.current
+          var emptyClipboard by remember { mutableStateOf(false) }
+          ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable(enabled = !pairing) {
+              val code = clipboardPairingCode(context)
+              emptyClipboard = code == null
+              if (code != null) onPaste(code)
+            },
+            leadingContent = {
+              Icon(Icons.Outlined.ContentPaste, null, tint = MaterialTheme.colorScheme.primary)
+            },
+            headlineContent = {
+              Text(
+                text = stringResource(R.string.welcome_paste),
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+              )
+            },
+          )
+          if (emptyClipboard) {
+            Text(
+              text = stringResource(R.string.scan_empty_clipboard),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+          }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
             text = stringResource(R.string.desktops_footer),
