@@ -1574,6 +1574,8 @@ export function ReaderScreen({
   const windowsChrome = shell.usesWindowsChrome;
   const iosChrome = shell.usesIOSChrome;
 
+  useEffect(() => shell.onBarsReservedChange(() => surfaceRef.current?.surroundingsChanged()), []);
+
   // Publish document navigation state to the desktop or native mobile shell.
   const chapters = document_?.chapters ?? [];
   const ruleCount = rules.rules?.length ?? 0;

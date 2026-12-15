@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// Native iOS 26+ Liquid Glass floating navigation bars, morphing button groups, pull-down menus,
-/// and translucent sheet presenters overlaid cleanly above the reader's `WKWebView`.
+/// and translucent sheet presenters overlaid cleanly above the reader's `WKWebView`. The tools form
+/// a row over the top of the page, or move into the space that iPhone Duo reserves for bars.
 @available(iOS 26.0, *)
 struct IOSChromeOverlay: View {
     let session: ReaderSession
     let model: AppModel
+    let placement: ChromePlacement
 
     enum ActiveSheet: String, Identifiable {
         case index
@@ -35,6 +37,7 @@ struct IOSChromeOverlay: View {
                             model: model,
                             library: library,
                             preferences: prefs,
+                            placement: placement,
                             onOpenDisplay: { activeSheet = .libraryDisplay },
                             onOpenSettings: { activeSheet = .settings }
                         )
@@ -44,6 +47,7 @@ struct IOSChromeOverlay: View {
                             model: model,
                             reader: reader,
                             preferences: prefs,
+                            placement: placement,
                             onOpenSettings: { activeSheet = .settings },
                             onOpenIndex: {
                                 session.cancelReaderChromeAutoHide()
@@ -146,6 +150,7 @@ private struct IOSLibraryChromeView: View {
     let model: AppModel
     let library: IOSLibraryChromeState
     let preferences: IOSPreferences
+    let placement: ChromePlacement
     let onOpenDisplay: () -> Void
     let onOpenSettings: () -> Void
 
@@ -157,9 +162,10 @@ private struct IOSLibraryChromeView: View {
 
     var body: some View {
         let lang = preferences.language
+        let column = placement.bar.isColumn
 
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
+        ZStack {
+            ChromeBar(placement: placement.bar, overlayMargin: 16) {
                 Menu {
                     Picker(IOSLocalized.string("toolbar.filter", language: lang), selection: Binding(
                         get: { library.filter },
@@ -171,18 +177,23 @@ private struct IOSLibraryChromeView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: library.filter.symbolName)
-                        Text(verbatim: library.filter.localizedTitle(language: lang))
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                    if column {
+                        chromeSymbol(library.filter.symbolName, column: true)
+                            .frame(height: ChromePlacement.barExtent)
+                    } else {
+                        HStack(spacing: 7) {
+                            Image(systemName: library.filter.symbolName)
+                            Text(verbatim: library.filter.localizedTitle(language: lang))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Capsule())
                     }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -191,10 +202,11 @@ private struct IOSLibraryChromeView: View {
                 .sensoryFeedback(.selection, trigger: library.filter)
 
                 Spacer(minLength: 0)
-                HStack(spacing: 0) {
+                ChromeGroup(column: column) {
                     chromeIconButton(
                         symbol: preferences.libraryLayout == "list" ? "list.bullet" : "square.grid.2x2",
                         label: IOSLocalized.string("toolbar.display", language: lang),
+                        column: column,
                         action: onOpenDisplay
                     )
                     Menu {
@@ -222,16 +234,11 @@ private struct IOSLibraryChromeView: View {
                             Label(IOSLocalized.string("toolbar.settings", language: lang), systemImage: "gearshape")
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        chromeSymbol("ellipsis", weight: .semibold, column: column)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(IOSLocalized.string("ios.moreTools", language: lang))
                 }
-                .padding(.horizontal, 3)
-                .glassEffect(.regular, in: .capsule)
 
                 Button {
                     searchFocused = false
@@ -240,17 +247,12 @@ private struct IOSLibraryChromeView: View {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(preferences.accent.swatchForeground(for: preferences.theme))
-                        .frame(width: 28, height: 32)
+                        .frame(width: column ? 33 : 28, height: column ? 37 : 32)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(IOSLocalized.string("ios.importWebPage", language: lang))
             }
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-
-            Spacer(minLength: 0)
 
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
@@ -289,7 +291,7 @@ private struct IOSLibraryChromeView: View {
                     .glassEffectID("librarySearch", in: glassNS)
 
                     if searchFocused {
-                        chromeIconButton(symbol: "xmark", label: IOSLocalized.string("action.cancel", language: lang)) {
+                        chromeIconButton(symbol: "xmark", label: IOSLocalized.string("action.cancel", language: lang), column: false) {
                             updateSearch("")
                             searchFocused = false
                         }
@@ -301,7 +303,9 @@ private struct IOSLibraryChromeView: View {
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, 16)
+            .padding(placement.foldClearance)
             .padding(.bottom, 6)
+            .frame(maxWidth: .infinity)
             .background(alignment: .bottom) {
                 LinearGradient(
                     colors: [.clear, preferences.theme.paperColor.opacity(0.88)],
@@ -312,6 +316,7 @@ private struct IOSLibraryChromeView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .onChange(of: library.search, initial: true) { _, external in
             // Avoid replacing newer keystrokes with an earlier echo from the page.
@@ -337,6 +342,7 @@ private struct IOSReaderChromeView: View {
     let model: AppModel
     let reader: IOSReaderChromeState
     let preferences: IOSPreferences
+    let placement: ChromePlacement
     let onOpenSettings: () -> Void
     let onOpenIndex: () -> Void
     let onOpenAppearance: () -> Void
@@ -353,37 +359,45 @@ private struct IOSReaderChromeView: View {
         let title = reader.chapters.count > 1 ? current?.title ?? reader.title : reader.title
         let visible = session.readerChromeVisible || voiceOver
         let indexLabel = IOSLocalized.string(reader.isFileSet ? "index.files" : "toolbar.contents", language: lang)
+        let indexSymbol = reader.isFileSet ? "folder" : "list.bullet"
+        let column = placement.bar.isColumn
 
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 0) {
+        ZStack {
+            ChromeBar(placement: placement.bar, overlayMargin: 14) {
+                ChromeGroup(column: column, margin: column ? 2 : 0) {
                     chromeIconButton(
                         symbol: "chevron.left",
-                        label: IOSLocalized.string("toolbar.backToLibrary", language: lang)
+                        label: IOSLocalized.string("toolbar.backToLibrary", language: lang),
+                        column: column
                     ) {
                         session.dispatchAction(["type": "navigateLibrary"])
                     }
                     if reader.canGoBack {
                         chromeIconButton(
                             symbol: "arrow.uturn.backward",
-                            label: IOSLocalized.string("toolbar.goBack", language: lang)
+                            label: IOSLocalized.string("toolbar.goBack", language: lang),
+                            column: column
                         ) {
                             session.dispatchAction(["type": "goBack"])
                         }
                     }
                 }
-                .glassEffect(.regular, in: .capsule)
 
                 Button(action: onOpenIndex) {
-                    ViewThatFits(in: .horizontal) {
-                        if !title.isEmpty {
-                            indexTitle(title)
+                    if column {
+                        chromeSymbol(indexSymbol, column: true)
+                            .frame(height: ChromePlacement.barExtent)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            if !title.isEmpty {
+                                indexTitle(title)
+                            }
+                            indexTitle(indexLabel)
+                            Image(systemName: indexSymbol)
                         }
-                        indexTitle(indexLabel)
-                        Image(systemName: reader.isFileSet ? "folder" : "list.bullet")
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Capsule())
                     }
-                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -391,35 +405,41 @@ private struct IOSReaderChromeView: View {
                 .accessibilityValue(title)
                 .disabled(reader.chapters.isEmpty)
 
-                HStack(spacing: 0) {
+                if column { Spacer(minLength: 0) }
+                ChromeGroup(column: column) {
                     chromeIconButton(
                         symbol: "textformat.size",
                         label: IOSLocalized.string("toolbar.appearance", language: lang),
+                        column: column,
                         action: onOpenAppearance
                     )
                     if !reader.readOnly {
                         chromeIconButton(
                             symbol: "bubble.left",
-                            label: IOSLocalized.string("toolbar.chat", language: lang)
+                            label: IOSLocalized.string("toolbar.chat", language: lang),
+                            column: column
                         ) {
                             session.hideReaderChrome()
                             session.dispatchAction(["type": "toggleChat"])
                         }
                     }
-                    moreMenu(lang: lang)
+                    moreMenu(lang: lang, column: column)
                 }
-                .padding(.horizontal, 3)
-                .glassEffect(.regular, in: .capsule)
             }
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
             .opacity(visible ? 1 : 0)
-            .offset(y: reduceMotion || visible ? 0 : -8)
+            .offset(reduceMotion || visible ? .zero : placement.bar.hiddenOffset)
             .allowsHitTesting(visible)
             .accessibilityHidden(!visible)
 
-            Spacer(minLength: 0)
+            // The web core sees taps on the page only, and reserved space lies outside it.
+            if !visible, placement.bar.isReserved {
+                ChromeBar(placement: placement.bar, overlayMargin: 0) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { session.toggleReaderChrome() }
+                        .accessibilityHidden(true)
+                }
+            }
 
             // Bottom floating iOS 26 Liquid Glass pagination capsule
             if reader.ready, reader.view == "pages", let page = reader.page {
@@ -475,7 +495,9 @@ private struct IOSReaderChromeView: View {
                 }
                 .sensoryFeedback(.impact(weight: .light), trigger: pageTurnFeedback)
                 .padding(.horizontal, 16)
+                .padding(placement.foldClearance)
                 .padding(.bottom, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .opacity(visible ? 1 : 0)
                 .offset(y: reduceMotion || visible ? 0 : 8)
                 .allowsHitTesting(visible)
@@ -498,7 +520,7 @@ private struct IOSReaderChromeView: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func moreMenu(lang: String) -> some View {
+    private func moreMenu(lang: String, column: Bool) -> some View {
         Menu {
             Button {
                 session.hideReaderChrome()
@@ -591,11 +613,12 @@ private struct IOSReaderChromeView: View {
                 )
             }
         } label: {
-            Image(systemName: reader.detachedCount > 0 ? "exclamationmark.triangle.fill" : "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(reader.detachedCount > 0 ? Self.readerAmber : .primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            chromeSymbol(
+                reader.detachedCount > 0 ? "exclamationmark.triangle.fill" : "ellipsis",
+                weight: .semibold,
+                column: column
+            )
+            .foregroundStyle(reader.detachedCount > 0 ? Self.readerAmber : .primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(IOSLocalized.string("ios.moreTools", language: lang))
@@ -603,17 +626,99 @@ private struct IOSReaderChromeView: View {
     }
 }
 
+// MARK: - Shared Bar Parts
+
+private extension ChromePlacement.Bar {
+    var isColumn: Bool {
+        if case .side = self { true } else { false }
+    }
+
+    /// How far the bar moves toward its own edge of the screen while it is hidden.
+    var hiddenOffset: CGSize {
+        switch self {
+        case .overlay, .top: CGSize(width: 0, height: -8)
+        case .side(.leading, _): CGSize(width: -8, height: 0)
+        case .side(.trailing, _): CGSize(width: 8, height: 0)
+        }
+    }
+}
+
+/// Lays the tools out in a row above the page, or in a column beside it.
 @available(iOS 26.0, *)
+private struct ChromeBar<Content: View>: View {
+    let placement: ChromePlacement.Bar
+    /// The horizontal margin of a row that floats over the page.
+    let overlayMargin: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Group {
+            switch placement {
+            case .overlay:
+                HStack(spacing: 8) { content }
+                    .padding(.horizontal, overlayMargin)
+                    .padding(.top, 8)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            case .top(let insets):
+                reserved(.topLeading) {
+                    HStack(spacing: 8) { content }
+                        .frame(height: ChromePlacement.barExtent)
+                        .padding(.leading, insets.leading)
+                        .padding(.trailing, insets.trailing)
+                        .padding(.top, insets.top)
+                }
+            case .side(let edge, let insets):
+                reserved(edge == .leading ? .leading : .trailing) {
+                    VStack(spacing: ChromePlacement.columnSpacing) { content }
+                        .frame(width: ChromePlacement.barExtent)
+                        .padding(.top, insets.top)
+                        .padding(.bottom, insets.bottom)
+                        .padding(edge == .leading ? .leading : .trailing, edge == .leading ? insets.leading : insets.trailing)
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    /// Places a bar in the full window. The bar is an overlay so that its height never counts toward
+    /// the layout of the page: above a keyboard, a column is taller than the space that remains.
+    private func reserved(_ alignment: Alignment, @ViewBuilder bar: () -> some View) -> some View {
+        Color.clear
+            .overlay(alignment: alignment, content: bar)
+            .ignoresSafeArea()
+    }
+}
+
+/// Buttons that share one glass capsule along the bar.
+@available(iOS 26.0, *)
+private struct ChromeGroup<Content: View>: View {
+    let column: Bool
+    var margin: CGFloat = 3
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let layout = column ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout { content }
+            .padding(column ? .vertical : .horizontal, margin)
+            .glassEffect(.regular, in: .capsule)
+    }
+}
+
+private func chromeSymbol(_ name: String, weight: Font.Weight = .medium, column: Bool) -> some View {
+    Image(systemName: name)
+        .font(.system(size: 16, weight: weight))
+        .frame(width: column ? ChromePlacement.barExtent : 44, height: ChromePlacement.buttonHeight)
+        .contentShape(Rectangle())
+}
+
 private func chromeIconButton(
     symbol: String,
     label: String,
+    column: Bool,
     action: @escaping () -> Void
 ) -> some View {
     Button(action: action) {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+        chromeSymbol(symbol, column: column)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(label)

@@ -374,6 +374,16 @@ export const margent = {
     for (const listener of actionListeners) listener(parsed);
   },
   /**
+   * Called by the iOS shell when its floating bars move into space the system reserves beside or
+   * above the page, as on iPhone Duo, or back over the page. Reserved bars cover no content, so
+   * the library and the reader leave no room for a toolbar above their text.
+   */
+  setBarsReserved: (reserved: boolean): void => {
+    if (shell.barsReserved === reserved) return;
+    document.documentElement.toggleAttribute("data-ios-bars-reserved", reserved);
+    for (const listener of barsReservedListeners) listener();
+  },
+  /**
    * Called by the shell right before it loads the web core of a restarted service, whose address
    * differs: the measurement events this page has not sent, as JSON, which the shell hands to
    * the next page (`shell.takeMeasurements`). The page records no measurement afterwards.
@@ -381,6 +391,7 @@ export const margent = {
   unsentMeasurements: (): string | null => null,
 };
 
+const barsReservedListeners = new Set<() => void>();
 const updateListeners = new Set<(update: Update | null) => void>();
 
 export function isEditing(): boolean {
@@ -437,6 +448,17 @@ export const shell = {
   /** Whether the host renders native mobile floating toolbars and sheets (iOS 26+ or Android). */
   get usesIOSChrome(): boolean {
     return mobileChromeHandler() !== undefined;
+  },
+
+  /** Whether the iOS shell's floating bars stay clear of the page; see `margent.setBarsReserved`. */
+  get barsReserved(): boolean {
+    return document.documentElement.hasAttribute("data-ios-bars-reserved");
+  },
+  onBarsReservedChange(listener: () => void): () => void {
+    barsReservedListeners.add(listener);
+    return () => {
+      barsReservedListeners.delete(listener);
+    };
   },
 
   /** Whether the host is the Android WebView shell. */

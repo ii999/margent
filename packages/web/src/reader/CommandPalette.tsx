@@ -311,7 +311,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] px-3 pt-3 sm:px-4 sm:pt-[min(14dvh,6.5rem)]"
+      className="margent-command-scrim fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] px-3 pt-3 sm:px-4 sm:pt-[min(14dvh,6.5rem)]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

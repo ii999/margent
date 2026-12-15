@@ -160,9 +160,23 @@
   border-radius: 20px;
 }
 
+/* Dialogs render outside `#root`, so they keep clear of a bar or a camera at either side of the
+ * screen themselves. Only one side may be taken, as on iPhone Duo, which moves their center. */
+@media (min-width: 561px) {
+  :root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content {
+    left: calc(50% + (var(--safe-area-left) - var(--safe-area-right)) / 2);
+    max-width: calc(100vw - var(--safe-area-left) - var(--safe-area-right) - 32px);
+    max-height: min(
+      85dvh,
+      calc(100dvh - 2 * max(var(--safe-area-top), var(--safe-area-bottom)) - 16px)
+    );
+  }
+}
+
 @media (max-width: 560px) {
   :root[data-ios-chrome]:not([data-android-client]) .margent-dialog-content {
-    inset-inline: 8px;
+    left: calc(8px + var(--safe-area-left));
+    right: calc(8px + var(--safe-area-right));
     bottom: max(8px, calc(var(--safe-area-bottom) * 0.3));
     width: auto;
     padding-inline: clamp(14px, 4vw, 20px);
