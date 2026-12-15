@@ -669,7 +669,7 @@ private struct ChromeBar<Content: View>: View {
                 }
             case .side(let edge, let insets):
                 reserved(edge == .leading ? .leading : .trailing) {
-                    VStack(spacing: 11) { content }
+                    VStack(spacing: ChromePlacement.columnSpacing) { content }
                         .frame(width: ChromePlacement.barExtent)
                         .padding(.top, insets.top)
                         .padding(.bottom, insets.bottom)
@@ -707,7 +707,7 @@ private struct ChromeGroup<Content: View>: View {
 private func chromeSymbol(_ name: String, weight: Font.Weight = .medium, column: Bool) -> some View {
     Image(systemName: name)
         .font(.system(size: 16, weight: weight))
-        .frame(width: column ? ChromePlacement.barExtent : 44, height: 44)
+        .frame(width: column ? ChromePlacement.barExtent : 44, height: ChromePlacement.buttonHeight)
         .contentShape(Rectangle())
 }
 

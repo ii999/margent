@@ -912,8 +912,15 @@ export class DocumentSurface {
 
   /** Lays the view out again after the space around the text changed without a resize. */
   surroundingsChanged(): void {
-    if (this.#form === "pages") this.#schedulePageLayout();
-    else this.#keepAnchor();
+    if (this.#form === "pages") {
+      this.#schedulePageLayout();
+    } else if (this.#options.container.scrollTop === 0) {
+      // At the start, let the first line move with the toolbar margin. Compensating for
+      // the new margin would scroll it under the toolbar and trigger auto-hide.
+      this.#captureAnchor();
+    } else {
+      this.#keepAnchor();
+    }
   }
 
   #schedulePageLayout(): void {

@@ -19,6 +19,12 @@ struct ChromePlacement: Equatable {
 
     /// The thickness of a bar in reserved space, which is that of the system's own bars.
     static let barExtent: CGFloat = 48
+    static let buttonHeight: CGFloat = 44
+    static let columnSpacing: CGFloat = 11
+
+    // The full reader column has five grouped buttons, the index button and three gaps
+    // around the index and spacer. The two groups add 2 and 3 points at each end.
+    static let minimumColumnHeight = 5 * buttonHeight + barExtent + 3 * columnSpacing + 2 * (2 + 3)
 
     var bar = Bar.overlay
     /// What a control at the bottom of the page adds to its horizontal margins so that it stays on
@@ -43,9 +49,6 @@ struct ChromePlacementReader: UIViewRepresentable {
     }
 
     final class ReaderView: UIView {
-        /// A column shorter than this cannot hold the reader's buttons, the taller of the two sets.
-        private static let minimumColumnHeight: CGFloat = 300
-
         var report: ((ChromePlacement) -> Void)?
 
         override init(frame: CGRect) {
@@ -80,7 +83,9 @@ struct ChromePlacementReader: UIViewRepresentable {
 
         private func column(_ edge: HorizontalEdge) -> ChromePlacement.Bar {
             let insets = insets(forBarOn: edge == .leading ? .leading : .trailing)
-            guard bounds.height - insets.top - insets.bottom >= Self.minimumColumnHeight else { return .overlay }
+            guard bounds.height - insets.top - insets.bottom >= ChromePlacement.minimumColumnHeight else {
+                return .overlay
+            }
             return .side(edge, insets)
         }
 

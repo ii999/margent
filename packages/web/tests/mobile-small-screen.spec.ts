@@ -386,8 +386,8 @@ test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode an
   await expect(appearance).toHaveCount(0);
 });
 
-async function stubIOSChrome(page: Page) {
-  await page.addInitScript(() => {
+async function stubIOSChrome(page: Page, insets = { top: 59, right: 0, bottom: 34, left: 0 }) {
+  await page.addInitScript((safeArea) => {
     const events: string[] = [];
     Object.assign(window, {
       __margentIOSChrome: true,
@@ -410,18 +410,11 @@ async function stubIOSChrome(page: Page) {
       },
     });
     document.addEventListener("DOMContentLoaded", () => {
-      const style = document.createElement("style");
-      style.textContent = `
-        :root[data-mobile-client] #root {
-          top: 59px !important;
-          bottom: 34px !important;
-          left: 0px !important;
-          right: 0px !important;
-        }
-      `;
-      document.head.appendChild(style);
+      for (const [side, value] of Object.entries(safeArea)) {
+        document.documentElement.style.setProperty(`--safe-area-${side}`, `${String(value)}px`);
+      }
     });
-  });
+  }, insets);
 }
 
 test("iOS opens a single computer setting and can return to native Settings or dismiss", async ({
@@ -617,59 +610,88 @@ test("iOS bars in reserved space return the toolbar margin to the page and keep 
       if (!article) throw new Error("Missing chapter");
       return { top: article.top - view.top, height: article.height };
     });
-  const setBarsReserved = (reserved: boolean) =>
-    page.evaluate((value) => {
-      (
-        window as unknown as { margent: { setBarsReserved: (reserved: boolean) => void } }
-      ).margent.setBarsReserved(value);
-    }, reserved);
-
   await page.getByRole("button", { name: "Next page" }).click();
   await expect.poll(firstBlock).not.toBe("p0");
   const passage = await firstBlock();
   const floating = await metrics();
 
-  await setBarsReserved(true);
+  await page.evaluate(() => window.margent?.setBarsReserved(true));
   // The page is laid out again although the window kept its size.
   await expect.poll(async () => (await metrics()).height).toBeGreaterThan(floating.height);
   expect((await metrics()).top).toBeLessThan(floating.top);
   expect(await firstBlock()).toBe(passage);
 
-  await setBarsReserved(false);
+  await page.evaluate(() => window.margent?.setBarsReserved(false));
   await expect.poll(metrics).toEqual(floating);
   expect(await firstBlock()).toBe(passage);
 });
 
-for (const size of [
-  { width: 466, height: 678 },
-  { width: 678, height: 466 },
+test("moving the iOS toolbar keeps the start of a scrolling document and the passage farther down", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 466, height: 678 });
+  await stubIOSChrome(page, { top: 0, right: 84, bottom: 34, left: 0 });
+  await library(context, [], { kind: "epub" });
+  await page.goto(`/#/read/${sourceId}`);
+  await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  await page.evaluate(() => {
+    window.margent?.setBarsReserved(true);
+    window.margent?.dispatchAction({ type: "setView", view: "scroll" });
+  });
+  const scroll = page.locator(".reader-scroll");
+  await expect(scroll).toHaveAttribute("data-view", "scroll");
+  const afterScroll = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  await scroll.evaluate((el) => {
+    el.scrollTo(0, 0);
+  });
+  await afterScroll();
+  const top = () => scroll.evaluate((el) => el.scrollTop);
+  await expect.poll(top).toBe(0);
+  await page.evaluate(() => window.margent?.setBarsReserved(false));
+  expect(await top()).toBe(0);
+
+  const passage = page.locator('[data-block="p4"]');
+  await passage.evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+  });
+  await afterScroll();
+  const passageTop = () => passage.evaluate((el) => el.getBoundingClientRect().top);
+  await expect.poll(passageTop).toBeCloseTo(0, 0);
+  await page.evaluate(() => window.margent?.setBarsReserved(true));
+  expect(await passageTop()).toBeCloseTo(0, 0);
+});
+
+for (const { size, insets } of [
+  { size: { width: 466, height: 678 }, insets: { top: 0, right: 84, bottom: 34, left: 0 } },
+  { size: { width: 678, height: 466 }, insets: { top: 0, right: 0, bottom: 34, left: 84 } },
 ]) {
   test(`iOS dialogs stay clear of a system bar beside a ${String(size.width)}px wide page`, async ({
     page,
     context,
   }) => {
     await page.setViewportSize(size);
-    await stubIOSChrome(page);
-    await page.addInitScript(() => {
-      document.addEventListener("DOMContentLoaded", () => {
-        document.documentElement.style.setProperty("--safe-area-left", "84px");
-        document.documentElement.style.setProperty("--safe-area-bottom", "34px");
-      });
-    });
+    await stubIOSChrome(page, insets);
     await library(context, [], {});
     await page.goto("/");
     await expect(page.locator("ul[data-layout]")).toBeVisible();
     await page.evaluate(() => {
-      (
-        window as unknown as { margent: { dispatchAction: (action: object) => void } }
-      ).margent.dispatchAction({ type: "openLibrarySettings", section: "models" });
+      window.margent?.dispatchAction({ type: "openLibrarySettings", section: "models" });
     });
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect
       .poll(async () => {
         const box = await dialog.boundingBox();
-        return box !== null && box.x >= 84 && box.x + box.width <= size.width && box.y >= 0;
+        return (
+          box !== null &&
+          box.x >= insets.left &&
+          box.x + box.width <= size.width - insets.right &&
+          box.y >= insets.top
+        );
       })
       .toBe(true);
   });
