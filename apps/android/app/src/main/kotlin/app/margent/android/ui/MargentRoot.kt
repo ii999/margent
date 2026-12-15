@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.android.R
 import app.margent.android.reader.ReaderSession
@@ -41,6 +42,8 @@ fun MargentRoot(
   val baseContext = LocalContext.current
 
   val isLive = session != null && readerState.phase == ReaderSession.Phase.Live
+  val panes = currentPanes(toolsOpen = isLive && readerState.activeSheet != null)
+  val dialogPane = panes.primary.takeIf { panes.separated }
   val activeLanguage = if (isLive) readerState.preferences.language else "system"
   val localizedContext = rememberLocalizedContext(activeLanguage)
   val systemAccents = remember(baseContext) { resolveSystemAccentColors(baseContext) }
@@ -71,11 +74,13 @@ fun MargentRoot(
         if (session != null) {
           ReaderScreen(
             session = session,
+            panes = panes,
             onOpenSettings = onOpenSettings,
             onShowComputers = { viewModel.showComputers(true) },
           )
         } else {
           WelcomeScreen(
+            panes = panes,
             pairing = ui.pairing,
             onPair = { viewModel.showScanner(true) },
             onPaste = viewModel::scanned,
@@ -84,6 +89,7 @@ fun MargentRoot(
 
         if (ui.showingComputers) {
           ComputersSheet(
+            panes = panes,
             desktops = ui.desktops,
             activePin = ui.session?.desktop?.pin,
             connectionStatus = when {
@@ -95,6 +101,7 @@ fun MargentRoot(
             pairing = ui.pairing,
             onSelect = { viewModel.switchTo(it) },
             onPair = { viewModel.showScanner(true) },
+            onPaste = viewModel::scanned,
             onRename = { desktop, name -> viewModel.rename(desktop, name) },
             onForget = { viewModel.forget(it) },
             onDismiss = { viewModel.showComputers(false) },
@@ -102,16 +109,23 @@ fun MargentRoot(
         }
 
         if (ui.scanning) {
-          PairingScannerScreen(
-            onScan = { viewModel.scanned(it) },
-            onCancel = { viewModel.showScanner(false) },
-            onOpenSettings = onOpenSettings,
-          )
+          Surface(Modifier.fillMaxSize()) {
+            PairingScannerScreen(
+              modifier = if (dialogPane != null) Modifier.inPane(dialogPane) else Modifier,
+              onScan = { viewModel.scanned(it) },
+              onCancel = { viewModel.showScanner(false) },
+              onOpenSettings = onOpenSettings,
+            )
+          }
         }
 
         if (ui.pairing) {
-          Dialog(onDismissRequest = {}) {
+          Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(usePlatformDefaultWidth = dialogPane == null),
+          ) {
             Surface(
+              modifier = if (dialogPane != null) Modifier.padding(dialogPane) else Modifier,
               shape = RoundedCornerShape(20.dp),
               color = MaterialTheme.colorScheme.surface,
               tonalElevation = 6.dp,
@@ -141,6 +155,7 @@ fun MargentRoot(
             problem == AppViewModel.PairingProblem.InvalidCode
 
         MargentAlertDialog(
+          pane = dialogPane,
           onDismissRequest = { viewModel.dismissPairingProblem() },
           title = { Text(stringResource(R.string.pair_problem_title)) },
           text = {
@@ -207,6 +222,7 @@ fun MargentRoot(
 
       ui.identityChoice?.let { choice ->
         MargentAlertDialog(
+          pane = dialogPane,
           onDismissRequest = { viewModel.dismissIdentityChoice() },
           title = { Text(stringResource(R.string.pair_identity_title)) },
           text = { Text(stringResource(R.string.pair_identity_body, choice.previous.name)) },
@@ -237,6 +253,7 @@ fun MargentRoot(
           AppViewModel.Notice.StorageFailed -> stringResource(R.string.notice_storage)
         }
         MargentAlertDialog(
+          pane = dialogPane,
           onDismissRequest = { viewModel.dismissNotice() },
           title = { Text(title) },
           text = { Text(body) },

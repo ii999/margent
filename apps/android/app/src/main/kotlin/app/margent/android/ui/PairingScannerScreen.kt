@@ -97,6 +97,7 @@ fun PairingScannerScreen(
   onScan: (String) -> Unit,
   onCancel: () -> Unit,
   onOpenSettings: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val haptics = LocalHapticFeedback.current
@@ -153,6 +154,7 @@ fun PairingScannerScreen(
   val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
   Scaffold(
+    modifier = modifier,
     contentWindowInsets = safeInsets,
     snackbarHost = { SnackbarHost(messages) },
     topBar = {

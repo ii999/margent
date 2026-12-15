@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- On Android, swipe to turn pages, pull down to refresh the library and swipe between Appearance tabs. Update the paired desktop as well as the Android app to use page turns and pull-to-refresh.
+- On wide Android screens, tools open beside the library or document. On foldable devices, the controls and reading area stay on opposite sides of the hinge.
+- On Android and iOS, you can paste a pairing code in Computers without opening the camera.
 - Paired mobile devices can find the same computer after it changes Wi-Fi networks. To enable this for an existing pairing, turn on Automatic LAN discovery in Settings › Mobile on the computer.
 - Mobile access can use a local connection and an HTTPS domain together. A trusted domain on the local network also works.
 - Find searches original passages, reader notes and pinned AI explanations within a document or across the local library.

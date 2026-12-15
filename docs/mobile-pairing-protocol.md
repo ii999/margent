@@ -4,7 +4,9 @@ The desktop listener keeps its loopback address and launch cookie. The mobile li
 
 ## Automatic LAN discovery
 
-On a new installation, open **Settings › Mobile** and use the button to enable access and display a pairing code. Scan it once in Margent on your mobile device. Keep **Automatic LAN discovery** on to reconnect after changing Wi-Fi. Existing fixed addresses and domain-only installations retain their original settings. Enable discovery and apply the change on the desktop to start roaming with an existing pairing.
+On a new installation, open **Settings › Mobile** and use the button to enable access and display a pairing code. Scan the code in Margent on your mobile device, or copy the full code privately to that device and paste it on the welcome screen or in **Computers**. Both methods use the same single-use code.
+
+Keep **Automatic LAN discovery** on to reconnect after changing Wi-Fi. Existing fixed addresses and domain-only installations retain their original settings. Enable discovery and apply the change on the desktop to start roaming with an existing pairing.
 
 The desktop chooses a private IP on a Wi-Fi or Ethernet interface, preferring IPv4 over a stable IPv6 unique local address. Windows requires a private network profile for automatic access. On macOS, discovery follows eligible interfaces, including shared Wi-Fi with private IP addresses. Disable mobile access or select a fixed address when you do not want the service to follow you onto another network. The desktop never binds a wildcard address.
 
@@ -19,7 +21,7 @@ For local access, you can connect directly to the desktop’s IP address over HT
 1. Choose a hostname such as `books.example.com`. For LAN-only access, configure local DNS to resolve it to the desktop’s LAN address. No public DNS record or inbound Internet access is required for the connection. The phone must trust the certificate for that hostname.
 2. In **Settings › Mobile**, open **Network settings** and turn on **Use an HTTPS domain**. Enter the HTTPS address, for example `https://books.example.com`, without a port or path. Select an available local port and apply the change or turn on mobile access. The listener status confirms only that Margent opened the local port.
 3. Accept secure WebSocket connections on port 443 at `/mobile/tunnel`. Forward the upgrade request to the HTTP target shown in Margent, for example `http://127.0.0.1:48620`, keeping the path, original `Host` and `X-Margent-Port` headers. The proxy or connector that reaches this target must run on the desktop. Allow the upgrade without an interactive sign-in or browser challenge. Keep the desktop administration port private.
-4. Show a fresh pairing code and scan it on the phone. To verify LAN access, join the same network and open a book in Margent. For remote access, repeat the check on cellular data. An ordinary browser request to the mobile listener returns 404.
+4. Show a fresh pairing code and scan or paste it on the phone. To verify LAN access, join the same network and open a book in Margent. For remote access, repeat the check on cellular data. An ordinary browser request to the mobile listener returns 404.
 
 Keep **Automatic LAN discovery** on to use both paths. Turn it off to use the domain alone. To bind a fixed local IP, turn both options off and choose an address in the network settings. A working domain listener takes precedence when generating a code, so the code can also be used away from home. After pairing, phones prefer the LAN. Never post a pairing code or include it in diagnostic logs.
 

@@ -301,6 +301,11 @@ struct ComputersList: View {
                     Label(localized("desktops.pair"), systemImage: "qrcode.viewfinder")
                 }
                 .disabled(model.pairing)
+                PairingPasteButton(
+                    onPaste: { data in Task { await model.scanned(data) } },
+                    onMissingCode: { model.pairingProblem = .missingClipboardCode }
+                )
+                .accessibilityLabel(localized("scan.pasteCode"))
             } footer: {
                 Text(verbatim: localized("desktops.footer"))
             }

@@ -33,11 +33,24 @@ adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n app.margent.android/.MainActivity
 ```
 
-The scanner also provides a **Paste** button that reads a pairing JSON payload from the clipboard. Debug builds additionally accept a pairing payload directly on launch for emulator testing:
+To pair without a camera, open **Settings › Mobile** on the computer and show a code. Choose **Copy pairing code** on Windows or **Copy code** on the Mac. Transfer the complete text privately to your Android device and copy it there. Tap **Paste pairing code** on the welcome screen or in **Computers**. The scanner also offers **Paste**. The code works once and expires after two minutes.
+
+Debug builds also accept a pairing payload directly on launch for emulator testing:
 
 ```sh
 adb shell am start -S -n app.margent.android/.MainActivity --es pairing_code '<json>'
 ```
+
+## Gestures and foldable layouts
+
+The Android app handles window changes, toolbars and panels. The paired desktop serves the touch handlers for the library and document, so build and deploy the matching web core along with the APK.
+
+- Pull down from the top of the library to refresh. **More Tools › Refresh Library** remains available.
+- In **Pages**, swipe left to advance or right to go back. The page follows the drag using the selected transition. **None** turns on release. A tap on prose toggles the tools, and a long press selects text. Links, annotations and horizontally scrolling code keep their own gestures.
+- In **Appearance**, swipe between Reading, Text and Styles, or tap a tab. Font and color rows scroll independently.
+- Compact windows use bottom sheets. A flat window with space for a 300 dp panel and a 360 dp document opens tools alongside the live reader or library. Both panes share the same paper color across all four themes. Close the panel with **Done** or Back. A separating hinge places tools on the left in book posture or below the document in tabletop posture. The contents filter moves above the keyboard while typing in tabletop posture.
+
+For device checks, run `./gradlew connectedDebugAndroidTest` on an emulator. With a paired desktop, open a book on the cover display, unfold with Contents or Appearance open, then rotate in half-open posture. Check that the current passage remains visible, controls avoid the hinge and the contents filter stays usable with the keyboard open. The web gesture tests run from the repository root with `pnpm --filter @margent/web exec playwright test android-interactions.spec.ts mobile-small-screen.spec.ts --browser chromium`.
 
 ## What the shell does
 

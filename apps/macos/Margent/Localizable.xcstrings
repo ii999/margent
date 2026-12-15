@@ -92,13 +92,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan to pair"
+            "value": "Scan or paste the code"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫码配对"
+            "value": "扫码或粘贴配对码"
           }
         }
       }
@@ -5790,13 +5790,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Margent on your mobile device and scan a code to read this Mac’s library."
+            "value": "Scan or paste a pairing code in Margent on your mobile device to read this Mac’s library."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在移动端打开 Margent，扫描配对码，即可阅读这台 Mac 上的书籍和文档。"
+            "value": "在移动端打开 Margent，扫描或粘贴配对码，即可阅读这台 Mac 上的书籍和文档。"
           }
         }
       }
