@@ -191,8 +191,10 @@ test("Android keeps titles beside covers on a short tabletop shelf and below the
   };
   await expect.poll(async () => (await layout()).beside).toBe(true);
   expect((await layout()).bottom).toBeLessThan(330 - 72);
+  expect(await cover.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await page.setViewportSize({ width: 320, height: 780 });
   await expect.poll(async () => (await layout()).below).toBe(true);
+  await expect(cover.getByText("A fixed chapter")).toBeVisible();
 });
 
 test("Android pull to refresh requires a deliberate single-finger pull from the top", async ({

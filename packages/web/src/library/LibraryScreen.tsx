@@ -1646,16 +1646,15 @@ function SourceCard({
   const gridStyle = GRID_CARD_STYLE[size];
   const listStyle = LIST_ROW_STYLE[size];
   const isList = layout === "list";
+  const coverClass = cn(
+    "source-cover relative aspect-[2/3] overflow-hidden",
+    isList
+      ? `${listStyle.cover} shrink-0 rounded-[3px_6px_6px_3px]`
+      : "w-full rounded-[4px_9px_9px_4px]",
+  );
 
   const coverArt = showCoverImage ? (
-    <div
-      className={cn(
-        "source-cover relative aspect-[2/3] overflow-hidden bg-chrome",
-        isList
-          ? `${listStyle.cover} shrink-0 rounded-[3px_6px_6px_3px]`
-          : "w-full rounded-[4px_9px_9px_4px]",
-      )}
-    >
+    <div className={cn(coverClass, "bg-chrome")}>
       <img
         src={coverSrc}
         alt=""
@@ -1688,40 +1687,37 @@ function SourceCard({
       )}
       <span className="source-cover-sheen pointer-events-none absolute inset-0" />
     </div>
-  ) : isList ? (
-    <div
-      aria-hidden="true"
-      className={cn(
-        "source-cover relative flex aspect-[2/3] shrink-0 flex-col justify-between overflow-hidden rounded-[3px_6px_6px_3px] p-1.5",
-        listStyle.cover,
-      )}
-      style={{
-        background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
-      }}
-    >
-      <span className="mt-1 block h-px w-3/4 bg-white/45" />
-      <span className="mb-1 block h-px w-1/2 bg-white/30" />
-      <span
-        className="source-cover-sheen pointer-events-none absolute inset-0"
-        aria-hidden="true"
-      />
-    </div>
   ) : (
     <div
       aria-hidden="true"
-      className={cn(
-        "source-cover relative flex aspect-[2/3] w-full flex-col justify-between overflow-hidden rounded-[4px_9px_9px_4px] font-serif text-white/95",
-        gridStyle.fallbackPadding,
-      )}
+      className={coverClass}
       style={{
         background: `linear-gradient(155deg, color-mix(in oklab, ${coverColor(source.id)} 86%, white) 0%, ${coverColor(source.id)} 58%, color-mix(in oklab, ${coverColor(source.id)} 78%, black) 100%)`,
       }}
     >
-      <div className="min-w-0">
-        <span className={gridStyle.fallbackTitle}>{source.title}</span>
-        <span className={gridStyle.fallbackRule} />
+      <div
+        className={cn(
+          "source-cover-lines h-full flex-col justify-between p-1.5",
+          isList ? "flex" : "hidden",
+        )}
+      >
+        <span className="mt-1 block h-px w-3/4 bg-white/45" />
+        <span className="mb-1 block h-px w-1/2 bg-white/30" />
       </div>
-      {subtitle && <span className={gridStyle.fallbackAuthor}>{subtitle}</span>}
+      {!isList && (
+        <div
+          className={cn(
+            "source-cover-type flex h-full flex-col justify-between font-serif text-white/95",
+            gridStyle.fallbackPadding,
+          )}
+        >
+          <div className="min-w-0">
+            <span className={gridStyle.fallbackTitle}>{source.title}</span>
+            <span className={gridStyle.fallbackRule} />
+          </div>
+          {subtitle && <span className={gridStyle.fallbackAuthor}>{subtitle}</span>}
+        </div>
+      )}
       <span
         className="source-cover-sheen pointer-events-none absolute inset-0"
         aria-hidden="true"

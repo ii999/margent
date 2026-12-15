@@ -2596,6 +2596,14 @@ body {
     width: var(--shelf-cover-width);
   }
 
+  :root[data-android-client] .source-cover-lines {
+    display: flex;
+  }
+
+  :root[data-android-client] .source-cover-type {
+    display: none;
+  }
+
   :root[data-android-client] .source-card:not(.source-row) > :last-child {
     flex: 1;
     min-width: 0;

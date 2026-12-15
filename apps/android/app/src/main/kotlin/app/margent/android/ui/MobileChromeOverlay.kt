@@ -140,7 +140,7 @@ internal fun MobileChromeOverlay(
   val inline = panes.tools != null
   val chromeVisible = chrome != null && !chrome.overlayOpen && (inline || state.activeSheet == null)
   val defaultSheet = when {
-    !panes.separated -> null
+    !panes.separated || !chromeVisible -> null
     chrome is MobileChromeState.Library -> ActiveChromeSheet.LibraryDisplay
     chrome is MobileChromeState.Reader -> ActiveChromeSheet.Index
     else -> null
