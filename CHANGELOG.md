@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- iOS and Android save books automatically for offline reading, including after restarting the app. The phone syncs your place and restores computer tools when it reconnects. Update the desktop and phone together to enable offline storage.
 - The iOS application adapts to iPhone Duo. Its library and reading tools use the space beside or above the page on both displays, and the search field and page controls stay clear of the crease while the display is partly folded.
 - On Android, swipe to turn pages, pull down to refresh the library and swipe between Appearance tabs. Update the paired desktop as well as the Android app to use page turns and pull-to-refresh.
 - On wide Android screens, tools open beside the library or document. On foldable devices, the controls and reading area stay on opposite sides of the hinge.

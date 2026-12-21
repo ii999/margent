@@ -1452,13 +1452,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep Margent running. With automatic discovery on, paired devices can reconnect when you change networks."
+            "value" : "You can read saved books offline. Reading positions sync when Margent reconnects to your computer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请保持电脑上的 Margent 运行。开启局域网自动发现后，换网时已配对的设备可自动重连。"
+            "value" : "已缓存的书可以离线阅读。重新连接电脑后，阅读进度会自动同步。"
           }
         }
       }
@@ -1486,13 +1486,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This removes “%@” from this device. You’ll need a new code to reconnect. You can also remove this device in Mobile settings on the computer."
+            "value" : "Forgetting “%@” removes its saved books and any unsynced reading positions from this device. You’ll need a new code to reconnect."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将从此设备移除「%@」。再次连接需要重新配对。你也可以在电脑的「移动端」设置中移除此设备。"
+            "value" : "忘记「%@」会从此设备移除这台电脑的缓存书籍和未同步的阅读进度。再次连接需要重新配对。"
           }
         }
       }
@@ -2404,13 +2404,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connecting to “%@”…"
+            "value" : "Connecting to “%@”"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在连接“%@”…"
+            "value" : "正在连接“%@”"
           }
         }
       }
@@ -3050,13 +3050,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pair your computer to read its books and documents on this device."
+            "value" : "Pair your computer to read here. Margent saves books on this device for offline reading."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "与电脑配对，在这里阅读电脑上的书籍和文档。"
+            "value" : "与电脑配对后，Margent 会自动缓存书籍，方便你离线阅读。"
           }
         }
       }

@@ -9,6 +9,7 @@ export * from "./measurement.js";
 export * from "./memory.js";
 export * from "./routes.js";
 export * from "./search.js";
+export * from "./reading-matches.js";
 export * from "./rules.js";
 export * from "./selection-kind.js";
 export * from "./settings.js";

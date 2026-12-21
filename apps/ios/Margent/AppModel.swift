@@ -62,8 +62,7 @@ final class AppModel {
         }
     }
 
-    /// Opens the desktop the reader used last, or the first one paired, after an authenticated
-    /// check. A cold start never shows library content before that check passes.
+    /// Reopen the last paired computer, including its saved reading copy during an outage.
     func restore() {
         guard session == nil, !leaving else { return }
         let last = ReaderPlace.lastDesktop.flatMap { pin in desktops.first(where: { $0.pin == pin }) }
@@ -121,7 +120,13 @@ final class AppModel {
 
     private func handleRevoked(_ revoked: ReaderSession) {
         let desktop = revoked.desktop
-        try? PairedDesktops.remove(pin: desktop.pin)
+        do {
+            try PairedDesktops.remove(pin: desktop.pin)
+        } catch {
+            if session === revoked { session = nil }
+            notice = .storageFailed
+            return
+        }
         reloadDesktops()
         notice = .revoked(name: desktop.name)
         guard session === revoked else { return }

@@ -6,6 +6,8 @@
 import { EVENTS_PATH, type ServerMessage, type ClientMessage } from "@margent/protocol";
 import { call, clientId } from "./api.js";
 import { LayerSession } from "./layer-session.js";
+import { cachedLaunch, setOffline } from "./mobile-cache.js";
+import { readingLibrary } from "./reading-library.js";
 import { mobileHost } from "./shell.js";
 
 type EventSocket = Pick<WebSocket, "readyState" | "send" | "close" | "addEventListener">;
@@ -26,6 +28,11 @@ const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000];
 export class Connection {
   readonly mobileHost = mobileHost();
   #generation = 0;
+  #offline = cachedLaunch;
+
+  get offline(): boolean {
+    return this.#offline;
+  }
   #heartbeat = 0;
   #socket: EventSocket | undefined;
   #reconnectTimer = 0;
@@ -64,14 +71,27 @@ export class Connection {
     if (this.#socket === undefined) this.#open();
   }
 
+  /** The operating system reports a route again. Only a verified heartbeat can restore tools. */
+  resume(): void {
+    if (!this.#offline || this.#socket) return;
+    window.clearTimeout(this.#reconnectTimer);
+    this.#attempt = 0;
+    this.#open();
+  }
+
   disconnect(): void {
+    this.stop();
+    this.#setState("disconnected");
+  }
+
+  /** Stop callbacks during unmount without reporting a service outage. */
+  stop(): void {
     this.#generation++;
     window.clearInterval(this.#heartbeat);
     window.clearTimeout(this.#reconnectTimer);
     const socket = this.#socket;
     this.#socket = undefined;
     socket?.close();
-    this.#setState("disconnected");
   }
 
   get state(): ConnectionState {
@@ -84,7 +104,7 @@ export class Connection {
    * disconnected.
    */
   get reconnections(): number {
-    return Math.max(0, this.#connections - 1);
+    return Math.max(0, this.#connections - (cachedLaunch ? 0 : 1));
   }
 
   onMessage(listener: Listener): () => void {
@@ -114,7 +134,6 @@ export class Connection {
   }
 
   #retry(): void {
-    if (this.#state === "connected") void this.mobileHost?.postMessage("offline");
     this.disconnect();
     const delay =
       RECONNECT_DELAYS_MS[Math.min(this.#attempt++, RECONNECT_DELAYS_MS.length - 1)] ?? 5000;
@@ -131,6 +150,7 @@ export class Connection {
       ? window.margentOpenEventSocket(url)
       : new WebSocket(new URL(url.href.replace(/^http/, "ws")));
     this.#socket = socket;
+    let hello: Extract<ServerMessage, { type: "hello" }> | undefined;
     let live = false;
     let deadline = performance.now() + 10_000;
     if (this.mobileHost) {
@@ -147,22 +167,20 @@ export class Connection {
         return;
       }
       if (message.type === "hello") {
-        this.#connections += 1;
-        if (this.mobileHost) this.send({ type: "ping", id: "reader" });
-        else {
-          this.#attempt = 0;
-          this.#setState("connected");
-          for (const layer of this.#layers.values()) layer.subscribe();
+        if (this.mobileHost) {
+          hello = message;
+          this.send({ type: "ping", id: "reader" });
+          return;
         }
+        this.#connected();
       }
       if (this.mobileHost && message.type === "pong" && message.id === "reader") {
         deadline = performance.now() + 3000;
-        if (!live) {
+        if (!live && hello) {
           live = true;
-          this.#attempt = 0;
-          this.#setState("connected");
-          for (const layer of this.#layers.values()) layer.subscribe();
+          this.#connected();
           void this.mobileHost.postMessage("live");
+          for (const listener of this.#listeners) listener(hello);
         }
       }
       if (
@@ -170,8 +188,15 @@ export class Connection {
         message.type === "layerTransactions" ||
         message.type === "layerTransaction"
       ) {
-        for (const layer of this.#layers.values()) layer.receive(message);
+        const sourceId =
+          message.type === "layerSnapshot" ? message.snapshot.sourceId : message.sourceId;
+        const layer = this.#layers.get(sourceId);
+        const previous = layer?.snapshot;
+        layer?.receive(message);
+        if (layer?.snapshot && layer.snapshot !== previous)
+          readingLibrary.saveLayer(layer.snapshot);
       }
+      if (message.type === "sourceRemoved") void readingLibrary.remove(message.sourceId);
       for (const listener of this.#listeners) {
         listener(message);
       }
@@ -179,10 +204,17 @@ export class Connection {
     socket.addEventListener("close", (event) => {
       if (this.#socket !== socket) return;
       if (this.mobileHost && event.code === 4001) {
-        this.disconnect();
+        this.#retry();
         void this.mobileHost.postMessage("revoked");
       } else this.#retry();
     });
+  }
+
+  #connected(): void {
+    this.#connections++;
+    this.#attempt = 0;
+    this.#setState("connected");
+    for (const layer of this.#layers.values()) layer.subscribe();
   }
 
   #setState(state: ConnectionState): void {
@@ -190,6 +222,13 @@ export class Connection {
       return;
     }
     this.#state = state;
+    if (this.mobileHost && state !== "connecting") {
+      const offline = state === "disconnected";
+      if (offline && !this.#offline) void this.mobileHost.postMessage("offline");
+      this.#offline = offline;
+      setOffline(offline);
+      readingLibrary.connected(!offline);
+    }
     for (const listener of this.#stateListeners) {
       listener(state);
     }

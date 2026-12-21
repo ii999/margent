@@ -13,7 +13,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     enum Phase: Equatable {
         /// Checking the enrollment before the first load.
         case checking
-        /// The web view is loading and stays hidden until its event stream is live.
+        /// The view stays hidden until the live stream or a saved reader is ready.
         case loading
         case live
         /// The desktop did not answer; the session retries on its own.
@@ -55,6 +55,9 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     @ObservationIgnored var onShowComputers: (() -> Void)?
 
     @ObservationIgnored var onVerified: ((PairedDesktop) -> PairedDesktop)?
+    @ObservationIgnored private let cache: ReadingCache
+    @ObservationIgnored private var useSavedReader = true
+    @ObservationIgnored private var readerReady = false
     @ObservationIgnored private var connection: PinnedConnection
     @ObservationIgnored private var checkingRoutes = false
     private(set) var findingDesktop = false
@@ -71,6 +74,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
 
     init(desktop: PairedDesktop) {
         self.desktop = desktop
+        cache = ReadingCache(pin: desktop.pin, deviceID: desktop.deviceID)
         connection = PinnedConnection(endpoint: desktop.endpoint, pin: desktop.pin)
         super.init()
     }
@@ -152,13 +156,24 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     }
 
     private func checkBeforeLoad() async {
+        // Give a reachable desktop a short head start for a fresh web core. Discovery and
+        // domain failover can continue while the saved page is already usable.
+        let saved = useSavedReader && webView == nil
+        let canRestore = Task { [cache] in saved ? await cache.canRestore() : false }
+        let fallback = Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            guard await canRestore.value, !retired, !Task.isCancelled, phase == .checking, webView == nil else { return }
+            await load(cached: true)
+        }
+        defer { fallback.cancel() }
         while !retired && !Task.isCancelled {
             let result = await reconnect()
             guard !retired, !Task.isCancelled else { return }
             switch result {
             case .ready:
                 localNetworkDenied = false
-                if webView == nil { await load() } else if phase != .live { phase = .loading }
+                if phase != .loading && webView == nil { await load(cached: false) }
+                else if phase != .live { phase = .loading }
                 return
             case .revoked:
                 revoke()
@@ -171,7 +186,11 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                 phase = .identityChanged
                 webView?.isHidden = true
             case .unreachable(let code):
-                guard webView == nil else { return }
+                guard webView == nil, phase != .loading else { return }
+                if await canRestore.value, !retired, !Task.isCancelled, phase == .checking {
+                    await load(cached: true)
+                    return
+                }
                 phase = .unreachable
                 checkLocalNetwork(after: code)
             }
@@ -181,9 +200,12 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         }
     }
 
-    private func load() async {
+    private func load(cached: Bool) async {
         phase = .loading
-        let transport = ReaderTransport(connection: connection, credential: desktop.credential) { [weak self] in
+        streamOffline = cached
+        let transport = ReaderTransport(
+            connection: connection, credential: desktop.credential, cache: cache, online: !cached
+        ) { [weak self] in
             self?.revoke()
         }
         let configuration = WKWebViewConfiguration()
@@ -191,6 +213,12 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         configuration.setURLSchemeHandler(transport, forURLScheme: ReaderTransport.scheme)
         let content = configuration.userContentController
         content.addScriptMessageHandler(transport, contentWorld: .page, name: "readerSocket")
+        content.addScriptMessageHandler(transport, contentWorld: .page, name: "margentReadingCache")
+        if cached {
+            content.addUserScript(WKUserScript(
+                source: "window.__margentOffline = true;",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentConnection")
         if #available(iOS 26.0, *) {
             content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentIOS")
@@ -213,7 +241,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
             phase = .failed
             return
         }
-        guard !retired else { return }
+        guard !retired, phase == .loading, webView == nil else { return }
         content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(rules)
 
@@ -239,7 +267,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         view.load(URLRequest(url: address.url!))
         startupTask?.cancel()
         startupTask = Task {
-            try? await Task.sleep(for: Self.startupBound)
+            try? await Task.sleep(for: cached ? .seconds(6) : Self.startupBound)
             guard !Task.isCancelled, !retired, phase == .loading else { return }
             reload(after: .unreachable)
         }
@@ -247,6 +275,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
 
     /// Discards the web view and starts again from the enrollment check.
     private func reload(after next: Phase) {
+        useSavedReader = phase == .live || !streamOffline
         tearDownWebView()
         phase = next
         start()
@@ -291,6 +320,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     }
 
     private func tearDownWebView() {
+        readerReady = false
         startupTask?.cancel()
         chromeAutoHideTask?.cancel()
         chromeAutoHideTask = nil
@@ -388,18 +418,20 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         switch message.body as? String {
         case "authorize":
             Task { replyHandler(await authorize(), nil) }
+        case "cached":
+            readerReady = true
+            if let transport { Task { await transport.commitReader() } }
+            if streamOffline { revealReader() }
+            replyHandler(true, nil)
         case "live":
             streamOffline = false
-            startupTask?.cancel()
-            phase = .live
-            // A value that arrived while the page was loading found no web core to receive it.
-            sendBarsReserved()
-            pageColor = webView.themeColor
-            webView.isHidden = false
+            transport?.online = true
+            revealReader()
             replyHandler(true, nil)
         case "offline":
             streamOffline = true
-            // The web core shows its reconnecting notice over the retained passage.
+            transport?.online = false
+            if readerReady { revealReader() }
             replyHandler(true, nil)
         case "revoked":
             replyHandler(false, nil)
@@ -412,6 +444,15 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         }
     }
 
+    private func revealReader() {
+        guard phase == .loading, let webView else { return }
+        startupTask?.cancel()
+        phase = .live
+        sendBarsReserved()
+        pageColor = webView.themeColor
+        webView.isHidden = false
+    }
+
     /// Runs before each event-stream attempt. A WebSocket upgrade failure cannot tell the web
     /// core that the desktop answered 401, so the shell checks the enrollment over HTTPS.
     private func authorize() async -> Bool {
@@ -420,6 +461,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         guard !retired else { return false }
         switch result {
         case .ready:
+            transport?.online = true
             localNetworkDenied = false
             if phase != .live && phase != .loading { phase = .loading }
             return UIApplication.shared.applicationState != .background

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../compon
 import { GlassPill } from "../components/ui/glass.js";
 import { call } from "../api.js";
 import { navigate } from "../App.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import {
@@ -540,10 +541,12 @@ function FormerPassage({
   onOpen: () => void;
 }) {
   const t = useT();
+  const offline = useOffline();
   const [passage, setPassage] = useState<
     { versionId: string; date?: number; text: string; current: boolean } | null | undefined
   >();
   useEffect(() => {
+    if (offline) return;
     const request = { cancelled: false };
     void (async () => {
       try {
@@ -575,7 +578,7 @@ function FormerPassage({
     return () => {
       request.cancelled = true;
     };
-  }, [sourceId, anchor.blockId]);
+  }, [sourceId, anchor.blockId, offline]);
   if (passage === undefined) return null;
   if (passage === null) return <p className="former-passage">{t("patch.formerUnavailable")}</p>;
   const start = passage.text.indexOf(anchor.quote);
@@ -600,6 +603,7 @@ function FormerPassage({
           variant="ghost"
           size="sm"
           className="mt-1 rounded-full"
+          disabled={offline}
           onClick={() => {
             onOpen();
             navigate({

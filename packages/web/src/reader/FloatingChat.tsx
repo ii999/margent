@@ -4,6 +4,7 @@ import { ArrowLeftIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { GlassSurface } from "../components/ui/glass.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
@@ -51,6 +52,7 @@ export function FloatingChat({
   readonly onOpenEntry: (entry: ConversationSummary) => Promise<void>;
 }) {
   const t = useT();
+  const offline = useOffline();
   const compact = useCompactLayout();
   const mobileChrome = shell.usesIOSChrome;
 
@@ -116,6 +118,7 @@ export function FloatingChat({
                   size="sm"
                   variant="prominent"
                   className="h-7 rounded-full px-2.5 text-[12px]"
+                  disabled={offline}
                   onClick={onNewChat}
                 >
                   <MessageSquarePlusIcon className="size-3.5" />
@@ -147,6 +150,7 @@ export function FloatingChat({
                 closesOnSend
                 label={t("chat.question")}
                 placeholder={t("chat.questionPlaceholder")}
+                disabled={offline}
                 send={onStartGlobalChat}
               />
             ) : activeChat !== undefined ? (
@@ -189,6 +193,7 @@ export function FloatingChat({
                     <button
                       type="button"
                       className="chat-list-item rounded-[10px] border border-transparent px-3 py-2.5 text-left transition-colors hover:border-line hover:bg-surface"
+                      disabled={offline}
                       key={entry.id}
                       onClick={() => {
                         void onOpenEntry(entry);

@@ -163,6 +163,7 @@ internal fun MobileChromeOverlay(
       is MobileChromeState.Library -> {
         LibraryChromeOverlay(
           session = session,
+          offline = state.streamOffline,
           library = chrome.state,
           preferences = prefs,
           accentColor = accentColor,
@@ -175,6 +176,7 @@ internal fun MobileChromeOverlay(
       is MobileChromeState.Reader -> {
         ReaderChromeOverlay(
           session = session,
+          offline = state.streamOffline,
           reader = chrome.state,
           preferences = prefs,
           accentColor = accentColor,
@@ -246,6 +248,7 @@ internal fun MobileChromeOverlay(
 @Composable
 private fun LibraryChromeOverlay(
   session: ReaderSession,
+  offline: Boolean,
   library: MobileLibraryChromeState,
   preferences: MobilePreferences,
   accentColor: Color,
@@ -422,6 +425,7 @@ private fun LibraryChromeOverlay(
                     )
                   }
                   DropdownMenuItem(
+                    enabled = !offline,
                     text = { Text(stringResource(R.string.mobile_refresh_library)) },
                     leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
                     onClick = {
@@ -455,6 +459,7 @@ private fun LibraryChromeOverlay(
             fill = accentColor,
             foreground = preferences.accent.foregroundFor(accentColor),
             size = 48.dp,
+            enabled = !offline,
             label = stringResource(R.string.mobile_import_web_page),
             icon = Icons.Outlined.Add,
             onClick = {
@@ -585,6 +590,7 @@ private fun LibraryChromeOverlay(
 @Composable
 private fun ReaderChromeOverlay(
   session: ReaderSession,
+  offline: Boolean,
   reader: MobileReaderChromeState,
   preferences: MobilePreferences,
   accentColor: Color,
@@ -766,6 +772,7 @@ private fun ReaderChromeOverlay(
 
           if (showChat) {
             ChromeToolIconButton(
+              enabled = !offline,
               icon = if (reader.chatOpen) Icons.Filled.ChatBubble else Icons.AutoMirrored.Outlined.Chat,
               label = stringResource(R.string.toolbar_chat),
               tint = if (reader.chatOpen) accentColor else theme.inkColor,
@@ -819,6 +826,7 @@ private fun ReaderChromeOverlay(
               }
               if (!reader.readOnly && !showChat) {
                 DropdownMenuItem(
+                  enabled = !offline,
                   text = { Text(stringResource(R.string.toolbar_chat)) },
                   leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
                   onClick = {
@@ -920,12 +928,12 @@ private fun ReaderChromeOverlay(
                   rulesBase
                 }
                 DropdownMenuItem(
-                  text = { Text(rulesLabel, color = theme.inkColor) },
+                  enabled = !offline,
+                  text = { Text(rulesLabel) },
                   leadingIcon = {
                     Icon(
                       imageVector = Icons.Outlined.Tune,
                       contentDescription = null,
-                      tint = theme.secondaryInkColor,
                     )
                   },
                   onClick = {
@@ -942,12 +950,12 @@ private fun ReaderChromeOverlay(
               }
 
               DropdownMenuItem(
-                text = { Text(stringResource(R.string.toolbar_versions), color = theme.inkColor) },
+                enabled = !offline,
+                text = { Text(stringResource(R.string.toolbar_versions)) },
                 leadingIcon = {
                   Icon(
                     imageVector = Icons.Outlined.History,
                     contentDescription = null,
-                    tint = theme.secondaryInkColor,
                   )
                 },
                 onClick = {
@@ -1314,6 +1322,7 @@ internal fun GlassCircleButton(
 
 @Composable
 private fun ProminentCircleButton(
+  enabled: Boolean,
   fill: Color,
   foreground: Color,
   size: Dp,
@@ -1337,14 +1346,15 @@ private fun ProminentCircleButton(
         scaleY = scale
       },
     shape = CircleShape,
-    color = fill,
-    shadowElevation = 3.dp,
+    color = if (enabled) fill else fill.copy(alpha = 0.35f),
+    shadowElevation = if (enabled) 3.dp else 0.dp,
   ) {
     Box(
       modifier = Modifier
         .fillMaxSize()
         .semantics { contentDescription = label }
         .clickable(
+          enabled = enabled,
           interactionSource = interactionSource,
           indication = androidx.compose.material3.ripple(),
           role = Role.Button,

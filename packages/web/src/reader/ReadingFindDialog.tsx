@@ -1,7 +1,7 @@
 import type { ReadingSearchHit } from "@margent/protocol";
 import { XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { call } from "../api.js";
+import { readingLibrary } from "../reading-library.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
@@ -92,7 +92,7 @@ export function ReadingFindDialog({
       <div className="find-dialog-header z-10 grid shrink-0 gap-2.5 border-b border-line bg-surface px-4 py-3.5">
         <div className="flex items-center justify-between">
           <h2 id={titleId} className="m-0 text-sm font-semibold">
-            {t(scope.sourceId ? "find.book" : "find.library")}
+            {t(connection.offline ? "find.cached" : scope.sourceId ? "find.book" : "find.library")}
           </h2>
           <Button
             variant="ghost"
@@ -133,7 +133,7 @@ export function ReadingFindDialog({
         <div ref={results}>
           {needle !== "" && (
             <FindResults
-              key={JSON.stringify([needle, revision])}
+              key={JSON.stringify([needle, revision, connection.offline])}
               scope={scope}
               query={needle}
               onChoose={onChoose}
@@ -163,9 +163,7 @@ function FindResults({
     const controller = new AbortController();
     const load = async () => {
       try {
-        const page = await call(
-          "searchReading",
-          {},
+        const page = await readingLibrary.search(
           {
             query,
             offset: request.offset,

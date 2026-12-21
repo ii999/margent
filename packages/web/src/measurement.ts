@@ -11,6 +11,7 @@ import {
   type ListingState,
   type MeasurementEvent,
 } from "@margent/protocol";
+import { isOffline } from "./mobile-cache.js";
 import { call, ServiceError } from "./api.js";
 import { margent, shell } from "./shell.js";
 import type { Connection } from "./connection.js";
@@ -133,6 +134,7 @@ export class MeasurementQueue {
   flush(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    if (isOffline()) return Promise.resolve();
     this.#draining ??= this.#drain().finally(() => {
       this.#draining = undefined;
     });

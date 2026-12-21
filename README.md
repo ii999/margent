@@ -6,6 +6,8 @@ The product consists of a desktop application, which holds the library and runs 
 
 Pair a phone once and enable [automatic LAN discovery](docs/mobile-pairing-protocol.md#automatic-lan-discovery) to reconnect after changing Wi-Fi. You can also use a fixed local IP or configure an [HTTPS domain](docs/mobile-pairing-protocol.md#https-domain-setup) for local or remote access.
 
+On iOS and Android, Margent automatically saves books you open and the five most recent additions to the library. You can reopen saved books, follow links inside them, search their text and change the appearance while the computer is unavailable. The phone syncs reading positions and restores the connected tools when the computer returns. [Offline reading](docs/mobile-pairing-protocol.md#offline-reading) describes what stays on the device.
+
 ## Repository contents
 
 The repository is a pnpm workspace. [Implementation plan](docs/implementation-plan.md#repository-layout) describes what each package owns.

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlassInset, GlassSurface } from "../components/ui/glass.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import { cn } from "../lib/utils.js";
 import {
@@ -75,6 +76,7 @@ export function CommandPalette({
   readonly onBackToLibrary: () => void;
 }) {
   const t = useT();
+  const offline = useOffline();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -137,15 +139,19 @@ export function CommandPalette({
             },
           ]
         : []),
-      {
-        id: "tool-versions",
-        section: "tools",
-        label: t("versions.menu"),
-        icon: <HistoryIcon className="size-4 text-ink2" />,
-        run: () => {
-          onOpenFolio("versions");
-        },
-      },
+      ...(!offline
+        ? [
+            {
+              id: "tool-versions",
+              section: "tools" as const,
+              label: t("versions.menu"),
+              icon: <HistoryIcon className="size-4 text-ink2" />,
+              run: () => {
+                onOpenFolio("versions");
+              },
+            },
+          ]
+        : []),
       {
         id: "tool-library",
         section: "tools",
@@ -263,6 +269,7 @@ export function CommandPalette({
   }, [
     t,
     readOnly,
+    offline,
     preferences.theme,
     preferences.accent,
     preferences.agentColor,

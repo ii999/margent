@@ -2,6 +2,7 @@ import { useState, type SyntheticEvent } from "react";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 
 interface Props {
@@ -16,11 +17,12 @@ export function AddressDialog({
   onImport,
 }: Props & { onImport: (url: string) => void }) {
   const t = useT();
+  const offline = useOffline();
   const [url, setUrl] = useState("");
   const submit = (event: SyntheticEvent): void => {
     event.preventDefault();
     const trimmed = url.trim();
-    if (trimmed !== "") {
+    if (!offline && trimmed !== "") {
       onImport(trimmed);
       setUrl("");
     }
@@ -41,7 +43,7 @@ export function AddressDialog({
             }}
           />
           <div className="flex justify-end">
-            <Button type="submit" disabled={url.trim() === ""}>
+            <Button type="submit" disabled={offline || url.trim() === ""}>
               {t("import.action")}
             </Button>
           </div>

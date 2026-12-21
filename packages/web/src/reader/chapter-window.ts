@@ -1,6 +1,8 @@
 import type { Chapter, SourceVersion } from "@margent/document";
 import type { DocumentResponse } from "@margent/protocol";
-import { call, isSourceRemoved } from "../api.js";
+import { isSourceRemoved } from "../api.js";
+import { OfflineError } from "../mobile-cache.js";
+import { readingLibrary } from "../reading-library.js";
 
 /** One version's chapter requests. Reading, previews, and prefetches share requests and a small cache. */
 export class ChapterWindow {
@@ -33,19 +35,9 @@ export class ChapterWindow {
     }
     const pending = this.#requests.get(id);
     if (pending !== undefined) return pending;
-    const {
-      source: { id: sourceId },
-      versionId,
-    } = this.outline;
-    const request = (
-      this.earlier
-        ? call("versionChapter", { sourceId, chapterId: id, versionId }, null)
-        : call("chapter", { sourceId, chapterId: id }, null)
-    )
-      .then((response) => {
-        if (response?.versionId !== versionId || response.chapter.id !== id)
-          throw new Error("The requested chapter belongs to a different source version.");
-        const chapter = response.chapter;
+    const request = readingLibrary
+      .chapter(this.outline, id, this.earlier)
+      .then((chapter) => {
         this.#bodies.set(id, chapter);
         if (this.#active) this.received(id);
         if (this.#bodies.size > 8) {
@@ -81,7 +73,10 @@ export class ChapterWindow {
           if (this.#active && this.#center === id) this.#publish();
         },
         (error: unknown) => {
-          if (isSourceRemoved(error) || (this.#active && this.#target === id))
+          if (
+            isSourceRemoved(error) ||
+            (this.#active && this.#target === id && !(error instanceof OfflineError))
+          )
             this.failed(neighbor, error);
         },
       );

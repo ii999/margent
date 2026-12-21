@@ -9,7 +9,8 @@ import type { ReadingSearchHit } from "@margent/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
 import { Connection, type ConnectionState } from "./connection.js";
-import { ConnectionNotice } from "./ConnectionNotice.js";
+import { MobileConnectionNotice, OfflineContext } from "./ConnectionNotice.js";
+import { mobileCache } from "./mobile-cache.js";
 import { defaultLanguage, translator, TranslatorProvider } from "./i18n/i18n.js";
 import { LibraryScreen, type LibraryPlace } from "./library/LibraryScreen.js";
 import { measurements, MeasurementSession } from "./measurement.js";
@@ -76,6 +77,7 @@ export interface AppContext {
   readonly clearFindTarget: () => void;
   readonly connection: Connection;
   readonly connectionState: ConnectionState;
+  readonly offline: boolean;
   readonly preferences: Preferences;
   readonly setPreferences: (preferences: Preferences) => void;
   /** A message that the library screen shows until the reader dismisses it or opens a source. */
@@ -162,13 +164,20 @@ export function App() {
       connection.disconnect();
       if (!document.hidden) connection.connect();
     };
-    if (connection.mobileHost) document.addEventListener("visibilitychange", visibilityChanged);
+    const online = () => {
+      if (!document.hidden && connection.offline) connection.resume();
+    };
+    if (connection.mobileHost) {
+      document.addEventListener("visibilitychange", visibilityChanged);
+      window.addEventListener("online", online);
+    }
     connection.connect();
     return () => {
       document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("online", online);
       unsubscribe();
       unfollow();
-      connection.disconnect();
+      connection.stop();
     };
   }, [connection]);
 
@@ -186,6 +195,10 @@ export function App() {
       window.removeEventListener("hashchange", update);
     };
   }, []);
+
+  useEffect(() => {
+    if (mobileCache && preferences !== undefined) void connection.mobileHost?.postMessage("cached");
+  }, [connection, preferences !== undefined]);
 
   useEffect(() => {
     window.margent = margent;
@@ -240,6 +253,7 @@ export function App() {
     clearFindTarget,
     connection,
     connectionState,
+    offline: connection.offline,
     preferences,
     setPreferences,
     notice,
@@ -247,63 +261,58 @@ export function App() {
   };
   return (
     <TranslatorProvider value={t}>
-      {connection.mobileHost && connectionState !== "connected" && (
-        <div
-          className={
-            shell.usesIOSChrome
-              ? "pointer-events-none fixed inset-x-4 bottom-[max(4.5rem,calc(var(--safe-area-bottom)+3.75rem))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
-              : "pointer-events-none fixed inset-x-4 bottom-[max(1rem,var(--safe-area-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)]"
-          }
-        >
-          <ConnectionNotice state={connectionState} />
-        </div>
-      )}
-      {shell.usesWindowsChrome && <OverlayScrollbars />}
-      {route.screen === "library" ? (
-        <LibraryScreen app={context} place={libraryPlace} />
-      ) : (
-        <SourceReader
-          key={route.sourceId}
-          app={context}
-          route={route}
-          {...(update.update?.sourceId === route.sourceId && route.versionId === undefined
-            ? { update: update.update }
-            : {})}
-          generation={update.generation}
-          onUpdated={(next) => {
-            setUpdate(({ generation }) => ({ generation: generation + 1, update: next }));
-          }}
-          onDismissUpdate={() => {
-            setUpdate(({ generation }) => ({ generation }));
-          }}
-        />
-      )}
-      {initialFindQuery !== undefined && (
-        <ReadingFindDialog
-          connection={connection}
-          scope={
-            route.screen === "reader"
-              ? {
-                  sourceId: route.sourceId,
-                  ...(route.versionId === undefined ? {} : { versionId: route.versionId }),
-                }
-              : {}
-          }
-          input={findInput}
-          initialQuery={initialFindQuery}
-          onQuery={(value) => {
-            lastFindQuery.current = value;
-          }}
-          onClose={() => {
-            setInitialFindQuery(undefined);
-          }}
-          onChoose={(hit) => {
-            setInitialFindQuery(undefined);
-            setFindTarget(hit);
-            if (route.screen === "library") navigate({ screen: "reader", sourceId: hit.sourceId });
-          }}
-        />
-      )}
+      <OfflineContext value={context.offline}>
+        {connection.mobileHost && (
+          <MobileConnectionNotice offline={context.offline} reading={route.screen === "reader"} />
+        )}
+        {shell.usesWindowsChrome && <OverlayScrollbars />}
+        {route.screen === "library" ? (
+          <LibraryScreen app={context} place={libraryPlace} />
+        ) : (
+          <SourceReader
+            key={route.sourceId}
+            app={context}
+            route={route}
+            {...(update.update?.sourceId === route.sourceId && route.versionId === undefined
+              ? { update: update.update }
+              : {})}
+            generation={update.generation}
+            onUpdated={(next) => {
+              setUpdate(({ generation }) => ({ generation: generation + 1, update: next }));
+            }}
+            onDismissUpdate={() => {
+              setUpdate(({ generation }) => ({ generation }));
+            }}
+          />
+        )}
+        {initialFindQuery !== undefined && (
+          <ReadingFindDialog
+            connection={connection}
+            scope={
+              route.screen === "reader"
+                ? {
+                    sourceId: route.sourceId,
+                    ...(route.versionId === undefined ? {} : { versionId: route.versionId }),
+                  }
+                : {}
+            }
+            input={findInput}
+            initialQuery={initialFindQuery}
+            onQuery={(value) => {
+              lastFindQuery.current = value;
+            }}
+            onClose={() => {
+              setInitialFindQuery(undefined);
+            }}
+            onChoose={(hit) => {
+              setInitialFindQuery(undefined);
+              setFindTarget(hit);
+              if (route.screen === "library")
+                navigate({ screen: "reader", sourceId: hit.sourceId });
+            }}
+          />
+        )}
+      </OfflineContext>
     </TranslatorProvider>
   );
 }

@@ -77,9 +77,9 @@
     <string name="desktops_connected">已连接</string>
     <string name="desktops_offline">离线</string>
     <string name="desktops_finding">正在查找电脑</string>
-    <string name="desktops_footer">请保持电脑上的 Margent 运行。开启局域网自动发现后，换网时已配对的设备可自动重连。</string>
+    <string name="desktops_footer">已缓存的书可以离线阅读。重新连接电脑后，阅读进度会自动同步。</string>
     <string name="desktops_forget">忽略</string>
-    <string name="desktops_forget_body">将从此设备移除「%1$s」。再次连接需要重新配对。你也可以在电脑的「移动端」设置中移除此设备。</string>
+    <string name="desktops_forget_body">忘记「%1$s」会从此设备移除这台电脑的缓存书籍和未同步的阅读进度。再次连接需要重新配对。</string>
     <string name="desktops_forget_title">要忽略这台电脑吗？</string>
     <string name="desktops_more_actions">更多操作</string>
     <string name="desktops_pair">配对电脑</string>
@@ -141,7 +141,7 @@
     <string name="pair_problem_unreachable">无法连接电脑。请检查网络，并确认电脑上 Margent 的「设置 → 移动端」已开启访问。</string>
     <string name="pair_scan_again">扫描新的配对码</string>
 
-    <string name="reader_connecting">正在连接“%1$s”…</string>
+    <string name="reader_connecting">正在连接“%1$s”</string>
     <string name="reader_failed_body">阅读器无法启动，请更新 Android System WebView 后重试。</string>
     <string name="reader_failed_title">阅读器无法启动</string>
     <string name="reader_identity_body">%1$s 上的电脑提供了不同的身份，因此 Margent 在发送任何内容之前已停止。如果你在那台电脑上重新安装了 Margent，请扫描新的配对码。</string>
@@ -182,7 +182,7 @@
     <string name="update_phone">请在此设备上更新 Margent。已有配对会保留。</string>
     <string name="update_title">需要更新</string>
 
-    <string name="welcome_body">配对后即可在这里阅读。书籍和文档仍保存在电脑上。</string>
+    <string name="welcome_body">与电脑配对后，Margent 会自动缓存书籍，方便你离线阅读。</string>
     <string name="welcome_settings_title">在电脑上打开 Margent</string>
     <string name="welcome_settings">前往「设置 → 移动端」。</string>
     <string name="welcome_code_title">显示或复制配对码</string>

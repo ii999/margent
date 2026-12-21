@@ -1,13 +1,12 @@
+import { blockText, type SourceVersion } from "@margent/document";
 import {
-  blockText,
-  childBlocks,
-  inlineText,
-  isLeafBlock,
-  type Block,
-  type LeafBlock,
-  type Patch,
-  type SourceVersion,
-} from "@margent/document";
+  annotationText,
+  foldSearchText,
+  readingMatches,
+  searchableItems,
+  searchLeaves,
+  type SearchPassage,
+} from "@margent/protocol";
 import type {
   ReadingSearchHit,
   ReadingSearchRequest,
@@ -16,12 +15,9 @@ import type {
 import type { Library } from "./library/library.js";
 import { DiagnosticError, describeError } from "./diagnostics.js";
 import type { Installation } from "./library/installation.js";
-import { BLOCKS_PER_GROUP, foldSearchText, ReadingSearchIndex } from "./reading-search-index.js";
+import { BLOCKS_PER_GROUP, ReadingSearchIndex } from "./reading-search-index.js";
 
-interface Passage {
-  readonly chapterId: string;
-  readonly chapterTitle: string;
-  readonly text: string;
+interface Passage extends SearchPassage {
   readonly group: number;
 }
 
@@ -34,20 +30,12 @@ interface SourceIndex {
 // notes are not retained by this cache. Size includes an allowance for each index entry.
 const CACHE_SIZE = 32 * 1024 * 1024;
 const DEFAULT_PAGE_SIZE = 40;
-const CONTEXT_CHARS = 65;
-
-function* leaves(blocks: readonly Block[]): Generator<LeafBlock> {
-  for (const block of blocks) {
-    if (isLeafBlock(block)) yield block;
-    else yield* leaves(childBlocks(block));
-  }
-}
 
 function indexSource(source: SourceVersion): SourceIndex {
   const passages = new Map<string, Passage>();
   let size = 0;
   for (const chapter of source.chapters) {
-    for (const block of leaves(chapter.blocks)) {
+    for (const block of searchLeaves(chapter.blocks)) {
       const text = blockText(block);
       const group = Math.floor(passages.size / BLOCKS_PER_GROUP);
       passages.set(block.id, { chapterId: chapter.id, chapterTitle: chapter.title, text, group });
@@ -55,109 +43,6 @@ function indexSource(source: SourceVersion): SourceIndex {
     }
   }
   return { passages, size };
-}
-
-function blocksText(blocks: readonly Block[]): string {
-  return Array.from(leaves(blocks), blockText).join("\n");
-}
-
-function annotationText(patch: Patch): string | undefined {
-  if (patch.author === "reader") {
-    return patch.operation === "marginNote" ? blocksText(patch.note) : undefined;
-  }
-  if (!patch.pinned) return undefined;
-  switch (patch.operation) {
-    case "marginNote":
-      return blocksText(patch.note);
-    case "insertBlocks":
-      return blocksText(patch.blocks);
-    case "popover":
-      return blocksText(patch.body);
-    case "gloss":
-      return [patch.term, patch.short, blocksText(patch.body)].join("\n");
-    case "rewrite":
-      return inlineText(patch.replacement);
-    case "highlight":
-      return undefined;
-  }
-}
-
-type SearchItem = Pick<
-  ReadingSearchHit,
-  "kind" | "blockId" | "patchId" | "chapterId" | "chapterTitle"
-> & { text: string };
-
-function* searchableItems(
-  index: SourceIndex,
-  patches: readonly Patch[],
-  candidates: Set<number>,
-): Generator<SearchItem> {
-  const annotations = new Map<string, SearchItem[]>();
-  for (const patch of patches) {
-    const text = annotationText(patch);
-    if (!text) continue;
-    const blockId = patch.anchor.blockId;
-    const passage = index.passages.get(blockId);
-    const item: SearchItem = {
-      kind: patch.author === "reader" ? "note" : "explanation",
-      text,
-      blockId,
-      patchId: patch.id,
-      chapterId: passage?.chapterId ?? null,
-      chapterTitle: passage?.chapterTitle ?? "",
-    };
-    const items = annotations.get(blockId);
-    if (items === undefined) annotations.set(blockId, [item]);
-    else items.push(item);
-  }
-  for (const [blockId, passage] of index.passages) {
-    if (candidates.has(passage.group)) {
-      yield {
-        kind: "source",
-        blockId,
-        text: passage.text,
-        chapterId: passage.chapterId,
-        chapterTitle: passage.chapterTitle,
-      };
-    }
-    const items = annotations.get(blockId);
-    if (items !== undefined) {
-      yield* items;
-      annotations.delete(blockId);
-    }
-  }
-  for (const items of annotations.values()) yield* items;
-}
-
-function* occurrences(text: string, query: string): Generator<{ start: number; end: number }> {
-  const folded = foldSearchText(text);
-  let raw: Map<number, number> | undefined;
-  if (folded.length !== text.length) {
-    // Unicode lowercasing can expand a character, for example İ. Navigation and excerpts
-    // always use offsets in the original text and never select half an expansion.
-    raw = new Map([[0, 0]]);
-    let start = 0,
-      mapped = 0;
-    for (const char of text) {
-      start += char.length;
-      mapped += foldSearchText(char).length;
-      raw.set(mapped, start);
-    }
-  }
-  let from = 0;
-  for (;;) {
-    const index = folded.indexOf(query, from);
-    if (index < 0) return;
-    const end = index + query.length;
-    const first = raw ? raw.get(index) : index;
-    const last = raw ? raw.get(end) : end;
-    if (first !== undefined && last !== undefined) {
-      yield { start: first, end: last };
-      from = end;
-    } else {
-      from = index + 1;
-    }
-  }
 }
 
 export class ReadingSearchCleanupError extends DiagnosticError {}
@@ -316,28 +201,18 @@ export class ReadingSearch {
         if (candidates === undefined)
           throw Error("The completed reading search index could not be read.");
       }
-      for (const { text, ...location } of searchableItems(
-        index,
-        source.layer.patches,
-        candidates,
+      const groups = candidates;
+      const items = searchableItems(index.passages, source.layer.patches, (p) =>
+        groups.has(p.group),
+      );
+      for (const hit of readingMatches(
+        { sourceId: source.sourceId, versionId: source.versionId, sourceTitle: source.title },
+        items,
+        phrase,
       )) {
-        for (const { start, end } of occurrences(text, phrase)) {
-          if (seen++ < offset) continue;
-          hits.push({
-            ...location,
-            sourceId: source.sourceId,
-            versionId: source.versionId,
-            sourceTitle: source.title,
-            offset: start,
-            before:
-              (start > CONTEXT_CHARS ? "…" : "") +
-              text.slice(Math.max(0, start - CONTEXT_CHARS), start),
-            match: text.slice(start, end),
-            after:
-              text.slice(end, end + CONTEXT_CHARS) + (text.length > end + CONTEXT_CHARS ? "…" : ""),
-          });
-          if (hits.length > limit) break scan;
-        }
+        if (seen++ < offset) continue;
+        hits.push(hit);
+        if (hits.length > limit) break scan;
       }
     }
     if (sourceId !== undefined && (!foundSource || this.#library.isSourceRemoved(sourceId)))
