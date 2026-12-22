@@ -394,6 +394,8 @@ The desktop terminates each provider WebSocket. The [web view's network policy](
 
 ### Model protocols
 
+Settings offer GPT-Live 1.2 and Gemini Live 1. The [web reader](../packages/web/src/voice-preferences.ts) and [macOS settings](../apps/macos/Margent/DevicePreferences.swift) resolve a saved GPT-Realtime choice to GPT-Live and a saved Gemini Live Duplex choice to Gemini Live. The provider, microphone authorization and spoken reply preference stay the same. The service retains all four adapters.
+
 | Voice model | How the desktop handles conversation and tasks |
 | --- | --- |
 | [GPT-Live 1.2](https://developers.openai.com/api/docs/guides/live-delegation) | The [client delegation adapter](../packages/service/src/voice/gpt-live.ts) opens a full-duplex session with storage disabled. A delegation identifies a request by ID and time. The adapter gathers recent speech fragments around that point and handles late captions. It sends a short excerpt of a verified answer as commentary. The model can keep speaking and listening during the task. |

@@ -232,7 +232,7 @@ struct ModelsSettingsTab: View {
                 get: { voiceModel },
                 set: { store.updateDevicePreferences(["voiceModel": $0.rawValue]) }
             )) {
-                ForEach(VoiceModelChoice.allCases, id: \.self) { model in
+                ForEach(VoiceModelChoice.selectable, id: \.self) { model in
                     Text(verbatim: model.name).tag(model)
                 }
             }

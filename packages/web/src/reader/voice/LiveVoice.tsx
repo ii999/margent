@@ -170,25 +170,28 @@ export function LiveVoice({
     const Icon = ended ? CircleAlertIcon : LoaderCircleIcon;
     const label = t(ended ? "voice.stopped" : "voice.checking");
     return (
-      <button
-        type="button"
-        className="voice-indicator"
-        data-voice-state={mode}
-        aria-label={ended ? label : t("voice.cancel")}
-        title={label}
-        aria-haspopup={ended ? "dialog" : undefined}
-        onClick={() => {
-          if (ended) onMode("prompt");
-          else end();
-        }}
-      >
-        <span className="voice-mark" aria-hidden="true">
-          <Icon />
-        </span>
-        <span role="status" className="sr-only">
-          {label}
-        </span>
-      </button>
+      <div className="voice-anchor">
+        <button
+          type="button"
+          className="voice-indicator"
+          data-voice-state={mode}
+          aria-label={ended ? label : t("voice.cancel")}
+          title={label}
+          aria-haspopup={ended ? "dialog" : undefined}
+          onClick={() => {
+            if (ended) onMode("prompt");
+            else end();
+          }}
+        >
+          {!ended && <VoiceStartup progress={label} />}
+          <span className="voice-mark" aria-hidden="true">
+            <Icon />
+          </span>
+          <span role="status" className="sr-only">
+            {label}
+          </span>
+        </button>
+      </div>
     );
   }
   if (mode === "prompt") {
@@ -322,6 +325,36 @@ const marks = {
   busy: CircleAlertIcon,
 };
 
+/** The trigger's live region already announces each change to screen readers. */
+function VoiceStartup({
+  progress,
+  folding,
+  onFold,
+}: {
+  progress: string | undefined;
+  folding?: boolean;
+  onFold?: () => void;
+}) {
+  const t = useT();
+  const Icon = progress === undefined ? AudioLinesIcon : LoaderCircleIcon;
+  return (
+    <span
+      className="voice-startup"
+      data-folding={folding ? "" : undefined}
+      aria-hidden="true"
+      onTransitionEnd={(event) => {
+        if (folding && event.target === event.currentTarget && event.propertyName === "opacity")
+          onFold?.();
+      }}
+    >
+      <span className="voice-startup-pill">
+        <Icon />
+        <span>{progress ?? t("voice.started")}</span>
+      </span>
+    </span>
+  );
+}
+
 function VoiceIndicator({
   state,
   session,
@@ -339,40 +372,67 @@ function VoiceIndicator({
 }) {
   const t = useT();
   const statusId = useId();
+  const [startup, setStartup] = useState<"show" | "fold" | "done">("show");
+  const finishStartup = () => {
+    setStartup("done");
+  };
   const { phase, muted, speaker, task, activity } = state;
   const status = indication(state);
   const Mark = marks[status];
   const label = status === "agent" && activity ? t(`voice.tool.${activity}`) : t(`voice.${status}`);
   const deviceHint = state.route === "direct" ? t("voice.direct") : undefined;
   const waiting = isStarting(phase);
+  useEffect(() => {
+    if (waiting || startup !== "show") return;
+    if (status !== "listening") {
+      // Make room for the live status when the reader speaks immediately.
+      setStartup("fold");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStartup("fold");
+    }, 1500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [waiting, startup, status]);
   const interruptible =
     phase === "speaking" ||
     (state.model === "gpt-realtime-2.1" && !waiting && phase !== "listening");
   const Mic = muted ? MicOffIcon : MicIcon;
   const Speaker = speaker ? Volume2Icon : VolumeXIcon;
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger
-        className="voice-indicator"
-        data-voice-state={status}
-        aria-label={t("voice.controls")}
-        aria-describedby={statusId}
-        title={deviceHint ? `${label} · ${deviceHint}` : label}
-      >
-        <span className="voice-mark" ref={level} aria-hidden="true">
-          {Mark ? (
-            <Mark />
-          ) : (
-            <>
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
-            </>
+    <DropdownMenu modal={false} onOpenChange={finishStartup}>
+      <div className="voice-anchor">
+        <DropdownMenuTrigger
+          className="voice-indicator"
+          data-voice-state={status}
+          aria-label={t("voice.controls")}
+          aria-describedby={statusId}
+          title={deviceHint ? `${label} · ${deviceHint}` : label}
+        >
+          {startup !== "done" && (
+            <VoiceStartup
+              progress={waiting ? label : undefined}
+              folding={startup === "fold"}
+              onFold={finishStartup}
+            />
           )}
-        </span>
-      </DropdownMenuTrigger>
+          <span className="voice-mark" ref={level} aria-hidden="true">
+            {Mark ? (
+              <Mark />
+            ) : (
+              <>
+                <i />
+                <i />
+                <i />
+                <i />
+                <i />
+              </>
+            )}
+          </span>
+        </DropdownMenuTrigger>
+      </div>
       <span className="sr-only" role="status" id={statusId}>
         {label}
       </span>

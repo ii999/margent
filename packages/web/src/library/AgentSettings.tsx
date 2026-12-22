@@ -8,7 +8,6 @@
  * the web core never receives a key and cannot change where one is sent.
  */
 
-import { VOICE_MODELS } from "@margent/protocol";
 import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
@@ -19,7 +18,7 @@ import { actionLabel, useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
-import { voiceChoice, voiceModelDescriptions, voiceModelNames } from "../voice-preferences.js";
+import { voiceChoice, voiceModelDescriptions, voiceModelOptions } from "../voice-preferences.js";
 
 /** The value of `openCredentials` that opens the shell's form for a new endpoint. */
 const NEW_ENDPOINT = "endpoint";
@@ -42,7 +41,7 @@ function VoiceSettings({ app }: { app: AppContext }) {
             onValueChange={(voiceModel) => {
               app.setPreferences({ voiceModel });
             }}
-            options={VOICE_MODELS.map((value) => ({ value, label: voiceModelNames[value] }))}
+            options={voiceModelOptions}
           />
         </div>
         <div className="settings-row">

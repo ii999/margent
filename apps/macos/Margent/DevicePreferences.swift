@@ -6,6 +6,16 @@ nonisolated enum VoiceModelChoice: String, CaseIterable, Sendable {
     case geminiDuplex = "gemini-live-duplex-1"
     case realtime = "gpt-realtime-2.1"
 
+    // Resolve older preferences without changing which provider receives the microphone audio.
+    var readerModel: Self {
+        switch self {
+        case .gptLive, .realtime: .gptLive
+        case .geminiLive, .geminiDuplex: .geminiLive
+        }
+    }
+
+    static let selectable = allCases.filter { $0.readerModel == $0 }
+
     var name: String {
         switch self {
         case .gptLive: "GPT-Live 1.2"
@@ -89,7 +99,7 @@ nonisolated enum DevicePreferences {
     }
 
     static var voiceModel: VoiceModelChoice? {
-        UserDefaults.standard.string(forKey: voiceModelKey).flatMap(VoiceModelChoice.init(rawValue:))
+        UserDefaults.standard.string(forKey: voiceModelKey).flatMap(VoiceModelChoice.init(rawValue:))?.readerModel
     }
 
     static var voiceSpeaker: Bool {

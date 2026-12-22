@@ -1109,23 +1109,136 @@ body {
 .margent-dialog-content.voice-dialog {
   background: var(--surface);
 }
-/* The mark fits in the page margin. The larger hit area never participates in pagination. */
-.voice-indicator {
+/* The cue and the menu trigger share the safe width of the reading canvas. */
+.voice-anchor {
+  --voice-inset: clamp(11px, 2.25%, 22px);
   position: absolute;
   z-index: 10;
-  bottom: 0;
-  right: 0;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.voice-startup {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transform: translate(0, var(--voice-rise, -16px));
+  transition: opacity 150ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.paper-canvas[data-book-fold] .voice-startup {
+  transform: translate(calc(25% + var(--hinge-gap) / 4), var(--voice-rise, -16px));
+}
+.paper-canvas[data-tools="visible"]:not([data-native-pagination]):has(.page-foot) .voice-startup {
+  --voice-rise: -64px;
+}
+.voice-startup-pill {
+  --icon-center: 24px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  max-width: calc(100% - 24px);
+  padding: 10px 17px 10px 14px;
+  border-radius: 24px;
+  pointer-events: auto;
+  color: var(--accent-fg);
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.3;
+}
+.voice-startup-pill::before,
+.voice-startup-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+}
+.voice-startup-pill::before {
+  background: var(--accent);
+}
+.voice-startup-pill::after {
+  box-shadow: var(--shadow);
+}
+.paper-canvas[data-book-fold] .voice-startup-pill {
+  max-width: calc((100% - var(--hinge-gap)) / 2 - 24px);
+}
+.voice-startup-pill svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke-width: 2.5;
+}
+.voice-startup[data-folding] {
+  opacity: 0;
+}
+.voice-startup[data-folding] .voice-startup-pill {
+  pointer-events: none;
+}
+.voice-indicator:not(:focus-visible) .voice-startup:not([data-folding]) + .voice-mark {
+  opacity: 0;
+}
+.voice-startup[data-folding] + .voice-mark {
+  transition: opacity 150ms var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-startup-pill {
+    transform-origin: var(--icon-center) center;
+    transition: transform 150ms var(--ease-out);
+    @starting-style {
+      transform: translateY(6px) scale(0.95);
+    }
+  }
+  .voice-startup-pill::before {
+    clip-path: inset(0 round 24px);
+  }
+  .paper-canvas .voice-startup[data-folding] {
+    transform: translate(calc(50% - var(--voice-inset)), 0);
+    transition:
+      transform 260ms var(--ease-in-out),
+      opacity 100ms var(--ease-out) 160ms;
+  }
+  .voice-startup[data-folding] .voice-startup-pill {
+    transform: translateX(calc(50% - var(--icon-center))) scale(0.34);
+    transition: transform 260ms var(--ease-in-out);
+  }
+  .voice-startup[data-folding] .voice-startup-pill::before {
+    clip-path: inset(0 calc(100% - 48px) 0 0 round 24px);
+    transition: clip-path 260ms var(--ease-in-out);
+  }
+  .voice-startup[data-folding] .voice-startup-pill::after,
+  .voice-startup[data-folding] .voice-startup-pill > span {
+    opacity: 0;
+    transition: opacity 100ms var(--ease-out) 55ms;
+  }
+  .voice-startup[data-folding] + .voice-mark {
+    transition-delay: 135ms;
+  }
+}
+/* The mark fits in the page margin. The larger hit area never participates in pagination. */
+.voice-indicator {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   width: 44px;
   height: 44px;
-  padding-right: clamp(3px, calc(2.25% - 8px), 14px);
+  pointer-events: auto;
+  padding-right: calc(var(--voice-inset) - 8px);
   color: color-mix(in srgb, var(--accent) 82%, var(--paper));
   cursor: pointer;
   touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
 }
 .voice-mark {
   display: flex;
@@ -1184,14 +1297,14 @@ body {
     transform: scaleY(calc(var(--rest) * (1 + var(--level, 0) * 0.65)));
     transition: transform 100ms linear;
   }
-  .voice-mark .lucide-loader-circle {
+  :is(.voice-mark, .voice-startup) .lucide-loader-circle {
     animation: spin 1.6s linear infinite;
   }
 }
-.paper-canvas[data-native-pagination] .voice-indicator {
+.paper-canvas[data-native-pagination] .voice-anchor {
   bottom: 64px;
 }
-.voice-indicator ~ [role="slider"] {
+.voice-anchor ~ [role="slider"] {
   bottom: 52px;
 }
 .margent-menu-content.voice-menu {

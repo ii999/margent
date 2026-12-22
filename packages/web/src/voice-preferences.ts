@@ -19,6 +19,22 @@ export const voiceModelDescriptions = {
   "gpt-realtime-2.1": "voice.realtime",
 } as const;
 
+// Keep a saved choice with its provider even when the picker no longer offers that model.
+function readerModel(model: VoiceModel): VoiceModel {
+  switch (model) {
+    case "gpt-live-1.2":
+    case "gpt-realtime-2.1":
+      return "gpt-live-1.2";
+    case "gemini-live-1":
+    case "gemini-live-duplex-1":
+      return "gemini-live-1";
+  }
+}
+
+export const voiceModelOptions = VOICE_MODELS.filter((id) => readerModel(id) === id).map(
+  (value) => ({ value, label: voiceModelNames[value] }),
+);
+
 // Ignore an unknown model and its grant together. Automatic selection is for first use only.
 export function voicePreferences(value: unknown): VoicePreferences {
   if (!value || typeof value !== "object") return {};
@@ -36,9 +52,10 @@ export function voicePreferences(value: unknown): VoicePreferences {
 export function voiceChoice(preferences: VoicePreferences, status: AgentStatus | undefined) {
   const available = (id: string) =>
     status?.providers.some((p) => p.id === id && p.agreed && p.hasCredential);
-  const model =
+  const model = readerModel(
     preferences.voiceModel ??
-    (!available("openai") && available("google") ? "gemini-live-1" : "gpt-live-1.2");
+      (!available("openai") && available("google") ? "gemini-live-1" : "gpt-live-1.2"),
+  );
   const provider = voiceProvider(model);
   return {
     model,

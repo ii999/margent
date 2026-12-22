@@ -9,6 +9,7 @@ const agent: AgentStatus = {
   models: [],
   refusedEndpoints: [],
 };
+const google = { id: "google", name: "Google", hasCredential: true, agreed: true };
 const conversationId = "11111111-0000-4000-8000-111111111111";
 const pcm = "AQACAA==";
 
@@ -44,7 +45,8 @@ async function askAboutSelection(page: Page) {
 async function voiceReader(
   page: Page,
   context: BrowserContext,
-  access: "native" | "denied" | "deviceBusy" | "noInput" | "web" | "pending" = "native",
+  access:
+    "native" | "denied" | "deviceBusy" | "noInput" | "web" | "pending" | "connecting" = "native",
   providers: AgentStatus["providers"] = agent.providers,
 ) {
   let deliver: ((event: VoiceEvent) => void) | undefined;
@@ -56,7 +58,7 @@ async function voiceReader(
       frames.push(event);
       if (event.type === "start") {
         deliver = reply;
-        reply({ type: "ready" });
+        if (access !== "connecting") reply({ type: "ready" });
       }
       if (event.type === "interrupt") reply({ type: "interrupted" });
       if (event.type === "cancelWork") {
@@ -153,6 +155,61 @@ async function voiceReader(
   };
 }
 
+test("voice confirms the first connection and folds into the margin once per call", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.__margentInitialPreferences = { voiceAuthorized: true, voiceModel: "gpt-live-1.2" };
+  });
+  const { indicator, dialog, speak, frames } = await voiceReader(page, context, "connecting");
+  const cue = indicator.locator(".voice-startup-pill");
+  const mark = indicator.locator(".voice-mark");
+  const toggle = () => page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
+  await toggle();
+  await expect(cue).toHaveText("Connecting to live voice");
+  await expect(dialog).toHaveCount(0);
+  await page.clock.fastForward(3000);
+  await expect(cue).toBeInViewport({ ratio: 1 });
+  await expect(cue).toHaveText("Connecting to live voice");
+  speak({ type: "ready" });
+  await expect(cue).toHaveText("Live voice is on");
+  await expect(indicator.locator(".voice-startup")).toHaveCSS("opacity", "1");
+  await expect(mark).toHaveCSS("opacity", "0");
+  await expect(cue).toHaveCount(0);
+  await expect(mark).toHaveCSS("opacity", "1");
+  await expect(indicator).toHaveAccessibleDescription("Listening");
+  speak({ type: "resuming" });
+  await expect(indicator).toHaveAccessibleDescription("Resuming voice");
+  speak({ type: "ready" });
+  await expect(indicator).toHaveAccessibleDescription("Listening");
+  await expect(cue).toHaveCount(0);
+  await toggle();
+  await toggle();
+  await expect(cue).toHaveText("Connecting to live voice");
+  await expect.poll(() => frames.filter((event) => event.type === "start")).toHaveLength(2);
+  speak({ type: "error", reason: "connection" });
+  await expect(page.getByRole("dialog", { name: "Couldn’t start voice" })).toBeVisible();
+  await expect(cue).toHaveCount(0);
+});
+
+test("the startup confirmation opens the voice controls immediately and disappears on stop", async ({
+  page,
+  context,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { start, indicator, frames } = await voiceReader(page, context);
+  await start();
+  const cue = indicator.getByText("Live voice is on");
+  await cue.click();
+  await expect(cue).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "End voice" }).click();
+  await expect(indicator).toHaveCount(0);
+  await expect.poll(() => frames.map((event) => event.type)).toEqual(["start", "stop"]);
+});
+
 test("one voice indicator stays in the margin without repaginating or displaying conversation text", async ({
   page,
   context,
@@ -214,7 +271,7 @@ test("one voice indicator stays in the margin without repaginating or displaying
   ]);
 });
 
-test("voice needs consent, delivers only unmuted input and interrupts output at the played time", async ({
+test("voice needs consent, delivers only unmuted input and interrupts a live reply", async ({
   page,
   context,
 }) => {
@@ -222,26 +279,31 @@ test("voice needs consent, delivers only unmuted input and interrupts output at 
   await page.addInitScript(() => {
     window.__margentInitialPreferences = { twoPage: true };
   });
-  const { indicator, control, root, dialog, frames, speak } = await voiceReader(page, context);
+  const { indicator, control, root, dialog, frames, speak } = await voiceReader(
+    page,
+    context,
+    "native",
+    [...agent.providers, google],
+  );
   await showReaderTools(page);
   await page.getByRole("button", { name: "Live voice", exact: true }).click();
   await expect(dialog).toContainText("GPT-Live 1.2");
   await expect(dialog.getByRole("combobox")).toHaveCount(0);
   await expect(dialog.getByRole("switch")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Voice settings" }).click();
-  await chooseVoice(page, "GPT-Realtime 2.1");
+  await chooseVoice(page, "Gemini Live 1");
   await page.keyboard.press("Escape");
   await showReaderTools(page);
   await page.getByRole("button", { name: "Live voice", exact: true }).click();
-  await expect(dialog).toContainText("GPT-Realtime 2.1 from OpenAI");
+  await expect(dialog).toContainText("Gemini Live 1 from Google");
   await expect(root).not.toHaveAttribute("data-voice-commands");
   expect(frames).toEqual([]);
   await dialog.getByRole("button", { name: "Start voice" }).click();
   await expect(indicator).toHaveAccessibleDescription("Listening");
   expect(frames[0]).toMatchObject({
     type: "start",
-    consent: "openai",
-    model: "gpt-realtime-2.1",
+    consent: "google",
+    model: "gemini-live-1",
     versionId,
     context: { pages: true },
   });
@@ -259,8 +321,7 @@ test("voice needs consent, delivers only unmuted input and interrupts output at 
   await control("Unmute microphone");
   await input();
   await expect.poll(() => frames.filter((event) => event.type === "audio").length).toBe(2);
-  speak({ type: "speech" });
-  speak({ type: "transcript", text: "Which element?" });
+  speak({ type: "caption", speaker: "reader", text: "Which element?" });
   speak({ type: "agent", focus: "document" });
   await expect(indicator).toHaveAccessibleDescription("Asking the reading agent");
   await expect(root).not.toContainText("Which element?");
@@ -269,15 +330,14 @@ test("voice needs consent, delivers only unmuted input and interrupts output at 
   speak({ type: "activity", activity: "highlight" });
   await expect(indicator).toHaveAccessibleDescription("Highlighting text");
   speak({ type: "result", conversationId, text: "Mercury is a metal." });
-  speak({ type: "audio", itemId: "spoken", data: pcm });
-  speak({ type: "answer", text: "Mercury." });
+  speak({ type: "work", active: false, queued: 0 });
+  speak({ type: "audio", itemId: "live", data: Buffer.alloc(1920, 29).toString("base64") });
+  speak({ type: "caption", speaker: "voice", text: "Mercury." });
   await expect(root).toHaveAttribute("data-voice-commands", /play/);
   await expect(indicator).toHaveAccessibleDescription("Speaking");
   await expect(root).not.toContainText("Mercury");
   await control("Interrupt");
-  await expect
-    .poll(() => frames)
-    .toContainEqual({ type: "played", itemId: "spoken", milliseconds: 125 });
+  await expect.poll(() => frames).toContainEqual({ type: "interrupt" });
   await expect(indicator).toHaveAccessibleDescription("Listening");
   await control("End voice");
   await expect(indicator).toBeHidden();
@@ -497,6 +557,7 @@ test("a stalled microphone request can be retried and a late stream is released"
   await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
   await dialog.getByRole("button", { name: "Start voice" }).click();
   await expect(indicator).toHaveAccessibleDescription("Opening microphone");
+  await expect(indicator.locator(".voice-startup-pill")).toHaveText("Opening microphone");
   await expect(root).toHaveAttribute("data-permission", "pending");
   await page.clock.fastForward(46_000);
   const stopped = page.getByRole("dialog", { name: "Couldn’t start voice" });
@@ -542,7 +603,42 @@ test("web audio sends 40 ms PCM16 frames and releases the real media track on ex
   await expect(indicator).toBeHidden();
 });
 
-const google = { id: "google", name: "Google", hasCredential: true, agreed: true };
+for (const [saved, label, model, consent] of [
+  ["gpt-realtime-2.1", "GPT-Live 1.2", "gpt-live-1.2", "openai"],
+  ["gemini-live-duplex-1", "Gemini Live 1", "gemini-live-1", "google"],
+] as const) {
+  test(`restoring ${saved} keeps its provider and offers only the two Live models`, async ({
+    page,
+    context,
+  }) => {
+    await page.addInitScript((voiceModel) => {
+      window.__margentInitialPreferences = {
+        voiceModel,
+        voiceSpeaker: false,
+        voiceAuthorized: true,
+      };
+    }, saved);
+    const { frames, indicator, control } = await voiceReader(page, context, "native", [
+      ...agent.providers,
+      google,
+    ]);
+    const settings = await voiceSettings(page);
+    const picker = settings.getByRole("combobox", { name: "Voice model" });
+    await expect(picker).toHaveText(label);
+    await expect(settings.getByRole("switch", { name: "Speak replies" })).not.toBeChecked();
+    await picker.click();
+    await expect(page.getByRole("option")).toHaveText(["GPT-Live 1.2", "Gemini Live 1"]);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    expect(frames).toEqual([]);
+    await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
+    await expect(indicator).toHaveAccessibleDescription("Listening");
+    expect(frames).toMatchObject([{ type: "start", model, consent, speaker: false }]);
+    await control("End voice");
+  });
+}
+
 test("voice preferences survive reloads and both reader actions start directly after permission", async ({
   page,
   context,
@@ -555,7 +651,7 @@ test("voice preferences survive reloads and both reader actions start directly a
   );
   const settings = await voiceSettings(page);
   const speaker = settings.getByRole("switch", { name: "Speak replies" });
-  await chooseVoice(page, "Gemini Live Duplex 1");
+  await chooseVoice(page, "Gemini Live 1");
   await speaker.click();
   await expect(speaker).not.toBeChecked();
   await page.keyboard.press("Escape");
@@ -569,9 +665,7 @@ test("voice preferences survive reloads and both reader actions start directly a
   };
   await reopen();
   await voiceSettings(page);
-  await expect(settings.getByRole("combobox", { name: "Voice model" })).toHaveText(
-    "Gemini Live Duplex 1",
-  );
+  await expect(settings.getByRole("combobox", { name: "Voice model" })).toHaveText("Gemini Live 1");
   await expect(speaker).not.toBeChecked();
   await page.keyboard.press("Escape");
   await showReaderTools(page);
@@ -579,7 +673,7 @@ test("voice preferences survive reloads and both reader actions start directly a
   await expect(indicator).toHaveAccessibleDescription("Listening");
   await expect(dialog).toHaveCount(0);
   const starts = () => frames.filter((e) => e.type === "start");
-  const choice = { model: "gemini-live-duplex-1", consent: "google", speaker: false };
+  const choice = { model: "gemini-live-1", consent: "google", speaker: false };
   expect(starts()).toMatchObject([choice, choice]);
   await control("Speak replies");
   await control("Mute microphone");
@@ -655,7 +749,6 @@ test("losing the first provider after permission cannot silently switch provider
 for (const [label, model, consent] of [
   ["GPT-Live 1.2", "gpt-live-1.2", "openai"],
   ["Gemini Live 1", "gemini-live-1", "google"],
-  ["Gemini Live Duplex 1", "gemini-live-duplex-1", "google"],
 ] as const) {
   test(`${label} keeps the microphone and agent independent during overlapping speech`, async ({
     page,

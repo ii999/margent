@@ -128,7 +128,7 @@ Each row identifies a decision or prerequisite and the milestone that depends on
 | How a source is known to be fiction | M5 | A property the reader sets on the source, with a suggestion from the importer. Context assembly needs it to keep answers within the part already read. |
 | Whether profile entries that the agent infers need the reader's confirmation | M8 | Inferred entries are shown as inferred in the settings and can be removed there. |
 | Microphone and playback | Voice interaction in stage 2 | macOS and iOS share an AVAudioEngine implementation. The other readers use Web Audio. Both handle interruption and play the same mono PCM16 stream. |
-| Voice model and tools | Voice interaction in stage 2 | The desktop service connects to GPT-Live, Gemini Live or Gemini Live Duplex for ongoing speech with background reading tasks. OpenAI Realtime retains a turn-based mode. The reading agent performs document operations, and the originating reader confirms page turns. See [Voice](architecture.md#voice). |
+| Voice model and tools | Voice interaction in stage 2 | Readers choose GPT-Live or Gemini Live for ongoing speech with background reading tasks. The reading agent performs document operations, and the originating reader confirms page turns. See [Voice](architecture.md#voice) for the available choices and retained adapters. |
 
 ## Milestones
 
