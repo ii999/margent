@@ -6,6 +6,24 @@
   --ios-edge: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
+/* The shelf runs to the edges of the screen, under the status bar, the home indicator and the
+ * shell's glass bars, which fade it out themselves. */
+:root[data-ios-chrome]:not([data-android-client]) .library-canvas {
+  height: calc(100% + var(--safe-area-top) + var(--safe-area-bottom));
+  margin-top: calc(-1 * var(--safe-area-top));
+
+  & > main {
+    padding-top: calc(72px + var(--safe-area-top));
+    padding-bottom: calc(92px + var(--safe-area-bottom));
+    scroll-padding-block: calc(72px + var(--safe-area-top)) calc(92px + var(--safe-area-bottom));
+  }
+}
+
+:root[data-ios-chrome][data-ios-bars-reserved]:not([data-android-client]) .library-canvas > main {
+  padding-top: calc(20px + var(--safe-area-top));
+  scroll-padding-top: calc(20px + var(--safe-area-top));
+}
+
 :root[data-ios-chrome]:not([data-android-client]) .margent-dialog-overlay {
   background: color-mix(in srgb, var(--scrim) 72%, rgb(0 0 0 / 50%));
   backdrop-filter: none;
@@ -20,7 +38,7 @@
     .margent-select-content
   ) {
   border: 1px solid var(--ios-edge);
-  background: var(--glass-inner-glow), color-mix(in srgb, var(--ios-pane) 90%, transparent);
+  background: var(--glass-inner-glow), color-mix(in srgb, var(--ios-pane) 78%, transparent);
   -webkit-backdrop-filter: blur(34px) saturate(140%);
   backdrop-filter: blur(34px) saturate(140%);
   color: var(--ink);

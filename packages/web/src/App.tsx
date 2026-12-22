@@ -237,6 +237,7 @@ export function App() {
     publishThemeColor(document);
     if (shell.usesWindowsChrome) document.documentElement.dataset["windowsReader"] = "";
     if (shell.isMobileClient) document.documentElement.dataset["mobileClient"] = "";
+    if (shell.usesNativeChrome) document.documentElement.dataset["macChrome"] = "";
     if (shell.usesIOSChrome) document.documentElement.dataset["iosChrome"] = "";
     if (shell.usesAndroidChrome) document.documentElement.dataset["androidClient"] = "";
     applyTypographyToRoot(document.documentElement, preferences, shell);

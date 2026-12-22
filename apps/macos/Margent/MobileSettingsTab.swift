@@ -18,33 +18,35 @@ struct MobileSettingsTab: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let status = model.status {
-                        pairing(status).id("pairing")
-                        access(status)
-                        devices(status)
-                    } else if model.statusUnavailable {
-                        Label(Localized.string("settings.mobile.error.status"), systemImage: "exclamationmark.triangle")
-                        Button(Localized.string("settings.mobile.retry")) { Task { await model.refresh() } }
-                            .liquidGlassButton()
-                    } else {
-                        ProgressView(Localized.string("settings.mobile.loading"))
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 48)
+            Form {
+                if let status = model.status {
+                    Section { pairing(status).id("pairing") }
+                    access(status)
+                    devices(status)
+                } else if model.statusUnavailable {
+                    Section {
+                        HStack {
+                            Label(Localized.string("settings.mobile.error.status"), systemImage: "exclamationmark.triangle")
+                            Spacer()
+                            Button(Localized.string("settings.mobile.retry")) { Task { await model.refresh() } }
+                                .liquidGlassButton()
+                        }
+                    }
+                } else {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(verbatim: Localized.string("settings.mobile.loading"))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                .frame(maxWidth: 700, alignment: .leading)
-                .padding(.horizontal, 28)
-                .padding(.top, 12)
-                .padding(.bottom, 28)
-                .frame(maxWidth: .infinity)
-                .animation(motion, value: model.code != nil)
-                .animation(motion, value: model.result)
-                .animation(motion, value: model.useTunnel)
-                .animation(motion, value: model.automatic)
             }
+            .formStyle(.grouped)
+            .animation(motion, value: model.code != nil)
+            .animation(motion, value: model.result)
+            .animation(motion, value: model.useTunnel)
+            .animation(motion, value: model.automatic)
             .liquidGlassScrollEdge(.top)
             .onChange(of: model.code != nil) { _, displayed in
                 if displayed { withAnimation(motion) { proxy.scrollTo("pairing", anchor: .top) } }
@@ -143,15 +145,8 @@ struct MobileSettingsTab: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 20)
-        .padding(.horizontal, 26)
-        .frame(maxWidth: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(LinearGradient(colors: [accent.opacity(0.105), accent.opacity(0.035)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .strokeBorder(accent.opacity(0.12), lineWidth: 1)
-        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
     }
 
     private func title(_ value: String) -> some View {
@@ -199,61 +194,49 @@ struct MobileSettingsTab: View {
     }
 
     private func access(_ status: MobileHostStatusDTO) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(verbatim: Localized.string("settings.mobile.enable")).fontWeight(.medium)
-                        if status.enabled && !model.statusUnavailable {
-                            let ready = status.online && status.problem == nil
-                            Label(Localized.string(ready ? "settings.mobile.ready" : "settings.mobile.attention"),
-                                  systemImage: ready ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(ready ? accent : .orange)
-                        }
+        Section {
+            Toggle(isOn: Binding(
+                get: { status.enabled },
+                set: { enabled in Task { await model.setEnabled(enabled) } }
+            )) {
+                HStack(spacing: 8) {
+                    Text(verbatim: Localized.string("settings.mobile.enable"))
+                    if status.enabled && !model.statusUnavailable {
+                        let ready = status.online && status.problem == nil
+                        Label(Localized.string(ready ? "settings.mobile.ready" : "settings.mobile.attention"),
+                              systemImage: ready ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(ready ? accent : .orange)
                     }
-                    detail(Localized.string("settings.mobile.enableHelp"))
                 }
-                Spacer(minLength: 8)
-                Toggle(Localized.string("settings.mobile.enable"), isOn: Binding(
-                    get: { status.enabled },
-                    set: { enabled in Task { await model.setEnabled(enabled) } }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .disabled(disabled || (!status.enabled && model.draftEndpoint == nil))
+                Text(verbatim: Localized.string("settings.mobile.enableHelp"))
             }
-            .padding(.vertical, 14)
-            Divider()
+            .disabled(disabled || (!status.enabled && model.draftEndpoint == nil))
             Button {
                 withAnimation(motion) { expanded.toggle() }
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "network").foregroundStyle(.secondary)
-                    Text(verbatim: Localized.string("settings.mobile.network")).fontWeight(.medium)
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Text(verbatim: Localized.string("settings.mobile.network"))
                     Spacer()
                     Text(verbatim: summary(status))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityValue(Localized.string(expanded ? "settings.mobile.expanded" : "settings.mobile.collapsed"))
             if expanded {
-                network(status)
-                    .padding(.bottom, 15)
-                    .transition(.opacity)
+                network(status).disabled(disabled)
             }
         }
-        .padding(.horizontal, 16)
-        .background(.primary.opacity(0.04), in: .rect(cornerRadius: 14))
+        .toggleStyle(.switch)
     }
 
     private func summary(_ status: MobileHostStatusDTO) -> String {
@@ -265,148 +248,107 @@ struct MobileSettingsTab: View {
         return model.draftEndpoint.map(MobileAccessModel.origin) ?? Localized.string("settings.mobile.address")
     }
 
+    @ViewBuilder
     private func network(_ status: MobileHostStatusDTO) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Divider()
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: Localized.string("settings.mobile.automatic"))
-                    detail(Localized.string("settings.mobile.automaticHint"))
+        Toggle(isOn: $model.automatic) {
+            Text(verbatim: Localized.string("settings.mobile.automatic"))
+            Text(verbatim: Localized.string("settings.mobile.automaticHint"))
+        }
+        Toggle(Localized.string("settings.mobile.tunnel"), isOn: $model.useTunnel)
+        if model.useTunnel {
+            TextField(Localized.string("settings.mobile.publicOrigin"), text: $model.publicAddress,
+                      prompt: Text(verbatim: "https://books.example.com"))
+                .focused($editingDomain)
+                .task {
+                    await Task.yield()
+                    if model.publicAddress.isEmpty { editingDomain = true }
                 }
-                Spacer(minLength: 8)
-                Toggle(Localized.string("settings.mobile.automatic"), isOn: $model.automatic)
-                    .labelsHidden()
+            if model.publicOrigin == nil && !model.publicAddress.isEmpty {
+                warning(Localized.string("settings.mobile.invalidOrigin"))
             }
-            HStack {
-                Text(verbatim: Localized.string("settings.mobile.tunnel"))
-                Spacer()
-                Toggle(Localized.string("settings.mobile.tunnel"), isOn: $model.useTunnel)
-                    .labelsHidden()
+            if let port = model.validPort {
+                detail(Localized.string("settings.mobile.tunnelHint", "http://127.0.0.1:\(port)"))
+                    .textSelection(.enabled)
             }
-            if model.useTunnel {
-                HStack(spacing: 16) {
-                    Text(verbatim: Localized.string("settings.mobile.publicOrigin"))
-                    Spacer()
-                    TextField(Localized.string("settings.mobile.publicOrigin"), text: $model.publicAddress,
-                              prompt: Text(verbatim: "https://books.example.com"))
-                        .labelsHidden()
-                        .focused($editingDomain)
-                        .frame(maxWidth: 360)
-                        .accessibilityLabel(Localized.string("settings.mobile.publicOrigin"))
-                        .task {
-                            await Task.yield()
-                            if model.publicAddress.isEmpty { editingDomain = true }
-                        }
-                }
-                if model.publicOrigin == nil && !model.publicAddress.isEmpty {
-                    warning(Localized.string("settings.mobile.invalidOrigin"))
-                }
-                if let port = model.validPort {
-                    detail(Localized.string("settings.mobile.tunnelHint", "http://127.0.0.1:\(port)"))
-                        .textSelection(.enabled)
-                }
-            } else if !model.automatic {
-                if status.addresses.isEmpty {
-                    warning(Localized.string("settings.mobile.noAddresses"))
-                } else {
-                    HStack {
-                        Text(verbatim: Localized.string("settings.mobile.address"))
-                        Spacer()
-                        Picker(Localized.string("settings.mobile.address"), selection: $model.draftAddress) {
-                            if invalidAddress {
-                                Text(verbatim: model.draftAddress ?? Localized.string("settings.mobile.address"))
-                                    .tag(model.draftAddress)
-                            }
-                            ForEach(status.addresses, id: \.self) { address in
-                                Text(verbatim: address).tag(Optional(address))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(maxWidth: 360)
+        } else if !model.automatic {
+            if status.addresses.isEmpty {
+                warning(Localized.string("settings.mobile.noAddresses"))
+            } else {
+                Picker(Localized.string("settings.mobile.address"), selection: $model.draftAddress) {
+                    if invalidAddress {
+                        Text(verbatim: model.draftAddress ?? Localized.string("settings.mobile.address"))
+                            .tag(model.draftAddress)
+                    }
+                    ForEach(status.addresses, id: \.self) { address in
+                        Text(verbatim: address).tag(Optional(address))
                     }
                 }
             }
-            HStack {
-                Text(verbatim: Localized.string("settings.mobile.port"))
+        }
+        TextField(Localized.string("settings.mobile.port"), text: $model.draftPort)
+            .monospacedDigit()
+        if model.validPort == nil { warning(Localized.string("settings.mobile.error.port")) }
+        if let problem = status.problem {
+            let waiting = status.endpoint?.address == "auto" && problem == "Selected address is unavailable."
+            warning(waiting ? Localized.string("settings.mobile.waiting")
+                : (MobileAccessModel.describe(problem: problem) ?? problem))
+        }
+        if status.enabled && model.draftDiffers {
+            HStack(spacing: 8) {
+                detail(Localized.string(model.automatic ? "settings.mobile.reconnectHelp" : "settings.mobile.applyHelp"))
                 Spacer()
-                TextField(Localized.string("settings.mobile.port"), text: $model.draftPort)
-                    .labelsHidden()
-                    .monospacedDigit()
-                    .frame(width: 94)
-                    .accessibilityLabel(Localized.string("settings.mobile.port"))
-            }
-            if model.validPort == nil { warning(Localized.string("settings.mobile.error.port")) }
-            if let problem = status.problem {
-                let waiting = status.endpoint?.address == "auto" && problem == "Selected address is unavailable."
-                warning(waiting ? Localized.string("settings.mobile.waiting")
-                    : (MobileAccessModel.describe(problem: problem) ?? problem))
-            }
-            if status.enabled && model.draftDiffers {
-                HStack(spacing: 10) {
-                    detail(Localized.string(model.automatic ? "settings.mobile.reconnectHelp" : "settings.mobile.applyHelp"))
-                    Spacer()
-                    Button(Localized.string("settings.mobile.reset")) { model.resetDraft() }.liquidGlassButton()
-                    Button(Localized.string("settings.mobile.apply")) { Task { await model.applyDraft() } }
-                        .liquidGlassButton(prominent: true)
-                        .disabled(model.draftEndpoint == nil)
-                }
-            } else if status.enabled {
-                if let local = status.localEndpoint {
-                    Label(Localized.string("settings.mobile.online", MobileAccessModel.origin(local)), systemImage: "wifi")
-                        .textSelection(.enabled)
-                }
-                if status.domainOnline == true, let domain = status.endpoint?.publicOrigin {
-                    Label(Localized.string("settings.mobile.tunnelReady", domain), systemImage: "globe")
-                        .textSelection(.enabled)
-                }
-                if !status.online {
-                    Button(Localized.string("settings.mobile.retry")) { Task { await model.applyDraft() } }
-                        .liquidGlassButton().disabled(model.draftEndpoint == nil)
+                AdaptiveGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button(Localized.string("settings.mobile.reset")) { model.resetDraft() }
+                            .liquidGlassButton()
+                        Button(Localized.string("settings.mobile.apply")) { Task { await model.applyDraft() } }
+                            .liquidGlassButton(prominent: true)
+                            .disabled(model.draftEndpoint == nil)
+                    }
                 }
             }
-            DisclosureGroup(Localized.string("settings.mobile.help"), isExpanded: $showTroubleshooting) {
-                detail(Localized.string("settings.mobile.firewall")).padding(.top, 6)
+        } else if status.enabled {
+            if let local = status.localEndpoint {
+                Label(Localized.string("settings.mobile.online", MobileAccessModel.origin(local)), systemImage: "wifi")
+                    .textSelection(.enabled)
+            }
+            if status.domainOnline == true, let domain = status.endpoint?.publicOrigin {
+                Label(Localized.string("settings.mobile.tunnelReady", domain), systemImage: "globe")
+                    .textSelection(.enabled)
+            }
+            if !status.online {
+                Button(Localized.string("settings.mobile.retry")) { Task { await model.applyDraft() } }
+                    .liquidGlassButton()
+                    .disabled(model.draftEndpoint == nil)
             }
         }
-        .toggleStyle(.switch)
-        .textFieldStyle(.roundedBorder)
-        .disabled(disabled)
+        DisclosureGroup(Localized.string("settings.mobile.help"), isExpanded: $showTroubleshooting) {
+            detail(Localized.string("settings.mobile.firewall"))
+        }
     }
 
     private func devices(_ status: MobileHostStatusDTO) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(verbatim: Localized.string("settings.mobile.devices"))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 4)
+        Section(Localized.string("settings.mobile.devices")) {
             if status.devices.isEmpty {
-                detail(Localized.string("settings.mobile.noDevices")).padding(.horizontal, 4)
+                Text(verbatim: Localized.string("settings.mobile.noDevices"))
+                    .foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(status.devices) { device in
-                        if device.id != status.devices.first?.id { Divider() }
-                        HStack(spacing: 11) {
-                            Image(systemName: "iphone.gen3")
-                                .font(.system(size: 17))
-                                .frame(width: 22)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                            Text(verbatim: device.name)
-                                .lineLimit(2)
-                                .truncationMode(.middle)
-                                .help(device.name)
-                            Spacer(minLength: 12)
-                            Button(Localized.string("settings.mobile.revoke")) { model.revoking = device }
-                                .liquidGlassButton()
-                                .controlSize(.small)
-                                .accessibilityLabel(Localized.string("settings.mobile.removeName", device.name))
-                                .disabled(disabled)
-                        }
-                        .frame(minHeight: 46)
+                ForEach(status.devices) { device in
+                    HStack(spacing: 10) {
+                        Image(systemName: "iphone.gen3")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(verbatim: device.name)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .help(device.name)
+                        Spacer(minLength: 12)
+                        Button(Localized.string("settings.mobile.revoke")) { model.revoking = device }
+                            .liquidGlassButton()
+                            .accessibilityLabel(Localized.string("settings.mobile.removeName", device.name))
+                            .disabled(disabled)
                     }
                 }
-                .padding(.horizontal, 16)
-                .background(.primary.opacity(0.04), in: .rect(cornerRadius: 14))
             }
         }
     }

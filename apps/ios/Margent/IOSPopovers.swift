@@ -797,40 +797,20 @@ struct IOSLibraryDisplayOptions: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        Form {
+            Section {
                 selection("layout", \.libraryLayout, preference: "libraryLayout",
                           choices: ["grid", "list"])
                 selection("size", \.librarySize, preference: "librarySize",
                           choices: ["small", "medium", "large"])
-                Divider()
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                    : AnyLayout(HStackLayout())
-                layout {
-                    Label(label("sort"), systemImage: "arrow.up.arrow.down")
-                        .font(.body)
-                    if !typeSize.isAccessibilitySize { Spacer() }
-                    Picker(label("sort"), selection: Binding(
-                        get: { prefs.librarySort },
-                        set: { session.applyPreferences(["librarySort": $0]) }
-                    )) {
-                        ForEach(["recent", "title", "author"], id: \.self) { value in
-                            Text(verbatim: label("sort." + value)).tag(value)
-                        }
-                    }
-                    .labelsHidden()
+                picker("sort", \.librarySort, preference: "librarySort",
+                       choices: ["recent", "title", "author"])
                     .pickerStyle(.menu)
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
+            .readerSettingsRows()
         }
+        .readerSettingsList()
         .scrollBounceBehavior(.basedOnSize)
-        .liquidGlassScrollEdge()
         .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.display", language: prefs.language)))
         .navigationBarTitleDisplayMode(.inline)
         .containerBackground(.clear, for: .navigation)
@@ -839,9 +819,9 @@ struct IOSLibraryDisplayOptions: View {
         .sensoryFeedback(.selection, trigger: prefs.librarySort)
     }
 
-    private func selection(_ key: String, _ path: KeyPath<IOSPreferences, String>,
-                           preference: String, choices: [String]) -> some View {
-        let picker = Picker(label(key), selection: Binding(
+    private func picker(_ key: String, _ path: KeyPath<IOSPreferences, String>,
+                        preference: String, choices: [String]) -> some View {
+        Picker(label(key), selection: Binding(
             get: { prefs[keyPath: path] },
             set: { session.applyPreferences([preference: $0]) }
         )) {
@@ -849,14 +829,20 @@ struct IOSLibraryDisplayOptions: View {
                 Text(verbatim: label(key + "." + value)).tag(value)
             }
         }
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: label(key))
-                .font(.subheadline.weight(.medium))
-                .accessibilityHidden(true)
-            if typeSize.isAccessibilitySize {
-                picker.labelsHidden().pickerStyle(.menu).buttonStyle(.glass).controlSize(.large)
-            } else {
-                picker.labelsHidden().pickerStyle(.segmented)
+    }
+
+    @ViewBuilder
+    private func selection(_ key: String, _ path: KeyPath<IOSPreferences, String>,
+                           preference: String, choices: [String]) -> some View {
+        let picker = picker(key, path, preference: preference, choices: choices)
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+        } else {
+            LabeledContent(label(key)) {
+                picker
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
             }
         }
     }
