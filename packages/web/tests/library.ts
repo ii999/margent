@@ -20,6 +20,8 @@ import { outlineOf, termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
   AgentStatus,
+  VoiceClientMessage,
+  VoiceEvent,
   CreateRuleRequest,
   GlossReport,
   MeasurementEvent,
@@ -373,6 +375,7 @@ export async function library(
     readonly dropFirstGlossResponse?: boolean;
     readonly rules?: readonly Rule[];
     readonly agent?: AgentStatus;
+    readonly onVoice?: (message: VoiceClientMessage, reply: (event: VoiceEvent) => void) => void;
     /** A library without sources. */
     readonly emptyLibrary?: boolean;
     readonly measurementReport?: MeasurementReport;
@@ -550,6 +553,11 @@ export async function library(
       eventSockets.add(socket);
       socket.onMessage((raw) => {
         const message = JSON.parse(String(raw)) as ClientMessage;
+        if (message.type === "voice") {
+          options.onVoice?.(message, (event) => {
+            socket.send(JSON.stringify({ ...message, event } satisfies ServerMessage));
+          });
+        }
         if (message.type === "ping") socket.send(JSON.stringify({ type: "pong", id: message.id }));
         if (message.type === "subscribeLayer") {
           sockets.add(socket);

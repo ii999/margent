@@ -8,7 +8,7 @@ import {
 } from "@margent/document";
 import type {
   NumberedTransaction,
-  ServerMessage,
+  SharedMessage,
   SubscribeLayer,
   SubmitTransactionRequest,
 } from "@margent/protocol";
@@ -37,7 +37,7 @@ export class Documents {
    * the subscriber also receives the state of what is in progress on the document, such as the
    * output of a running operation, before any later event.
    */
-  onSubscribed: (sourceId: string, deliver: (message: ServerMessage) => void) => void = () =>
+  onSubscribed: (sourceId: string, deliver: (message: SharedMessage) => void) => void = () =>
     undefined;
   /**
    * Called after a client's transaction is committed, with the layer it applied to, so that the
@@ -65,7 +65,7 @@ export class Documents {
 
   constructor(
     readonly library: Library,
-    readonly broadcast: (message: ServerMessage) => void,
+    readonly broadcast: (message: SharedMessage) => void,
     readonly log: (message: string) => void = () => undefined,
   ) {
     library.onSourceRemoved((sourceId) => {
@@ -410,7 +410,7 @@ export class Documents {
    */
   subscribe(
     request: SubscribeLayer,
-    deliver: (message: ServerMessage) => void,
+    deliver: (message: SharedMessage) => void,
     /** Called after the answer, with the version it is of. */
     replay?: (versionId: string) => void,
   ): Promise<boolean> {

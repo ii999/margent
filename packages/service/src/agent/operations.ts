@@ -28,7 +28,7 @@ import {
   type LandingForm,
   type OperationOutcome,
   type OperationRequest,
-  type ServerMessage,
+  type SharedMessage,
 } from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
@@ -118,7 +118,7 @@ export interface OperationsOptions {
   readonly credentials: Credentials;
   readonly gate: Gate;
   readonly listings: Listings;
-  readonly broadcast: (message: ServerMessage) => void;
+  readonly broadcast: (message: SharedMessage) => void;
   readonly log: (message: string) => void;
   readonly now?: () => number;
 }
@@ -900,7 +900,7 @@ export class Operations {
    * Sends a subscriber the operations of the source that are still running, with their text so
    * far, and then the popovers kept for the source, which end the replay.
    */
-  #replay(sourceId: string, deliver: (message: ServerMessage) => void): void {
+  #replay(sourceId: string, deliver: (message: SharedMessage) => void): void {
     for (const operation of this.#running.values()) {
       if (operation.sourceId !== sourceId) continue;
       deliver(startedMessage(operation));
@@ -931,7 +931,7 @@ export class Operations {
   }
 }
 
-function startedMessage(operation: RunningOperation): ServerMessage {
+function startedMessage(operation: RunningOperation): SharedMessage {
   return {
     type: "operationStarted",
     operationId: operation.id,

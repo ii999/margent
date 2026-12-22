@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - Documents open with reading tools hidden. Tap the text to show them, or press F6 on a desktop. In a wide landscape window, choose **Two pages** in the paginated view to read facing pages. Margent keeps your place when you rotate the screen or resize the window.
+- **Live voice** now supports GPT-Live 1.2, Gemini Live 1 and Gemini Live Duplex 1 alongside GPT-Realtime 2.1. Choose the voice model and spoken replies in **Settings**. After you grant microphone access, one tap starts the next call. Keep talking while the reading agent works. A small indicator in the page margin opens the voice controls. In the three continuous modes, you can interrupt speech and cancel pending tasks independently. Set up your chosen provider on the computer. Connected time can incur charges even when muted.
 - iOS and Android save books automatically for offline reading, including after restarting the app. The phone syncs your place and restores computer tools when it reconnects. Update the desktop and phone together to enable offline storage.
 - The iOS application adapts to iPhone Duo. Its library and reading tools use the space beside or above the page on both displays, and the search field and page controls stay clear of the crease while the display is partly folded.
 - On Android, swipe to turn pages, pull down to refresh the library and swipe between Appearance tabs. Update the paired desktop as well as the Android app to use page turns and pull-to-refresh.

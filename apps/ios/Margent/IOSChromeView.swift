@@ -538,6 +538,13 @@ private struct IOSReaderChromeView: View {
                 )
             }
 
+            Button {
+                session.hideReaderChrome()
+                session.dispatchAction(["type": "toggleVoice"])
+            } label: {
+                Label(IOSLocalized.string("toolbar.voice", language: lang), systemImage: "mic")
+            }
+
             Divider()
 
             if reader.detachedCount > 0 {

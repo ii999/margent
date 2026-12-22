@@ -116,7 +116,15 @@ interface Prepared {
   readonly includedBlockIds: ReadonlySet<string>;
 }
 
+/** A voice session owns cancellation of its own turn and receives the committed answer. */
+export interface SpokenTurn {
+  readonly controller: AbortController;
+  readonly onTool: (name: string) => void;
+  readonly finish: (conversationId: string, outcome: ConversationOutcome) => void;
+}
+
 interface Turn {
+  readonly spoken: SpokenTurn | undefined;
   readonly id: string;
   readonly readerId: string;
   readonly request: SendConversationMessageRequest;
@@ -302,6 +310,7 @@ export class Conversations {
     request: StartConversationRequest,
     clientId?: string,
     deviceId = DESKTOP_DEVICE,
+    spoken?: SpokenTurn,
   ): Promise<HandlerResult<"startConversation">> {
     return this.#withSource(sourceId, async () => {
       const { documents, library, operations } = this.#options;
@@ -336,7 +345,8 @@ export class Conversations {
           return UNRESOLVED;
       }
       const id = randomUUID();
-      const turn = newTurn(request, clientId, deviceId);
+      if (spoken?.controller.signal.aborted) return NOT_FOUND;
+      const turn = newTurn(request, clientId, deviceId, spoken);
       const patch: ConversationPatch | undefined =
         anchor === undefined
           ? undefined
@@ -386,6 +396,7 @@ export class Conversations {
             ];
       return operations.holdingFetched(sourceId, async () => {
         const record = async () => {
+          if (turn.controller.signal.aborted) return false;
           const saved = await library.recordConversation(sourceId, id, [
             started,
             ...seedRecord,
@@ -456,6 +467,7 @@ export class Conversations {
     request: SendConversationMessageRequest,
     clientId?: string,
     deviceId = DESKTOP_DEVICE,
+    spoken?: SpokenTurn,
   ): Promise<HandlerResult<"sendConversationMessage">> {
     const { library, documents } = this.#options;
     return this.#withSource<HandlerResult<"sendConversationMessage">>(sourceId, async () => {
@@ -472,7 +484,8 @@ export class Conversations {
       const prepared = await this.#prepare(sourceId, request, anchor, current, deviceId);
       if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       if ("status" in prepared) return prepared;
-      const turn = newTurn(request, clientId, deviceId);
+      if (spoken?.controller.signal.aborted) return NOT_FOUND;
+      const turn = newTurn(request, clientId, deviceId, spoken);
       if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
         if (!library.isConversationDeleted(sourceId, id)) {
           await library.conversation(sourceId, id);
@@ -949,6 +962,8 @@ export class Conversations {
             },
             sourceId,
           );
+        } else if (event.type === "toolCall") {
+          turn.spoken?.onTool(event.name);
         } else if (event.type === "compacted") {
           compactions.push({ kind: "compacted", summary: event.summary, keptFrom: event.keptFrom });
         }
@@ -1014,16 +1029,22 @@ export class Conversations {
               }
             : {}),
         };
-        await live.session.prompt(conversationPrompt(turn.request.message, turnCtx), {
-          readerId: turn.readerId,
-          agentId: turn.id,
-          signal,
-          thinkingLevel: conversationTurnReasoning(
-            prepared.scope,
-            turn.request.message,
-            prepared.anchoredBlockType,
-          ),
-        });
+        await live.session.prompt(
+          conversationPrompt(turn.request.message, {
+            ...turnCtx,
+            spoken: turn.spoken !== undefined,
+          }),
+          {
+            readerId: turn.readerId,
+            agentId: turn.id,
+            signal,
+            thinkingLevel: conversationTurnReasoning(
+              prepared.scope,
+              turn.request.message,
+              prepared.anchoredBlockType,
+            ),
+          },
+        );
         if (prepared.lastReadIndex > live.lastReadIndex) {
           live.lastReadIndex = prepared.lastReadIndex;
           live.lastReadChapterId = prepared.lastReadChapterId;
@@ -1344,15 +1365,19 @@ export class Conversations {
     turn.cancellable = false;
     turn.remembered.length = 0;
     turn.memorySourceIds = new Set();
+    const finalOutcome: ConversationOutcome = turn.controller.signal.aborted
+      ? { kind: "cancelled" }
+      : outcome;
     this.#options.broadcast(
       {
         type: "conversationEnded",
         conversationId: active.id,
         messageId: turn.id,
-        outcome: turn.controller.signal.aborted ? { kind: "cancelled" } : outcome,
+        outcome: finalOutcome,
       },
       active.sourceId,
     );
+    turn.spoken?.finish(active.id, finalOutcome);
   }
 
   #gateRun({ active, prepared, memory, untrusted }: SessionTurn, session: ReadingSession): GateRun {
@@ -1401,14 +1426,16 @@ function newTurn(
   request: SendConversationMessageRequest,
   clientId: string | undefined,
   deviceId: string,
+  spoken: SpokenTurn | undefined,
 ): Turn {
   return {
+    spoken,
     id: randomUUID(),
     readerId: randomUUID(),
     request,
     clientId,
     deviceId,
-    controller: new AbortController(),
+    controller: spoken?.controller ?? new AbortController(),
     remembered: [],
     memorySourceIds: new Set(),
     text: "",

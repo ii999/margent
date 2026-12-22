@@ -4,7 +4,6 @@ import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { actionLabel, useT } from "../i18n/i18n.js";
-import { useModelAvailable } from "../reader/RuleControls.js";
 import { shell, type Update } from "../shell.js";
 
 /**
@@ -79,10 +78,12 @@ export function LibraryIntroduction({
   onImport: (kind: "file" | "folder" | "address") => void;
 }) {
   const t = useT();
-  const model = useModelAvailable(app.connection);
   const mobile = shell.isMobileClient;
   const showSetup =
-    !mobile && shell.canOpenCredentials && model === false && !app.preferences.welcomeClosed;
+    !mobile &&
+    shell.canOpenCredentials &&
+    app.agent.status?.model === null &&
+    !app.preferences.welcomeClosed;
   if (!empty && !showSetup) return null;
   const dismiss = () => {
     app.setPreferences({ welcomeClosed: true });

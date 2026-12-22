@@ -40,7 +40,20 @@ public sealed partial class ReaderToolbar : UserControl
     internal event Action? ResetTypographyRequested;
     internal event Action? ContentsRequested;
     internal event Action? FullScreenRequested;
+    internal event Action<bool>? VoiceRequested;
+    private bool _voiceActive;
     private bool _fullScreen;
+
+    private void ToggleVoice(object sender, RoutedEventArgs args) => VoiceRequested?.Invoke(_voiceActive);
+
+    private void ShowVoiceState(bool active)
+    {
+        _voiceActive = active;
+        var label = active ? _strings.EndVoice : _strings.LiveVoice;
+        MoreVoice.Text = label;
+        AutomationProperties.SetName(VoiceButton, label);
+        ToolTipService.SetToolTip(VoiceButton, label);
+    }
 
     private void ToggleFullScreen(object sender, RoutedEventArgs args) => FullScreenRequested?.Invoke();
 
@@ -106,6 +119,7 @@ public sealed partial class ReaderToolbar : UserControl
         MoreSettings.Text = strings.Settings;
         TwoPage.Content = strings.TwoPage;
         SpreadHint.Text = strings.NeedsLandscape;
+        ShowVoiceState(_voiceActive);
         ShowFullScreenState(_fullScreen);
 
         // Appearance flyout
@@ -168,6 +182,7 @@ public sealed partial class ReaderToolbar : UserControl
     {
         _view = state.View;
         _ready = state.Ready;
+        if (_voiceActive != state.VoiceActive) ShowVoiceState(state.VoiceActive);
 
         Title.Text = string.IsNullOrEmpty(state.Title) ? _strings.ReaderFallbackTitle : state.Title;
         ToolTipService.SetToolTip(DragRegion, Title.Text);

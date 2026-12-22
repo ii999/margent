@@ -125,67 +125,23 @@ The reader chooses in the appearance settings how inserted blocks and margin not
 
 ### Direct manipulation
 
-Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule list of pattern 2, and the origin badge described below. Text input remains for open-ended questions and for defining new rules, and the reader can also speak them, as [voice interaction](#voice-interaction) describes. Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
+Typing an instruction interrupts reading. Frequent operations therefore use direct controls: the selection bar of pattern 1, the detail control of pattern 4, the promotion control and the rule list of pattern 2, and the origin badge described below. Readers can also type a request or use [live voice](#voice-interaction). Every control has a touch form as well as a pointer form, because iOS is one of the first two platforms.
 
 ### Voice interaction
 
-The reader can speak requests to the agent and hear its answers. Voice adds a way to address the agent and to receive its replies, and no operation of its own: everything the reader can say they can also type, and the agent acts on a spoken request with the same tools and the same patches as on a typed one. The document itself is not read aloud.
+Choose your voice model and set **Speak replies** in **Settings** under **Models & Credentials** on macOS or **Models & Privacy** elsewhere. The initial choice is GPT-Live 1.2 when OpenAI is configured and Gemini Live 1 when only Google is configured. Margent remembers both preferences across books and restarts on this device. On a phone or tablet, each paired computer has its own preferences.
 
-Voice interaction is off by default. The settings have two switches, one for voice input and one for spoken answers, and the reader turns each on separately. Both switches belong to a device, because the microphone and the speaker do, so a reader can talk to the agent on a phone while the desktop stays silent. The product asks the operating system for access to the microphone and to speech recognition when the reader first switches voice input on, and with both switches off it uses neither. A control in the view and a keyboard shortcut silence spoken answers without opening the settings.
+Show the reading tools and choose **Live voice**, or select a passage and choose **Ask about selection by voice**. The first time, check the provider and model, then choose **Start voice** to request microphone access. Once you grant access, either action starts a call directly. Opening a book or changing a setting leaves the microphone off.
 
-**Voice input.**
+GPT-Live 1.2 and Gemini Live Duplex 1 let you speak while listening. Gemini Live 1 uses pauses to take turns and supports interruptions. All three keep listening while the reading agent works. Ask about a passage, follow up on the explanation or ask the agent to mark a sentence. In paginated view you can also ask to turn a page. A small indicator in the lower-right margin shows the current voice state. Its waveform responds to microphone input. A book indicates agent work, a speaker indicates playback, and a crossed-out microphone means input is muted.
 
-- **Listening.** By default the reader holds a key, or the microphone control on a touch screen, while speaking, and releasing it sends the request. A continuous mode keeps listening until the reader switches it off and ends each request at a pause. It suits reading away from the keyboard, but it also picks up speech that is not addressed to the agent, such as a video playing nearby.
-- **Where speech goes.** Spoken input is accepted wherever text input is: the global chat, a conversation anchored to a location, the free-text field of the selection bar, and the definition of a new rule. The controls that act without the agent, such as undo, pinning, peek, and switching a patch off, stay direct controls.
-- **Pointing.** A spoken request carries the selection and the viewport, as a typed one does. "Explain this" therefore refers to the selection or, without one, to the passage in focus, and the reader can select or tap a passage while speaking.
-- **Transcript.** The recognized words appear in the input while the reader speaks, and the request is sent as text when it is complete. The transcript stays in the conversation as the reader's message, where the reader can edit it and send it again. A spoken request that changes the document needs no confirmation, because its result is a reversible patch like any other.
-- **Recognition errors.** The recognizer receives the terms of the open document as vocabulary: its glossary, its headings, the names it contains, and the selected text. The agent is told that a message was spoken, so that it reads a word that does not fit the context against the terms of the document, as a misheard name or technical term usually is.
-- **Language.** The spoken language is set separately from the interface language. A language that the device cannot recognize on its own is reported in the settings, together with the option of a model provider for it.
+Tap the indicator to see the current status and available controls. Tap outside the menu or press Escape to return to reading. The page keeps its place throughout the call. The book's chat holds the reading agent's saved answers.
 
-**Spoken answers.**
+Interrupt a reply to stop hearing it. Use **Cancel reading task** to stop outstanding requests. An explicit correction can replace unfinished work. Changes that have already reached the page remain available to undo. The optional GPT-Realtime 2.1 mode handles one request at a time. Speaking again in that mode cancels the previous turn.
 
-- **Which answers.** The answer to a spoken request is spoken. A setting extends this to typed requests.
-- **What is spoken.** Speech accompanies an answer and does not replace it: the result still lands in the document or the chat in its usual [landing form](#landing-form), and the sentence being spoken is marked there. A popover, a margin note, an inserted block, or a chat reply is spoken as its text. A change to many blocks, such as a promoted rule, is spoken as the agent's summary of what it changed and where. Code listings, tables, formulas, and figures are not read aloud; the speech names them and says where they are. A location link is spoken as the name of the section it points to.
-- **Who wrote it.** The agent's words are spoken in one voice and quotations from the source in a second, so that a listener who is not looking at the screen can tell the author's words from the agent's. A quotation from the reader's own notes is introduced as theirs.
-- **Timing and interruption.** Speech starts with the first complete sentence of a streamed answer. Starting to speak, pressing the key for voice input, or dismissing the result stops it.
-- **Voice and speed.** The reader chooses the two voices and the speaking rate in the settings.
+Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. Connected time can still incur charges, including when muted. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.
 
-**Where speech is processed.** Recognition and synthesis run on the device by default. The reader's voice then never leaves the device, and only the transcript goes to the service and to the model provider, in the same way as a typed request. The reader can choose a speech provider for recognition, for synthesis, or for both. A speech provider is either a model provider whose credential the reader has already added and that offers speech models, or a provider that offers only speech, whose credential the reader adds for speech alone. A provider usually recognizes mixed-language speech and technical vocabulary better than the device and has more natural voices.
-
-- **Recognition** by a provider streams the transcript while the reader speaks and accepts the same vocabulary as on-device recognition. Recordings of the reader's voice then go to that provider through the service.
-- **Synthesis** by a provider speaks exactly the text it is given. A spoken answer has to match the written one, and quotations from the source have to keep their own voice, so a model that may reword the text it speaks, such as a conversational voice model, is not offered for synthesis. The text of the answers read aloud then goes to that provider.
-
-Speech that serves a request belongs to that request, so the [budget mode](#budget-mode) does not limit it. The product records the usage of every speech call made to a provider, as it does for model calls.
-
-Before any content goes to a provider for speech, the product shows the notice below and goes ahead only when the reader agrees. For a provider that offers only speech, the notice appears in the window where the reader adds its credential, in place of the [notice for model providers](#notice-about-content-sent-to-the-model-provider), and cancelling stores nothing. For a model provider, it appears the first time the reader chooses that provider for recognition or synthesis, and cancelling leaves speech on the device. The settings show the same text under the privacy heading.
-
-> **What Margent sends to {provider} for speech**
->
-> With {provider} chosen for speech, Margent sends it:
->
-> - For speech recognition, a recording of what you say while voice input is listening
-> - For spoken answers, the text of the answers it reads aloud to you, which can quote the document you are reading
->
-> {provider} handles this content under its own terms and privacy policy. Margent does not store the recordings. It stores the text of your requests, as it does for requests you type.
->
-> With on-device speech, neither is sent to {provider}. You can switch back to it in the settings at any time.
->
-> Buttons: **Cancel** and **Use {provider} for speech**
-
-> **Margent 为语音功能向 {provider} 发送哪些内容**
->
-> 选择由 {provider} 处理语音后，Margent 会向它发送：
->
-> - 用于语音识别：你在语音输入收听期间说的话的录音
-> - 用于朗读回答：朗读给你听的回答文字，其中可能引用你正在阅读的文档
->
-> {provider} 按照它自己的服务条款和隐私政策处理这些内容。Margent 不保存录音，只像保存你输入的请求一样保存请求的文字。
->
-> 使用设备端语音时，这两项都不会发送给 {provider}。你可以随时在设置中切换回设备端语音。
->
-> 按钮：**取消** 和 **由 {provider} 处理语音**
-
-[Voice](architecture.md#voice) in the architecture describes how the shells, the web core, and the service divide this work.
+If a credential or reading model becomes unavailable, Margent keeps your choice and explains what needs attention. Choose **Voice settings** to switch models or configure **Model Providers** on your computer. Live voice requires a connected desktop and the current document version. See [Voice](architecture.md#voice) for the audio paths, storage and tool behavior.
 
 ### Inspecting the original
 

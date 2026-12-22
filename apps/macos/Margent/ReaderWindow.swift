@@ -395,6 +395,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
                 .readerVersions,
                 .space,
                 .readerChat,
+                .readerVoice,
                 .readerCommands,
             ]
         }
@@ -423,6 +424,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             .readerRules,
             .readerVersions,
             .readerChat,
+            .readerVoice,
             .readerCommands,
             .flexibleSpace,
             .space,
@@ -632,6 +634,14 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             )
             readerChatItem = item
             return item
+
+        case .readerVoice:
+            return makeIconItem(
+                identifier: itemIdentifier,
+                symbol: "mic",
+                title: Localized.string("toolbar.voice"),
+                action: #selector(toggleVoice(_:))
+            )
 
         case .readerCommands:
             let item = makeIconItem(
@@ -861,6 +871,10 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         dispatch(["type": "toggleReaderTools"])
     }
 
+    @objc func toggleVoice(_ sender: Any?) {
+        dispatch(["type": "toggleVoice"])
+    }
+
     @objc func toggleChat(_ sender: Any?) {
         guard case .reader(let reader) = chromeState, !reader.readOnly else { return }
         dispatch(["type": "toggleChat"])
@@ -959,6 +973,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
         case #selector(toggleContents(_:)),
              #selector(toggleReaderTools(_:)),
+             #selector(toggleVoice(_:)),
              #selector(showAppearance(_:)),
              #selector(openFolio(_:)),
              #selector(openCommandPalette(_:)),
@@ -1082,6 +1097,7 @@ private extension NSToolbarItem.Identifier {
     static let readerPatches = NSToolbarItem.Identifier("margent.reader.patches")
     static let readerRules = NSToolbarItem.Identifier("margent.reader.rules")
     static let readerVersions = NSToolbarItem.Identifier("margent.reader.versions")
+    static let readerVoice = NSToolbarItem.Identifier("margent.reader.voice")
     static let readerChat = NSToolbarItem.Identifier("margent.reader.chat")
     static let readerCommands = NSToolbarItem.Identifier("margent.reader.commands")
 }

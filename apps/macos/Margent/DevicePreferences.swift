@@ -1,9 +1,29 @@
 import Foundation
 
-/// Preferences of this device: the interface language, the theme, the text size of documents,
-/// the view in which documents are read, whether the application checks for a newer release, and
-/// whether the reader closed the welcome panel. They belong to the device and not to the library, so the shell keeps them in
-/// its user defaults. The web core reads and changes them through `WebCoreView`.
+nonisolated enum VoiceModelChoice: String, CaseIterable, Sendable {
+    case gptLive = "gpt-live-1.2"
+    case geminiLive = "gemini-live-1"
+    case geminiDuplex = "gemini-live-duplex-1"
+    case realtime = "gpt-realtime-2.1"
+
+    var name: String {
+        switch self {
+        case .gptLive: "GPT-Live 1.2"
+        case .geminiLive: "Gemini Live 1"
+        case .geminiDuplex: "Gemini Live Duplex 1"
+        case .realtime: "GPT-Realtime 2.1"
+        }
+    }
+
+    var provider: String {
+        switch self {
+        case .gptLive, .realtime: "openai"
+        case .geminiLive, .geminiDuplex: "google"
+        }
+    }
+}
+
+/// The native settings window and the web reader share these device-local preferences.
 nonisolated enum DevicePreferences {
     static let languages: Set<String> = ["system", "en", "zh-Hans"]
     static let themes: Set<String> = ["light", "sepia", "dark", "oled"]
@@ -52,17 +72,28 @@ nonisolated enum DevicePreferences {
     private static let insertedBlockStyleKey = "insertedBlockStyle"
     private static let marginNoteStyleKey = "marginNoteStyle"
     private static let viewKey = "view"
+    private static let voiceModelKey = "voiceModel"
+    private static let voiceSpeakerKey = "voiceSpeaker"
+    private static let voiceAuthorizedKey = "voiceAuthorized"
+    private static let twoPageKey = "twoPage"
     private static let pageTurnAnimationKey = "pageTurnAnimation"
     private static let libraryLayoutKey = "libraryLayout"
     private static let librarySizeKey = "librarySize"
     private static let librarySortKey = "librarySort"
     private static let updateCheckKey = "updateCheck"
     private static let welcomeClosedKey = "welcomeClosed"
-    private static let twoPageKey = "twoPage"
 
     /// Whether the application asks GitHub for a newer release; on unless the reader switched it off.
     static var updateCheck: Bool {
         UserDefaults.standard.object(forKey: updateCheckKey) as? Bool ?? true
+    }
+
+    static var voiceModel: VoiceModelChoice? {
+        UserDefaults.standard.string(forKey: voiceModelKey).flatMap(VoiceModelChoice.init(rawValue:))
+    }
+
+    static var voiceSpeaker: Bool {
+        UserDefaults.standard.object(forKey: voiceSpeakerKey) as? Bool ?? true
     }
 
     static var language: String? {
@@ -249,6 +280,12 @@ nonisolated enum DevicePreferences {
         if let style = defaults.string(forKey: marginNoteStyleKey), marginNoteStyles.contains(style) {
             values[marginNoteStyleKey] = style
         }
+        if let voiceModel {
+            values[voiceModelKey] = voiceModel.rawValue
+            values[voiceAuthorizedKey] = defaults.bool(forKey: voiceAuthorizedKey)
+        }
+        values[voiceSpeakerKey] = voiceSpeaker
+        values[twoPageKey] = defaults.bool(forKey: twoPageKey)
         if let view = defaults.string(forKey: viewKey), views.contains(view) {
             values[viewKey] = view
         }
@@ -268,7 +305,6 @@ nonisolated enum DevicePreferences {
         }
         values[updateCheckKey] = updateCheck
         values[welcomeClosedKey] = defaults.bool(forKey: welcomeClosedKey)
-        values[twoPageKey] = defaults.bool(forKey: twoPageKey)
         return values
     }
 
@@ -349,11 +385,11 @@ nonisolated enum DevicePreferences {
         if let sort = changes[librarySortKey] as? String, librarySorts.contains(sort) {
             defaults.set(sort, forKey: librarySortKey)
         }
-        // A JSON boolean arrives as an NSNumber, which a number also does; only a boolean counts.
-        if let value = changes[updateCheckKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
-            defaults.set(value.boolValue, forKey: updateCheckKey)
+        if let id = changes[voiceModelKey] as? String, let model = VoiceModelChoice(rawValue: id) {
+            defaults.set(model.rawValue, forKey: voiceModelKey)
         }
-        for key in [twoPageKey, welcomeClosedKey] {
+        // A JSON boolean arrives as an NSNumber, which a number also does. Only a boolean counts.
+        for key in [voiceAuthorizedKey, voiceSpeakerKey, twoPageKey, updateCheckKey, welcomeClosedKey] {
             if let value = changes[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
                 defaults.set(value.boolValue, forKey: key)
             }

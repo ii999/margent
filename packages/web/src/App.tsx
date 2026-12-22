@@ -8,6 +8,7 @@
 import type { ReadingSearchHit } from "@margent/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
+import { useAgentStatus } from "./agent-status.js";
 import { Connection, type ConnectionState } from "./connection.js";
 import { MobileConnectionNotice, OfflineContext } from "./ConnectionNotice.js";
 import { mobileCache } from "./mobile-cache.js";
@@ -75,6 +76,7 @@ export interface AppContext {
   readonly openFind: (query?: string) => void;
   readonly findTarget: ReadingSearchHit | undefined;
   readonly clearFindTarget: () => void;
+  readonly agent: ReturnType<typeof useAgentStatus>;
   readonly connection: Connection;
   readonly connectionState: ConnectionState;
   readonly offline: boolean;
@@ -87,6 +89,7 @@ export interface AppContext {
 
 export function App() {
   const connection = useMemo(() => new Connection(), []);
+  const agent = useAgentStatus(connection, connection.offline);
   const [connectionState, setConnectionState] = useState<ConnectionState>(connection.state);
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash));
   const libraryPlace = useRef<LibraryPlace>({ filter: "all", search: "", top: 0 });
@@ -247,6 +250,7 @@ export function App() {
     return null;
   }
   const context: AppContext = {
+    agent,
     findOpen: initialFindQuery !== undefined,
     openFind,
     findTarget,

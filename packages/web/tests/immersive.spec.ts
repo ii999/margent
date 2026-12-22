@@ -56,11 +56,18 @@ async function readSpread(page: Page) {
   });
 }
 
-test("the canvas starts clear, and keeps its place on tap", async ({ page, context }) => {
+test("the canvas starts clear, keeps its place on tap and requests no microphone when voice is unconfigured", async ({
+  page,
+  context,
+}) => {
   await page.setViewportSize({ width: 820, height: 820 });
   await library(context, [], { kind: "epub", chapter });
   await page.addInitScript(() => {
     window.__margentInitialPreferences = { twoPage: true };
+    navigator.mediaDevices.getUserMedia = () => {
+      document.documentElement.dataset["micRequested"] = "true";
+      return Promise.reject(new Error("Unexpected microphone request"));
+    };
   });
   await page.goto(`/#/read/${sourceId}`);
   const toolbar = page.locator("header");
@@ -74,6 +81,13 @@ test("the canvas starts clear, and keeps its place on tap", async ({ page, conte
   await expect(toolbar).toBeVisible();
   await expect(foot).toBeVisible();
   expect(await intro.boundingBox()).toEqual(initial);
+  await page.getByRole("button", { name: "Live voice", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Live voice" });
+  await expect(dialog).toContainText("OpenAI API key");
+  await expect(dialog.getByRole("button", { name: "Start voice" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("html")).not.toHaveAttribute("data-mic-requested", "true");
   await page.keyboard.press("Escape");
   await expect(toolbar).toBeHidden();
   await intro.evaluate((el) => {
@@ -320,4 +334,6 @@ test("a native desktop can reveal reading tools and switch layouts without a sec
   await expect(root).toHaveAttribute("data-page-label", /Pages 1–2/);
   await page.locator(".page-edge.right-0").click();
   await expect(root).toHaveAttribute("data-reading-tools", "false");
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
+  await expect(page.getByRole("dialog", { name: "Live voice" })).toContainText("OpenAI API key");
 });

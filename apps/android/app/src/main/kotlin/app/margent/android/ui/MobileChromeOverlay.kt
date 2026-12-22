@@ -62,6 +62,7 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -850,6 +851,15 @@ private fun ReaderChromeOverlay(
                   },
                 )
               }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.toolbar_voice)) },
+                leadingIcon = { Icon(Icons.Outlined.MicNone, null) },
+                onClick = {
+                  moreMenuOpen = false
+                  session.hideReaderChrome()
+                  session.dispatchAction(buildJsonObject { put("type", "toggleVoice") })
+                },
+              )
               if (!reader.readOnly && !showChat) {
                 DropdownMenuItem(
                   enabled = !offline,

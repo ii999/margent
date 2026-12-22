@@ -47,6 +47,8 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     private var isDispatchingGesture = false
     private let logger = Logger(subsystem: Logging.subsystem, category: "web-view")
 
+    private let voiceAudio = VoiceAudio()
+
     override init() {
         let configuration = WKWebViewConfiguration()
         // A non-persistent store keeps the launch secret, and anything else the page
@@ -68,6 +70,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             self,
             contentWorld: .page,
             name: Self.handlerName
+        )
+        configuration.userContentController.addScriptMessageHandler(
+            self, contentWorld: .page, name: "margentVoice"
         )
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -107,6 +112,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// `secret`, and loads the web core from `endpoint`. When the web core was showing a page
     /// of an earlier run of the service, the new run opens the same page.
     func load(from endpoint: ServiceEndpoint, secret: LaunchSecret) async throws {
+        voiceAudio.stop()
         let previous = self.endpoint
         try await restrictRequests(to: endpoint)
         self.endpoint = endpoint
@@ -173,6 +179,10 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// so the two stay alive, with the page and its connection to the service, until the handler
     /// is removed.
     func tearDown() {
+        voiceAudio.stop()
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: "margentVoice", contentWorld: .page
+        )
         titleObservation?.invalidate()
         titleObservation = nil
         onTitleChange = nil
@@ -333,6 +343,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        voiceAudio.stop()
         logger.error("The web content process ended; reloading the web core")
         webView.reload()
     }
@@ -370,6 +381,9 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             let command = body["command"] as? String
         else {
             return (nil, "The message is not a request of the web core.")
+        }
+        if message.name == "margentVoice" {
+            return await voiceAudio.handle(body, in: webView)
         }
         switch command {
         case "chooseFiles":
@@ -411,6 +425,7 @@ final class WebCoreView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
             if case .reader(let reader) = state {
                 webView.isPaginatedReader = reader.view == "pages"
             } else {
+                voiceAudio.stop()
                 webView.isPaginatedReader = false
             }
             onChromeStateChange?(state)

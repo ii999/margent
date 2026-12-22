@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -129,6 +130,15 @@ class ReaderSession(
 
   private var transport: ReaderTransport? = null
   private var webViewContext: MutableContextWrapper? = null
+  private var askForMicrophone: (() -> Unit)? = null
+  private val microphone = ReaderMicrophone {
+    val state = _state.value
+    state.route.takeIf {
+      !retired && state.phase == Phase.Live && !state.streamOffline &&
+        it.startsWith("/read/") && (state.chromeState as? MobileChromeState.Reader)?.state?.ready == true &&
+        state.webView?.isShown == true
+    }
+  }
   private var retired = false
   private var useSavedReader = true
   private var readerReady = false
@@ -149,15 +159,27 @@ class ReaderSession(
   )
 
   /** Binds the active Activity context so WebView dialogs (e.g. HTML `<select>`) have a window token. */
-  fun attachActivityContext(activityContext: Context) {
+  fun attachActivityContext(activityContext: Context, askForMicrophone: () -> Unit) {
     if (!retired) {
+      this.askForMicrophone = askForMicrophone
       webViewContext?.baseContext = activityContext
     }
   }
 
   /** Resets the WebView context back to [appContext] on detach so destroyed Activities are never leaked. */
   fun detachActivityContext() {
+    askForMicrophone = null
+    resolveMicrophonePermission(false)
     webViewContext?.baseContext = appContext
+  }
+
+  fun resolveMicrophonePermission(granted: Boolean) {
+    microphone.resolve(granted)
+  }
+
+  fun stopVoice() {
+    microphone.resolve(false)
+    dispatchAction(buildJsonObject { put("type", "stopVoice") })
   }
 
   fun restoreVisibleIfLive() {
@@ -614,6 +636,15 @@ class ReaderSession(
       clearFormData()
 
       webChromeClient = object : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) {
+          val prompt = askForMicrophone.takeIf { this@apply === _state.value.webView && isInForeground() }
+          microphone.request(request, prompt)
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+          microphone.cancel(request)
+        }
+
         override fun onCreateWindow(
           view: WebView?,
           isDialog: Boolean,
@@ -815,6 +846,7 @@ class ReaderSession(
   }
 
   private fun tearDownWebView() {
+    resolveMicrophonePermission(false)
     readerReady = false
     startupJob?.cancel()
     startupJob = null

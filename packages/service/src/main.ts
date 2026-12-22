@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AgentSettings } from "./agent/agent.js";
 import { Credentials } from "./agent/credentials.js";
+import { VoiceService } from "./voice/service.js";
 import { Conversations } from "./agent/conversations.js";
 import { Listings } from "./agent/listings.js";
 import { Operations } from "./agent/operations.js";
@@ -110,6 +111,7 @@ async function run(): Promise<void> {
   });
   let operations: Operations | undefined;
   let conversations: Conversations | undefined;
+  let voice: VoiceService | undefined;
   let scanner: Scanner | undefined;
   let rules: Rules | undefined;
   let versions: Versions | undefined;
@@ -167,6 +169,7 @@ async function run(): Promise<void> {
         sendToWindow,
         log,
       });
+      voice = new VoiceService({ library, documents, credentials, agent, conversations, log });
       const scannerPart = new Scanner({
         library,
         installation,
@@ -209,6 +212,7 @@ async function run(): Promise<void> {
         exclusive: (sourceId, work) => ruleParts.exclusive(sourceId, work),
       });
       return createHandlers({
+        voice,
         versions,
         measurement: new Measurement({
           library,
@@ -276,6 +280,7 @@ async function run(): Promise<void> {
     }
     stopping = true;
     log(`shutting down: ${cause}`);
+    voice?.stop();
     runtime.dispose();
     operations?.cancelAll();
     conversations?.cancelAll();
@@ -287,6 +292,7 @@ async function run(): Promise<void> {
     transport
       .close()
       .then(() => conversations?.settled())
+      .then(() => voice?.settled())
       .then(() => library.measurementsWritten())
       .then(() => lock.release())
       .then(

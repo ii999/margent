@@ -1,7 +1,10 @@
 package app.margent.android.ui
 
+import android.Manifest
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,8 +75,14 @@ internal fun ReaderScreen(
   val leftPx = insets.getLeft(density, layoutDirection)
   val rightPx = insets.getRight(density, layoutDirection)
 
+  val microphone = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+    session::resolveMicrophonePermission,
+  )
   DisposableEffect(session, activityContext, state.webView) {
-    session.attachActivityContext(activityContext)
+    session.attachActivityContext(activityContext) {
+      microphone.launch(Manifest.permission.RECORD_AUDIO)
+    }
     onDispose {
       session.detachActivityContext()
     }

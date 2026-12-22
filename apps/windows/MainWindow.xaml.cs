@@ -111,6 +111,12 @@ public sealed partial class MainWindow : Window
         Library.ActionRequested += action => _host?.SendAction(action);
         Library.PreferenceRequested += ChangePreference;
         Toolbar.ActionRequested += SendReadingAction;
+        Toolbar.VoiceRequested += active =>
+        {
+            if (_screen != "reader" || !_readerReady) return;
+            Reader.Focus(FocusState.Programmatic);
+            _host?.ToggleVoice(active);
+        };
         Toolbar.FullScreenRequested += () => SetFullScreen(!FullScreen);
         Toolbar.PreferenceRequested += ChangePreference;
         Toolbar.ResetTypographyRequested += ResetTypography;

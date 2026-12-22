@@ -7,6 +7,7 @@ import {
   LayersIcon,
   ListIcon,
   MessageSquareIcon,
+  MicIcon,
   PaletteIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -57,6 +58,8 @@ export function CommandPalette({
   onOpenFolio,
   onOpenFind,
   onToggleChat,
+  onVoice,
+  voiceActive,
   canSpread,
   onToggleContents,
   onBackToLibrary,
@@ -73,6 +76,8 @@ export function CommandPalette({
   readonly onOpenFolio: (tab: FolioTab) => void;
   readonly onOpenFind: () => void;
   readonly onToggleChat: () => void;
+  readonly onVoice: () => void;
+  readonly voiceActive: boolean;
   readonly canSpread: boolean;
   readonly onToggleContents: () => void;
   readonly onBackToLibrary: () => void;
@@ -154,6 +159,13 @@ export function CommandPalette({
             },
           ]
         : []),
+      {
+        id: "tool-voice",
+        section: "tools",
+        label: t(voiceActive ? "reader.endVoice" : "reader.voice"),
+        icon: <MicIcon className="size-4 text-ink2" />,
+        run: onVoice,
+      },
       {
         id: "tool-library",
         section: "tools",
@@ -293,6 +305,8 @@ export function CommandPalette({
     preferences.fontFamily,
     preferences.pageTurnAnimation,
     preferences.twoPage,
+    onVoice,
+    voiceActive,
     canSpread,
     view,
     chapters,

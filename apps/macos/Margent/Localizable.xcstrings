@@ -1481,6 +1481,23 @@
         }
       }
     },
+    "toolbar.voice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live voice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音"
+          }
+        }
+      }
+    },
     "menu.toggleTools": {
       "extractionState": "manual",
       "localizations": {
@@ -5115,6 +5132,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "预算与安全"
+          }
+        }
+      }
+    },
+    "settings.voice.geminiDuplex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google receives your audio. You can talk over replies. Duplex works best in English. Connected time is billed even when muted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音会发送给 Google。可以边听边说，当前英文体验更好。按连接时长计费，静音时也会收费。"
+          }
+        }
+      }
+    },
+    "settings.voice.geminiLive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google receives your audio. You can interrupt a reply or keep talking while the reading agent works."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音会发送给 Google。回答时可以打断，阅读智能体工作时也能继续说话。"
+          }
+        }
+      }
+    },
+    "settings.voice.gptLive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI receives your audio. You can talk over replies. Connected time is billed even when muted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音会发送给 OpenAI。可以边听边说。按连接时长计费，静音时也会收费。"
+          }
+        }
+      }
+    },
+    "settings.voice.missingKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add your %@ API key to use this voice model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请添加 %@ API 密钥以使用这个语音模型。"
+          }
+        }
+      }
+    },
+    "settings.voice.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音模型"
+          }
+        }
+      }
+    },
+    "settings.voice.realtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI receives your audio. Each reply waits for the reading agent or a page turn to finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音会发送给 OpenAI。一次处理一个请求，等阅读智能体完成任务或翻页确认后才播报。"
+          }
+        }
+      }
+    },
+    "settings.voice.speaker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speak replies"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播报回答"
+          }
+        }
+      }
+    },
+    "settings.voice.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Voice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音"
           }
         }
       }

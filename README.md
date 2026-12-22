@@ -8,6 +8,8 @@ Pair a phone once and enable [automatic LAN discovery](docs/mobile-pairing-proto
 
 On iOS and Android, Margent automatically saves books you open and the five most recent additions to the library. You can reopen saved books, follow links inside them, search their text and change the appearance while the computer is unavailable. The phone syncs reading positions and restores the connected tools when the computer returns. [Offline reading](docs/mobile-pairing-protocol.md#offline-reading) describes what stays on the device.
 
+To use [live voice](docs/interaction-patterns.md#voice-interaction), set up an OpenAI or Google API key with access to your chosen voice model and select a reading model in **Model Providers** on the computer. In **Settings**, choose your voice model and whether to hear replies. Open a book and choose **Live voice**. After the first microphone authorization, this action starts a call with your saved preferences. GPT-Live 1.2, Gemini Live 1 and Gemini Live Duplex 1 let you keep talking while the reading agent searches, explains or annotates the book. GPT-Realtime 2.1 remains available for turn-based requests. The selected provider processes the audio. Model charges may apply even during silence.
+
 ## Repository contents
 
 The repository is a pnpm workspace. [Implementation plan](docs/implementation-plan.md#repository-layout) describes what each package owns.

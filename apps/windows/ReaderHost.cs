@@ -97,6 +97,7 @@ internal sealed class ReaderHost
 
     private const int MaximumMessageLength = 4_000_000;
 
+    private readonly ReaderMicrophone _microphone = new(TimeProvider.System);
     private readonly WebView2 _view;
     private readonly AppWindow _window;
     private readonly ReaderPreferences _preferences;
@@ -129,7 +130,17 @@ internal sealed class ReaderHost
         _core.Settings.IsZoomControlEnabled = false;
         _core.FrameNavigationStarting += (_, args) => args.Cancel = true;
         _core.DownloadStarting += (_, args) => args.Cancel = true;
-        _core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
+        _core.SourceChanged += (_, _) => _microphone.Cancel();
+        _core.PermissionRequested += (sender, args) =>
+        {
+            // The service uses an ephemeral port. A profile grant would outlive that origin.
+            args.SavesInProfile = false;
+            args.State = !_closing && _ready?.Task.IsCompletedSuccessfully == true
+                && args.PermissionKind == CoreWebView2PermissionKind.Microphone
+                && MatchesOrigin(args.Uri) && MatchesOrigin(sender.Source)
+                ? _microphone.Permission(sender.Source, args.IsUserInitiated, _preferences.VoiceAuthorized)
+                : CoreWebView2PermissionState.Deny;
+        };
         _core.NewWindowRequested += (_, args) =>
         {
             args.Handled = true;
@@ -193,6 +204,7 @@ internal sealed class ReaderHost
         {
             _route = previous.Fragment;
         }
+        _microphone.Cancel();
         _origin = null;
         _service = null;
         _ready = null;
@@ -215,6 +227,16 @@ internal sealed class ReaderHost
         {
             Send(new { type = "preferencesChanged", preferences = _preferences.Snapshot() });
         }
+    }
+
+    public void ToggleVoice(bool active)
+    {
+        _microphone.Cancel();
+        if (!active && !_closing && _preferences.VoiceAuthorized && MatchesOrigin(_core.Source))
+        {
+            _microphone.RequestFromToolbar(_core.Source);
+        }
+        SendAction(new { type = active ? "stopVoice" : "toggleVoice" });
     }
 
     public void SendAction(object action)
@@ -430,6 +452,10 @@ internal sealed class ReaderHost
         if (!message.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.Object)
         {
             return false;
+        }
+        if (!state.TryGetProperty("voiceActive", out var active) || active.ValueKind != JsonValueKind.True)
+        {
+            _microphone.Cancel();
         }
         ChromeChanged?.Invoke(state);
         return true;

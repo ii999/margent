@@ -500,7 +500,15 @@ const ACTIONS = new Set([
   "failureAnalysis",
   "character",
 ]);
-const OPERATIONS = new Set(["conversation", "compaction", "rule", "review", "scan", "session"]);
+const OPERATIONS = new Set([
+  "conversation",
+  "compaction",
+  "rule",
+  "review",
+  "scan",
+  "session",
+  "voice",
+]);
 
 function operationLabel(operation: string, t: Translator): string {
   if (ACTIONS.has(operation)) return t(`agent.action.${operation}` as MessageKey);

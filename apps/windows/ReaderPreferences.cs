@@ -41,6 +41,9 @@ internal sealed class ReaderPreferences
 
     public event Action? SystemChanged;
 
+    public bool VoiceAuthorized =>
+        _values["voiceAuthorized"] is JsonValue value && value.TryGetValue<bool>(out var granted) && granted;
+
     public bool HighContrast => _theme.HighContrast;
 
     public bool AnimationsEnabled => _system.AnimationsEnabled;
