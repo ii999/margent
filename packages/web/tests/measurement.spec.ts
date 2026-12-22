@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { MarginNotePatch } from "@margent/document";
 import type { MeasurementReport } from "@margent/protocol";
-import { emptyReport, header, library, rewritten, sourceId } from "./library.js";
+import { showReaderTools, emptyReport, header, library, rewritten, sourceId } from "./library.js";
 
 /** Messages the page sent to a stand-in for the shell's message handler, by command. */
 async function stubShell(page: Page, update: unknown = null): Promise<void> {
@@ -305,6 +305,7 @@ test("tabbed Settings and Folio dialogs keep stable geometry across tabs and pen
 
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Versions" }).click();
   const folio = page.getByRole("dialog");
   await expect(folio).toBeVisible();

@@ -30,6 +30,8 @@ struct ChromePlacement: Equatable {
     /// What a control at the bottom of the page adds to its horizontal margins so that it stays on
     /// one side of a partly folded display.
     var foldClearance = EdgeInsets()
+    /// Minimum gutter between equal-width pages, measured inside the safe area.
+    var hingeGap: CGFloat = 0
 }
 
 /// Reports the window's `ChromePlacement`. The system describes its reserved space to UIKit views,
@@ -68,7 +70,8 @@ struct ChromePlacementReader: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             guard window != nil, !bounds.isEmpty else { return }
-            let placement = ChromePlacement(bar: bar, foldClearance: foldClearance)
+            let hinge = verticalHinge
+            let placement = ChromePlacement(bar: bar, foldClearance: hinge.clearance, hingeGap: hinge.gap)
             // SwiftUI may be in the middle of the update that laid this view out.
             Task { [weak self] in self?.report?(placement) }
         }
@@ -99,19 +102,21 @@ struct ChromePlacementReader: UIViewRepresentable {
             EdgeInsets(directionalEdgeInsets(for: .bar(onEdge: edge, extent: ChromePlacement.barExtent)))
         }
 
-        private var foldClearance: EdgeInsets {
+        private var verticalHinge: (clearance: EdgeInsets, gap: CGFloat) {
             let page = bounds.inset(by: safeAreaInsets)
             guard let fold = reservedRegions(kind: .division).first(where: { $0.isActive })?.frame,
                   fold.height > fold.width, fold.minX > page.minX, fold.maxX < page.maxX
-            else { return EdgeInsets() }
+            else { return (EdgeInsets(), 0) }
             let left = fold.minX - page.minX
             let right = page.maxX - fold.maxX
             let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-            return left >= right
+            let clearance = left >= right
                 ? EdgeInsets(top: 0, leading: rightToLeft ? page.maxX - fold.minX : 0, bottom: 0,
                              trailing: rightToLeft ? 0 : page.maxX - fold.minX)
                 : EdgeInsets(top: 0, leading: rightToLeft ? 0 : fold.maxX - page.minX, bottom: 0,
                              trailing: rightToLeft ? fold.maxX - page.minX : 0)
+            let halfGap = max(page.midX - fold.minX, fold.maxX - page.midX) + 10
+            return (clearance, ceil(2 * halfGap))
         }
     }
 }

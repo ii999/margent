@@ -43,7 +43,7 @@ import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 import { PageTransition, type PageSnapshot } from "./page-transition.js";
-import { shell, type PageTurnAnimation } from "../shell.js";
+import type { PageTurnAnimation } from "../shell.js";
 
 /** A location in the source text of a leaf block of the displayed document. */
 export interface ViewPosition {
@@ -67,6 +67,7 @@ export type ViewForm = "scroll" | "pages";
 
 /** The current page of the paginated form, with its estimated number. */
 export interface PageReport {
+  readonly span: 1 | 2;
   readonly number: number;
   /** The estimated number of pages of the document, never less than `number`. */
   readonly count: number;
@@ -119,8 +120,6 @@ const JUMP_TOP_INSET = 72;
 const SETTLE_MS = 150;
 /** The shortest interval between two reports of the reading view. */
 const READING_VIEW_INTERVAL_MS = 500;
-/** The height kept free below a page for its foot. */
-const PAGE_FOOT = 56;
 /** How long a selecting drag rests at an edge of the page before the page turns. */
 const EDGE_TURN_MS = 400;
 
@@ -163,6 +162,7 @@ export class DocumentSurface {
   /** Blocks that a standing rewrite rule is being applied to. */
   #applying: ReadonlySet<string> = new Set();
   #form: ViewForm = "scroll";
+  #spread = false;
   #pages: PageView | undefined;
   #page: PageState | undefined;
   /** The source position of the page's start, for a start whose leaf changes. */
@@ -249,7 +249,10 @@ export class DocumentSurface {
   }
 
   #chapterHeight(chapter: OutlineChapter): number {
-    const width = Math.max(240, this.#article?.clientWidth ?? this.#options.host.clientWidth);
+    const width = Math.max(
+      240,
+      this.#pages?.columnWidth ?? this.#article?.clientWidth ?? this.#options.host.clientWidth,
+    );
     const { textSize, lineHeightRatio, letterSpacingRatio } = this.#typography;
     const lines = (chapter.characters * textSize * (0.53 + letterSpacingRatio)) / width;
     return (
@@ -349,6 +352,15 @@ export class DocumentSurface {
     if (activeChapterId !== undefined && this.scrollToChapter(activeChapterId)) return;
     this.#setScroll(0);
     this.#captureAnchor();
+  }
+
+  setSpread(enabled: boolean): void {
+    if (this.#spread === enabled) return;
+    this.#spread = enabled;
+    if (this.#pages !== undefined) {
+      this.#pages.setSpread(enabled);
+      this.#relayoutPages();
+    }
   }
 
   /** Continues the page count from a page of another chapter that the reader turned from. */
@@ -635,6 +647,7 @@ export class DocumentSurface {
         tempArticle,
         pages.height,
         (id) => rendered.leafText.get(id)?.length ?? 0,
+        this.#spread,
       );
       const layoutTarget = (): void => {
         if (tempPages === undefined) return;
@@ -739,12 +752,13 @@ export class DocumentSurface {
     state: PageState,
     how: "forward" | "backward" | "jump" | "refill",
   ): void {
+    const previousSpan = this.#page?.span ?? 1;
     this.#page = state;
-    this.#width = this.#article?.clientWidth ?? 0;
+    this.#width = pages.columnWidth;
     this.#containerWidth = this.#options.container.clientWidth;
     this.#pageSource = this.#pageTopPosition(pages);
-    if (how === "forward") this.#pageNumber += 1;
-    else if (how === "backward") this.#pageNumber = Math.max(1, this.#pageNumber - 1);
+    if (how === "forward") this.#pageNumber += previousSpan;
+    else if (how === "backward") this.#pageNumber = Math.max(1, this.#pageNumber - state.span);
     else if (how === "jump") this.#pageNumber = this.#estimatePageNumber(pages, state.start);
     this.#reportPage();
     this.#scheduleView();
@@ -938,11 +952,9 @@ export class DocumentSurface {
     const height = this.#pageHeight();
     if (
       Math.abs(height - pages.height) >= 1 ||
-      article.clientWidth !== this.#width ||
+      pages.columnWidth !== this.#width ||
       this.#options.container.clientWidth !== this.#containerWidth
     ) {
-      this.#width = article.clientWidth;
-      this.#containerWidth = this.#options.container.clientWidth;
       this.#relayoutPages();
     } else if (pages.contentResized) {
       // An image or a formula on the page took its size after the page was laid out, so the
@@ -958,17 +970,17 @@ export class DocumentSurface {
     }
   }
 
-  /** The height of a page: the view below the top of the chapter, less the page's foot. */
+  /** Floating controls never take space from the reading area. */
   #pageHeight(): number {
     const container = this.#options.container;
     const top =
       this.#options.host.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    // Match the floating controls’ margins without repaginating as they hide and reappear. Bars in
-    // reserved space leave no toolbar margin to match, while the page capsule stays over the foot.
-    const foot = shell.usesIOSChrome && !shell.barsReserved ? top : PAGE_FOOT;
-    return Math.max(120, Math.floor(container.clientHeight - top - foot));
+    const pad = Number.parseFloat(
+      getComputedStyle(this.#options.host.parentElement ?? container).paddingBottom,
+    );
+    return Math.max(16, Math.floor(container.clientHeight - top - pad));
   }
 
   #pageTopPosition(pages: PageView): ViewPosition | undefined {
@@ -1021,9 +1033,9 @@ export class DocumentSurface {
         ...(item.dataset["leaf"] !== undefined ? [item] : []),
         ...item.querySelectorAll<HTMLElement>("[data-leaf]"),
       ].filter(isSource);
-    const band = pages.band();
     const visible = pages.shown.flatMap(leavesOf).filter((leaf) => {
       const rect = leaf.getBoundingClientRect();
+      const band = pages.band(rect.left);
       return rect.height > 0 && rect.bottom > band.top && rect.top < band.bottom;
     });
     const first = visible[0]?.dataset["block"];
@@ -1033,7 +1045,7 @@ export class DocumentSurface {
     let ahead = last;
     if (lastItem !== undefined && this.#chapter !== undefined) {
       const byId = new Map(this.#chapter.blocks.map((block) => [block.id, block]));
-      const width = this.#article?.clientWidth ?? 0;
+      const width = pages.columnWidth;
       let height = 0;
       for (const item of pages.items.slice(pages.items.indexOf(lastItem) + 1)) {
         const block = byId.get(itemKey(item) ?? "");
@@ -1049,9 +1061,10 @@ export class DocumentSurface {
   #reportPage(): void {
     const page = this.#page;
     if (page === undefined) return;
-    const count = Math.max(this.#pageNumber, this.#pageCount());
+    const count = Math.max(this.#pageNumber + page.span - 1, this.#pageCount());
     this.#options.onPage?.({
       number: this.#pageNumber,
+      span: page.span,
       count,
       first: page.first,
       last: page.next === undefined,
@@ -1071,12 +1084,19 @@ export class DocumentSurface {
     const blocks = new Set(
       pages.items.slice(0, Math.max(0, index)).map((item) => itemKey(item) ?? ""),
     );
-    const width = this.#article?.clientWidth ?? 0;
+    const width = pages.columnWidth;
     const gap = this.#typography.textSize * this.#typography.paragraphSpacingRatio;
     let height = 0;
     for (const block of chapter.blocks) {
-      if (!blocks.has(block.id)) continue;
-      height += this.#estimator.height(block, width, this.#typography) + gap;
+      if (block.id === start.leaf && start.offset !== undefined) {
+        const length = this.#leafText.get(block.id)?.length;
+        if (length)
+          height +=
+            (this.#estimator.height(block, width, this.#typography) * start.offset) / length;
+        break;
+      }
+      if (blocks.has(block.id))
+        height += this.#estimator.height(block, width, this.#typography) + gap;
     }
     return before + Math.floor(height / pages.height) + 1;
   }
@@ -1095,7 +1115,7 @@ export class DocumentSurface {
   #chapterPages(chapter: Chapter): number {
     const pages = this.#pages;
     if (pages === undefined) return 1;
-    const width = this.#article?.clientWidth ?? 0;
+    const width = pages.columnWidth;
     const key = `${String(width)} ${typographyKey(this.#typography)} ${String(pages.height)}`;
     if (key !== this.#estimateKey) {
       this.#estimateKey = key;
@@ -1174,7 +1194,26 @@ export class DocumentSurface {
     point.setStart(focus, selection.focusOffset);
     const rect = point.getClientRects()[0] ?? point.getBoundingClientRect();
     if (rect.height === 0 && rect.top === 0) return false;
-    const band = pages.band();
+    // A continuing paragraph can have more fragments beyond the two visible
+    // columns. Its text offsets stay in document order even where y starts over.
+    if (leaf.classList.contains("across-gutter")) {
+      const from = this.#page?.start;
+      const until = this.#page?.next;
+      const start = from?.leaf === id ? (from.offset ?? 0) : 0;
+      const end = until?.leaf === id ? until.offset : undefined;
+      const { start: offset } = selectionOffsets(leaf, point);
+      const clamped = Math.max(start, Math.min(offset, end ?? offset));
+      if (clamped === offset) return false;
+      const target = rangeAt(leaf, clamped);
+      selection.setBaseAndExtent(
+        selection.anchorNode,
+        selection.anchorOffset,
+        target.startContainer,
+        target.startOffset,
+      );
+      return true;
+    }
+    const band = pages.band(rect.left);
     const below = rect.top >= band.bottom - 0.5;
     const above = rect.bottom <= band.top + 0.5;
     if (!below && !above) return false;
@@ -1253,6 +1292,7 @@ export class DocumentSurface {
     if (targetChapter !== undefined) this.#chapter = targetChapter;
     const container = this.#options.container;
     this.#pinnedChapter = undefined;
+    const inset = this.#readingInset();
     if (
       (this.#singleChapterScroll && this.#chapter?.id === chapterId) ||
       (this.#outline[0]?.id ?? this.#chapters[0]?.id) === chapterId
@@ -1265,10 +1305,7 @@ export class DocumentSurface {
       const place = (): void => {
         const top = section.getBoundingClientRect().top;
         this.#setScroll(
-          Math.max(
-            0,
-            container.scrollTop + top - container.getBoundingClientRect().top - JUMP_TOP_INSET,
-          ),
+          Math.max(0, container.scrollTop + top - container.getBoundingClientRect().top - inset),
         );
       };
       place();
@@ -1276,8 +1313,7 @@ export class DocumentSurface {
       if (firstChild instanceof HTMLElement) firstChild.style.contentVisibility = "";
       const clampedAtBottom =
         container.scrollHeight - container.clientHeight - container.scrollTop <= 2 &&
-        section.getBoundingClientRect().top >
-          container.getBoundingClientRect().top + JUMP_TOP_INSET + 2;
+        section.getBoundingClientRect().top > container.getBoundingClientRect().top + inset + 2;
       if (clampedAtBottom) {
         this.#pinnedChapter = chapterId;
         this.#anchor = {
@@ -1511,6 +1547,7 @@ export class DocumentSurface {
         this.#article,
         pageHeight,
         (id) => this.#leafText.get(id)?.length ?? 0,
+        this.#spread,
       );
     }
     this.#markers.render(this.#article, this.#leafText);

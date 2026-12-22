@@ -595,6 +595,16 @@ struct IOSAppearanceOptions: View {
                     Text(verbatim: label("view.pages")).tag("pages")
                 }
                 if viewMode == "pages" {
+                    if case .reader(let reader) = session.chromeState {
+                        Toggle(isOn: Binding(
+                            get: { reader.canSpread && reader.twoPage },
+                            set: { _ in session.dispatchAction(["type": "toggleSpread"]) }
+                        )) {
+                            Text(verbatim: label("twoPage"))
+                            if !reader.canSpread { Text(verbatim: label("needsLandscape")) }
+                        }
+                        .disabled(!reader.canSpread)
+                    }
                     option("pageTurnAnimation", \.pageTurnAnimation, ["none", "fade", "slide", "cover"])
                 }
             }

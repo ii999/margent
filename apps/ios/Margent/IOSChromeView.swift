@@ -359,7 +359,7 @@ private struct IOSReaderChromeView: View {
         let lang = preferences.language
         let current = reader.chapters.first { $0.id == reader.chapterId }
         let title = reader.chapters.count > 1 ? current?.title ?? reader.title : reader.title
-        let visible = session.readerChromeVisible || voiceOver
+        let visible = reader.toolsVisible || session.readerChromeVisible || voiceOver
         let indexLabel = IOSLocalized.string(reader.isFileSet ? "index.files" : "toolbar.contents", language: lang)
         let indexSymbol = reader.isFileSet ? "folder" : "list.bullet"
         let column = placement.bar.isColumn
@@ -510,6 +510,9 @@ private struct IOSReaderChromeView: View {
         }
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: visible ? 0.2 : 0.15), value: visible)
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: reader.view)
+        .onChange(of: visible, initial: true) { _, shown in
+            session.dispatchAction(["type": "readerToolsVisibility", "visible": shown])
+        }
     }
 
     private func indexTitle(_ title: String) -> some View {

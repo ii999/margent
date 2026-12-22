@@ -38,16 +38,20 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     private(set) var pageColor: UIColor?
     /// Live library or reader navigation state pushed by the web core for iOS 26+ native chrome.
     private(set) var chromeState: IOSChromeState?
+    private(set) var readingDocument = false
     private(set) var supportsSettingsSections = false
     var returnToSettings = false
     /// Active reading and library display preferences synchronized with the web core.
     private(set) var preferences = IOSPreferences()
     /// Whether floating reader toolbars and the bottom pagination capsule are currently shown.
-    private(set) var readerChromeVisible = true
-    /// Whether the floating bars sit in space the system reserves outside the page, so that the web
-    /// core leaves no room for them.
-    @ObservationIgnored var barsReserved = false {
-        didSet { if barsReserved != oldValue { sendBarsReserved() } }
+    private(set) var readerChromeVisible = false
+    /// A change in fold angle can move the hinge without resizing the web view.
+    @ObservationIgnored var chromePlacement = ChromePlacement() {
+        didSet {
+            if chromePlacement.bar.isReserved != oldValue.bar.isReserved || chromePlacement.hingeGap != oldValue.hingeGap {
+                sendChromePlacement()
+            }
+        }
     }
     /// Called once when the desktop confirms that this phone's enrollment is gone.
     @ObservationIgnored var onRevoked: ((ReaderSession) -> Void)?
@@ -284,7 +288,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     private func remember(_ url: URL?) {
         guard !retired, let url, ReaderTransport.isLocal(url) else { return }
         let route = url.fragment(percentEncoded: false)
-        ReaderPlace.setRoute(route?.hasPrefix("/read/") == true ? route : nil, pin: desktop.pin)
+        readingDocument = route?.hasPrefix("/read/") == true
+        ReaderPlace.setRoute(readingDocument ? route : nil, pin: desktop.pin)
     }
 
     /// Stores the reader's latest position on this desktop before the reader leaves it. Returns
@@ -325,7 +330,8 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         chromeAutoHideTask?.cancel()
         chromeAutoHideTask = nil
         activeReaderKey = nil
-        readerChromeVisible = true
+        readerChromeVisible = false
+        readingDocument = false
         routeObservation = nil
         colorObservation = nil
         chromeState = nil
@@ -390,7 +396,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                     chromeAutoHideTask?.cancel()
                     chromeAutoHideTask = nil
                     activeReaderKey = nil
-                    readerChromeVisible = true
+                    readerChromeVisible = false
                 case .reader(let reader):
                     if reader.overlayOpen {
                         chromeAutoHideTask?.cancel()
@@ -400,8 +406,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                         let key = routeKey.isEmpty ? "__ready__" : routeKey
                         if activeReaderKey != key {
                             activeReaderKey = key
-                            readerChromeVisible = true
-                            scheduleReaderChromeAutoHide(after: .milliseconds(1500))
+                            hideReaderChrome()
                         } else if overlayWasOpen, readerChromeVisible {
                             // The overlay stopped the timer, and closing it must start it again.
                             scheduleReaderChromeAutoHide(after: .milliseconds(3500))
@@ -448,7 +453,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         guard phase == .loading, let webView else { return }
         startupTask?.cancel()
         phase = .live
-        sendBarsReserved()
+        sendChromePlacement()
         pageColor = webView.themeColor
         webView.isHidden = false
     }
@@ -546,9 +551,11 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         webView.evaluateJavaScript("window.margent?.applyPreferences?.(\(json))") { _, _ in }
     }
 
-    private func sendBarsReserved() {
+    private func sendChromePlacement() {
         guard !retired, let webView else { return }
-        webView.evaluateJavaScript("window.margent?.setBarsReserved?.(\(barsReserved))") { _, _ in }
+        let reserved = chromePlacement.bar.isReserved
+        let gap = Int(chromePlacement.hingeGap)
+        webView.evaluateJavaScript("window.margent?.setBarsReserved?.(\(reserved), \(gap))") { _, _ in }
     }
 
     // MARK: Navigation

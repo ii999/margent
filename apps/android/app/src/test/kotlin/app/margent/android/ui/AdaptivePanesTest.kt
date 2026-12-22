@@ -31,6 +31,9 @@ class AdaptivePanesTest {
     for (direction in LayoutDirection.entries) {
       val panes = windowPanes(810.dp, 730.dp, Fold(true, 350.dp, 372.dp), false)
       assertTrue(panes.separated)
+      // The two pages share the narrower available width on either side.
+      assertEquals(142.dp, panes.gutter(810.dp, 0.dp, 0.dp))
+      assertEquals(162.dp, panes.gutter(810.dp, 20.dp, 0.dp))
       assertFalse(panes.tabletop)
       assertEquals(378.dp, panes.primary.calculateLeftPadding(direction))
       assertEquals(466.dp, checkNotNull(panes.tools).calculateRightPadding(direction))
@@ -41,6 +44,7 @@ class AdaptivePanesTest {
   fun tabletopSeparatesTheReaderAboveAZeroWidthFoldFromControlsBelow() {
     val panes = windowPanes(840.dp, 674.dp, Fold(false, 337.dp, 337.dp), true)
     assertTrue(panes.tabletop)
+    assertEquals(0.dp, panes.gutter(840.dp, 0.dp, 0.dp))
     assertEquals(343.dp, panes.primary.calculateBottomPadding())
     assertEquals(343.dp, checkNotNull(panes.tools).calculateTopPadding())
   }

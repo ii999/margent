@@ -2,7 +2,7 @@
 // with their former passages, re-anchoring and deletion, earlier versions, and checks for updates.
 import type { Chapter, Patch } from "@margent/document";
 import { expect, test, type Page } from "@playwright/test";
-import { library, sourceId } from "./library.js";
+import { showReaderTools, library, sourceId } from "./library.js";
 
 function chapterOf(texts: readonly (readonly [string, string])[]): Chapter {
   return {
@@ -198,6 +198,7 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
   const notice = page.getByRole("status").filter({ hasText: "This document was updated" });
   await expect(notice).toContainText("2 patches are detached");
 
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Detached patches (2)" }).click();
   const list = page.getByRole("dialog", { name: "Detached patches (2)" });
   // The other entry's former passage holds these words too, unmarked.
@@ -220,6 +221,7 @@ test("a detached patch is re-anchored to a selected passage, and a deleted one c
     quote: "newly writ",
   });
 
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Detached patches (1)" }).click();
   await page
     .getByRole("dialog", { name: "Detached patches (1)" })
@@ -240,6 +242,7 @@ test("Check for updates reports a source that is up to date", async ({ page, con
   peer.answerUpdates({ outcome: "unchanged" });
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="version001.1"]')).toBeVisible();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Versions" }).click();
   await page
     .getByRole("dialog", { name: "Versions" })
@@ -405,6 +408,7 @@ test("detached conversation and transform patches re-anchor cleanly", async ({ p
   });
   await expect(page.locator('[data-block="version002.2"]')).toBeVisible();
 
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Detached patches (3)" }).click();
   const list = page.getByRole("dialog", { name: "Detached patches (3)" });
   const convEntry = list.locator("section").filter({ hasText: "Conversation" });
@@ -418,6 +422,7 @@ test("detached conversation and transform patches re-anchor cleanly", async ({ p
   });
 
   // Re-anchoring a detached transform moves its dependent annotation to the same block.
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Detached patches (2)" }).click();
   const list2 = page.getByRole("dialog", { name: "Detached patches (2)" });
   await list2

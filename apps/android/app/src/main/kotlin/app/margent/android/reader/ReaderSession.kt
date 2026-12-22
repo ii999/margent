@@ -112,7 +112,7 @@ class ReaderSession(
     val webView: WebView? = null,
     val chromeState: MobileChromeState? = null,
     val preferences: MobilePreferences = MobilePreferences(),
-    val readerChromeVisible: Boolean = true,
+    val readerChromeVisible: Boolean = false,
     val activeSheet: ActiveChromeSheet? = null,
     val librarySearchFocused: Boolean = false,
   )
@@ -138,7 +138,15 @@ class ReaderSession(
   private var activeReaderKey: String? = null
   private var lastInsets: InsetsPx? = null
 
-  data class InsetsPx(val top: Int, val right: Int, val bottom: Int, val left: Int)
+  data class InsetsPx(
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val left: Int,
+    val readingWidth: Int,
+    val readingHeight: Int,
+    val hingeGap: Int,
+  )
 
   /** Binds the active Activity context so WebView dialogs (e.g. HTML `<select>`) have a window token. */
   fun attachActivityContext(activityContext: Context) {
@@ -184,10 +192,9 @@ class ReaderSession(
     }
   }
 
-  fun updateSafeAreaInsets(topPx: Int, rightPx: Int, bottomPx: Int, leftPx: Int) {
-    val next = InsetsPx(topPx, rightPx, bottomPx, leftPx)
-    lastInsets = next
-    transport?.sendSafeAreaInsets(topPx, rightPx, bottomPx, leftPx)
+  fun updateSafeAreaInsets(insets: InsetsPx) {
+    lastInsets = insets
+    transport?.sendSafeAreaInsets(insets)
   }
 
   fun dismissModal() {
@@ -325,7 +332,7 @@ class ReaderSession(
       is MobileChromeState.Library -> {
         cancelReaderChromeAutoHide()
         activeReaderKey = null
-        _state.update { it.copy(readerChromeVisible = true) }
+        _state.update { it.copy(readerChromeVisible = false) }
       }
       is MobileChromeState.Reader -> {
         val reader = nextState.state
@@ -336,8 +343,7 @@ class ReaderSession(
           val key = routeKey.ifEmpty { "__ready__" }
           if (activeReaderKey != key) {
             activeReaderKey = key
-            _state.update { it.copy(readerChromeVisible = true) }
-            scheduleReaderChromeAutoHide(INITIAL_OPEN_HIDE_MS)
+            hideReaderChrome()
           } else if (previousOverlayOpen && _state.value.readerChromeVisible) {
             scheduleReaderChromeAutoHide(SHEET_CLOSE_HIDE_MS)
           }
@@ -554,7 +560,7 @@ class ReaderSession(
           resolveSystemAccentColors(appContext)?.let { (light, dark) ->
             transport?.sendSystemAccent(light.toCssHex(), dark.toCssHex())
           }
-          lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
+          lastInsets?.let { transport?.sendSafeAreaInsets(it) }
         }
       },
       onCopyText = { text ->
@@ -720,7 +726,7 @@ class ReaderSession(
     startupJob?.cancel()
     _state.value.webView?.visibility = View.VISIBLE
     _state.update { it.copy(phase = Phase.Live) }
-    lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
+    lastInsets?.let { transport?.sendSafeAreaInsets(it) }
   }
 
   private suspend fun handleConnectionEvent(event: String): Boolean {
@@ -800,7 +806,7 @@ class ReaderSession(
         hasModal = false,
         route = "/",
         chromeState = null,
-        readerChromeVisible = true,
+        readerChromeVisible = false,
         activeSheet = null,
         librarySearchFocused = false,
       )
@@ -849,7 +855,6 @@ class ReaderSession(
     const val SAVE_BOUND_MS = 3_000L
     private const val STARTUP_BOUND_MS = 20_000L
     private const val RETRY_DELAY_MS = 3_000L
-    private const val INITIAL_OPEN_HIDE_MS = 1_500L
     private const val INTERACTIVE_HIDE_MS = 5_500L
     private const val SHEET_CLOSE_HIDE_MS = 3_500L
 

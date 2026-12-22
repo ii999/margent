@@ -68,6 +68,8 @@
     <string name="appearance_theme_sepia">暖纸</string>
     <string name="appearance_typography">排版</string>
     <string name="appearance_view">阅读方式</string>
+    <string name="appearance_two_page">双页阅读</string>
+    <string name="appearance_needs_landscape">请展开屏幕或横屏阅读，以显示双页。</string>
     <string name="appearance_view_pages">分页</string>
     <string name="appearance_view_scroll">滚动</string>
 

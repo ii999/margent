@@ -158,6 +158,10 @@ internal sealed class WindowsStrings
     public string AlignmentHeader => IsChinese ? "对齐方式" : "Alignment";
     public string AlignStart => IsChinese ? "左对齐" : "Start";
     public string AlignJustify => IsChinese ? "两端对齐" : "Justified";
+    public string TwoPage => IsChinese ? "双页阅读" : "Two pages";
+    public string NeedsLandscape => IsChinese ? "请加宽窗口以显示双页。" : "Widen the window to show two pages.";
+    public string EnterFullScreen => IsChinese ? "进入全屏 (F11)" : "Enter full screen (F11)";
+    public string ExitFullScreen => IsChinese ? "退出全屏 (F11)" : "Exit full screen (F11)";
     public string PageTurnHeader => IsChinese ? "翻页动画" : "Page turn";
     public string PageTurnNone => IsChinese ? "无" : "Instant";
     public string PageTurnFade => IsChinese ? "淡入淡出" : "Fade";

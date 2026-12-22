@@ -1,5 +1,6 @@
 package app.margent.android.ui
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,6 +77,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -139,10 +141,32 @@ internal fun MobileChromeOverlay(
   val chrome = state.chromeState
   val inline = panes.tools != null
   val chromeVisible = chrome != null && !chrome.overlayOpen && (inline || state.activeSheet == null)
+  val accessibility = baseContext.getSystemService(AccessibilityManager::class.java)
+  var touchExploration by remember(accessibility) {
+    mutableStateOf(accessibility?.isTouchExplorationEnabled == true)
+  }
+  DisposableEffect(accessibility) {
+    val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
+    accessibility?.addTouchExplorationStateChangeListener(listener)
+    onDispose { accessibility?.removeTouchExplorationStateChangeListener(listener) }
+  }
+  val readerTools = state.readerChromeVisible ||
+    (chrome as? MobileChromeState.Reader)?.state?.toolsVisible == true ||
+    touchExploration
+  val showReaderTools = chromeVisible && readerTools
+  LaunchedEffect(session, chrome is MobileChromeState.Reader, showReaderTools) {
+    if (chrome is MobileChromeState.Reader) {
+      session.dispatchAction(buildJsonObject {
+        put("type", "readerToolsVisibility")
+        put("visible", showReaderTools)
+      })
+    }
+  }
   val defaultSheet = when {
     !panes.separated || !chromeVisible -> null
     chrome is MobileChromeState.Library -> ActiveChromeSheet.LibraryDisplay
-    chrome is MobileChromeState.Reader -> ActiveChromeSheet.Index
+    chrome is MobileChromeState.Reader && readerTools && !panes.spansHinge(chrome.state) ->
+      ActiveChromeSheet.Index
     else -> null
   }
   val sheet = state.activeSheet ?: defaultSheet
@@ -180,7 +204,7 @@ internal fun MobileChromeOverlay(
           reader = chrome.state,
           preferences = prefs,
           accentColor = accentColor,
-          visible = chromeVisible && state.readerChromeVisible,
+          visible = showReaderTools,
           onOpenIndex = if (pinned) null else ({ toggle(ActiveChromeSheet.Index) }),
           onOpenAppearance = { toggle(ActiveChromeSheet.Appearance) },
           onShowComputers = onShowComputers,
@@ -219,11 +243,13 @@ internal fun MobileChromeOverlay(
       }
     }
     ActiveChromeSheet.Appearance -> {
-      val activeView = (state.chromeState as? MobileChromeState.Reader)?.state?.view ?: prefs.view
+      val reader = (chrome as? MobileChromeState.Reader)?.state
       AppearanceSheet(
         session = session,
         preferences = prefs,
-        activeView = activeView,
+        activeView = reader?.view ?: prefs.view,
+        canSpread = reader?.canSpread == true,
+        twoPage = reader?.twoPage == true,
         accentColor = accentColor,
         systemAccents = systemAccents,
         panel = panes.tools,

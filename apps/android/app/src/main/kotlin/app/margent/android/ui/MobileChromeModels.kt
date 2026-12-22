@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
+import android.view.ContextThemeWrapper
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -58,7 +59,8 @@ fun rememberLocalizedContext(language: String): Context {
     } else {
       val config = Configuration(configuration)
       config.setLocales(LocaleList(locale))
-      base.createConfigurationContext(config)
+      // Permission launchers need to find the host Activity through the localized context.
+      ContextThemeWrapper(base, 0).apply { applyOverrideConfiguration(config) }
     }
   }
 }
@@ -547,6 +549,9 @@ data class MobileReaderChromeState(
   val ruleCount: Int,
   val patchCount: Int,
   val chatOpen: Boolean,
+  val toolsVisible: Boolean,
+  val canSpread: Boolean,
+  val twoPage: Boolean,
   val view: String,
   val isBook: Boolean,
   val isFileSet: Boolean,
@@ -646,6 +651,9 @@ sealed interface MobileChromeState {
               ruleCount = (message.intValue("ruleCount") ?: 0).coerceAtLeast(0),
               patchCount = (message.intValue("patchCount") ?: 0).coerceAtLeast(0),
               chatOpen = message.boolValue("chatOpen"),
+              toolsVisible = message.boolValue("toolsVisible"),
+              canSpread = message.boolValue("canSpread"),
+              twoPage = message.boolValue("twoPage"),
               view = view,
               isBook = message.boolValue("isBook"),
               isFileSet = message.boolValue("isFileSet"),

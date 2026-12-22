@@ -90,7 +90,8 @@ import {
   type AgentSelection,
 } from "./AgentControls.js";
 import { AppearancePopover } from "./AppearancePopover.js";
-import { listenForMobileGestures } from "./mobile-gestures.js";
+import { listenForReaderGestures } from "./reader-gestures.js";
+import { useReadingTools, useSpreadAvailable } from "./useReadingTools.js";
 import { ChapterWindow } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -195,7 +196,6 @@ export function ReaderScreen({
   const [tocAnchor, setTocAnchor] = useState<"left" | "center">("left");
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
-  const [chromeQuiet, setChromeQuiet] = useState(false);
 
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
   const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
@@ -239,6 +239,7 @@ export function ReaderScreen({
   const [preview, setPreview] = useState<{
     blockId: string;
     origin?: HTMLElement;
+    pageSide?: "left" | "right" | "center";
     conversationId?: string;
     messageId?: string;
     match?: ReadingSearchHit;
@@ -310,9 +311,11 @@ export function ReaderScreen({
     | undefined
   >(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const { canSpread, fitsSpread, hingeGap } = useSpreadAvailable(canvasRef);
   const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
   const pending = useRef<{ position: SourcePosition; timer: number } | undefined>(undefined);
   const versionRef = useRef<string | undefined>(undefined);
@@ -663,19 +666,6 @@ export function ReaderScreen({
     glossRef.current?.setVersion(source?.id);
   }, [app.connection, sourceId, source?.id]);
 
-  // Dim center paper title gently while scrolled into a chapter.
-  useEffect(() => {
-    const container = containerRef.current;
-    if (container === null) return;
-    const onScroll = (): void => {
-      setChromeQuiet(container.scrollTop > 56);
-    };
-    container.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      container.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
   // Streamed text is displayed at most once per frame interval.
   useEffect(() => {
     let timer = 0;
@@ -914,11 +904,25 @@ export function ReaderScreen({
           current && {
             blockId,
             ...(current.origin && { origin: current.origin }),
+            ...(current.pageSide && { pageSide: current.pageSide }),
             ...(quote && { quote }),
             ...(current.conversationId && { conversationId: current.conversationId }),
             ...(current.messageId && { messageId: current.messageId }),
           },
       );
+      return;
+    }
+    // Inserting a preview after a paginated block would push it past the page clip.
+    const page = link.closest('.doc[data-view="pages"]');
+    if (page && !link.closest(".patch-popover, .margin-note")) {
+      const bounds = page.getBoundingClientRect();
+      const pageSide = !page.hasAttribute("data-spread")
+        ? "center"
+        : link.getBoundingClientRect().left > bounds.left + bounds.width / 2
+          ? "right"
+          : "left";
+      tools.hide();
+      setPreview({ blockId, pageSide, ...(quote && { quote }) });
       return;
     }
     const host = document.createElement("div");
@@ -1035,7 +1039,8 @@ export function ReaderScreen({
       return;
     }
     const surface = new DocumentSurface({
-      toolbar: () => toolbarRef.current,
+      toolbar: () =>
+        toolbarRef.current?.closest('[data-tools="visible"]') ? toolbarRef.current : null,
       container,
       host,
       onPosition: (position) => {
@@ -1117,14 +1122,13 @@ export function ReaderScreen({
   // Switch the document layout before the new navigation controls become visible.
   useLayoutEffect(() => {
     wheelGestureRef.current = undefined;
+    surfaceRef.current?.setSpread(canSpread && fitsSpread && app.preferences.twoPage === true);
     surfaceRef.current?.setView(viewForm);
     if (viewForm === "scroll") {
       pageRef.current = undefined;
       setPage(undefined);
-    } else {
-      setChromeQuiet(false);
     }
-  }, [viewForm]);
+  }, [viewForm, canSpread, fitsSpread, app.preferences.twoPage]);
 
   useEffect(() => {
     if (composed !== undefined) surfaceRef.current?.setChapters(composed.chapters);
@@ -1132,25 +1136,33 @@ export function ReaderScreen({
 
   /** Turns the page, and past the end or the start of a chapter opens the next or previous one. */
   const turnPage = useCallback(
-    (direction: 1 | -1, options?: { readonly animate?: boolean }) => {
+    (
+      direction: 1 | -1,
+      options?: { readonly animate?: boolean; readonly moved?: (success: boolean) => void },
+    ) => {
       const surface = surfaceRef.current;
-      if (surface === undefined) return;
+      if (surface === undefined) return options?.moved?.(false);
+      setPreview((current) => (current?.pageSide ? undefined : current));
       const animate = options?.animate !== false;
       if (animate) wheelGestureRef.current = undefined;
       const result = surface.turn(direction, options);
-      if (result === "moved") return;
-      const number = pageRef.current?.number;
+      if (result === "moved") return options?.moved?.(true);
+      const from = pageRef.current;
       const chapters = windowRef.current?.outline.chapters ?? [];
       const index = chapters.findIndex((chapter) => chapter.id === chapterRef.current);
       const target = chapters[index + direction];
-      if (index === -1 || target === undefined) return;
+      if (index === -1 || target === undefined) return options?.moved?.(false);
       openChapter(
         target.id,
         undefined,
         false,
         () => {
           if (result === "chapterStart") surface.goToEnd();
-          if (number !== undefined) surface.setPageNumber(number + direction);
+          if (from !== undefined)
+            surface.setPageNumber(
+              from.number + (direction === 1 ? from.span : -(pageRef.current?.span ?? 1)),
+            );
+          options?.moved?.(chapterRef.current === target.id);
         },
         animate ? direction : undefined,
       );
@@ -1165,7 +1177,8 @@ export function ReaderScreen({
     const container = containerRef.current;
     if (viewForm !== "pages" || container === null) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isEditing()) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isEditing())
+        return;
       if (
         event.target instanceof Element &&
         event.target.closest(
@@ -1230,36 +1243,17 @@ export function ReaderScreen({
       minAfterTurn = magnitude;
       turnPage(lastDirection);
     };
-    let swipe: { x: number; y: number; id: number } | undefined;
-    const onDown = (event: PointerEvent): void => {
-      if (!shell.usesAndroidChrome && event.pointerType === "touch")
-        swipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
-    };
-    const onUp = (event: PointerEvent): void => {
-      if (swipe?.id !== event.pointerId) return;
-      const dx = event.clientX - swipe.x;
-      const dy = event.clientY - swipe.y;
-      swipe = undefined;
-      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        shell.hideIOSReaderChrome();
-        turnPage(dx < 0 ? 1 : -1);
-      }
-    };
     const usesNativeWheel = shell.usesNativeWheel;
     window.addEventListener("keydown", onKey);
     if (!usesNativeWheel) {
       window.addEventListener("wheel", onWheel, { passive: false });
     }
-    container.addEventListener("pointerdown", onDown);
-    container.addEventListener("pointerup", onUp);
     return () => {
       window.clearTimeout(quiet);
       window.removeEventListener("keydown", onKey);
       if (!usesNativeWheel) {
         window.removeEventListener("wheel", onWheel);
       }
-      container.removeEventListener("pointerdown", onDown);
-      container.removeEventListener("pointerup", onUp);
     };
   }, [viewForm, turnPage]);
 
@@ -1616,8 +1610,12 @@ export function ReaderScreen({
 
   const windowsChrome = shell.usesWindowsChrome;
   const iosChrome = shell.usesIOSChrome;
+  const [mobileToolsVisible, setMobileToolsVisible] = useState(false);
 
   useEffect(() => shell.onBarsReservedChange(() => surfaceRef.current?.surroundingsChanged()), []);
+  useLayoutEffect(() => {
+    surfaceRef.current?.surroundingsChanged();
+  }, [hingeGap]);
 
   // Publish document navigation state to the desktop or native mobile shell.
   const chapters = document_?.chapters ?? [];
@@ -1631,36 +1629,55 @@ export function ReaderScreen({
   const answerPopoverOpen =
     !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
   const hostOverlayOpen =
-    (windowsChrome || iosChrome) &&
-    (app.findOpen ||
-      settingsOpen ||
-      folioTab !== undefined ||
-      commandsOpen ||
-      (iosChrome &&
-        ((chatOpen && !earlier) ||
-          draft !== undefined ||
-          selectionOverlayOpen ||
-          reanchoring !== undefined ||
-          openMarker !== undefined ||
-          answerPopoverOpen)) ||
-      inspected !== undefined ||
-      noteEditor !== undefined ||
-      wordingRule !== undefined ||
-      ruleDraft !== undefined ||
-      activeBlocked !== undefined);
+    app.findOpen ||
+    settingsOpen ||
+    folioTab !== undefined ||
+    commandsOpen ||
+    (iosChrome &&
+      ((chatOpen && !earlier) ||
+        draft !== undefined ||
+        selectionOverlayOpen ||
+        reanchoring !== undefined ||
+        openMarker !== undefined ||
+        answerPopoverOpen)) ||
+    inspected !== undefined ||
+    noteEditor !== undefined ||
+    wordingRule !== undefined ||
+    ruleDraft !== undefined ||
+    activeBlocked !== undefined;
+  const overlayOpen =
+    hostOverlayOpen ||
+    appearanceOpen ||
+    tocOpen ||
+    chatOpen ||
+    selectionOverlayOpen ||
+    preview?.pageSide !== undefined;
+  const tools = useReadingTools(overlayOpen, () => {
+    setCheckNotice(t("reader.fullscreenFailed"));
+  });
+  const toolsVisible =
+    tools.visible || tocOpen || appearanceOpen || state === "failed" || state === "notFound";
+  useLayoutEffect(() => {
+    if (toolsVisible && document.activeElement?.classList.contains("reader-tools-toggle")) {
+      toolbarRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
+  }, [toolsVisible]);
   useEffect(() => {
     const container = containerRef.current;
-    if (!iosChrome || container === null || hostOverlayOpen) return;
-    return listenForMobileGestures(container, {
+    if (container === null || overlayOpen) return;
+    return listenForReaderGestures(container, {
+      toggleTools: tools.toggle,
+      hideTools: tools.hide,
+      edgeHover: tools.edgeHover,
       pages: viewForm === "pages",
       animation: pageTurnAnimation,
       surface: () => surfaceRef.current,
       turn: (direction) => {
-        turnPageRef.current(direction, { animate: false });
+        turnPageRef.current(direction, { animate: !shell.usesAndroidChrome });
       },
       canSwipe: (target) => !scrollsAlongAxis(target, container, true),
     });
-  }, [iosChrome, viewForm, pageTurnAnimation, hostOverlayOpen]);
+  }, [viewForm, pageTurnAnimation, overlayOpen, tools.toggle, tools.hide, tools.edgeHover]);
   useEffect(() => {
     const chrome = {
       screen: "reader" as const,
@@ -1680,6 +1697,9 @@ export function ReaderScreen({
       patchCount: session.layer.patches.length,
       chatOpen,
       view: viewForm,
+      toolsVisible,
+      canSpread,
+      twoPage: app.preferences.twoPage === true,
       isBook: bookSource,
       isFileSet: fileSetSource,
     };
@@ -1693,7 +1713,7 @@ export function ReaderScreen({
           ? {}
           : {
               page: {
-                label: t("reader.pageOf", { number: hostPage.number, count: hostPage.count }),
+                label: pageLabel(t, hostPage),
                 canTurnBack: !hostPage.first || current > 0,
                 canTurnForward: !hostPage.last || current < chapters.length - 1,
               },
@@ -1712,7 +1732,7 @@ export function ReaderScreen({
               page: {
                 number: hostPage.number,
                 count: hostPage.count,
-                label: t("reader.pageOf", { number: hostPage.number, count: hostPage.count }),
+                label: pageLabel(t, hostPage),
                 canTurnBack: !hostPage.first || current > 0,
                 canTurnForward: !hostPage.last || current < chapters.length - 1,
               },
@@ -1734,6 +1754,9 @@ export function ReaderScreen({
     chatOpen,
     viewForm,
     bookSource,
+    canSpread,
+    app.preferences.twoPage,
+    toolsVisible,
     fileSetSource,
     windowsChrome,
     iosChrome,
@@ -1748,6 +1771,16 @@ export function ReaderScreen({
   useEffect(() => {
     return shell.onAction((action) => {
       switch (action.type) {
+        case "readerToolsVisibility":
+          setMobileToolsVisible(action.visible);
+          break;
+        case "toggleReaderTools":
+          tools.toggle();
+          break;
+        case "toggleSpread":
+          if (canSpread && viewForm === "pages")
+            app.setPreferences({ twoPage: !app.preferences.twoPage });
+          break;
         case "navigateLibrary":
           navigate({ screen: "library" });
           break;
@@ -1964,6 +1997,9 @@ export function ReaderScreen({
     readOnly,
     stepTextSize,
     changeViewForm,
+    canSpread,
+    app.preferences.twoPage,
+    tools.toggle,
     viewForm,
     turnPage,
     document_?.source,
@@ -2247,7 +2283,7 @@ export function ReaderScreen({
           {target.chapter.title}
         </strong>
         {excerpt ? (
-          <div>
+          <div className="passage-excerpt">
             <strong>{t("find.kind.source")}</strong>
             <p>
               {excerpt.before}
@@ -2433,7 +2469,30 @@ export function ReaderScreen({
     chapterFailures.size > 0;
 
   return (
-    <div className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper">
+    <div
+      ref={canvasRef}
+      className="paper-canvas relative flex h-full w-full flex-col overflow-hidden bg-paper"
+      data-tools={toolsVisible ? "visible" : "hidden"}
+      data-native-titlebar={shell.usesNativeChrome || undefined}
+      data-native-pagination={
+        (viewForm === "pages" &&
+          !hostOverlayOpen &&
+          (iosChrome ? mobileToolsVisible : windowsChrome && toolsVisible)) ||
+        undefined
+      }
+      data-book-fold={hingeGap > 0 || undefined}
+      style={{ "--hinge-gap": `${String(hingeGap)}px` } as CSSProperties}
+    >
+      {!iosChrome && (
+        <button
+          type="button"
+          className="reader-tools-toggle"
+          aria-expanded={toolsVisible}
+          onClick={tools.toggle}
+        >
+          {t(toolsVisible ? "reader.hideTools" : "reader.showTools")}
+        </button>
+      )}
       <ReaderFind
         app={app}
         sourceId={sourceId}
@@ -2485,7 +2544,8 @@ export function ReaderScreen({
         tocOpen={tocOpen}
         appearanceOpen={appearanceOpen}
         chatOpen={chatOpen}
-        quiet={chromeQuiet && !tocOpen && !appearanceOpen}
+        fullscreen={tools.fullscreen}
+        onFullscreen={tools.toggleFullscreen}
         patchCount={session.layer.patches.length}
         detachedCount={detached.size}
         ruleCount={ruleCount}
@@ -2535,6 +2595,7 @@ export function ReaderScreen({
           />
           <AppearancePopover
             open={appearanceOpen}
+            canSpread={canSpread}
             textSize={textSize}
             view={viewForm}
             preferences={app.preferences}
@@ -2632,15 +2693,7 @@ export function ReaderScreen({
           </p>
         )}
         <div
-          className={
-            viewForm === "pages"
-              ? hasTopBanner || windowsChrome || iosChrome
-                ? "reader-page pt-5"
-                : "reader-page pt-[88px]"
-              : hasTopBanner || windowsChrome || iosChrome
-                ? "reader-page pt-6 pb-40"
-                : "reader-page pt-[88px] pb-40"
-          }
+          className="reader-page"
           style={{ "--doc-width": `${String(typography.contentWidthPx)}px` } as CSSProperties}
         >
           <div ref={hostRef} />
@@ -2715,6 +2768,7 @@ export function ReaderScreen({
             page={page}
             hasPrevious={previous !== undefined}
             hasNext={next !== undefined}
+            onEdge={tools.hide}
             onTurn={turnPage}
           />
         )}
@@ -2725,7 +2779,11 @@ export function ReaderScreen({
         blockIds={scrubberBlockIds}
         chapters={scrubberChapters}
         patches={session.layer.patches}
-        visible={state === "ready" && viewForm === "scroll"}
+        visible={
+          (iosChrome ? mobileToolsVisible && !hostOverlayOpen : toolsVisible) &&
+          state === "ready" &&
+          viewForm === "scroll"
+        }
         onJumpToBlock={jump}
       />
 
@@ -2936,6 +2994,7 @@ export function ReaderScreen({
 
       <CommandPalette
         open={commandsOpen}
+        canSpread={canSpread}
         chapters={chapters}
         onOpenFind={() => {
           app.openFind();
@@ -2968,6 +3027,11 @@ export function ReaderScreen({
       />
 
       {preview?.origin && createPortal(card, preview.origin)}
+      {preview?.pageSide && (
+        <div className="page-link-preview" data-side={preview.pageSide}>
+          {card}
+        </div>
+      )}
       {preview?.match && (
         <div className="fixed bottom-5 right-5 z-40 max-h-[50vh] max-w-[min(34rem,90vw)] overflow-auto">
           {card}
@@ -3154,16 +3218,21 @@ function renderContext(
   };
 }
 
-/**
- * The controls of the paginated form: the strips at the left and right edges of the view, which
- * turn the page without changing the selection, and the foot with the page number.
- */
+function pageLabel(t: Translator, page: PageReport): string {
+  return page.span === 2
+    ? t("reader.spreadOf", { number: page.number, end: page.number + 1, count: page.count })
+    : t("reader.pageOf", { number: page.number, count: page.count });
+}
+
+/** The page edges preserve text selections across turns. */
 function PageControls({
   page,
   hasPrevious,
   hasNext,
   onTurn,
+  onEdge,
 }: {
+  onEdge: () => void;
   page: PageReport | undefined;
   hasPrevious: boolean;
   hasNext: boolean;
@@ -3186,7 +3255,7 @@ function PageControls({
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
-          shell.hideIOSReaderChrome();
+          onEdge();
           onTurn(-1);
         }}
       />
@@ -3198,7 +3267,7 @@ function PageControls({
         tabIndex={-1}
         onPointerDown={keep}
         onClick={() => {
-          shell.hideIOSReaderChrome();
+          onEdge();
           onTurn(1);
         }}
       />
@@ -3224,9 +3293,7 @@ function PageControls({
                 className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
                 aria-live="polite"
               >
-                {page === undefined
-                  ? ""
-                  : t("reader.pageOf", { number: page.number, count: page.count })}
+                {page === undefined ? "" : pageLabel(t, page)}
               </p>
               <Button
                 variant="ghost"

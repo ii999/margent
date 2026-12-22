@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { ReadingSearchHit, ReadingSearchRequest } from "@margent/protocol";
-import { chapter, header, library, sourceId, versionId } from "./library.js";
+import { showReaderTools, chapter, header, library, sourceId, versionId } from "./library.js";
 
 const sourceHit: ReadingSearchHit = {
   kind: "source",
@@ -61,6 +61,7 @@ test("library find opens the matching passage, and Back restores the original pa
   await expect(search).toBeFocused();
   await search.press("Enter");
   await expect(page.locator('[data-block="p40"]').first()).toBeInViewport();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.locator('[data-block="p0"]').first()).toBeInViewport();
 });

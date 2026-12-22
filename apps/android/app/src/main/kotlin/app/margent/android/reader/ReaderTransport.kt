@@ -602,16 +602,19 @@ class ReaderTransport(
     )
   }
 
-  fun sendSafeAreaInsets(topPx: Int, rightPx: Int, bottomPx: Int, leftPx: Int) {
+  fun sendSafeAreaInsets(insets: ReaderSession.InsetsPx) {
     val proxy = replyProxyRef.get() ?: return
     postToPage(
       proxy,
       buildJsonObject {
         put("type", "safeAreaInsets")
-        put("top", topPx)
-        put("right", rightPx)
-        put("bottom", bottomPx)
-        put("left", leftPx)
+        put("top", insets.top)
+        put("right", insets.right)
+        put("bottom", insets.bottom)
+        put("left", insets.left)
+        put("readingWidth", insets.readingWidth)
+        put("readingHeight", insets.readingHeight)
+        put("hingeGap", insets.hingeGap)
       },
     )
   }

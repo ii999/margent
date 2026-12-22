@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { blockText, isLeafBlock, type Transaction } from "@margent/document";
-import { chapter, forms, header, inserted, library, rewritten, sourceId } from "./library.js";
+import {
+  showReaderTools,
+  chapter,
+  forms,
+  header,
+  inserted,
+  library,
+  rewritten,
+  sourceId,
+} from "./library.js";
 
 async function open(page: Page) {
   await page.goto(`/#/read/${sourceId}`);
@@ -26,7 +35,7 @@ async function settle(page: Page) {
   });
 }
 
-test("reopening a saved passage shows the whole paragraph below the floating toolbar", async ({
+test("reopening a saved passage uses the top of the viewport while tools are hidden", async ({
   context,
   page,
 }) => {
@@ -37,19 +46,19 @@ test("reopening a saved passage shows the whole paragraph below the floating too
   await expect(paragraph).toBeInViewport();
   await settle(page);
   const bounds = await paragraph.evaluate((element) => {
-    const toolbar = document.querySelector("header");
     const viewport = element.closest(".reader-scroll");
-    if (toolbar === null || viewport === null) {
-      throw new Error("Missing reader toolbar or scroll container");
+    if (viewport === null) {
+      throw new Error("Missing scroll container");
     }
     return {
       top: element.getBoundingClientRect().top,
       bottom: element.getBoundingClientRect().bottom,
-      toolbarBottom: toolbar.getBoundingClientRect().bottom,
+      viewportTop: viewport.getBoundingClientRect().top,
       viewportBottom: viewport.getBoundingClientRect().bottom,
     };
   });
-  expect(bounds.top).toBeGreaterThanOrEqual(bounds.toolbarBottom);
+  expect(bounds.top).toBeGreaterThanOrEqual(bounds.viewportTop);
+  expect(bounds.top - bounds.viewportTop).toBeLessThan(36);
   expect(bounds.bottom).toBeLessThanOrEqual(bounds.viewportBottom);
 });
 
@@ -86,6 +95,7 @@ test("the mobile reader keeps the visible passage during reconnection and catche
   });
   await peer.disconnect();
   const notice = page.getByRole("status").filter({ hasText: "Reading offline" });
+  await showReaderTools(page);
   const chat = page.getByRole("button", { name: "Chat", exact: true });
   await expect(chat).toBeDisabled();
   await expect(notice).toBeVisible();
@@ -307,6 +317,7 @@ test("collapsed and detached patches stay inspectable, and preference changes re
   ]);
   await open(page);
   await expect(page.getByText("Annotations on hidden text", { exact: true })).toBeVisible();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Detached patches (1)", exact: true }).click();
   await expect(page.getByText("Detached note", { exact: true })).toBeVisible();
   await expect(page.locator(".patch-list-entry blockquote")).toHaveText(
@@ -406,6 +417,7 @@ test("a link in a patch dialog goes to its passage and keeps the document open",
   ]);
   await open(page);
   const route = await page.evaluate(() => location.hash);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Patches", exact: true }).click();
   await page.getByRole("dialog").getByRole("link", { name: "Later passage" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);

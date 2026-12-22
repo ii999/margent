@@ -1,7 +1,7 @@
 import type { Chapter } from "@margent/document";
 import { outlineOf, type PositionRequest, type SourceSummary } from "@margent/protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { inserted, library, sourceId, versionId } from "./library.js";
+import { showReaderTools, inserted, library, sourceId, versionId } from "./library.js";
 
 test.use({ viewport: { width: 336, height: 740 }, hasTouch: true });
 
@@ -122,6 +122,7 @@ test("a warm shelf opens a distant chapter offline, restores it after restart an
   await expect(page.locator("html")).toHaveAttribute("data-state", "offline");
   await page.getByRole("link", { name: "A fixed chapter" }).click();
   await expect(page.locator('[data-block="section0-0"]')).toBeInViewport();
+  await showReaderTools(page);
   await expect(page.getByRole("button", { name: "Chat", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Contents", exact: true }).click();
   await page.getByRole("button", { name: "Chapter 12", exact: true }).click();
@@ -146,6 +147,7 @@ test("a warm shelf opens a distant chapter offline, restores it after restart an
   const before = await hit.evaluate((el) => el.getBoundingClientRect().top);
   expect(device.offlineRequests).toEqual([]);
   await device.restore();
+  await showReaderTools(page);
   await expect(page.getByRole("button", { name: "Chat", exact: true })).toBeEnabled();
   await expect.poll(() => device.uploaded.at(-1)?.position.chapterId).toBe("part7");
   await expect.poll(() => device.data.get("positions") ?? "").toContain('"pending":false');
@@ -166,6 +168,7 @@ test("a dropped stream keeps saved annotations and a chat draft while the compos
   const device = await phone(page);
   await page.goto("/#/read/" + sourceId);
   await expect(page.getByText("An explanation for the shoreline.").first()).toBeAttached();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
   const draft = page.locator(".chat-panel textarea");

@@ -36,7 +36,7 @@ const interactiveSelector = [
   "[data-reader-status-stack]",
 ].join(", ");
 
-const hasActiveOverlayOrPopover = (): boolean =>
+export const hasActiveOverlayOrPopover = (): boolean =>
   document.querySelector(
     [
       "[popover]:popover-open",
@@ -50,7 +50,10 @@ const hasActiveOverlayOrPopover = (): boolean =>
     ].join(", "),
   ) !== null;
 
-interface MobileGestureOptions {
+interface ReaderGestureOptions {
+  edgeHover: (near: boolean) => void;
+  toggleTools: () => void;
+  hideTools: () => void;
   pages: boolean;
   animation: PageTurnAnimation;
   surface: () => DocumentSurface | undefined;
@@ -72,19 +75,33 @@ interface Press {
 
 const selected = (): boolean => window.getSelection()?.isCollapsed === false;
 
-/** Keep a tap, Android page swipe and native long-press selection mutually exclusive. */
-export function listenForMobileGestures(
+/** Keep a tap, page swipe and native long-press selection mutually exclusive. */
+export function listenForReaderGestures(
   container: HTMLElement,
-  { pages, animation, surface, turn, canSwipe }: MobileGestureOptions,
+  {
+    pages,
+    animation,
+    surface,
+    turn,
+    canSwipe,
+    edgeHover,
+    toggleTools,
+    hideTools,
+  }: ReaderGestureOptions,
 ): () => void {
   let press: Press | undefined;
   let verifyTimer = 0;
   let scrollAnchor = container.scrollTop;
-  const androidPages = pages && shell.usesAndroidChrome;
+  const dragPages = pages && shell.usesAndroidChrome;
   const onScroll = (): void => {
     if (!pages && Math.abs(container.scrollTop - scrollAnchor) > 12) {
       scrollAnchor = container.scrollTop;
-      shell.hideIOSReaderChrome();
+      if (
+        !document.querySelector(
+          '.paper-canvas :is([role="slider"]:is(:hover, :focus-within), header :focus-visible, .reader-tools-toggle:focus-visible)',
+        )
+      )
+        hideTools();
     }
   };
 
@@ -107,7 +124,7 @@ export function listenForMobileGestures(
       hasActiveOverlayOrPopover()
     )
       return;
-    const swipe = androidPages && event.pointerType === "touch" && canSwipe(target);
+    const swipe = pages && event.pointerType === "touch" && canSwipe(target);
     press = {
       id: event.pointerId,
       x: event.clientX,
@@ -139,7 +156,7 @@ export function listenForMobileGestures(
         cancel();
         return;
       }
-      if (animation !== "none") {
+      if (dragPages && animation !== "none") {
         const doc = surface();
         if (!doc?.beginTouchPageDrag(turn, start.time)) {
           cancel();
@@ -148,7 +165,7 @@ export function listenForMobileGestures(
         start.drag = doc;
       }
       start.locked = true;
-      shell.hideIOSReaderChrome();
+      hideTools();
     }
     start.drag?.updatePageDrag(start.lastX - event.clientX, event.timeStamp);
     start.lastX = event.clientX;
@@ -166,7 +183,7 @@ export function listenForMobileGestures(
       } else {
         const dx = start.x - event.clientX;
         const elapsed = event.timeStamp - start.time;
-        if (Math.abs(dx) >= 50 || (Math.abs(dx) >= 28 && elapsed < 100)) {
+        if (Math.abs(dx) >= 50 || (dragPages && Math.abs(dx) >= 28 && elapsed < 100)) {
           turn(dx > 0 ? 1 : -1);
         }
       }
@@ -175,7 +192,7 @@ export function listenForMobileGestures(
     if (event.timeStamp - start.time > 320 || Math.abs(container.scrollTop - start.scrollTop) >= 6)
       return;
     verifyTimer = window.setTimeout(() => {
-      if (!selected() && !hasActiveOverlayOrPopover()) shell.toggleIOSReaderChrome();
+      if (!selected() && !hasActiveOverlayOrPopover()) toggleTools();
     }, 0);
   };
 
@@ -189,7 +206,39 @@ export function listenForMobileGestures(
   window.addEventListener("pointercancel", cancel, { signal });
   window.addEventListener("blur", cancel, { signal });
   window.addEventListener("resize", cancel, { signal });
-  if (androidPages) {
+  if (!shell.usesIOSChrome) {
+    let near: boolean | undefined;
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        if (event.pointerType !== "mouse" || event.buttons !== 0) return;
+        const edge = pages
+          ? Math.min(event.clientY, window.innerHeight - event.clientY)
+          : event.clientY;
+        if (edge > 14 && edge < 64) return;
+        const next = edge <= 14;
+        if (next === near || selected() || hasActiveOverlayOrPopover()) return;
+        near = next;
+        edgeHover(near);
+      },
+      { signal, passive: true },
+    );
+    if (pages) {
+      container.addEventListener(
+        "wheel",
+        (event) => {
+          if (
+            !event.ctrlKey &&
+            event.target instanceof Element &&
+            !event.target.closest(interactiveSelector)
+          )
+            hideTools();
+        },
+        { signal, passive: true },
+      );
+    }
+  }
+  if (dragPages) {
     // WebView stops checking touch-action at the nearest overflow:auto ancestor, even when
     // a table or code block fits. Keep the pointer only after locking a page turn.
     container.addEventListener(

@@ -15,7 +15,7 @@ import {
   type PatchLayer,
   type Transaction,
 } from "@margent/document";
-import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
+import type { BrowserContext, Page, Route, WebSocketRoute } from "@playwright/test";
 import { outlineOf, termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
@@ -86,6 +86,12 @@ const emptyUsage: UsageSummary = {
   byOperation: [],
   bySource: [],
 };
+
+/** Reveal the floating toolbar through its keyboard-accessible control before using it. */
+export async function showReaderTools(page: Page) {
+  const toggle = page.locator(".reader-tools-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.press("Enter");
+}
 
 export const sourceId = "source0001";
 export const versionId = "version001";

@@ -54,6 +54,7 @@ export interface PageState {
   /** Whether the page begins at the start of the chapter. */
   readonly first: boolean;
   readonly forced: boolean;
+  readonly span: 1 | 2;
 }
 
 /** Elements that a cut may not cross and whose text is not running text. */
@@ -99,6 +100,8 @@ export function itemKey(element: Element): string | undefined {
 export class PageView {
   readonly #article: HTMLElement;
   #height: number;
+  #spread = false;
+  #rightHeight: number | undefined;
   readonly #textLength: (leafId: string) => number;
   readonly #items: HTMLElement[];
   readonly #keys: string[];
@@ -112,7 +115,12 @@ export class PageView {
    * Prepares `article` for pages of `height` pixels. Every item is hidden until a page is laid
    * out, so that no layout of the whole chapter takes place.
    */
-  constructor(article: HTMLElement, height: number, textLength: (leafId: string) => number) {
+  constructor(
+    article: HTMLElement,
+    height: number,
+    textLength: (leafId: string) => number,
+    spread = false,
+  ) {
     this.#article = article;
     this.#textLength = textLength;
     this.#height = Math.max(height, 1);
@@ -126,7 +134,19 @@ export class PageView {
       child.classList.add(OFF_PAGE);
     }
     article.dataset["view"] = "pages";
+    this.setSpread(spread);
     article.style.setProperty("--page-height", `${String(this.#height)}px`);
+  }
+
+  setSpread(spread: boolean): void {
+    this.#spread = spread;
+    this.#article.toggleAttribute("data-spread", spread);
+  }
+
+  get columnWidth(): number {
+    if (!this.#spread) return this.#article.clientWidth;
+    const gap = Number.parseFloat(getComputedStyle(this.#article).columnGap);
+    return (this.#article.clientWidth - gap) / 2;
   }
 
   get height(): number {
@@ -190,7 +210,8 @@ export class PageView {
           : wanted;
       const bottom = run.geometry.at(-1)?.bottom ?? 0;
       // One item beyond the page is measured, so that the cut at its top can be judged.
-      if (bottom > begin + this.#height || to >= this.#items.length - 1) break;
+      if (bottom > begin + this.#height * (this.#spread ? 2 : 1) || to >= this.#items.length - 1)
+        break;
       to += 1;
       run = this.#displayRange(from, to);
     }
@@ -198,16 +219,24 @@ export class PageView {
     const height = this.#height - this.#headroom(run, begin);
     const bottom = run.geometry.at(-1)?.bottom ?? 0;
     // The rest of the chapter fits on the page, or no cut is left before its end.
-    const end = pageEnd(candidates, begin, height);
+    const middle =
+      this.#spread && bottom > begin + height + 0.5
+        ? this.#spine(run, candidates, begin, height, 1)
+        : undefined;
+    const lastStart = middle ?? begin;
+    const lastHeight = middle === undefined ? height : this.#height - this.#headroom(run, middle);
+    const end = pageEnd(candidates, lastStart, lastHeight);
     const atEnd =
-      to >= this.#items.length - 1 && (bottom <= begin + height + 0.5 || end.y >= bottom - 0.5);
+      to >= this.#items.length - 1 &&
+      (bottom <= lastStart + lastHeight + 0.5 || end.y >= bottom - 0.5);
     const state: PageState = {
       start: this.#startAt(begin, run, start.exact === true),
       next: atEnd ? undefined : this.#startAt(end.y, run, end.forced),
       first: from === 0 && begin <= 0.5,
       forced: end.forced && !atEnd,
+      span: middle === undefined ? 1 : 2,
     };
-    this.#apply(run, begin, atEnd ? bottom : end.y);
+    this.#apply(run, begin, atEnd ? bottom : end.y, middle);
     return state;
   }
 
@@ -227,7 +256,7 @@ export class PageView {
     let endY = endOf(run);
     // Items are added upward until they reach a page height above the end, and one more, so that
     // the cut at the top of the page can be judged.
-    while (from > 0 && endY - (run.geometry[0]?.top ?? 0) < this.#height) {
+    while (from > 0 && endY - (run.geometry[0]?.top ?? 0) < this.#height * (this.#spread ? 2 : 1)) {
       from -= 1;
       run = this.#displayRange(from, to);
       endY = endOf(run);
@@ -239,18 +268,24 @@ export class PageView {
     }
     const candidates = cuts(run.geometry);
     const first = from === 0 ? 0 : -Infinity;
-    let begin = pageStart(candidates, endY, this.#height, first);
+    const middle =
+      this.#spread && (from > 0 || endY > this.#height)
+        ? this.#spine(run, candidates, endY, this.#height, -1)
+        : undefined;
+    const leftEnd = middle ?? endY;
+    let begin = pageStart(candidates, leftEnd, this.#height, first);
     const headroom = this.#headroom(run, begin.y);
-    if (headroom > 0 && endY - begin.y > this.#height - headroom) {
-      begin = pageStart(candidates, endY, this.#height - headroom, first);
+    if (headroom > 0 && leftEnd - begin.y > this.#height - headroom) {
+      begin = pageStart(candidates, leftEnd, this.#height - headroom, first);
     }
     const state: PageState = {
       start: this.#startAt(begin.y, run, begin.forced),
       next: end,
       first: from === 0 && begin.y <= 0.5,
       forced: begin.forced,
+      span: middle === undefined ? 1 : 2,
     };
-    this.#apply(run, begin.y, endY);
+    this.#apply(run, begin.y, endY, middle);
     return state;
   }
 
@@ -259,14 +294,20 @@ export class PageView {
     this.#reset();
     for (const item of this.#items) item.classList.remove(OFF_PAGE);
     delete this.#article.dataset["view"];
+    this.setSpread(false);
     this.#article.style.removeProperty("--page-height");
     this.#article.style.height = "";
   }
 
   /** The vertical extent of the page on screen. */
-  band(): { top: number; bottom: number } {
+  band(x?: number): { top: number; bottom: number } {
     const rect = this.#article.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom };
+    const right = this.#rightHeight;
+    const bottom =
+      x !== undefined && right !== undefined && x > rect.left + rect.width / 2
+        ? Math.min(rect.top + right, rect.bottom)
+        : rect.bottom;
+    return { top: rect.top, bottom };
   }
 
   /** The y of a page start in the coordinates of `run`. */
@@ -371,8 +412,35 @@ export class PageView {
     return { from, items, origin, geometry: items.map((item) => measureItem(item, origin)) };
   }
 
+  /**
+   * A spread keeps one live element per block. At the gutter a paragraph can flow into
+   * the other column. Keep compound blocks together there so their controls and nested
+   * scrollers stay intact. They can still split at the outer edge of a turn.
+   */
+  #spine(
+    run: Run,
+    candidates: readonly Cut[],
+    edge: number,
+    height: number,
+    direction: 1 | -1,
+  ): number | undefined {
+    const available = candidates.filter(({ y, clean }) => {
+      const distance = (y - edge) * direction;
+      if (!clean || distance <= 0.5 || distance > height + 0.5 || y <= 0.5) return false;
+      const index = run.geometry.findIndex((g) => g.bottom > y + 0.5);
+      const geometry = run.geometry[index];
+      const item = run.items[index];
+      if (index < 0 || !geometry || !item) return false;
+      if (y <= geometry.top + 0.5)
+        return direction === 1 || distance + this.#headroom(run, y) <= height + 0.5;
+      return item.matches("p[data-leaf]") && !item.querySelector("img, .math, button, [popover]");
+    });
+    if (direction === 1) available.reverse();
+    return (available.find((cut) => cut.valid) ?? available[0])?.y;
+  }
+
   /** Hides the items outside `[start, end]` of `run` and clips the page to that range. */
-  #apply(run: Run, start: number, end: number): void {
+  #apply(run: Run, start: number, end: number, middle?: number): void {
     const shown: HTMLElement[] = [];
     for (const [index, item] of run.items.entries()) {
       const geometry = run.geometry[index];
@@ -389,12 +457,14 @@ export class PageView {
     if (first !== undefined) {
       first.style.marginTop = `${String(headroom - clip)}px`;
     }
-    this.#article.style.height = `${String(end - start + headroom)}px`;
+    if (middle !== undefined) this.#placeSpread(run, start - headroom, middle, end);
+    else this.#article.style.height = `${String(end - start + headroom)}px`;
     // The layout of the page is final from here on; the rest only reads it.
-    const band = this.band();
+    const bounds = this.#article.getBoundingClientRect();
     for (const item of shown) {
       for (const margin of item.querySelectorAll<HTMLElement>(":scope .patch-margin")) {
         const rect = margin.getBoundingClientRect();
+        const band = this.band(rect.left);
         const shift = Math.max(0, band.top - rect.top);
         margin.style.position = "relative";
         margin.style.top = `${String(shift)}px`;
@@ -403,19 +473,81 @@ export class PageView {
         this.#margins.push(margin);
       }
     }
-    for (const item of [shown[0], shown.at(-1)]) {
+    for (const item of new Set([
+      shown[0],
+      shown.at(-1),
+      shown.find((el) => el.classList.contains("across-gutter")),
+    ])) {
       if (item === undefined) continue;
       for (const control of item.querySelectorAll<HTMLElement>(FOCUSABLE)) {
         if (control.closest(OUTSIDE) !== null || control.inert) continue;
-        const rect = control.getBoundingClientRect();
-        if (rect.height === 0) continue;
-        if (rect.bottom <= band.top + 0.5 || rect.top >= band.bottom - 0.5) {
+        const boxes = [...control.getClientRects()].filter((rect) => rect.height > 0);
+        if (boxes.length === 0) continue;
+        const visible = boxes.some((rect) => {
+          const band = this.band(rect.left);
+          return (
+            rect.bottom > band.top + 0.5 &&
+            rect.top < band.bottom - 0.5 &&
+            (!this.#spread || (rect.left < bounds.right && rect.right > bounds.left))
+          );
+        });
+        if (!visible) {
           control.inert = true;
           this.#inert.push(control);
         }
       }
     }
     this.#heights = shown.map((item) => item.getBoundingClientRect().height);
+  }
+
+  #placeSpread(run: Run, top: number, middle: number, end: number): void {
+    const index = run.geometry.findIndex((g) => g.bottom > middle + 0.5);
+    const split = run.items[index];
+    const geometry = run.geometry[index];
+    if (!geometry || !split) return;
+    let rightTop = middle - this.#headroom(run, middle);
+    const betweenLines = middle > geometry.top + 0.5;
+    if (betweenLines) {
+      // Only the paragraph across the gutter fragments. Its first line keeps its measured
+      // offset (possibly above the page), and the second column starts at a line box.
+      // Empty lines have no glyphs. Locate the first line on the right by its measured
+      // center, using the block height to account for subpixel rounding of the line box.
+      const lineHeight = Number.parseFloat(getComputedStyle(split).lineHeight);
+      const blockHeight = geometry.bottom - geometry.top;
+      const leading = blockHeight / Math.max(1, Math.round(blockHeight / lineHeight));
+      const row = (line: LineGeometry) =>
+        Math.floor(((line.top + line.bottom) / 2 - geometry.top) / leading);
+      const first = geometry.lines.find((line) => line.top >= middle - 0.5);
+      const last = geometry.lines.findLast((line) => line.top < end - 0.5);
+      if (first === undefined || last === undefined) throw new Error("Missing lines at page break");
+      rightTop = geometry.top + row(first) * leading;
+      // A trailing blank line belongs to the space between turns. Counting it here
+      // would push the left column down and repeat a line from the previous page.
+      const height = Math.max(rightTop - top, (row(last) - row(first) + 1) * leading);
+      split.classList.add("across-gutter");
+      split.style.setProperty("--flow-start", `${String(height - (rightTop - geometry.top))}px`);
+      split.style.setProperty("--flow-height", `${String(height + 0.5)}px`);
+      split.style.marginTop = "0";
+    }
+    const leftHeight = middle - top;
+    const rightHeight = end - rightTop;
+    this.#article.style.height = `${String(Math.min(this.#height, Math.max(leftHeight, rightHeight)))}px`;
+    this.#rightHeight = rightHeight;
+    this.#article.style.setProperty("--right-bottom", `${String(rightHeight)}px`);
+    const firstRight = index + (betweenLines ? 1 : 0);
+    const right = run.items[firstRight];
+    const target = run.geometry[firstRight];
+    if (right && target && target.top < end - 0.5) {
+      const shift =
+        this.#article.getBoundingClientRect().top +
+        target.top -
+        rightTop -
+        right.getBoundingClientRect().top;
+      this.#article.style.setProperty("--right-shift", `${String(shift)}px`);
+      for (const item of run.items.slice(firstRight)) {
+        if (!item.classList.contains(OFF_PAGE)) item.classList.add("on-right-page");
+      }
+    }
   }
 
   /**
@@ -430,6 +562,16 @@ export class PageView {
 
   #reset(): void {
     for (const item of this.#shown) item.style.marginTop = "";
+    if (this.#rightHeight !== undefined) {
+      this.#rightHeight = undefined;
+      for (const item of this.#shown) {
+        item.classList.remove("on-right-page", "across-gutter");
+        item.style.removeProperty("--flow-start");
+        item.style.removeProperty("--flow-height");
+      }
+      this.#article.style.removeProperty("--right-bottom");
+      this.#article.style.removeProperty("--right-shift");
+    }
     for (const control of this.#inert) control.inert = false;
     for (const margin of this.#margins) {
       for (const property of ["position", "top", "max-height", "overflow-y"])

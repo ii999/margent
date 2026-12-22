@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Block, Chapter, Patch } from "@margent/document";
-import { inserted, library, passage, rewritten, sourceId } from "./library.js";
+import { showReaderTools, inserted, library, passage, rewritten, sourceId } from "./library.js";
 
 const words = (count: number, seed: number): string =>
   Array.from({ length: count }, (_, index) => `word${String((index * 7 + seed) % 97)}`).join(" ");
@@ -302,11 +302,14 @@ test("switching views keeps the passage at the top", async ({ page, context }) =
   });
   await page.waitForTimeout(100);
   await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
-  await expect(page.locator(".page-foot")).toBeVisible();
+  await expect(page.locator(".page-foot")).toBeAttached();
   const first = (await readPage(page)).visible[0];
   expect(first?.leaf).toBe("p12");
   await turn(page);
-  const second = (await readPage(page)).visible[0];
+  const second = await page
+    .locator(".doc > [data-block]:not(.off-page)")
+    .first()
+    .getAttribute("data-block");
   await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
   const top = await page.evaluate(() => {
@@ -318,7 +321,7 @@ test("switching views keeps the passage at the top", async ({ page, context }) =
       "block"
     ];
   });
-  expect(top).toBe(second?.leaf);
+  expect(top).toBe(second);
 });
 
 test("a selection extended across a turn is one range of one block", async ({ page, context }) => {
@@ -575,7 +578,7 @@ test("turning across a chapter end counts on and returns to the page the reader 
   });
   await page.waitForTimeout(100);
   await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
-  await expect(page.locator(".page-foot")).toBeVisible();
+  await expect(page.locator(".page-foot")).toBeAttached();
   while (!(await lastPage(page))) await turn(page);
   const last = await readPage(page);
   const number = await pageNumber(page);
@@ -678,7 +681,8 @@ for (const [where, order] of [
     const sentence =
       "Each remark is kept beside the words it describes, so a reader can compare them. ";
     let text = "";
-    for (let index = 0; index < 24; index += 1) {
+    // Keep the answer longer than a full page even at the widest reading measure.
+    for (let index = 0; index < 48; index += 1) {
       operation.output(sentence);
       text += sentence;
     }
@@ -806,7 +810,7 @@ test("a page that continues a table keeps its row across view switches", async (
   // The scrolling view settles its position once the heights around it are estimated.
   await expect.poll(() => firstRowAtTop(page)).toBe(row);
   await page.evaluate(() => window.margent?.preferencesChanged({ view: "pages" }));
-  await expect(page.locator(".page-foot")).toBeVisible();
+  await expect(page.locator(".page-foot")).toBeAttached();
   await expect.poll(() => firstRowAtTop(page)).toBe(row);
 });
 
@@ -1040,7 +1044,8 @@ test("scrolling mode flows continuously across chapters without chapter-turn but
   await page.goto(`/#/read/${sourceId}`);
   // E-books default to paginated mode, and the reader can switch cleanly to continuous scroll.
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "pages");
-  await expect(page.locator(".page-foot")).toBeVisible();
+  await showReaderTools(page);
+  await expect(page.locator(".page-foot")).toBeAttached();
   await page.getByRole("button", { name: "Theme", exact: true }).click();
   await page.getByRole("radio", { name: "Scrolling", exact: true }).click();
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
@@ -1115,6 +1120,7 @@ test("scrolling mode hides the native scrollbar and makes the progress bar click
     await page.locator(".reader-scroll").evaluate((el) => getComputedStyle(el).scrollbarWidth),
   ).toBe("none");
 
+  await showReaderTools(page);
   const slider = page.getByRole("slider", { name: "Reading progress" });
   await expect(slider).toBeVisible();
   const box = await slider.boundingBox();
@@ -1207,6 +1213,7 @@ test("hovering a scrubber marker dot previews its annotation and clicking jumps 
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="h0"]')).toBeVisible();
 
+  await showReaderTools(page);
   const readerDot = page.locator('[data-scrubber-marker="reader"]');
   const agentDot = page.locator('[data-scrubber-marker="agent"]');
   await expect(readerDot).toHaveCount(1);
@@ -1258,7 +1265,6 @@ test("consecutive wheel turns work without moving the pointer and page controls 
 
   const label = page.locator(".page-foot p");
   const pill = page.locator("[data-page-foot-pill]");
-  const pillOpacity = () => pill.evaluate((el) => Number(getComputedStyle(el).opacity));
 
   // Place the stationary pointer directly over a visible paragraph in the middle of the page.
   const firstParagraph = page.locator('[data-block="p1"]');
@@ -1267,7 +1273,7 @@ test("consecutive wheel turns work without moving the pointer and page controls 
   await page.mouse.move(pBox.x + pBox.width / 2, pBox.y + pBox.height / 2);
 
   // Page controls are hidden by default while the pointer is on the reading surface.
-  await expect.poll(pillOpacity).toBe(0);
+  await expect(pill).toBeHidden();
 
   // Consecutive horizontal swipes without moving the pointer turn pages cleanly, even after the
   // hovered block becomes `.off-page` (`display: none`).
@@ -1295,19 +1301,18 @@ test("consecutive wheel turns work without moving the pointer and page controls 
   );
   await expect(label).toContainText("Page 2 of about");
 
-  // Hovering the bottom foot strip reveals the page controls; moving back hides them.
-  const foot = page.locator(".page-foot");
-  const footBox = await foot.boundingBox();
-  if (footBox === null) throw new Error("Missing page foot");
-  await page.mouse.move(footBox.x + footBox.width / 2, footBox.y + footBox.height / 2);
-  await expect.poll(pillOpacity).toBe(1);
+  // Hover leaves the page unchanged and only reveals the controls while the pointer is near an edge.
+  await page.mouse.move(600, 795);
+  await expect(pill).toBeVisible();
+  await page.mouse.move(point.x, point.y);
+  await expect(pill).toBeHidden();
 
-  await page.mouse.move(pBox.x + pBox.width / 2, pBox.y + pBox.height / 2);
-  await expect.poll(pillOpacity).toBe(0);
-
-  // Keyboard focus inside the page controls reveals them as well.
-  await page.getByRole("button", { name: "Next page" }).last().focus();
-  await expect.poll(pillOpacity).toBe(1);
+  // Keyboard users can summon the controls and dismiss them without moving the pointer.
+  await page.keyboard.press("F6");
+  await expect(pill).toBeVisible();
+  await page.locator(".page-foot").getByRole("button", { name: "Next page" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(pill).toBeHidden();
 });
 
 test("starting an inserted answer on a passage near the page bottom turns to show it and keeps back navigation", async ({
@@ -1437,9 +1442,10 @@ test("running operations and reports sit above the paginated page controls witho
   }
   expect(runningBox.y + runningBox.height).toBeLessThanOrEqual(footBox.y);
 
-  // Hovering the bottom center reveals the page-turn pill and clicking Next turns cleanly.
+  // The page-turn pill stays operable while a report is visible.
+  await showReaderTools(page);
   await page.mouse.move(footBox.x + footBox.width / 2, footBox.y + footBox.height / 2);
-  await expect.poll(() => pill.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  await expect(pill).toBeVisible();
   const pillBox = await pill.boundingBox();
   if (pillBox === null) throw new Error("Missing page foot pill");
   expect(runningBox.y + runningBox.height).toBeLessThan(pillBox.y);
@@ -1481,6 +1487,7 @@ test("optional page-turn animations are configurable in Appearance and clean up 
   await openPages(page, 18);
 
   // Appearance popover exposes Page turn controls in paginated mode and hides them in scroll mode.
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Theme" }).click();
   const pageTurnGroup = page.getByRole("radiogroup", { name: "Page turn" });
   await expect(pageTurnGroup).toBeVisible();
@@ -1497,6 +1504,7 @@ test("optional page-turn animations are configurable in Appearance and clean up 
   await expect(pageTurnGroup).toBeVisible();
 
   // Default "None" performs an instant turn without mounting any ghost sheet.
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Theme" }).click();
   await page.evaluate(() => {
     const win = window as unknown as { __sawGhost?: number };
@@ -1524,6 +1532,7 @@ test("optional page-turn animations are configurable in Appearance and clean up 
     ["Slide", "slide"],
     ["Cover", "cover"],
   ] as const) {
+    await showReaderTools(page);
     await page.getByRole("button", { name: "Theme" }).click();
     await page
       .getByRole("radiogroup", { name: "Page turn" })
