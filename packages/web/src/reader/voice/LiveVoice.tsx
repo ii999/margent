@@ -47,6 +47,10 @@ interface Props {
   mode: VoiceMode;
 }
 
+function isStarting(phase: VoiceState["phase"]) {
+  return phase === "permission" || phase === "connecting";
+}
+
 export function LiveVoice({
   app,
   reader,
@@ -104,7 +108,7 @@ export function LiveVoice({
         setState(next);
         if (next.error) {
           active.current = undefined;
-          onMode(next.phase === "permission" || next.phase === "connecting" ? "prompt" : "ended");
+          onMode(isStarting(next.phase) ? "prompt" : "ended");
         }
       },
       (n) => level.current?.style.setProperty("--level", String(n)),
@@ -189,6 +193,11 @@ export function LiveVoice({
   }
   if (mode === "prompt") {
     const error = state?.error;
+    const title = !state?.error
+      ? "reader.voice"
+      : isStarting(state.phase)
+        ? "voice.startFailed"
+        : "voice.stopped";
     const issue = blocked ?? (error ? (`voice.error.${error}` as const) : access);
     return (
       <Dialog
@@ -200,7 +209,7 @@ export function LiveVoice({
         <DialogContent className="voice-dialog max-w-[398px]" closeLabel={t("action.close")}>
           <DialogTitle className="flex items-center gap-2">
             <AudioLinesIcon className="size-5 text-accent" aria-hidden="true" />
-            {t(error ? "voice.stopped" : "reader.voice")}
+            {t(title)}
           </DialogTitle>
           <DialogDescription role={issue ? "alert" : undefined}>
             {issue
@@ -282,8 +291,9 @@ function Selection({ text, onClear }: { text: string; onClear: () => void }) {
   );
 }
 
-function indication({ phase, muted, task, notice }: VoiceState) {
+function indication({ phase, muted, task, notice, route }: VoiceState) {
   if (phase === "permission" || phase === "connecting" || phase === "resuming") return phase;
+  if (route === "switching") return "switching";
   if (muted) return "muted";
   if (phase === "speaking") return phase;
   if (notice) return notice;
@@ -294,6 +304,7 @@ const marks = {
   permission: LoaderCircleIcon,
   connecting: LoaderCircleIcon,
   resuming: LoaderCircleIcon,
+  switching: LoaderCircleIcon,
   listening: null,
   hearing: null,
   muted: MicOffIcon,
@@ -332,7 +343,8 @@ function VoiceIndicator({
   const status = indication(state);
   const Mark = marks[status];
   const label = status === "agent" && activity ? t(`voice.tool.${activity}`) : t(`voice.${status}`);
-  const waiting = phase === "permission" || phase === "connecting";
+  const deviceHint = state.route === "direct" ? t("voice.direct") : undefined;
+  const waiting = isStarting(phase);
   const interruptible =
     phase === "speaking" ||
     (state.model === "gpt-realtime-2.1" && !waiting && phase !== "listening");
@@ -345,7 +357,7 @@ function VoiceIndicator({
         data-voice-state={status}
         aria-label={t("voice.controls")}
         aria-describedby={statusId}
-        title={label}
+        title={deviceHint ? `${label} · ${deviceHint}` : label}
       >
         <span className="voice-mark" ref={level} aria-hidden="true">
           {Mark ? (
@@ -365,7 +377,12 @@ function VoiceIndicator({
         {label}
       </span>
       <DropdownMenuContent side="top" align="end" sideOffset={0} className="voice-menu">
-        <DropdownMenuLabel className="text-ink2">{label}</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-ink2">
+          {label}
+          {deviceHint && (
+            <span className="mt-1 block whitespace-normal font-normal">{deviceHint}</span>
+          )}
+        </DropdownMenuLabel>
         {onClear && (
           <DropdownMenuItem onSelect={onClear}>
             <XIcon />

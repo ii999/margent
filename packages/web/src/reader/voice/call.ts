@@ -8,7 +8,12 @@ import type {
   VoiceFailure,
 } from "@margent/protocol";
 import type { Connection } from "../../connection.js";
-import { createVoiceAudio, type VoiceAudio } from "./audio.js";
+import {
+  AudioDeviceUnavailable,
+  createVoiceAudio,
+  type AudioRoute,
+  type VoiceAudio,
+} from "./audio.js";
 
 export type Phase =
   | "permission"
@@ -20,13 +25,22 @@ export type Phase =
   | "agent"
   | "turning"
   | "speaking";
-export type Failure = VoiceFailure | "denied" | "unavailable" | "background" | "deviceTimeout";
+export type Failure =
+  | VoiceFailure
+  | "denied"
+  | "unavailable"
+  | "noInput"
+  | "noOutput"
+  | "background"
+  | "deviceStart"
+  | "deviceTimeout";
 export interface VoiceState {
   phase: Phase;
   model: VoiceModel;
   task: boolean;
   muted: boolean;
   speaker: boolean;
+  route?: AudioRoute;
   activity?: VoiceActivity | undefined;
   error?: Failure;
   notice?:
@@ -108,8 +122,12 @@ export class VoiceCall {
         if (this.#state.phase !== "speaking") this.#meter(energy(atob(data)));
         this.#send({ type: "audio", data });
       },
-      failed: () => {
-        this.#fail("audio");
+      failed: (device) => {
+        this.#fail(device ?? "audio");
+      },
+      route: (route) => {
+        if (route === "switching") this.#meter(0);
+        this.#set({ route });
       },
       drained: () => {
         if (this.#live) {
@@ -199,13 +217,17 @@ export class VoiceCall {
         });
       })
       .catch((error: unknown) => {
+        if (error instanceof AudioDeviceUnavailable) {
+          this.#fail(error.device);
+          return;
+        }
         const name = error instanceof DOMException ? error.name : undefined;
         this.#fail(
           name === "NotAllowedError"
             ? "denied"
             : name === "NotSupportedError" || name === "NotFoundError"
               ? "unavailable"
-              : "audio",
+              : "deviceStart",
         );
       });
   }

@@ -44,7 +44,7 @@ async function askAboutSelection(page: Page) {
 async function voiceReader(
   page: Page,
   context: BrowserContext,
-  access: "native" | "denied" | "web" | "pending" = "native",
+  access: "native" | "denied" | "deviceBusy" | "noInput" | "web" | "pending" = "native",
   providers: AgentStatus["providers"] = agent.providers,
 ) {
   let deliver: ((event: VoiceEvent) => void) | undefined;
@@ -110,6 +110,10 @@ async function voiceReader(
         root["voiceCommands"] = commands.join(",");
         if (msg.command === "start") {
           root["voiceId"] = msg.id;
+          if (kind === "noInput" && commands.length === 1) return Promise.resolve("noInput");
+          if (kind === "deviceBusy" && commands.length === 1) {
+            return Promise.reject(new Error("Could not start the audio device."));
+          }
           return Promise.resolve(kind === "denied" ? "denied" : "ready");
         }
         return Promise.resolve(msg.command === "cut" ? 125 : true);
@@ -343,7 +347,7 @@ test("permission denial leaves the microphone closed and never opens the provide
   const { dialog, frames, root } = await voiceReader(page, context, "denied");
   await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
   await dialog.getByRole("button", { name: "Start voice" }).click();
-  const stopped = page.getByRole("dialog", { name: "Voice ended" });
+  const stopped = page.getByRole("dialog", { name: "Couldn’t start voice" });
   await expect(stopped).toContainText("Allow microphone access");
   await expect(root).toHaveAttribute("data-voice-commands", "start,stop");
   expect(frames).toEqual([]);
@@ -352,6 +356,93 @@ test("permission denial leaves the microphone closed and never opens the provide
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   expect(frames).toEqual([]);
+});
+
+test("audio startup failure stays local and a retry starts one call with the saved settings", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    window.__margentInitialPreferences = {
+      voiceAuthorized: true,
+      voiceModel: "gpt-live-1.2",
+      voiceSpeaker: false,
+    };
+  });
+  const { root, indicator, frames, control } = await voiceReader(page, context, "deviceBusy");
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
+  const failure = page.getByRole("dialog", { name: "Couldn’t start voice" });
+  await expect(failure).toContainText("audio input and output devices");
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop");
+  expect(frames).toEqual([]);
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(indicator).toHaveAccessibleDescription("Listening");
+  await expect(failure).toBeHidden();
+  expect(frames).toMatchObject([{ type: "start", model: "gpt-live-1.2", speaker: false }]);
+  await control("End voice");
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop,start,stop");
+});
+
+test("missing audio devices identify the affected connection and keep capture closed", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    window.__margentInitialPreferences = { voiceAuthorized: true, voiceModel: "gpt-live-1.2" };
+  });
+  const { root, frames, indicator } = await voiceReader(page, context, "noInput");
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
+  const failure = page.getByRole("dialog", { name: "Couldn’t start voice" });
+  await expect(failure).toContainText("Connect a microphone or headset");
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop");
+  expect(frames).toHaveLength(0);
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(indicator).toHaveAccessibleDescription("Listening");
+  await page.evaluate(() => {
+    window.margentVoiceInput?.(
+      document.documentElement.dataset["voiceId"] ?? "",
+      "failed",
+      "noOutput",
+    );
+  });
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop,start,stop");
+  await page.getByRole("button", { name: "Voice ended" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Connect headphones or speakers");
+  await expect.poll(() => frames.map((event) => event.type)).toEqual(["start", "stop"]);
+});
+
+test("switching audio devices preserves mute and the same agent call", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { start, frames, control, root, indicator, speak } = await voiceReader(page, context);
+  await start();
+  const device = async (route: string) =>
+    page.evaluate((route) => {
+      window.margentVoiceInput?.(document.documentElement.dataset["voiceId"] ?? "", "route", route);
+    }, route);
+  await control("Mute microphone");
+  await device("switching");
+  await expect(indicator).toHaveAccessibleDescription("Switching audio devices");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await device("direct");
+  await expect(indicator).toHaveAccessibleDescription("Mic off");
+  await expect(indicator).toHaveAttribute("title", /echo cancellation/);
+  await expect(page.getByText(/Use headphones if you hear an echo/)).toHaveCount(0);
+  await indicator.click();
+  await expect(page.getByRole("menu")).toContainText("Use headphones if you hear an echo");
+  await page.getByRole("menuitem", { name: "Unmute microphone" }).click();
+  speak({ type: "work", active: true, queued: 0 });
+  await expect(indicator).toHaveAccessibleDescription("Asking the reading agent");
+  await device("switching");
+  await expect(indicator).toHaveAccessibleDescription("Switching audio devices");
+  await device("processed");
+  await expect(indicator).toHaveAccessibleDescription("Asking the reading agent");
+  await expect(indicator).not.toHaveAttribute("title", /echo cancellation/);
+  await control("End voice");
+  await expect(root).toHaveAttribute("data-voice-commands", "start,mute,mute,stop");
+  await expect.poll(() => frames.map((e) => e.type)).toEqual(["start", "mute", "mute", "stop"]);
 });
 
 test("the native page controls never cover the voice indicator and reconnecting stays silent", async ({
@@ -408,7 +499,7 @@ test("a stalled microphone request can be retried and a late stream is released"
   await expect(indicator).toHaveAccessibleDescription("Opening microphone");
   await expect(root).toHaveAttribute("data-permission", "pending");
   await page.clock.fastForward(46_000);
-  const stopped = page.getByRole("dialog", { name: "Voice ended" });
+  const stopped = page.getByRole("dialog", { name: "Couldn’t start voice" });
   await expect(stopped).toContainText("The microphone did not start in time");
   await stopped.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByRole("button", { name: "Start voice" })).toBeEnabled();

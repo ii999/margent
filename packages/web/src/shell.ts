@@ -357,7 +357,7 @@ declare global {
     };
     margentVoiceInput?: (
       id: string,
-      kind: "audio" | "played" | "failed",
+      kind: "audio" | "played" | "route" | "failed",
       data: string | number,
     ) => void;
     /** Installed at document start by the Android WebView host. */

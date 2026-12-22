@@ -49,5 +49,6 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- On macOS and iOS, live voice adapts to the current microphone and output device. Switching headsets during a call keeps the conversation open and preserves microphone mute when the new devices are available.
 - Returning from a book restores the library filter, search query and scroll position.
 - Switching between scrolling and paginated reading updates the text and navigation controls together.

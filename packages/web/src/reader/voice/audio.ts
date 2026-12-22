@@ -3,10 +3,24 @@ import captureURL from "./capture.ts?worker&url";
 
 const RATE = 24000;
 
+export type AudioRoute = "switching" | "processed" | "direct";
+type MissingDevice = "noInput" | "noOutput";
+
+function missingDevice(value: unknown): value is MissingDevice {
+  return value === "noInput" || value === "noOutput";
+}
+
+export class AudioDeviceUnavailable extends Error {
+  constructor(readonly device: MissingDevice) {
+    super(device === "noInput" ? "Audio input unavailable" : "Audio output unavailable");
+  }
+}
+
 interface AudioEvents {
   readonly input: (data: string) => void;
   readonly drained: () => void;
-  readonly failed: () => void;
+  readonly failed: (device?: MissingDevice) => void;
+  readonly route: (route: AudioRoute) => void;
 }
 
 export interface VoiceAudio {
@@ -40,23 +54,29 @@ class AppleAudio implements VoiceAudio {
       if (this.#closed || id !== this.#id) return;
       if (kind === "audio" && typeof data === "string") this.#events.input(data);
       if (kind === "played" && data === this.#sequence) this.#events.drained();
-      if (kind === "failed") this.#events.failed();
+      if (kind === "route" && (data === "processed" || data === "switching" || data === "direct")) {
+        this.#events.route(data);
+      }
+      if (kind === "failed") this.#events.failed(missingDevice(data) ? data : undefined);
     };
     const result = await this.#bridge.postMessage({ id: this.#id, command: "start" });
     if (result === "denied") throw new DOMException("Microphone access denied", "NotAllowedError");
+    if (missingDevice(result)) throw new AudioDeviceUnavailable(result);
     if (result !== "ready") throw new Error("Audio device unavailable");
   }
 
   mute(muted: boolean) {
-    void this.#bridge
-      .postMessage({ id: this.#id, command: "mute", muted })
-      .catch(this.#events.failed);
+    void this.#bridge.postMessage({ id: this.#id, command: "mute", muted }).catch(() => {
+      this.#events.failed();
+    });
   }
 
   play(data: string) {
     void this.#bridge
       .postMessage({ id: this.#id, command: "play", data, sequence: ++this.#sequence })
-      .catch(this.#events.failed);
+      .catch(() => {
+        this.#events.failed();
+      });
   }
 
   async cut() {
@@ -121,7 +141,10 @@ class WebAudio implements VoiceAudio {
           return;
         }
         this.#stream = stream;
-        for (const track of stream.getAudioTracks()) track.onended = this.#events.failed;
+        for (const track of stream.getAudioTracks())
+          track.onended = () => {
+            this.#events.failed();
+          };
       });
     await Promise.all([resume, capture, context.audioWorklet.addModule(captureURL)]);
     if (this.#closed || !this.#stream) return;
@@ -130,7 +153,9 @@ class WebAudio implements VoiceAudio {
     input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
       if (!this.#closed) this.#events.input(btoa(String.fromCharCode(...new Uint8Array(data))));
     };
-    input.onprocessorerror = this.#events.failed;
+    input.onprocessorerror = () => {
+      this.#events.failed();
+    };
     context.createMediaStreamSource(this.#stream).connect(input);
   }
 
