@@ -15,22 +15,22 @@ import { OFFERED_PROVIDERS, type Endpoint } from "./providers.js";
 const ENDPOINT_ID = "endpoint-0123456789ab";
 const FUTURE_LAST_MODIFIED = "Wed, 01 Jan 2031 00:00:00 GMT";
 
-function remoteGoogleModels() {
-  return [
-    {
-      id: "gemini-4-neon",
-      name: "Gemini 4 Neon",
-      api: "google-generative-ai",
-      provider: "google",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      reasoning: true,
-      input: ["text", "image"],
-      cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0 },
-      contextWindow: 1_048_576,
-      maxTokens: 65_536,
-      type: "chat",
-    },
-  ];
+/** A model that no release of pi has built in, as the catalog service describes it. */
+function remoteModel(overrides: Readonly<Record<string, unknown>> = {}) {
+  return {
+    id: "gemini-test-next",
+    name: "Gemini Test Next",
+    api: "google-generative-ai",
+    provider: "google",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    reasoning: true,
+    input: ["text", "image"],
+    cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0 },
+    contextWindow: 1_048_576,
+    maxTokens: 65_536,
+    type: "chat",
+    ...overrides,
+  };
 }
 
 function customEndpoint(): Endpoint {
@@ -82,16 +82,18 @@ async function tempDir(): Promise<string> {
 describe("remote model catalog refresh", () => {
   it("refreshes configured built-in providers, notifies listeners, shares catalogs with sessions, and caches on disk", async () => {
     const requestedPaths: string[] = [];
+    const userAgents = new Set<string | undefined>();
     const { server, baseUrl } = await startCatalogServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       requestedPaths.push(url.pathname);
+      userAgents.add(request.headers["user-agent"]);
       if (url.pathname === "/api/models/providers/google") {
         response.writeHead(200, {
           "content-type": "application/json",
           "last-modified": FUTURE_LAST_MODIFIED,
           etag: '"google-v1"',
         });
-        response.end(JSON.stringify(remoteGoogleModels()));
+        response.end(JSON.stringify([remoteModel()]));
         return;
       }
       response.writeHead(404);
@@ -127,7 +129,7 @@ describe("remote model catalog refresh", () => {
 
     // No network requests run before any built-in provider has a credential.
     expect(requestedPaths).toEqual([]);
-    expect(runtime.model("google", "gemini-4-neon")).toBeUndefined();
+    expect(runtime.model("google", "gemini-test-next")).toBeUndefined();
 
     credentials.replace({
       keys: { google: "sk-google-test", [ENDPOINT_ID]: "sk-ep-test" },
@@ -139,12 +141,14 @@ describe("remote model catalog refresh", () => {
     await firstChange;
     await runtime.refreshCatalog();
 
+    // A request in pi's name would receive the catalog for the embedded release, not the newest one.
+    expect([...userAgents]).toEqual(["Margent"]);
     expect(requestedPaths).toEqual(["/api/models/providers/google"]);
     expect(changeCount).toBe(1);
-    expect(runtime.model("google", "gemini-4-neon")).toMatchObject({
+    expect(runtime.model("google", "gemini-test-next")).toMatchObject({
       provider: "google",
-      id: "gemini-4-neon",
-      name: "Gemini 4 Neon",
+      id: "gemini-test-next",
+      name: "Gemini Test Next",
       contextWindow: 1_048_576,
     });
 
@@ -153,11 +157,11 @@ describe("remote model catalog refresh", () => {
       credentials,
       installation: stubInstallation(),
     });
-    expect(settings.status().models.some((model) => model.id === "gemini-4-neon")).toBe(true);
+    expect(settings.status().models.some((model) => model.id === "gemini-test-next")).toBe(true);
 
     // A session created for a refreshed remote model resolves it through the shared store.
     const session = await runtime.startSession({
-      model: { provider: "google", id: "gemini-4-neon" },
+      model: { provider: "google", id: "gemini-test-next" },
       systemPrompt: "You help the reader.",
       tools: [],
       history: [],
@@ -199,9 +203,9 @@ describe("remote model catalog refresh", () => {
     });
 
     // Restored immediately from `cachePath` before credentials or network access.
-    expect(restored.model("google", "gemini-4-neon")).toMatchObject({
+    expect(restored.model("google", "gemini-test-next")).toMatchObject({
       provider: "google",
-      id: "gemini-4-neon",
+      id: "gemini-test-next",
     });
 
     offlineCredentials.replace({
@@ -212,12 +216,66 @@ describe("remote model catalog refresh", () => {
     });
     // Force a network refresh while offline; the cached model remains intact and errors are logged.
     await restored.refreshCatalog({ force: true });
-    expect(restored.model("google", "gemini-4-neon")).toMatchObject({
+    expect(restored.model("google", "gemini-test-next")).toMatchObject({
       provider: "google",
-      id: "gemini-4-neon",
+      id: "gemini-test-next",
     });
     expect(offlineLogs.some((line) => line.includes("model catalog refresh failed"))).toBe(true);
     expect(logs.some((line) => line.includes("model catalog updated for google"))).toBe(true);
+  });
+
+  it("withholds models that the embedded pi cannot call and keeps their last usable definition", async () => {
+    const catalogs = [
+      [remoteModel({ compat: { thinkingConfig: "level" } })],
+      [
+        remoteModel({ contextWindow: 9, compat: { settingOfALaterPi: true } }),
+        remoteModel({ id: "gemini-test-value", compat: { thinkingConfig: "of-a-later-pi" } }),
+        remoteModel({ id: "gemini-test-api", api: "api-of-a-later-pi" }),
+        remoteModel({ id: "gemini-test-malformed", contextWindow: "large" }),
+        remoteModel({ id: "gemini-test-usable" }),
+      ],
+    ];
+    const validators: (string | undefined)[] = [];
+    const { baseUrl } = await startCatalogServer((request, response) => {
+      const catalog = catalogs[Math.min(validators.length, catalogs.length - 1)];
+      validators.push(request.headers["if-none-match"]);
+      response.writeHead(200, {
+        "last-modified": FUTURE_LAST_MODIFIED,
+        etag: `"v${String(validators.length)}"`,
+      });
+      response.end(JSON.stringify(catalog));
+    });
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const logs: string[] = [];
+    const runtime = await PiRuntime.create({
+      credentials,
+      remoteCatalog: { baseUrl, refreshIntervalMs: 0, log: (message) => logs.push(message) },
+    });
+    cleanups.push(() => {
+      runtime.dispose();
+    });
+    credentials.replace({
+      keys: { google: "sk-google-test" },
+      agreed: ["google"],
+      endpoints: [],
+      refused: [],
+    });
+    await expect.poll(() => runtime.model("google", "gemini-test-next")).toBeDefined();
+    await runtime.refreshCatalog();
+    await runtime.refreshCatalog({ force: true });
+
+    expect(runtime.model("google", "gemini-test-next")).toMatchObject({ contextWindow: 1_048_576 });
+    expect(runtime.model("google", "gemini-test-usable")).toBeDefined();
+    for (const id of ["gemini-test-value", "gemini-test-api", "gemini-test-malformed"]) {
+      expect(runtime.model("google", id)).toBeUndefined();
+    }
+    expect(logs).toContain(
+      "model catalog for google has 4 models that the embedded pi cannot call: gemini-test-next, gemini-test-value, gemini-test-api, gemini-test-malformed",
+    );
+
+    // An incomplete catalog is requested in full again, so that an upgraded pi receives the rest.
+    await runtime.refreshCatalog({ force: true });
+    expect(validators).toEqual([undefined, '"v1"', undefined]);
   });
 
   it("recovers from a malformed cache file and aborts in-flight refreshes on dispose", async () => {

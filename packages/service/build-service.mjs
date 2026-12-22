@@ -2,9 +2,8 @@
 //
 // Inside a single-file esbuild bundle, pi-coding-agent's `config.js` is no longer inside its own
 // package directory, so reading `package.json` at runtime either picks up Margent's version or
-// falls back to `0.0.0`. `pi.dev` uses `VERSION` in `User-Agent` to select a compatible model
-// catalog shard and responds 404 to unknown versions, so the bundler replaces the runtime lookup
-// with the installed package's exact version.
+// falls back to `0.0.0`. pi identifies itself to the model providers with `VERSION`, so the bundler
+// replaces the runtime lookup with the installed package's exact version.
 
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

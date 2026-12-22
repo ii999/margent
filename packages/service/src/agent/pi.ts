@@ -4,8 +4,8 @@
 // templates, and instruction files in `~/.pi/agent` and in the working directory, and write
 // sessions and model catalogs there. The adapter supplies every one of those inputs itself:
 // credentials held in memory and set explicitly so pi never falls back to environment variables,
-// model catalogs kept in memory or cached in Margent's own data folder (and refreshed from pi's
-// remote catalog service once a built-in provider has a credential), in-memory settings, a
+// model catalogs kept in memory or cached in Margent's own data folder (and refreshed from the
+// newest published catalogs once a built-in provider has a credential), in-memory settings, a
 // resource loader that discovers nothing, an in-memory session manager, and a working directory
 // that reveals nothing about the reader, because pi appends it to every system prompt.
 
@@ -41,6 +41,7 @@ import { readTextIfExists, writeFileAtomic } from "../library/files.js";
 import type { Credentials } from "./credentials.js";
 import type { ReasoningLevel } from "./policy.js";
 import type { Endpoint } from "./providers.js";
+import { CATALOG_FRESHNESS_MS, withLatestCatalog } from "./remote-catalog.js";
 import { MissingCredentialError, ProviderError } from "./runtime.js";
 import type {
   AgentRuntime,
@@ -322,11 +323,8 @@ class ReadingResourceLoader implements ResourceLoader {
   }
 }
 
-/** Matches pi's built-in remote catalog freshness interval (4 hours). */
-const DEFAULT_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
-
 export interface RemoteCatalogOptions {
-  /** Base URL of the remote catalog service; defaults to pi's built-in `https://pi.dev`. */
+  /** Base URL of the remote catalog service; defaults to `https://pi.dev`. */
   readonly baseUrl?: string;
   /** JSON cache file inside Margent's data folder; stays in memory when omitted. */
   readonly cachePath?: string;
@@ -343,8 +341,8 @@ export interface PiRuntimeOptions {
   /** Providers to register in addition to pi's built-in ones, such as a scripted one in tests. */
   readonly providers?: readonly Provider[];
   /**
-   * Enables refreshing built-in providers' model catalogs from pi's remote catalog service once
-   * they have credentials, with optional caching inside Margent's data folder.
+   * Enables refreshing built-in providers' models from the newest published catalogs once they
+   * have credentials, with optional caching inside Margent's data folder.
    */
   readonly remoteCatalog?: RemoteCatalogOptions;
 }
@@ -473,6 +471,8 @@ export class PiRuntime implements AgentRuntime {
   readonly #modelsStore: ModelsStore;
   readonly #credentials: Credentials;
   readonly #remoteCatalog: RemoteCatalogOptions | undefined;
+  /** pi's own definitions of the offered providers whose catalogs Margent refreshes. */
+  readonly #refreshed: ReadonlyMap<string, Provider>;
   /** The endpoints registered with pi, with the definition each was registered with. */
   readonly #registered = new Map<string, string>();
   /** The providers whose key is set on pi. */
@@ -491,9 +491,15 @@ export class PiRuntime implements AgentRuntime {
   readonly #lifecycle = new AbortController();
   #refreshTimer: ReturnType<typeof setInterval> | undefined;
 
-  private constructor(runtime: ModelRuntime, modelsStore: ModelsStore, options: PiRuntimeOptions) {
+  private constructor(
+    runtime: ModelRuntime,
+    modelsStore: ModelsStore,
+    refreshed: ReadonlyMap<string, Provider>,
+    options: PiRuntimeOptions,
+  ) {
     this.#runtime = runtime;
     this.#modelsStore = modelsStore;
+    this.#refreshed = refreshed;
     this.#credentials = options.credentials;
     this.#remoteCatalog = options.remoteCatalog;
     this.#synchronize();
@@ -501,8 +507,7 @@ export class PiRuntime implements AgentRuntime {
       this.#synchronize();
     });
     if (options.remoteCatalog !== undefined) {
-      const intervalMs =
-        options.remoteCatalog.refreshIntervalMs ?? DEFAULT_CATALOG_REFRESH_INTERVAL_MS;
+      const intervalMs = options.remoteCatalog.refreshIntervalMs ?? CATALOG_FRESHNESS_MS;
       if (intervalMs > 0) {
         this.#refreshTimer = setInterval(() => {
           void this.refreshCatalog();
@@ -521,17 +526,28 @@ export class PiRuntime implements AgentRuntime {
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,
       modelsStore,
-      ...(options.remoteCatalog?.baseUrl === undefined
-        ? {}
-        : { catalogBaseUrl: options.remoteCatalog.baseUrl }),
-      // Restore cached remote catalogs from `modelsStore` without blocking startup on network I/O;
-      // network refreshes run in the background once built-in providers have credentials.
       allowModelNetwork: false,
+      // Margent restores and refreshes the catalogs itself, starting from pi's own model data.
+      refreshOnCreate: options.remoteCatalog === undefined,
     });
     for (const provider of options.providers ?? []) {
       runtime.registerNativeProvider(provider);
     }
-    return new PiRuntime(runtime, modelsStore, options);
+    const refreshed = new Map<string, Provider>();
+    if (options.remoteCatalog !== undefined) {
+      for (const { id } of options.credentials.offered()) {
+        const provider = runtime.getProvider(id);
+        if (provider === undefined || runtime.getRegisteredNativeProvider(id) !== undefined) {
+          continue;
+        }
+        refreshed.set(id, provider);
+        runtime.registerNativeProvider(withLatestCatalog(provider, options.remoteCatalog));
+      }
+      // Restore the cached catalogs from `modelsStore` without blocking startup on network I/O;
+      // network refreshes run in the background once built-in providers have credentials.
+      await runtime.refresh({ allowNetwork: false });
+    }
+    return new PiRuntime(runtime, modelsStore, refreshed, options);
   }
 
   /**
@@ -585,7 +601,7 @@ export class PiRuntime implements AgentRuntime {
     if (remote === undefined || this.#isDisposed()) return;
     await this.#synchronized;
     if (this.#isDisposed()) return;
-    const providers = this.#builtInKeyedProviders();
+    const providers = this.#refreshableProviders();
     if (providers.length === 0) return;
 
     const providersKey = providers.join("\0");
@@ -651,15 +667,10 @@ export class PiRuntime implements AgentRuntime {
     this.#activeRefresh = undefined;
   }
 
-  #builtInKeyedProviders(): string[] {
+  #refreshableProviders(): string[] {
     return this.#credentials
       .offered()
-      .filter(
-        (provider) =>
-          provider.endpoint === undefined &&
-          this.#credentials.has(provider.id) &&
-          this.#runtime.getRegisteredNativeProvider(provider.id) === undefined,
-      )
+      .filter((provider) => this.#refreshed.has(provider.id) && this.#credentials.has(provider.id))
       .map((provider) => provider.id);
   }
 
@@ -757,14 +768,19 @@ export class PiRuntime implements AgentRuntime {
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,
       modelsStore: this.#modelsStore,
-      ...(this.#remoteCatalog?.baseUrl === undefined
-        ? {}
-        : { catalogBaseUrl: this.#remoteCatalog.baseUrl }),
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
-    const native = this.#runtime.getRegisteredNativeProvider(provider);
-    if (native !== undefined) runtime.registerNativeProvider(native);
+    const refreshed = this.#refreshed.get(provider);
+    if (refreshed !== undefined) {
+      runtime.registerNativeProvider(withLatestCatalog(refreshed, this.#remoteCatalog ?? {}));
+      // Registration refreshes in the background, which could cancel the restoration that
+      // `setRuntimeApiKey` runs below; this refresh starts after that one and awaits its outcome.
+      await runtime.refresh({ allowNetwork: false, providers: [provider] });
+    } else {
+      const native = this.#runtime.getRegisteredNativeProvider(provider);
+      if (native !== undefined) runtime.registerNativeProvider(native);
+    }
     if (current.endpoint !== undefined)
       runtime.registerProvider(provider, endpointProvider(current.endpoint));
     await runtime.setRuntimeApiKey(provider, current.key);

@@ -2,7 +2,7 @@
 
 Margent's service embeds the [pi](https://github.com/earendil-works/pi) agent harness as a library (see [Agent runtime](../../docs/architecture.md#agent-runtime)). The programs in this package answer four questions about pi that the design depends on: whether several agent sessions can run concurrently in one process, where pi stores session files, whether a resource loader supplied by the service keeps out a pi installation's configuration, and how long the first streamed token takes for a short operation on a whole book.
 
-All results below were observed on 2026-11-14 with `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-agent-core` 1.5.2, Node.js 24.19.0, on macOS.
+The program results in sections 1 to 3 were observed on 2026-12-23 with `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-agent-core` 1.11.0, Node.js 24.19.0, on macOS. The latency measurements in section 4 and the statements about pi's source code date from 2026-11-14 and pi 1.5.2.
 
 ## Layout
 
@@ -37,13 +37,13 @@ active tools of session 0: ["read_block"]
 tools sent to the model:   ["read_block"]
 
 session  agent_start  first_text  agent_end  deltas  tool_calls  answer_ok  foreign_events
-S0                 5         278         513        8       ["b0"]        true                0
-S1                 5         271         516        9       ["b1"]        true                0
-S2                 5         271         515        9       ["b2"]        true                0
-S3                 5         271         516        9       ["b3"]        true                0
+S0                 5         285         516        8       ["b0"]        true                0
+S1                 5         278         515        9       ["b1"]        true                0
+S2                 5         278         515        9       ["b2"]        true                0
+S3                 5         286         514        9       ["b3"]        true                0
 
 wall time for all sessions:      513 ms
-sum of per-session run times:     2039 ms
+sum of per-session run times:     2042 ms
 most sessions running at once:    4 of 4
 tool executions overlapping another: 4 of 4
 session switches in the text-delta stream: 34 (35 deltas)
@@ -136,17 +136,21 @@ Each extension writes a marker file when it is loaded, registers a tool, and app
 | Source of the OpenAI key | `OPENAI_API_KEY` | `OPENAI_API_KEY` |
 | Files written | none | `<home>/.pi/agent/auth.json`, `<home>/.pi/agent/models-store.json`, and a session file under `<home>/.pi/agent/sessions/` |
 
-The system prompt sent to the model by the service session is the service's own text followed by the working directory in a `<cwd>` section:
+The system prompt sent to the model by the service session is the service's own text followed by the model in a `<model>` section and the working directory in a `<cwd>` section:
 
 ```text
 You help a reader understand a book. Session marker: service
+
+<model>
+You are powered by the model scripted-reader (provider: scripted).
+</model>
 
 <cwd>
 <book>
 </cwd>
 ```
 
-pi adds the `<cwd>` section to every system prompt, including one supplied by a resource loader. The global `APPEND_SYSTEM.md` is absent from the default column because the project file takes its place.
+pi adds the `<model>` and `<cwd>` sections to every system prompt, including one supplied by a resource loader. The global `APPEND_SYSTEM.md` is absent from the default column because the project file takes its place.
 
 The SDK treats the working directory as trusted: `SettingsManager.create` loads project settings, and the default resource loader loads project extensions, skills, and prompt templates, without the trust decision that pi's CLI asks for and records in `~/.pi/agent/trust.json`. SDK sessions do not load pi's MCP, codemode, and tool search extensions unless the host adds them, so neither `mcp.json` started a server, even with pi's defaults.
 
