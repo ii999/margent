@@ -115,14 +115,16 @@ export type ChartError = "columns" | "values" | "size";
 /** Keep units in the original text. Never turn an empty cell, a date or a footnote into zero. */
 function numericCell(text: string): { value: number; unit: string } | undefined {
   const match =
-    /^([$£€¥₹]?)\s*([+\-−]?(?:(?:\d{1,3}(?:[,\u00a0\u202f]\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([%％]?)$/u.exec(
+    /^([+\-−]?)([$£€¥₹]?)\s*([+\-−]?)((?:(?:\d{1,3}(?:[,\u00a0\u202f]\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([%％]?)$/u.exec(
       text.trim(),
     );
-  if (!match?.[2] || (match[1] && match[3])) return undefined;
-  const value = Number(match[2].replaceAll(/[ ,\u00a0\u202f]/gu, "").replace("−", "-"));
-  return Number.isFinite(value)
-    ? { value, unit: (match[1] ?? "") + (match[3] ? "%" : "") }
-    : undefined;
+  if (!match) return undefined;
+  // The sign can precede the currency symbol, as in −$5, or follow it.
+  const [, outer = "", currency = "", inner = "", digits = "", percent = ""] = match;
+  if ((outer && inner) || (currency && percent)) return undefined;
+  const sign = /[-−]/u.test(outer + inner) ? "-" : "";
+  const value = Number(sign + digits.replaceAll(/[ ,\u00a0\u202f]/gu, ""));
+  return Number.isFinite(value) ? { value, unit: currency + (percent ? "%" : "") } : undefined;
 }
 
 /** Select only numeric columns, retaining missing values as gaps and source offsets for every row. */

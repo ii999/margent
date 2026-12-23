@@ -181,3 +181,10 @@ it("escapes Markdown delimiters that are part of an exact source quotation local
   expect(await repair(corrected)).toBe(corrected);
   expect(complete).not.toHaveBeenCalled();
 });
+
+it("does not ask again for a quotation the model declined beside a usable correction", async () => {
+  const { repair, complete } = runner(completed({ quote1: "Rain stops at noon", quote2: null }));
+  const result = await repair("One [dry noon](#quote:source). Two [dry night](#quote:source).");
+  expect(result).toBe("One [Rain stops at noon](#quote:source). Two [dry night](#quote:source).");
+  expect(complete).toHaveBeenCalledTimes(1);
+});

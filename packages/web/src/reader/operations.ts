@@ -276,6 +276,7 @@ export class OperationTracker {
             insertion: existing?.insertion ?? { targetWords: message.targetWords },
           }),
           mine,
+          views: existing?.views,
           text: existing?.text ?? "",
         });
         if (mine && message.form === "popover") {
