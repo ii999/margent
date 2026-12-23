@@ -90,6 +90,7 @@ final class ServiceProcess {
     private var readinessTimer: Task<Void, Never>?
     private var isReady = false
     private var isStopping = false
+    private var pendingDrain: String?
     private(set) var hasExited = false
 
     init(bundle: ServiceBundle) {
@@ -160,11 +161,34 @@ final class ServiceProcess {
         }
     }
 
-    /// Asks the service to shut down by closing its standard input, and ends the process
-    /// if it is still running after a grace period.
+    /// A started OAuth refresh can invalidate the old token even after the reader cancels.
+    /// Keep both pipes open until the replacement has been written and acknowledged.
+    private func drainSubscriptions() async {
+        let id = UUID().uuidString
+        do {
+            try sendSubscription(SubscriptionCommand(action: "drain", id: id))
+        } catch {
+            logger.error("The service could not be asked to finish subscription saves")
+            return
+        }
+        pendingDrain = id
+        // pi allows 15 seconds to refresh and the service allows 30 seconds for the vault.
+        let deadline = ContinuousClock.now + .seconds(46)
+        while !hasExited, pendingDrain != nil || SubscriptionLogin.shared.savingAccount {
+            guard ContinuousClock.now < deadline else {
+                logger.error("Timed out waiting for subscription saves")
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        pendingDrain = nil
+    }
+
     func stop() async {
         isStopping = true
         publication.stop()
+        if isReady, !hasExited { await drainSubscriptions() }
+        SubscriptionLogin.shared.disconnect(self)
         guard !hasExited else { return }
         do {
             try input.fileHandleForWriting.close()
@@ -214,7 +238,24 @@ final class ServiceProcess {
         }
     }
 
+    func sendSubscription(_ command: SubscriptionCommand) throws {
+        guard isReady, !hasExited, !isStopping || command.action == "drain" || command.action == "saved"
+        else { throw ServiceStartError.unexpectedOutput }
+        var line = try JSONEncoder().encode(command)
+        line.append(0x0a)
+        try input.fileHandleForWriting.write(contentsOf: line)
+    }
+
     private func receive(line: String) {
+        if let event = try? JSONDecoder().decode(SubscriptionEvent.self, from: Data(line.utf8)),
+           event.event == "subscription" {
+            if event.step == "drained", event.id == pendingDrain {
+                pendingDrain = nil
+            } else if isReady, !hasExited, !isStopping || event.step == "refresh" || event.step == "complete" {
+                SubscriptionLogin.shared.receive(event, from: self)
+            }
+            return
+        }
         if let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)),
            event.event == "mobilePublication" {
             publication.stop()
@@ -242,7 +283,7 @@ final class ServiceProcess {
             return
         }
         guard let continuation = readiness else {
-            logger.notice("Service output: \(line, privacy: .public)")
+            logger.error("The service sent an unrecognized event")
             return
         }
         guard let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)) else {
@@ -260,6 +301,7 @@ final class ServiceProcess {
         readiness = nil
         readinessTimer?.cancel()
         isReady = true
+        SubscriptionLogin.shared.connect(self, providers: event.providers ?? [])
         logger.notice("The service is listening on port \(port, privacy: .public)")
         continuation.resume(returning: ServiceEndpoint(port: port, providers: event.providers ?? []))
     }
@@ -275,6 +317,7 @@ final class ServiceProcess {
     }
 
     private func didExit(status: Int32) {
+        SubscriptionLogin.shared.disconnect(self)
         publication.stop()
         hasExited = true
         logger.notice("The service exited with status \(status, privacy: .public)")
@@ -301,6 +344,7 @@ private struct IdentityReply: Encodable {
 }
 
 private struct LaunchConfiguration: Encodable {
+    let subscriptionDevice = SubscriptionLogin.installationID
     let mobileKeychain = true
     let secret: String
     let webRoot: String

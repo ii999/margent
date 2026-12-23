@@ -373,6 +373,10 @@ internal sealed class CredentialsDialog
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
 
+        if (s.ProviderRisk(provider.Id) is { } warning)
+        {
+            body.Children.Add(BuildNoticeCard(s.ProviderRiskTitle, warning));
+        }
         if (needsAgreement)
         {
             body.Children.Add(BuildNoticeCard(s.NoticeTitle(provider.Name), s.NoticeBody(provider.Name)));

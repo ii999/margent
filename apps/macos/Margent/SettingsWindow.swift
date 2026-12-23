@@ -142,6 +142,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     func windowWillClose(_ notification: Notification) {
         store.mobile.watch(false)
+        store.credentials.login.cancel()
         store.credentials.adding = nil
         store.credentials.editing = nil
         store.editingProfileEntry = nil
@@ -827,6 +828,10 @@ private struct SettingsRootView: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.statusNotice != nil)
         .onChange(of: store.selectedTab) { _, _ in
             Task { await store.reloadCurrentTab() }
+        }
+        .sheet(item: Bindable(store.credentials.login).provider, onDismiss: { store.credentials.login.cancel() }) { provider in
+            SubscriptionLoginSheet(login: store.credentials.login, provider: provider)
+                .interactiveDismissDisabled(store.credentials.login.step == .saving)
         }
         .sheet(item: Bindable(store.credentials).adding) { provider in
             AddCredentialView(

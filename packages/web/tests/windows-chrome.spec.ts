@@ -126,7 +126,7 @@ test("Windows native library and reader receive snapshots and drive the shared r
   expect(await settings.boundingBox()).toMatchObject({ x: 0, y: 0 });
   await settings.getByRole("tab", { name: "Models" }).click();
   await expect(settings.getByText(/Windows Credential Manager/u)).toBeVisible();
-  await settings.getByRole("button", { name: "Manage keys" }).click();
+  await settings.getByRole("button", { name: "Manage providers" }).click();
   await settings.getByRole("button", { name: "Add OpenAI-compatible endpoint" }).click();
   await expect
     .poll(() => page.evaluate(() => window.testWindowsCredentialCalls))

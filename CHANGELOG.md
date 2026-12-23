@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- On macOS, sign in to a subscription in **Settings › Models & Credentials**. The model picker shows the provider and marks subscription access so you can distinguish the same model offered through different accounts or API keys.
 - Select text and choose **Explain** to get a note in the document. The agent can choose prose or add a chart linked to original table cells, a passage comparison, a code comparison, an adjustable plot, steps, a quiz or a checklist. You can also explore numeric tables without a model.
 - Reading answers can automatically correct mismatched quotations and invalid interactive views. Margent shows progress, limits additional model calls and keeps usable content when a correction fails.
 - Edit and run JavaScript examples in an isolated local environment. Only **Run code** starts an example. Changes to its inputs and code stay on the device.

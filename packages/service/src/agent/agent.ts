@@ -42,6 +42,10 @@ export class AgentSettings {
       if (!this.#credentials.has(provider.id)) continue;
       const model = this.#runtime.model(provider.id, provider.defaultModel);
       if (model !== undefined) return model;
+      if (provider.subscription) {
+        const first = this.#runtime.models(provider.id)[0];
+        if (first) return first;
+      }
     }
     return undefined;
   }
@@ -55,10 +59,23 @@ export class AgentSettings {
     const model = this.model();
     const chosen = this.#installation.model;
     const offered = this.#credentials.offered();
+    const names = offered.map(
+      ({ id, name, endpoint }) => name ?? endpoint?.name ?? this.#runtime.providerName(id) ?? id,
+    );
+    const used = new Set<string>();
+    const label = (name: string, url?: string) => {
+      const base =
+        url && names.indexOf(name) !== names.lastIndexOf(name) ? name + " · " + url : name;
+      let value = base;
+      for (let number = 2; used.has(value); number++) value = `${base} (${String(number)})`;
+      used.add(value);
+      return value;
+    };
     return {
-      providers: offered.map(({ id, endpoint }) => ({
+      providers: offered.map(({ id, endpoint, subscription }, i) => ({
         id,
-        name: endpoint?.name ?? this.#runtime.providerName(id) ?? id,
+        name: label(names[i] ?? id, endpoint?.baseUrl),
+        ...(subscription ? { subscription: true } : {}),
         hasCredential: this.#credentials.has(id),
         agreed: this.#credentials.agreed(id),
         ...(endpoint === undefined ? {} : { endpoint: { baseUrl: endpoint.baseUrl } }),
@@ -101,10 +118,14 @@ export class AgentSettings {
    * The built-in providers, for the shell's credentials window, which keeps the endpoints the
    * reader added itself.
    */
-  providers(): { id: string; name: string }[] {
+  providers(): { id: string; name: string; subscription?: boolean }[] {
     return this.#credentials
       .offered()
       .filter((provider) => provider.endpoint === undefined)
-      .map(({ id }) => ({ id, name: this.#runtime.providerName(id) ?? id }));
+      .map(({ id, name, subscription }) => ({
+        id,
+        name: name ?? this.#runtime.providerName(id) ?? id,
+        ...(subscription ? { subscription: true } : {}),
+      }));
   }
 }

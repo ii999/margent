@@ -468,6 +468,7 @@ function isModelsStoreEntry(value: unknown): value is ModelsStoreEntry {
 
 export class PiRuntime implements AgentRuntime {
   readonly #runtime: ModelRuntime;
+  readonly #subscriptionRuntime: ModelRuntime | undefined;
   readonly #modelsStore: ModelsStore;
   readonly #credentials: Credentials;
   readonly #remoteCatalog: RemoteCatalogOptions | undefined;
@@ -493,11 +494,13 @@ export class PiRuntime implements AgentRuntime {
 
   private constructor(
     runtime: ModelRuntime,
+    subscriptionRuntime: ModelRuntime | undefined,
     modelsStore: ModelsStore,
     refreshed: ReadonlyMap<string, Provider>,
     options: PiRuntimeOptions,
   ) {
     this.#runtime = runtime;
+    this.#subscriptionRuntime = subscriptionRuntime;
     this.#modelsStore = modelsStore;
     this.#refreshed = refreshed;
     this.#credentials = options.credentials;
@@ -547,7 +550,23 @@ export class PiRuntime implements AgentRuntime {
       // network refreshes run in the background once built-in providers have credentials.
       await runtime.refresh({ allowNetwork: false });
     }
-    return new PiRuntime(runtime, modelsStore, refreshed, options);
+    // Use pi's original provider IDs for dispatch. The same provider can concurrently
+    // have an API key and a subscription with different endpoints and model lists.
+    let subscriptionRuntime: ModelRuntime | undefined;
+    if (options.credentials.subscriptions) {
+      subscriptionRuntime = await ModelRuntime.create({
+        credentials: options.credentials.subscriptions,
+        modelsPath: null,
+        modelsStore: new InMemoryModelsStore(),
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+      });
+      for (const { subscription } of options.credentials.offered()) {
+        if (subscription) subscriptionRuntime.registerNativeProvider(subscription);
+      }
+      await subscriptionRuntime.refresh({ allowNetwork: false });
+    }
+    return new PiRuntime(runtime, subscriptionRuntime, modelsStore, refreshed, options);
   }
 
   /**
@@ -560,7 +579,11 @@ export class PiRuntime implements AgentRuntime {
     const sync = this.#synchronized.then(async () => {
       // Read when this pass runs, after the passes before it have set their keys, so that a
       // provider withdrawn while an earlier pass was setting its key loses that key here.
-      const offered = this.#credentials.offered().map((provider) => provider.id);
+      const offered = this.#credentials
+        .offered()
+        .filter((p) => !p.subscription)
+        .map((provider) => provider.id);
+      await this.#subscriptionRuntime?.refresh({ allowNetwork: false });
       const withdrawn = [...this.#keyed].filter((id) => !offered.includes(id));
       for (const id of withdrawn) {
         await this.#runtime.removeRuntimeApiKey(id);
@@ -699,20 +722,30 @@ export class PiRuntime implements AgentRuntime {
   }
 
   providerName(providerId: string): string | undefined {
-    return this.#runtime.getProvider(providerId)?.name;
+    return (
+      this.#credentials.subscription(providerId)?.name ??
+      this.#runtime.getProvider(providerId)?.name
+    );
+  }
+
+  #models(providerId: string): readonly Model<Api>[] {
+    const plan = this.#credentials.subscription(providerId);
+    if (!plan) return this.#runtime.getModels(providerId);
+    const models = plan.getModels();
+    return plan.filterModels?.(models, this.#credentials.subscriptions?.account(plan.id)) ?? models;
   }
 
   models(providerId: string): ModelInfo[] {
-    return this.#runtime.getModels(providerId).map(modelInfo);
+    return this.#models(providerId).map((model) => modelInfo(model, providerId));
   }
 
   model(providerId: string, modelId: string): ModelInfo | undefined {
-    const model = this.#runtime.getModel(providerId, modelId);
-    return model === undefined ? undefined : modelInfo(model);
+    const model = this.#models(providerId).find((m) => m.id === modelId);
+    return model === undefined ? undefined : modelInfo(model, providerId);
   }
 
   #piModel(choice: { readonly provider: string; readonly id: string }): Model<Api> {
-    const model = this.#runtime.getModel(choice.provider, choice.id);
+    const model = this.#models(choice.provider).find((m) => m.id === choice.id);
     if (model === undefined) {
       throw new Error(`pi has no model ${choice.id} of provider ${choice.provider}.`);
     }
@@ -723,35 +756,41 @@ export class PiRuntime implements AgentRuntime {
    * Fails unless the reader's credential for `providerId` is set on pi. Without one, pi would look
    * for a key in the environment, which the reader never handed to Margent.
    */
-  async #requireCredential(providerId: string): Promise<void> {
-    await this.#synchronized;
+  #requireCredential(providerId: string): void {
     if (!this.#credentials.has(providerId)) {
       const name = this.providerName(providerId) ?? providerId;
-      throw new MissingCredentialError(`No API key is set for ${name}.`);
+      throw new MissingCredentialError(
+        this.#credentials.subscription(providerId)
+          ? `Sign in to ${name} again in model settings.`
+          : `No API key is set for ${name}.`,
+      );
     }
   }
 
   async complete(request: CompletionRequest): Promise<CompletionOutcome> {
     try {
-      await this.#requireCredential(request.model.provider);
+      await this.#synchronized;
+      this.#requireCredential(request.model.provider);
     } catch (error) {
       if (error instanceof MissingCredentialError)
         return { kind: "failed", message: error.message };
       throw error;
     }
-    return complete(this.#runtime, this.#piModel(request.model), request);
+    const runtime = this.#credentials.subscription(request.model.provider)
+      ? this.#subscriptionRuntime
+      : this.#runtime;
+    if (!runtime) throw new MissingCredentialError("Sign in again in model settings.");
+    return complete(runtime, this.#piModel(request.model), request);
   }
 
   async startSession(options: SessionOptions): Promise<ReadingSession> {
     const provider = options.model.provider;
+    const plan = this.#credentials.subscription(provider);
+    const account = plan ? this.#credentials.subscriptions?.session(plan.id) : undefined;
     const snapshot = () => {
+      this.#requireCredential(provider);
       const key = this.#credentials.key(provider);
-      if (key === undefined) {
-        throw new MissingCredentialError(
-          `No API key is set for ${this.providerName(provider) ?? provider}.`,
-        );
-      }
-      const model = this.#runtime.getModel(provider, options.model.id);
+      const model = this.#models(provider).find((m) => m.id === options.model.id);
       if (model === undefined) throw new ProviderError("The model is no longer available.");
       return {
         key,
@@ -765,14 +804,17 @@ export class PiRuntime implements AgentRuntime {
     // Edits affect the next turn, while tools, retries, and compaction in the current turn keep
     // the original endpoint and key.
     const runtime = await ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
+      credentials: account?.store ?? new InMemoryCredentialStore(),
       modelsPath: null,
-      modelsStore: this.#modelsStore,
+      modelsStore: plan ? new InMemoryModelsStore() : this.#modelsStore,
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
     const refreshed = this.#refreshed.get(provider);
-    if (refreshed !== undefined) {
+    if (plan) {
+      runtime.registerNativeProvider(plan);
+      await runtime.refresh({ allowNetwork: false, providers: [plan.id] });
+    } else if (refreshed !== undefined) {
       runtime.registerNativeProvider(withLatestCatalog(refreshed, this.#remoteCatalog ?? {}));
       // Registration refreshes in the background, which could cancel the restoration that
       // `setRuntimeApiKey` runs below; this refresh starts after that one and awaits its outcome.
@@ -783,7 +825,7 @@ export class PiRuntime implements AgentRuntime {
     }
     if (current.endpoint !== undefined)
       runtime.registerProvider(provider, endpointProvider(current.endpoint));
-    await runtime.setRuntimeApiKey(provider, current.key);
+    if (current.key !== undefined) await runtime.setRuntimeApiKey(provider, current.key);
     const tools = options.tools.map((tool) =>
       defineTool({
         name: tool.name,
@@ -813,7 +855,7 @@ export class PiRuntime implements AgentRuntime {
               role: "assistant" as const,
               content: [{ type: "text" as const, text: entry.text }],
               api: current.model.api,
-              provider,
+              provider: current.model.provider,
               model: current.model.id,
               usage: zeroUsage(),
               stopReason: "stop" as const,
@@ -866,7 +908,7 @@ export class PiRuntime implements AgentRuntime {
             messageIds.set(event.message, turn.readerId);
           } else if (event.message.role === "assistant") {
             lastResponse = event.message;
-            options.onUsage(callUsage(event.message), "conversation");
+            options.onUsage(callUsageFor(options.model, event.message.usage), "conversation");
             if (event.message.stopReason === "stop" || event.message.stopReason === "length") {
               lastAnswer = textOf(event.message);
               if (turn !== undefined) {
@@ -883,7 +925,7 @@ export class PiRuntime implements AgentRuntime {
           const result = event.result;
           if (result === undefined) break;
           if (result.usage !== undefined) {
-            options.onUsage(callUsageFor(current.model, result.usage), "compaction");
+            options.onUsage(callUsageFor(options.model, result.usage), "compaction");
           }
           const branch = manager.getBranch();
           const from = branch.findIndex((entry) => entry.id === result.firstKeptEntryId);
@@ -919,6 +961,7 @@ export class PiRuntime implements AgentRuntime {
     return {
       prompt: async (text, nextTurn) => {
         const next = snapshot();
+        account?.beginTurn();
         if (
           JSON.stringify(current.endpoint) !== JSON.stringify(next.endpoint) &&
           next.endpoint !== undefined
@@ -926,10 +969,11 @@ export class PiRuntime implements AgentRuntime {
           runtime.unregisterProvider(provider);
           runtime.registerProvider(provider, endpointProvider(next.endpoint));
         }
-        if (current.key !== next.key) await runtime.setRuntimeApiKey(provider, next.key);
+        if (current.key !== next.key && next.key !== undefined)
+          await runtime.setRuntimeApiKey(provider, next.key);
         if (current.model !== next.model) {
           if (current.endpoint === undefined) {
-            await runtime.refresh({ allowNetwork: false, providers: [provider] });
+            await runtime.refresh({ allowNetwork: false, providers: [next.model.provider] });
           }
           await session.setModel(next.model);
           session.settingsManager.applyOverrides({
@@ -1028,7 +1072,7 @@ async function complete(
     if (event.type === "text_delta") request.onText(event.delta);
   }
   const message = await stream.result();
-  const usage = callUsage(message);
+  const usage = callUsageFor(request.model, message.usage);
   switch (message.stopReason) {
     case "aborted":
       return { kind: "cancelled", usage };
@@ -1074,18 +1118,14 @@ function endpointProvider(endpoint: Endpoint): Parameters<ModelRuntime["register
   };
 }
 
-function modelInfo(model: Model<Api>): ModelInfo {
+function modelInfo(model: Model<Api>, provider: string): ModelInfo {
   return {
-    provider: model.provider,
+    provider,
     id: model.id,
     name: model.name,
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
   };
-}
-
-function callUsage(message: AssistantMessage): CallUsage {
-  return callUsageFor({ provider: message.provider, id: message.model }, message.usage);
 }
 
 function callUsageFor(model: { provider: string; id: string }, usage: Usage): CallUsage {

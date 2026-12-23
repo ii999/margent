@@ -11,6 +11,7 @@ final class CredentialsModel {
 
     var providers: [ModelProvider] = []
     let access = DesktopCredentials.shared
+    let login = SubscriptionLogin.shared
     var withCredential: Set<String> { access.accounts }
     var agreed: Set<String> = DesktopCredentials.agreed
     var endpoints: [ModelEndpoint] = ModelEndpoints.all()
@@ -37,7 +38,11 @@ final class CredentialsModel {
         } else if let endpoint = endpoints.first(where: { $0.id == provider }) {
             editing = EndpointDraft(endpoint: endpoint)
         } else if let match = providers.first(where: { $0.id == provider }) {
-            adding = match
+            if match.subscription == true {
+                login.show(match)
+            } else {
+                adding = match
+            }
         }
     }
 
@@ -142,6 +147,9 @@ struct AddCredentialView: View {
             onConfirm: { onAdd(trimmedKey) },
             onCancel: onCancel
         ) {
+            if let risk = ProviderRiskNotice(providerID: provider.id) {
+                Section { risk }
+            }
             if needsAgreement {
                 Section {
                     Text(verbatim: Localized.string("notice.body", provider.name, provider.name))

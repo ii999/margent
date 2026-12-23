@@ -7,6 +7,7 @@
 
 import type { RefusedEndpoint } from "../launch.js";
 import { offeredEndpoint, type Endpoint, type OfferedProvider } from "./providers.js";
+import { decodeAccount, type StoredAccount, type SubscriptionStore } from "./subscriptions.js";
 
 export class Credentials {
   readonly #builtIn: readonly OfferedProvider[];
@@ -21,8 +22,14 @@ export class Credentials {
   #agreed = new Set<string>();
   readonly #listeners = new Set<() => void>();
 
-  constructor(builtIn: readonly OfferedProvider[]) {
+  readonly subscriptions: SubscriptionStore | undefined;
+  constructor(builtIn: readonly OfferedProvider[], subscriptions?: SubscriptionStore) {
     this.#builtIn = builtIn;
+    this.subscriptions = subscriptions;
+  }
+
+  subscription(id: string) {
+    return this.#builtIn.find((provider) => provider.id === id)?.subscription;
   }
 
   /** The providers the service offers: the built-in ones, then the endpoints the reader added. */
@@ -52,15 +59,29 @@ export class Credentials {
     readonly endpoints: readonly Endpoint[];
     /** Endpoints of the shell's line that the service left out, which the status reports. */
     readonly refused: readonly RefusedEndpoint[];
-  }): void {
+  }): string[] {
     const { keys, agreed, endpoints } = handover;
     for (const key of this.#keys.values()) this.#retired.add(key);
     this.#endpoints = endpoints;
     this.#refused = handover.refused;
     const offered = new Set(this.offered().map((provider) => provider.id));
     this.#agreed = new Set(agreed.filter((provider) => offered.has(provider)));
-    this.#keys = new Map(Object.entries(keys).filter(([provider]) => this.#agreed.has(provider)));
+    this.#keys.clear();
+    const accounts = new Map<string, StoredAccount>();
+    const invalid: string[] = [];
+    for (const [id, key] of Object.entries(keys)) {
+      if (!this.#agreed.has(id)) continue;
+      const plan = this.subscription(id);
+      if (!plan) this.#keys.set(id, key);
+      else {
+        const account = decodeAccount(key);
+        if (!account || !this.subscriptions) invalid.push(id);
+        else accounts.set(plan.id, account);
+      }
+    }
+    this.subscriptions?.replace(accounts);
     for (const listener of this.#listeners) listener();
+    return invalid;
   }
 
   key(providerId: string): string | undefined {
@@ -68,7 +89,8 @@ export class Credentials {
   }
 
   has(providerId: string): boolean {
-    return this.#keys.has(providerId);
+    const plan = this.subscription(providerId);
+    return plan ? this.subscriptions?.account(plan.id) !== undefined : this.#keys.has(providerId);
   }
 
   agreed(providerId: string): boolean {
@@ -77,7 +99,9 @@ export class Credentials {
 
   /** The providers that have a credential. */
   providers(): string[] {
-    return [...this.#keys.keys()];
+    return this.offered()
+      .map(({ id }) => id)
+      .filter((id) => this.has(id));
   }
 
   /**
@@ -86,7 +110,7 @@ export class Credentials {
    * message is shown to the reader.
    */
   redact(text: string): string {
-    const keys = [...this.#keys.values(), ...this.#retired];
+    const keys = [...this.#keys.values(), ...this.#retired, ...(this.subscriptions?.secrets ?? [])];
     let redacted = text;
     for (const key of keys) redacted = redacted.replaceAll(key, "[credential]");
     // A masked key, such as `sk-ant-…wxyz` or `sk-****wxyz`, is shorter than the key; a token

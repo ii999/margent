@@ -227,6 +227,18 @@ internal sealed class WindowsStrings
     public string SaveEndpointButton => IsChinese ? "保存端点" : "Save endpoint";
     public string AgreeAndSaveEndpointButton => IsChinese ? "同意并保存端点" : "Agree & save endpoint";
 
+    public string ProviderRiskTitle => IsChinese ? "使用风险" : "Usage risk";
+    public string? ProviderRisk(string providerId) => providerId switch
+    {
+        "kimi-coding" => IsChinese
+            ? "Kimi Code 仅限个人交互使用，自动扫描或批量改写可能导致账户受限。"
+            : "Kimi Code is for personal, interactive use only. Automatic scans and batch rewrites may lead to usage restrictions.",
+        "opencode-go" => IsChinese
+            ? "OpenCode Go 面向编程助手。使用它处理阅读任务时，请求可能受到限制或被拒绝。"
+            : "OpenCode Go is designed for coding agents. Reading requests from Margent may be limited or rejected.",
+        _ => null,
+    };
+
     public string NoticeTitle(string target) =>
         IsChinese ? $"向 {target} 发送阅读内容的隐私说明" : $"Sending reading content to {target}";
     public string NoticeBody(string target) => IsChinese
