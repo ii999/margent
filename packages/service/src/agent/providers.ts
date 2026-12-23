@@ -44,9 +44,9 @@ export function offeredEndpoint(endpoint: Endpoint): OfferedProvider {
 
 /** In the order the settings list them; the first with a credential supplies the default model. */
 export const OFFERED_PROVIDERS: readonly OfferedProvider[] = [
+  { id: "google", defaultModel: "gemini-4-carbon" },
   { id: "anthropic", defaultModel: "claude-sonnet-5-5" },
-  { id: "openai", defaultModel: "gpt-6-sol" },
-  { id: "google", defaultModel: "gemini-4-argon" },
+  { id: "openai", defaultModel: "gpt-6.2-sol" },
   { id: "xai", defaultModel: "grok-4.7" },
   { id: "mistral", defaultModel: "mistral-medium-latest" },
   { id: "deepseek", defaultModel: "deepseek-v4-pro" },

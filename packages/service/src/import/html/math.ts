@@ -81,6 +81,29 @@ export function mathContent(node: HtmlElement): MathContent | undefined {
     }
     return undefined;
   }
+  // Wikipedia's stacked fractions draw the bar with CSS. The only slash is hidden
+  // from sighted readers and would be dropped with the other screen-reader text.
+  if (node.tag === "span" && hasClass(node, "tion")) {
+    const [top, bar, bottom, extra] = node.children.filter(
+      (part) => part.type === "element" || part.value.trim() !== "",
+    );
+    if (
+      top?.type === "element" &&
+      hasClass(top, "num") &&
+      bar?.type === "element" &&
+      hasClass(bar, "sr-only") &&
+      textContent(bar).trim() === "/" &&
+      bottom?.type === "element" &&
+      hasClass(bottom, "den") &&
+      extra === undefined
+    ) {
+      const numerator = textContent(top).trim();
+      const denominator = textContent(bottom).trim();
+      if (/^\d+$/u.test(numerator) && /^\d+$/u.test(denominator)) {
+        return { tex: `\\frac{${numerator}}{${denominator}}`, display: false };
+      }
+    }
+  }
   // Wikipedia: a wrapper holding hidden MathML and a fallback image whose alt text is TeX.
   if (hasClass(node, "mwe-math-element")) {
     const math = findElement(node, (child) => child.tag === "math");

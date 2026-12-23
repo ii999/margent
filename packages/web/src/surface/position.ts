@@ -68,6 +68,23 @@ export function rangeAt(leaf: HTMLElement, offset: number): Range {
   return range;
 }
 
+/** WebKit includes the paragraph break in a triple-click. The exclusive endpoint can be
+ * just inside the next block, even though none of that block's content was selected. */
+export function rangeWithinLeaf(leaf: HTMLElement, range: Range): Range | undefined {
+  let edge = range.endContainer;
+  if (leaf.contains(edge)) return range;
+  if (edge === leaf.parentNode) {
+    if (edge.childNodes[range.endOffset - 1] !== leaf) return undefined;
+  } else {
+    if (range.endOffset !== 0) return undefined;
+    while (edge.parentNode && !edge.previousSibling) edge = edge.parentNode;
+    if (edge.previousSibling !== leaf) return undefined;
+  }
+  const clipped = range.cloneRange();
+  clipped.setEnd(leaf, leaf.childNodes.length);
+  return clipped;
+}
+
 /** The projected selection includes the full TeX of a formula selected in the view. */
 export function selectionOffsets(leaf: HTMLElement, range: Range): { start: number; end: number } {
   return {

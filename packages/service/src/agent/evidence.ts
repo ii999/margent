@@ -1,8 +1,14 @@
 // Quotation links in a reading answer refer to immutable, readable source text.
-import { matchQuote, type IndexedBlock } from "@margent/document";
+import {
+  matchQuote,
+  type IndexedBlock,
+  type LeafBlock,
+  type SourceExcerpt,
+} from "@margent/document";
 import { element, textContent, type HtmlElement, type HtmlNode } from "../import/html/tree.js";
 
 export interface AnswerEvidence {
+  readonly sourceBlock: (blockId: string) => LeafBlock | undefined;
   readonly sourceText: (blockId: string) => string | undefined;
   readonly findQuotation: (quote: string) => string | undefined;
   readonly language: string | undefined;
@@ -10,12 +16,13 @@ export interface AnswerEvidence {
 }
 
 export function answerEvidence(
-  leaves: ReadonlyMap<string, Pick<IndexedBlock, "text">>,
+  leaves: ReadonlyMap<string, Pick<IndexedBlock, "text"> & { readonly block?: LeafBlock }>,
   readable: (blockId: string) => boolean,
   language: string | undefined,
   requireQuote: boolean,
 ): AnswerEvidence {
   return {
+    sourceBlock: (id) => (readable(id) ? leaves.get(id)?.block : undefined),
     sourceText: (id) => (readable(id) ? leaves.get(id)?.text : undefined),
     findQuotation: (quote) => {
       let found: string | undefined;
@@ -31,6 +38,21 @@ export function answerEvidence(
     language,
     requireQuote,
   };
+}
+
+/** Only a unique match in the readable source can be presented as the author's words. */
+export function sourceExcerpt(
+  evidence: AnswerEvidence,
+  blockId: string,
+  quote?: string,
+): SourceExcerpt | undefined {
+  const source = evidence.sourceText(blockId);
+  if (!source) return undefined;
+  if (quote === undefined) return { blockId, text: source, offset: 0 };
+  const match = matchQuote(source, { quote });
+  if (match.kind !== "found") return undefined;
+  const { start, end } = match.range;
+  return { blockId, offset: start, text: source.slice(start, end) };
 }
 
 function substantialQuotation(quote: string): boolean {
@@ -101,13 +123,8 @@ export function resolveEvidence(
     const href = node.attrs["href"];
     if (node.tag === "a" && href?.startsWith("#quote:")) {
       const id = href.slice("#quote:".length);
-      const source = evidence.sourceText(id);
-      const match =
-        source === undefined ? undefined : matchQuote(source, { quote: textContent(node) });
-      if (source !== undefined && match?.kind === "found") {
-        const original = source.slice(match.range.start, match.range.end);
-        return quotedLink(id, original);
-      }
+      const excerpt = sourceExcerpt(evidence, id, textContent(node));
+      if (excerpt) return quotedLink(id, excerpt.text);
       checks.rejected = true;
       return element("em", {}, [
         {

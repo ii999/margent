@@ -71,6 +71,7 @@ import { resolveTypography } from "../typography.js";
 import { resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { TermMarker } from "../surface/explained-terms.js";
 import type { PreviewState, RulePreviews } from "../surface/patches.js";
+import { ViewSession } from "./views/session.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
 import {
   DocumentSurface,
@@ -95,6 +96,7 @@ import { useReadingTools, useSpreadAvailable } from "./useReadingTools.js";
 import { LiveVoice, type VoiceMode } from "./voice/LiveVoice.js";
 import { ChapterWindow } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
+import { PassageExcerpt } from "./PassageExcerpt.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { Blocks, Conversation, useConversationList, type ChatReader } from "./Conversations.js";
 import { ExplanationCard } from "./ExplanationCard.js";
@@ -131,7 +133,12 @@ import {
   RuleSession,
   type KindOptions,
 } from "./rules.js";
-import { currentSelectionBox, SelectionPill, type AnchorBox } from "./SelectionPill.js";
+import {
+  currentSelectionBox,
+  SelectionPill,
+  type QuestionDraft,
+  type AnchorBox,
+} from "./SelectionPill.js";
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
 import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
@@ -218,7 +225,7 @@ export function ReaderScreen({
     }
   }, [threadToOpen, threadHosts]);
 
-  const [draft, setDraft] = useState<{ anchor: Anchor; seed?: ConversationSeed }>();
+  const [draft, setDraft] = useState<QuestionDraft>();
   const [chatOpen, setChatOpen] = useState(false);
   const [activeChat, setActiveChat] = useState<string>();
   const [newChat, setNewChat] = useState(false);
@@ -252,6 +259,7 @@ export function ReaderScreen({
     messageId?: string;
     match?: ReadingSearchHit;
     quote?: string;
+    quoteOffset?: number;
   }>();
   const [history, setHistory] = useState(() => historyFor(sourceId));
   const [revision, setRevision] = useState(0);
@@ -343,7 +351,6 @@ export function ReaderScreen({
   const textSize = typography.textSize;
   const pageTurnAnimation = resolvePageTurnAnimation(app.preferences.pageTurnAnimation);
   const pageTurnAnimationRef = useRef(pageTurnAnimation);
-  pageTurnAnimationRef.current = pageTurnAnimation;
   const wheelGestureRef = useRef<NativeWheelGestureState | undefined>(undefined);
   const sourceKind = document_?.source.kind;
   const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
@@ -526,8 +533,11 @@ export function ReaderScreen({
       new Map(
         tracker
           .runningOn(readOnly ? undefined : session.versionId)
-          .filter((operation) => operation.form === "insertBlocks")
-          .map((operation) => [`${PROVISIONAL_PREFIX}${operation.id}`, operation.targetWords]),
+          .flatMap((operation) =>
+            operation.insertion
+              ? [[`${PROVISIONAL_PREFIX}${operation.id}`, operation.insertion] as const]
+              : [],
+          ),
       ),
     [tracker, session, readOnly, operationRevision],
   );
@@ -905,7 +915,11 @@ export function ReaderScreen({
     return undefined;
   };
   const previewLink = (blockId: string, link: HTMLAnchorElement) => {
-    const quote = /^“([\s\S]+)”$/u.exec(link.textContent)?.[1];
+    const quote = link.dataset["quote"] ?? /^“([\s\S]+)”$/u.exec(link.textContent)?.[1];
+    const offset = Number(link.dataset["offset"]);
+    const reference = quote
+      ? { quote, ...(Number.isSafeInteger(offset) && { quoteOffset: offset }) }
+      : {};
     if (link.closest(".location-preview")) {
       setPreview(
         (current) =>
@@ -913,7 +927,7 @@ export function ReaderScreen({
             blockId,
             ...(current.origin && { origin: current.origin }),
             ...(current.pageSide && { pageSide: current.pageSide }),
-            ...(quote && { quote }),
+            ...reference,
             ...(current.conversationId && { conversationId: current.conversationId }),
             ...(current.messageId && { messageId: current.messageId }),
           },
@@ -930,7 +944,7 @@ export function ReaderScreen({
           ? "right"
           : "left";
       tools.hide();
-      setPreview({ blockId, pageSide, ...(quote && { quote }) });
+      setPreview({ blockId, pageSide, ...reference });
       return;
     }
     const host = document.createElement("div");
@@ -945,7 +959,7 @@ export function ReaderScreen({
         ? owner.closest(".patch-row")
         : owner
       )?.after(host);
-    setPreview({ blockId, origin: host, ...(quote && { quote }) });
+    setPreview({ blockId, origin: host, ...reference });
   };
   const origin = preview?.origin;
   useEffect(
@@ -1122,7 +1136,9 @@ export function ReaderScreen({
     surfaceRef.current?.setTypography(typography);
   }, [typography]);
 
-  useEffect(() => {
+  // A trackpad gesture can start as soon as the new appearance is painted.
+  useLayoutEffect(() => {
+    pageTurnAnimationRef.current = pageTurnAnimation;
     wheelGestureRef.current = undefined;
     surfaceRef.current?.setPageTurnAnimation(pageTurnAnimation);
   }, [pageTurnAnimation]);
@@ -1190,7 +1206,7 @@ export function ReaderScreen({
       if (
         event.target instanceof Element &&
         event.target.closest(
-          "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+          "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
         ) !== null
       )
         return;
@@ -1495,7 +1511,10 @@ export function ReaderScreen({
           !revealedOperationsRef.current.has(operation.id)
         ) {
           revealedOperationsRef.current.add(operation.id);
-          surfaceRef.current?.revealBlock(`${PROVISIONAL_PREFIX}${operation.id}`);
+          surfaceRef.current?.revealBlock(
+            `${PROVISIONAL_PREFIX}${operation.id}`,
+            operation.anchor.blockId,
+          );
         }
       }
     }
@@ -1858,7 +1877,7 @@ export function ReaderScreen({
               hit === null ||
               !container.contains(hit) ||
               hit.closest(
-                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
               ) !== null;
             const gesture: NativeWheelGestureState = {
               axis: undefined,
@@ -1927,7 +1946,7 @@ export function ReaderScreen({
               hit === null ||
               !container.contains(hit) ||
               hit.closest(
-                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel",
+                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
               ) !== null;
             gesture = {
               axis: undefined,
@@ -2279,21 +2298,24 @@ export function ReaderScreen({
       : siblings.slice(Math.max(0, index - 1), index + 2);
   }, [target, fiction]);
   const originalBlock = target?.siblings[target.index];
-  const originalText =
-    originalBlock && isLeafBlock(originalBlock) ? blockText(originalBlock) : undefined;
+  const leaf = originalBlock && isLeafBlock(originalBlock) ? originalBlock : undefined;
+  const originalText = leaf ? blockText(leaf) : undefined;
   const quoted = preview?.match?.match ?? preview?.quote;
   const quoteOffset =
-    preview?.match?.offset ?? (quoted ? originalText?.indexOf(quoted) : undefined);
+    preview?.match?.offset ??
+    preview?.quoteOffset ??
+    (quoted ? originalText?.indexOf(quoted) : undefined);
   const excerpt =
+    leaf &&
     originalText !== undefined &&
     quoted &&
     quoteOffset !== undefined &&
     quoteOffset >= 0 &&
     originalText.startsWith(quoted, quoteOffset)
       ? {
-          before: originalText.slice(Math.max(0, quoteOffset - 160), quoteOffset),
-          quote: quoted,
-          after: originalText.slice(quoteOffset + quoted.length, quoteOffset + quoted.length + 160),
+          block: leaf,
+          text: originalText,
+          selection: { start: quoteOffset, end: quoteOffset + quoted.length },
         }
       : undefined;
   const card =
@@ -2304,14 +2326,7 @@ export function ReaderScreen({
           {target.chapter.title}
         </strong>
         {excerpt ? (
-          <div className="passage-excerpt">
-            <strong>{t("find.kind.source")}</strong>
-            <p>
-              {excerpt.before}
-              <mark>{excerpt.quote}</mark>
-              {excerpt.after}
-            </p>
-          </div>
+          <PassageExcerpt {...excerpt} />
         ) : (
           <Blocks blocks={previewBlocks} context={context} onLink={chatReader.onLink} />
         )}
@@ -2322,7 +2337,7 @@ export function ReaderScreen({
               variant="prominent"
               className="h-7 rounded-full px-3 text-[12px]"
               onClick={() => {
-                jump(preview.blockId, excerpt ? quoteOffset : 0);
+                jump(preview.blockId, excerpt?.selection.start ?? 0);
               }}
             >
               {t("chat.go")}
@@ -3171,6 +3186,16 @@ export function ReaderScreen({
         {tracker.report !== undefined && (
           <OperationReport
             report={tracker.report}
+            onRetry={
+              !readOnly &&
+              tracker.report.kind === "noCredential" &&
+              tracker.report.options.request.versionId === session.versionId
+                ? () => {
+                    const report = tracker.report;
+                    if (report?.kind === "noCredential") void tracker.start(report.options);
+                  }
+                : undefined
+            }
             onDismiss={() => {
               tracker.dismissReport();
             }}
@@ -3256,8 +3281,9 @@ function canWheelTurnAt(
 ): boolean {
   if (target === null || !container.contains(target)) return false;
   if (
-    target.closest("[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel") !==
-    null
+    target.closest(
+      "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
+    ) !== null
   ) {
     return false;
   }
@@ -3292,6 +3318,7 @@ function renderContext(
   t: Translator,
 ): RenderContext {
   return {
+    views: new ViewSession(t),
     assetUrl: (name) => assetPath(sourceId, versionId, name),
     fetchedUrl: (asset) => fetchedPath(sourceId, asset),
     languageLabel: languageName,

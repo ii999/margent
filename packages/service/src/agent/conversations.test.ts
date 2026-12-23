@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   fauxAssistantMessage,
+  fauxText,
   fauxToolCall,
   getCurrentSystemPrompt,
   getCurrentTools,
@@ -2703,4 +2704,251 @@ it("rebuilds a live conversation session when the token budget tier changes in s
   expect(capturedSystems).toHaveLength(2);
   expect(capturedSystems[1]).not.toContain("<contents>");
   expect(capturedSystems[1]).toContain("Section 6 paragraph 12");
+});
+
+it("streams, validates and reopens a source comparison through the shared reading session", async () => {
+  const spec = {
+    type: "compare",
+    title: "Mercury in context",
+    passages: [
+      { blockId: "definition", label: "Definition", quote: "liquid at room temperature" },
+      { blockId: "present", label: "Use", quote: "once used in thermometers" },
+    ],
+  };
+  agent.script([
+    fauxAssistantMessage("Two passages.\n\n```margent\n" + JSON.stringify(spec) + "\n```\n\nEnd."),
+  ]);
+  const { conversationId, messageId } = await start("Compare the uses of mercury.");
+  await parts.conversations.settled();
+  const preview = events.flatMap((event) =>
+    event.type === "conversationOutput" ? (event.views ?? []) : [],
+  )[0];
+  expect(preview?.block).toMatchObject({
+    type: "readingView",
+    view: {
+      type: "compare",
+      passages: [{ text: "liquid at room temperature" }, { text: "once used in thermometers" }],
+    },
+  });
+  const result = ended(messageId);
+  if (result?.kind !== "answered") throw new Error("No completed comparison");
+  expect(result.message.body).toHaveLength(3);
+  expect(result.message.body[1]).toEqual(preview?.block);
+  parts.conversations.cancelAll();
+  await createService();
+  const restored = await get(conversationId);
+  if (restored.status !== 200) throw new Error("Could not reopen the comparison");
+  expect(restored.body?.messages[1]).toMatchObject({ role: "agent", body: result.message.body });
+});
+
+it("lets the model correct an invalid view without saving a failed annotation", async () => {
+  const insert = (spec: object) =>
+    fauxAssistantMessage(
+      fauxToolCall("insert_after_block", {
+        blockId: "present",
+        quote: "Mercury",
+        markdown: "```margent\n" + JSON.stringify(spec) + "\n```",
+      }),
+      { stopReason: "toolUse" },
+    );
+  const toolResults: string[] = [];
+  agent.script([
+    insert({ type: "chart", title: "Usage", blockId: "present" }),
+    (ctx) => {
+      toolResults.push(JSON.stringify(ctx.messages.at(-1)));
+      return insert({ type: "checklist", title: "Review", items: ["Find the earlier definition"] });
+    },
+    fauxAssistantMessage("Inserted the checklist."),
+  ]);
+  await start("Add a review aid after Mercury.");
+  await parts.conversations.settled();
+  expect(toolResults[0]).toContain("No change was applied");
+  const layer = await library.loadLayer(sourceId, versionId);
+  expect(layer.patches).toHaveLength(1);
+  expect(layer.patches[0]).toMatchObject({
+    operation: "insertBlocks",
+    blocks: [{ type: "callout", blocks: [{ type: "readingView", view: { type: "checklist" } }] }],
+  });
+});
+
+it("keeps the final view identity distinct from a draft before a reading tool", async () => {
+  const example = (code: string) =>
+    "```margent\n" + JSON.stringify({ type: "javascript", title: "Try it", code }) + "\n```\n";
+  agent.script([
+    fauxAssistantMessage(
+      [fauxText(example("6 * 7")), fauxToolCall("search", { phrase: "Mercury" })],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(example("1 + 2")),
+  ]);
+  const { messageId } = await start("Check the source before you settle on an example.");
+  await parts.conversations.settled();
+  const previews = events.flatMap((event) =>
+    event.type === "conversationOutput" ? (event.views ?? []) : [],
+  );
+  expect(previews.map((item) => item.block.view)).toMatchObject([
+    { code: "6 * 7" },
+    { code: "1 + 2" },
+  ]);
+  expect(previews[0]?.block.id).not.toBe(previews[1]?.block.id);
+  const result = ended(messageId);
+  if (result?.kind !== "answered") throw new Error("No final answer");
+  expect(result.message.body[0]).toEqual(previews[1]?.block);
+  expect(previews[1]?.offset).toBe(0);
+});
+
+it("repairs only rejected fields and reopens the corrected answer for a follow-up", async () => {
+  const draft =
+    "At room temperature: [液态](#quote:definition).\n\n```margent\n" +
+    JSON.stringify({
+      type: "steps",
+      title: "Uses",
+      panels: [
+        { label: "Early uses", text: "For measuring: [温度计](#quote:present)." },
+        { label: "Look again", text: "An unchanged panel." },
+      ],
+    }) +
+    "\n```";
+  const calls: string[] = [];
+  const tools: string[][] = [];
+  function correction(context: TranscriptContext, result: object) {
+    calls.push(JSON.stringify(context.messages.at(-1)));
+    tools.push(getCurrentTools(context.messages).map((tool) => tool.name));
+    return fauxAssistantMessage(JSON.stringify(result));
+  }
+  let next = "";
+  agent.script([
+    fauxAssistantMessage(draft),
+    (ctx) => correction(ctx, { quote1: "liquid at room temperature", quote2: "unverified" }),
+    (ctx) => correction(ctx, { quote1: "once used in thermometers" }),
+    (ctx) => {
+      next = JSON.stringify(ctx.messages);
+      return fauxAssistantMessage("A follow-up.");
+    },
+  ]);
+  const { conversationId, messageId } = await start("What are its properties and uses?", passage);
+  await parts.conversations.settled();
+  expect(agent.calls()).toBe(3);
+  expect(tools).toEqual([[], []]);
+  expect(calls[0]).toContain("definition");
+  expect(calls[0]).toContain("panels[0].text");
+  expect(calls[0]).not.toContain("An unchanged panel");
+  expect(calls[1]).not.toContain("liquid at room temperature");
+  expect(calls[1]).toContain("once used in thermometers");
+  const correctionUpdates = events.flatMap((item) =>
+    item.type === "conversationOutput" && item.text.includes("Checking quotations") ? [item] : [],
+  );
+  expect(correctionUpdates.map((update) => update.offset)).toEqual([0, 0]);
+  expect(correctionUpdates[0]?.text).toContain("1 of 2");
+  expect(correctionUpdates[1]?.text).toContain("2 of 2");
+  const result = ended(messageId);
+  if (result?.kind !== "answered") throw new Error("Missing corrected reply");
+  const corrected = draft
+    .replace("液态", "liquid at room temperature")
+    .replace("温度计", "once used in thermometers");
+  expect(result.message.text).toBe(corrected);
+  expect(result.message.body[1]).toMatchObject({
+    type: "readingView",
+    view: {
+      panels: [
+        { references: [{ blockId: "present", quote: { text: "once used in thermometers" } }] },
+        { text: "An unchanged panel." },
+      ],
+    },
+  });
+  const saved = await get(conversationId);
+  if (saved.status !== 200) throw new Error("Could not reopen the answer");
+  expect(saved.body?.messages).toHaveLength(2);
+  expect(saved.body?.messages[1]).toMatchObject({ text: corrected, body: result.message.body });
+  await send(conversationId, "Did it have other uses?");
+  await parts.conversations.settled();
+  expect(next).toContain("[once used in thermometers](#quote:present)");
+  expect(next).not.toContain("温度计");
+  expect(next).not.toContain("unverified");
+});
+
+it("returns the failed field and its source before accepting an annotation once", async () => {
+  const insert = (label: string) =>
+    fauxAssistantMessage(
+      fauxToolCall("insert_after_block", {
+        blockId: "present",
+        quote: "Mercury",
+        markdown: "History: [" + label + "](#quote:present).",
+      }),
+      { stopReason: "toolUse" },
+    );
+  let diagnostic = "";
+  agent.script([
+    insert("温度计"),
+    (ctx) => {
+      diagnostic = JSON.stringify(ctx.messages.at(-1));
+      return insert("used in thermometers");
+    },
+    fauxAssistantMessage("Added a note to the passage."),
+  ]);
+  await start("Insert a note about its use.", passage);
+  await parts.conversations.settled();
+  expect(diagnostic).toContain("No change was applied");
+  expect(diagnostic).toContain("quote1");
+  expect(diagnostic).toContain("Mercury was once used in thermometers.");
+  expect(diagnostic).not.toContain("liquid at room temperature");
+  const { patches } = await library.loadLayer(sourceId, versionId);
+  const annotations = patches.filter((p) => p.operation === "insertBlocks");
+  expect(annotations).toHaveLength(1);
+  expect(JSON.stringify(annotations)).toContain("used in thermometers");
+  expect(JSON.stringify(annotations)).not.toContain("温度计");
+});
+
+it("stops consecutive rejected annotations after two retries and allows a fresh follow-up", async () => {
+  const invalid = () =>
+    fauxAssistantMessage(
+      fauxToolCall("insert_after_block", {
+        blockId: "present",
+        quote: "Mercury",
+        markdown: "[Incorrect](#quote:present)",
+      }),
+      { stopReason: "toolUse" },
+    );
+  agent.script([invalid(), invalid(), invalid(), fauxAssistantMessage("Back to the text.")]);
+  const { messageId, conversationId } = await start("Insert a note about mercury.", passage);
+  await parts.conversations.settled();
+  expect(agent.calls()).toBe(3);
+  expect(ended(messageId)).toMatchObject({ kind: "failed", reason: "provider" });
+  expect(JSON.stringify(ended(messageId))).toContain("annotation could not be applied");
+  expect(
+    (await library.loadLayer(sourceId, versionId)).patches.filter(
+      (p) => p.operation === "insertBlocks",
+    ),
+  ).toHaveLength(0);
+  await send(conversationId, "Just answer in chat.");
+  await parts.conversations.settled();
+  const saved = await get(conversationId);
+  if (saved.status !== 200) throw new Error("Could not reopen the follow-up");
+  expect(saved.body?.messages.at(-1)).toMatchObject({ role: "agent", text: "Back to the text." });
+});
+
+it("keeps previews aligned while a trailing unclosed fence is being corrected", async () => {
+  const valid = { type: "checklist", title: "Read", items: ["Notice the definition."] };
+  const draft = "```margent\n" + JSON.stringify(valid) + "\n```\n\n```margent\n{";
+  agent.script([
+    fauxAssistantMessage(draft),
+    fauxAssistantMessage("not JSON"),
+    fauxAssistantMessage(JSON.stringify({ view1: { ...valid, title: "Next" } })),
+  ]);
+  const { messageId } = await start("Show two checklists.", passage);
+  await parts.conversations.settled();
+  const previews = events
+    .filter((e) => e.type === "conversationOutput")
+    .filter((e) => e.text.startsWith("*Repairing"));
+  expect(previews).toHaveLength(2);
+  for (const item of previews) {
+    expect(item.views?.[0]?.offset).toBe(item.text.indexOf("```margent"));
+    expect(item.views?.[0]?.block.view.title).toBe("Read");
+  }
+  const result = ended(messageId);
+  if (result?.kind !== "answered") throw new Error("Missing repaired views");
+  expect(result.message.body.slice(0, 2)).toMatchObject([
+    previews[0]?.views?.[0]?.block,
+    { type: "readingView", view: { title: "Next" } },
+  ]);
 });

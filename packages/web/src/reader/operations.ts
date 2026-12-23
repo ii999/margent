@@ -25,6 +25,7 @@ import {
   applyTransaction,
   type Anchor,
   type Block,
+  type Inline,
   type Patch,
   type PatchLayer,
 } from "@margent/document";
@@ -34,12 +35,23 @@ import type {
   OperationMessage,
   OperationOutcome,
   OperationRequest,
+  PreviewView,
   ServerMessage,
 } from "@margent/protocol";
+import { mergeViewPreviews } from "@margent/protocol";
+import type { PhrasingContent } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { call, ServiceError } from "../api.js";
 
 /** The prefix of the IDs of provisional patches and their blocks. */
 export const PROVISIONAL_PREFIX = "operation:";
+
+/** Shared with the rendered placeholder until the service names the saved block.
+ * The commit may arrive in the same frame as the first visible text. */
+export interface Insertion {
+  readonly targetWords: number;
+  committedBlockId?: string;
+}
 
 export interface RunningOperation {
   readonly id: string;
@@ -49,9 +61,10 @@ export interface RunningOperation {
   readonly form: LandingForm;
   readonly anchor: Anchor;
   readonly transactionId: string;
-  readonly targetWords: number;
+  readonly insertion?: Insertion;
   /** Whether this window started the operation. */
   readonly mine: boolean;
+  readonly views?: PreviewView[] | undefined;
   readonly text: string;
 }
 
@@ -70,7 +83,7 @@ export interface PopoverState {
 
 /** An outcome that this window reports to the reader. */
 export type Report =
-  | { readonly kind: "noCredential"; readonly action: Action }
+  | { readonly kind: "noCredential"; readonly action: Action; readonly options: StartOptions }
   | { readonly kind: "unavailable"; readonly action: Action | "conversation" }
   | { readonly kind: "provider"; readonly action: Action; readonly message?: string }
   | { readonly kind: "cutOff"; readonly action: Action }
@@ -144,10 +157,13 @@ export class OperationTracker {
       this.#mine.delete(transactionId);
       this.#rects.delete(transactionId);
       const code = error instanceof ServiceError ? error.code : undefined;
-      this.#reports.push({
-        kind: code === "noCredential" ? "noCredential" : "unavailable",
-        action: options.request.action,
-      });
+      const { action } = options.request;
+      // This rejection precedes acceptance. Keep its selection for an explicit retry.
+      this.#reports.push(
+        code === "noCredential"
+          ? { kind: "noCredential", action, options }
+          : { kind: "unavailable", action },
+      );
       this.#notify();
       return false;
     }
@@ -205,6 +221,21 @@ export class OperationTracker {
   }
 
   receive(message: ServerMessage): void {
+    if (message.type === "layerTransaction" || message.type === "layerTransactions") {
+      if (message.sourceId !== this.#sourceId) return;
+      const changes =
+        message.type === "layerTransaction" ? [message.transaction] : message.transactions;
+      for (const { transactionId, transaction } of changes) {
+        const target = this.running.find((op) => op.transactionId === transactionId)?.insertion;
+        if (!target) continue;
+        for (const change of transaction.operations) {
+          if (change.type !== "add" || change.patch.operation !== "insertBlocks") continue;
+          const first = change.patch.blocks[0];
+          if (first) target.committedBlockId = first.id;
+        }
+      }
+      if (message.type === "layerTransaction") return;
+    }
     if (message.type === "conversationPopover") {
       if (message.sourceId !== this.#sourceId) return;
       this.dismissPopover();
@@ -241,7 +272,9 @@ export class OperationTracker {
           form: message.form,
           anchor: message.anchor,
           transactionId: message.transactionId,
-          targetWords: message.targetWords,
+          ...(message.form === "insertBlocks" && {
+            insertion: existing?.insertion ?? { targetWords: message.targetWords },
+          }),
           mine,
           text: existing?.text ?? "",
         });
@@ -263,7 +296,8 @@ export class OperationTracker {
         if (operation === undefined) return;
         // A replay after reconnecting starts again at offset 0 and replaces the text.
         const text = operation.text.slice(0, message.offset) + message.text;
-        this.#running.set(message.operationId, { ...operation, text });
+        const views = mergeViewPreviews(operation.views, message);
+        this.#running.set(message.operationId, { ...operation, text, views });
         if (this.popover?.operationId === message.operationId) {
           this.popover = { ...this.popover, text };
         }
@@ -418,7 +452,7 @@ function provisionalPatch(operation: RunningOperation): Patch | undefined {
         {
           type: "callout",
           id,
-          blocks: paragraphsOf(operation.text, id),
+          blocks: previewBlocks(operation, id),
         },
       ],
     };
@@ -436,17 +470,70 @@ function provisionalPatch(operation: RunningOperation): Patch | undefined {
   return undefined;
 }
 
-/** Streamed Markdown shown as plain paragraphs until the committed patch replaces it. */
-function paragraphsOf(text: string, id: string): Block[] {
-  return text
-    .split(/\n{2,}/u)
-    .map((paragraph) => paragraph.trim())
-    .filter((paragraph) => paragraph !== "")
-    .map((paragraph, index) => ({
-      type: "paragraph",
-      id: `${id}.${String(index)}`,
-      content: [{ type: "text", text: paragraph }],
-    }));
+function previewBlocks({ text, views }: RunningOperation, id: string): Block[] {
+  const blocks: Block[] = [];
+  for (const node of fromMarkdown(text).children) {
+    const offset = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (offset === undefined || end === undefined) continue;
+    const blockId = `${id}.${String(offset)}`;
+    if (node.type === "code") {
+      if (node.lang?.toLowerCase() === "margent") {
+        const preview = views?.find((v) => v.offset === offset);
+        if (preview) blocks.push(preview.block);
+      } else {
+        blocks.push({ type: "codeListing", id: blockId, code: node.value });
+      }
+    } else if (node.type === "paragraph" || node.type === "heading") {
+      const content = node.children.flatMap(previewInline);
+      blocks.push(
+        node.type === "heading"
+          ? { type: "heading", id: blockId, level: node.depth, content }
+          : { type: "paragraph", id: blockId, content },
+      );
+    } else if (node.type !== "definition") {
+      blocks.push({
+        type: "paragraph",
+        id: blockId,
+        content: [{ type: "text", text: text.slice(offset, end) }],
+      });
+    }
+  }
+  return blocks;
+}
+
+/** Show formatting as it arrives. Only the committed patch can activate links or images. */
+function previewInline(node: PhrasingContent): Inline[] {
+  switch (node.type) {
+    case "text":
+      return [
+        { type: "text", text: node.value.replace(/\[([^\]\n]+)\]\(#(?:quote:)?[\w.-]*$/u, "$1") },
+      ];
+    case "html":
+      return [{ type: "text", text: node.value }];
+    case "inlineCode":
+      return [{ type: "inlineCode", text: node.value }];
+    case "break":
+      return [{ type: "lineBreak" }];
+    case "strong":
+    case "emphasis":
+      return [{ type: node.type, children: node.children.flatMap(previewInline) }];
+    case "image":
+    case "imageReference":
+      return [{ type: "text", text: node.alt ?? "" }];
+    case "footnoteReference":
+      return [];
+    case "link":
+      if (node.url.startsWith("#quote:"))
+        return [
+          { type: "text", text: "“" },
+          ...node.children.flatMap(previewInline),
+          { type: "text", text: "”" },
+        ];
+      return node.children.flatMap(previewInline);
+    default:
+      return node.children.flatMap(previewInline);
+  }
 }
 
 function isOperationMessage(message: ServerMessage): message is OperationMessage {

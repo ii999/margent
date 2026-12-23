@@ -3,7 +3,7 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -46,6 +46,14 @@ export class StaticFiles {
     if (file === undefined) {
       response.writeHead(404).end();
       return;
+    }
+    // Only the standalone QuickJS worker needs WebAssembly. Its runtime is embedded in that
+    // script, so even the worker itself needs no network, imported scripts or child workers.
+    if (/^reading-sandbox-[\w-]+\.js$/u.test(basename(file.path))) {
+      response.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'wasm-unsafe-eval'; worker-src 'none'",
+      );
     }
     response.writeHead(200, {
       "Content-Type": CONTENT_TYPES[extname(file.path).toLowerCase()] ?? "application/octet-stream",

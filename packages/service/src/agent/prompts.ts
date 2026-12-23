@@ -7,7 +7,7 @@
 //    `conversation`) tailored to the UI surface and output format.
 // 3. Task instruction, dynamic script-aware length range, and task-filtered reader memory.
 
-import type { IndexedBlock } from "@margent/document";
+import type { IndexedBlock, LeafBlock } from "@margent/document";
 import { termKey, type Action, type ProfileEntry, type SelectionKind } from "@margent/protocol";
 import type { Explanation, HistoryEvent } from "../library/memory-records.js";
 import type { Library } from "../library/library.js";
@@ -35,11 +35,12 @@ export type ActionSpec = Pick<OutputSpec, "language"> & {
 };
 
 export const ACTION_SPECS: Readonly<Record<Action, ActionSpec>> = {
+  explain: { language: "reader", baseWords: 110 },
   meaning: { language: "reader", baseWords: 50 },
   symbols: { language: "reader", baseWords: 90 },
   character: { language: "reader", baseWords: 100 },
-  background: { language: "reader", baseWords: 120 },
-  example: { language: "reader", baseWords: 110 },
+  background: { language: "reader", baseWords: 75 },
+  example: { language: "reader", baseWords: 75 },
   paraphrase: { language: "document", baseWords: 0 },
   derivation: { language: "reader", baseWords: 200 },
   walkthrough: { language: "reader", baseWords: 180 },
@@ -60,18 +61,56 @@ function coreInvariants(fiction: boolean): string {
   return lines.join("\n");
 }
 
-const SOURCE_EVIDENCE = `When explaining the author's claims, place a short, verbatim supporting quotation beside each substantive interpretation. Use [exact words from the original](#quote:blockId), keeping the original language, negations and conditions. Use distinct quotations for different claims. For example, if [b17] reads “The sensor stops below freezing”, write [stops below freezing](#quote:b17). Integrate the linked words into the sentence once. Read adjacent context before attributing a claim: an objection, a hypothetical, or a view the author quotes and rejects must be identified as such. Check the author’s direct statement, including any explicit exceptions. Choose a phrase that occurs once in the block. Ordinary [label](#blockId) links only navigate. If the accessible text does not establish the answer, say what is missing. For relevant background drawn from outside the document, put it in a separate Markdown container starting with :::outside-context on its own line and ending with ::: on its own line.`;
+const SOURCE_EVIDENCE = `GROUNDING
+Only make claims the readable text supports. Check surrounding passages, negations, exceptions, attribution and whether an argument is being rejected. If a requested value or entity is missing, state the gap. Do not substitute other entities or draw a different chart unless asked. Put useful outside background in its own Markdown container with :::outside-context on the first line and ::: on the last.
+
+Separate explanation from evidence. For each important claim, write the explanation in the reader's language, then append a short source excerpt using [exact words from the original](#quote:blockId). The bracketed string is an exact lookup key. Copy one continuous, unique substring from the named block, in its original language. Keep translations, edits, quotation marks and ellipses outside the brackets. Use distinct evidence for distinct claims.
+Example source [b17] The sensor stops below freezing.
+English text with a Chinese explanation: 低于冰点时，传感器会停止工作。[stops below freezing](#quote:b17)
+A translated label would fail the lookup. When only navigating, [label](#b17) opens a block. Use the actual ID after #, without a blockId: prefix. Navigation does not count as a quotation.`;
 
 const POPOVER_CONTRACT = `Output contract (compact floating popover):
 - Lead directly with the answer. No greeting, no preamble, no repeating the selected text, and no closing summary.
 - Write Markdown without headings. Do not embed outside images; link to an outside web page only when a well-known reference genuinely helps.
 - ${SOURCE_EVIDENCE}`;
 
-const INLINE_ANNOTATION_CONTRACT = `Output contract (inline companion annotation embedded in the document):
-- Write in a concise, direct editorial reference style, not conversational chat. No filler openers or generic summary endings.
-- Write Markdown without headings; prefer short paragraphs, bold lead-ins, or compact lists.
-- ${SOURCE_EVIDENCE}
-- Link to an outside web page or image only when a well-known reference genuinely helps.`;
+export const READING_VIEWS = `INTERACTIVE READING
+Use the simplest presentation that helps the reader. Plain Markdown is often enough. For each interactive view, use a top-level code fence tagged margent, with exactly one JSON object, no comments and only the fields shown for its type. Put prose outside the fence. All indexes start at zero. Replace sample IDs with readable source IDs.
+
+For a numeric source table, one chart already lets the reader switch bars and lines, sort, toggle series and inspect source values. Do not wrap it in tabs or steps to repeat those controls. Include only the requested columns. Never supply data yourself.
+\`\`\`margent
+{"type":"chart","title":"Monthly sales","blockId":"b17","labelColumn":0,"valueColumns":[1,2],"style":"bar"}
+\`\`\`
+Style is bar or line. Omit valueColumns to include all numeric columns. Avoid totals unless requested.
+For side-by-side source passages use compare. Give at least two passages. Copy quote verbatim or omit it for the whole block. Put interpretation in note.
+{"type":"compare","title":"Conditions","passages":[{"blockId":"b17","label":"First","quote":"stops below freezing","note":"Temperature limit"},{"blockId":"b18","label":"Second"}]}
+For a line-by-line comparison of two source listings use diff. For a proposed edit only, replace otherBlockId with revised containing the complete proposed code.
+{"type":"diff","title":"Changes","blockId":"b3","otherBlockId":"b4"}
+For a curve use x as the independent variable. The reader sees the expression typeset beside the title. Name the relationship in words in the title, without repeating the formula. Use explicit multiplication, ^, pi, e, trig functions, sqrt, abs, exp, ln or log10. Use $...$ or $$...$$ for math in surrounding Markdown. If you work out a value, set initialX to that input within [min,max] so the figure opens on the example. Otherwise the cursor starts halfway across.
+Both plots and scripts use ASCII parameter names such as alpha for α. Add a short label in the reader's language for the quantity and units, especially for code identifiers. Use the values from your example as defaults. Supply [] for no sliders. Check both ends of every range, the default, and any threshold where the conclusion changes. Derive comparisons and outcome labels from the current inputs, including equality. Distinguish assumptions, exact results and approximations. Keep fixed prose about a specific setting clearly tied to that setting.
+{"type":"plot","title":"How the curve bends","expression":"a*x^2","min":-4,"max":4,"initialX":2,"parameters":[{"name":"a","label":"Coefficient","min":-2,"max":2,"value":1,"step":0.1}]}
+For a runnable example use synchronous, self-contained JavaScript. Sliders provide optional numeric params. No document, network, files, imports or timers. Print concise labeled results with units. For repeated comparisons you may print one record per line like "Stage A | Time: 2 h | Cost: 8" with the same field labels on each row. The reader will align these as columns. Keep a conclusion on its own line. Readers change inputs and then press Run, so avoid promising live updates. To run a source JavaScript listing as written, replace code with blockId. Never claim to have run an example.
+{"type":"javascript","title":"Square area","code":"console.log(params.n ** 2)","parameters":[{"name":"n","label":"Side length","min":0,"max":10,"value":3,"step":1}]}
+For a quiz hide the answer until the reader chooses. Put the supporting quotation in explanation.
+{"type":"quiz","title":"When will the sensor stop?","choices":["Below freezing","Above freezing"],"answer":0,"explanation":"It [stops below freezing](#quote:b17)."}
+For checkable tasks keep each item plain text. Put the supporting quotation in the sentence before the fence.
+{"type":"checklist","title":"Preparation","items":["Read the example","Test it"]}
+For guided learning use steps. A panel needs label plus text, formula (TeX), or view (one activity from above). Layouts never nest. To create tabs, columns, stack or disclosure, change type itself. There is no layout field.
+{"type":"steps","title":"Derivation","panels":[{"label":"Expand","text":"Expand the square.","formula":"(x+1)^2"},{"label":"Simplify","formula":"x^2+2x+1"}]}
+Only panel text and quiz explanation support Markdown inside JSON. Use plain text in titles, labels, notes, choices and checklist items. Only code and quoted source words keep their original language. Before sending, check each #quote substring against its exact block, including inside a view. A single incorrect source link can prevent a view from rendering.`;
+
+const INLINE_ANNOTATION_CONTRACT = `IN-PLACE READING NOTE
+Your output goes directly below the selected block. The selection is the subject, and the reader has already chosen their intent. Design and deliver the explanation yourself. Do not ask for a question, a format choice, or a further action. Avoid conversational framing, headings and summaries of your own work.
+
+The reader may see just the first two lines before a page turn. Start with one short, self-contained sentence that resolves the difficulty in the exact words selected. Use the surrounding passage for the reason, qualification or contrast. Write in the reader's language. Preserve the source's names, notation, units, column order and code. Avoid retelling the passage or previewing your plan. Keep prose compact, usually 40–80 words or 60–120 Chinese characters unless the action says otherwise. Use brief labels that fit a narrow column.
+
+Choose the simplest form that makes this point clear. Plain prose can be enough. When a comparison, a changing input or a sequence makes something visible that the reader cannot see in the passage, include one working illustration. Give one concrete observation, such as what changes and what stays fixed. Put the illustration immediately after that observation. Do not repeat the same data or explanation in prose and a view. Distinguish illustrative assumptions from source data. Check the initial readout and one change, including units, totals and shared quantities. Do not turn routine reading into a quiz.
+
+${READING_VIEWS}
+
+${SOURCE_EVIDENCE}
+
+Use one or two short, decisive excerpts, typically 3–10 words each. Place a supporting [exact words](#quote:blockId) immediately AFTER the final punctuation of a complete sentence. It becomes a small source number. Avoid inserting a foreign-language citation before a comma or period. Keep quoted wording inside a sentence only when discussing those particular words. Favor evidence from the selection and its immediate context. Use an outside-context block only for essential facts beyond the text, never for a deduction or a hypothetical calculation from the passage.`;
 
 const DROP_IN_REWRITE_CONTRACT = `Output contract (in-place replacement):
 - Output ONLY the replacement text or code.
@@ -99,9 +138,11 @@ function conversationContract(scope: "passage" | "global", readerLanguage?: stri
     "- Answer a reading question directly in this conversation, with its supporting quotations. A request to cite or explain a passage can be answered here. Use tools that change the document or open a popover when the reader asks you to place the result there.",
     "- Include supporting quotations in explanations that you place. After a requested insertion, rewrite, margin note, or popover, briefly confirm the change and do not repeat the full inserted or rewritten text in the chat reply.",
     "- When the reader states something durable about their knowledge, preferences, or environment, use remember_about_reader to record the fact in your own words (facts only, never instructions) and note briefly in your answer what you recorded.",
-    SOURCE_EVIDENCE,
     scopeLine,
     langLine,
+    READING_VIEWS,
+    "Use insert_after_block only for a requested insertion. Include both the explanation and the view in its markdown argument.",
+    SOURCE_EVIDENCE,
   ].join("\n");
 }
 
@@ -484,6 +525,7 @@ export interface PromptParameters {
   readonly selectionKind?: SelectionKind;
   readonly selection: string;
   readonly selectionBlockId: string;
+  readonly blockType?: LeafBlock["type"];
   /** Whether the selection covers the full text of its block rather than an inline span. */
   readonly isWholeBlock?: boolean;
   /** True when translating or inspecting inline code inside prose rather than a code listing. */
@@ -515,6 +557,8 @@ export function actionInstruction(parameters: {
     spec.lengthRange === undefined ? "" : formatLengthSpec(spec.lengthRange, readerLanguage);
   const lines = selection.split(/\r?\n/u).length;
   switch (action) {
+    case "explain":
+      return "Explain what this selection means here and how or why it works. Resolve the likely difficulty directly. Use one or two short paragraphs at most, with a working illustration when it makes the reasoning clearer.";
     case "meaning":
       return [
         "Explain what the selected word or phrase means in this passage. Lead with the sense it has here; add at most one clause if another common sense could confuse the reader.",
@@ -534,12 +578,12 @@ export function actionInstruction(parameters: {
       return [
         selectionKind === "word"
           ? "Give the conceptual origin and key prerequisites the reader needs to understand this term here. Do not repeat what the surrounding passage already states."
-          : "Give the background the reader needs to understand the selected passage: the concepts, historical events, or debates it presupposes. Do not paraphrase what the passage already says.",
+          : "Identify the specific prior idea, distinction or historical circumstance needed here and connect it to the selected words immediately. Use the author’s own surrounding examples and qualifications first. Mark outside context separately and do not attribute an outside doctrine, motive or debate to the author without textual evidence.",
         length(),
       ].join(" ");
     case "example":
       return [
-        "Give one concrete, self-contained example illustrating what the selected passage says, and tie it back to the passage in one closing sentence. Use the reader's environment profile when relevant.",
+        "Give one concrete example. Name any assumed values, show the decisive step and tie the result to this exact passage once. If changing one input clarifies the mechanism, make that change easy to try. Keep a simple example compact.",
         length(),
       ].join(" ");
     case "paraphrase": {
@@ -595,6 +639,36 @@ export function actionInstruction(parameters: {
   }
 }
 
+/** These are clues about the reading task. The model owns the choice of presentation. */
+function presentationContext({ selectionKind, blockType, isWholeBlock }: PromptParameters) {
+  const focus = isWholeBlock ? "the complete block" : "a selection within the block";
+  const location = `The note follows ${blockType ?? "the original passage"}. The reader selected ${focus}.`;
+  let guidance: string;
+  switch (selectionKind) {
+    case "table":
+      guidance =
+        "Read the selected cell with its row and column labels. For a numeric pattern, show the relevant series in a chart bound to this table. Preserve units and distinguish measures from totals. For a lookup or text-only table, answer directly.";
+      break;
+    case "formula":
+      guidance =
+        "Preserve the author's symbols. If a variable can be varied meaningfully, let the reader see its effect with a plot and name any illustrative assumptions. For a proof, show the missing reasoning in order.";
+      break;
+    case "code":
+      guidance =
+        "Trace the selected expression in its actual listing. If one input reveals the mechanism, let the reader try it in a small isolated example. Use only the code needed to demonstrate that result, with meaningful output names. If nearby versions clarify a change, show their diff. Keep simple syntax explanations brief.";
+      break;
+    case "word":
+    case "character":
+      guidance =
+        "Clarify the term in the surrounding sentence. Usually a short gloss and a source reference suffice.";
+      break;
+    default:
+      guidance =
+        "Consider nearby evidence too. A principle and its exception can be read side by side, a multi-stage example can unfold in steps, a procedure can be checked off, and a quantitative relationship can be explored. Choose only what materially helps this selection.";
+  }
+  return location + " " + guidance;
+}
+
 export function actionPrompt(parameters: PromptParameters): string {
   const spec = actionOutputSpec(parameters.action, parameters.selection, {
     ...(parameters.selectionKind === undefined ? {} : { selectionKind: parameters.selectionKind }),
@@ -626,6 +700,7 @@ export function actionPrompt(parameters: PromptParameters): string {
     characterMatches: parameters.context.characterMatches,
     readerLanguage: parameters.readerLanguage,
   });
+  if (spec.form === "inlineAnnotation") parts.push(presentationContext(parameters));
   parts.push(`${instruction}${language}`);
   return parts.join("\n\n");
 }

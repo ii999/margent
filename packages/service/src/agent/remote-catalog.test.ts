@@ -313,7 +313,8 @@ describe("remote model catalog refresh", () => {
     });
 
     expect(logs.some((line) => line.includes("model catalog cache could not be read"))).toBe(true);
-    expect(runtime.model("google", "gemini-4-argon")).toBeDefined();
+    const google = OFFERED_PROVIDERS.find((provider) => provider.id === "google");
+    expect(runtime.models("google").map((model) => model.id)).toContain(google?.defaultModel);
 
     credentials.replace({
       keys: { google: "sk-google-test" },

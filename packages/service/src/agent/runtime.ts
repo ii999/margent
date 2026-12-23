@@ -106,6 +106,7 @@ export interface SessionOptions {
 
 /** An event of a session, for the parts of the service that display it. */
 export type SessionEvent =
+  | { readonly type: "assistantStart" }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "toolCall"; readonly name: string; readonly parameters: unknown }
   | { readonly type: "toolResult"; readonly name: string; readonly result: ToolResult }

@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Select text and choose **Explain** to get a note in the document. The agent can choose prose or add a chart linked to original table cells, a passage comparison, a code comparison, an adjustable plot, steps, a quiz or a checklist. You can also explore numeric tables without a model.
+- Reading answers can automatically correct mismatched quotations and invalid interactive views. Margent shows progress, limits additional model calls and keeps usable content when a correction fails.
+- Edit and run JavaScript examples in an isolated local environment. Only **Run code** starts an example. Changes to its inputs and code stay on the device.
 - Documents open with reading tools hidden. Tap the text to show them, or press F6 on a desktop. In a wide landscape window, choose **Two pages** in the paginated view to read facing pages. Margent keeps your place when you rotate the screen or resize the window.
 - **Live voice** lets you choose GPT-Live 1.2 or Gemini Live 1 and set spoken replies in **Settings**. Earlier voice choices use the Live model from the same provider. After you grant microphone access, one tap starts the next call. Keep talking while the reading agent works. A small indicator in the page margin opens the voice controls. You can interrupt speech and cancel pending tasks independently. Set up your chosen provider on the computer. Connected time can incur charges even when muted.
 - iOS and Android save books automatically for offline reading, including after restarting the app. The phone syncs your place and restores computer tools when it reconnects. Update the desktop and phone together to enable offline storage.
@@ -44,11 +47,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- Reading notes follow the text column. Select a numbered citation to see the original passage or choose **Show quotations** to read the supporting words inline. Charts, adjustable examples and comparisons adapt to the available space and text size.
+- **View selection** highlights the original words beside a reading note, preserving equations and code indentation. Adjustable plots can open at the worked example and show the initial curve as you change parameters.
+- Examples with sliders keep the editor under **View code** and flag previous output when inputs change. Results with repeated labels can be compared in columns or read as raw output.
+- Automatic reading model selection now prefers Gemini 4 Carbon when Google is configured. GPT-6.2 Sol is the default for OpenAI. Manually selected models still take precedence.
 - On iOS 26 and later, Settings groups paired computers, language, library display and reading appearance in a native panel. The panels follow the selected paper theme even when the system uses a different appearance.
 - The macOS reader and Settings share paper and text size controls. Press Option–Command–F to search the library.
 
 ### Fixed
 
+- A reading note stays in view when its first text arrives at the same time as the saved note. Expanding an example near a page break keeps its controls visible.
+- If the model is unavailable when opening a book, **Try again** keeps the original selection and reading action.
+- New imports preserve stacked numeric fractions in Wikipedia articles, so a value like 5/6 is displayed as a fraction instead of 56.
 - On macOS and iOS, live voice adapts to the current microphone and output device. Switching headsets during a call keeps the conversation open and preserves microphone mute when the new devices are available.
 - Returning from a book restores the library filter, search query and scroll position.
 - Switching between scrolling and paginated reading updates the text and navigation controls together.

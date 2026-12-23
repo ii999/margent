@@ -88,6 +88,8 @@ export class HeightEstimator {
         return block.rows.length * (fontSize * 0.85 * 1.45 + 9) + 2;
       case "formula":
         return fontSize * 2.6;
+      case "readingView":
+        return lineHeight * 12;
       case "thematicBreak":
         return 1;
       case "list":

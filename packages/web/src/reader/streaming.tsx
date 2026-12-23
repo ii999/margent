@@ -1,9 +1,9 @@
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import { useMemo } from "react";
-import type { Nodes } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import type { PreviewView } from "@margent/protocol";
+import type { ViewSession } from "./views/session.js";
+import { ReadingView } from "./views/ReadingView.js";
+import { render, readMarkdown } from "./markdown.js";
 
 /**
  * The Markdown of an answer that is still arriving, rendered as far as it has come. A link into
@@ -12,17 +12,18 @@ import { gfm } from "micromark-extension-gfm";
  */
 export function StreamingMarkdown({
   text,
+  views,
+  session,
   hasLocation,
   onLink,
 }: {
   text: string;
+  views: readonly PreviewView[] | undefined;
+  session: ViewSession | undefined;
   hasLocation: (blockId: string) => boolean;
   onLink: (link: HTMLAnchorElement) => void;
 }) {
-  const tree = useMemo(
-    () => fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }),
-    [text],
-  );
+  const tree = useMemo(() => readMarkdown(text), [text]);
   return (
     <div
       className="patch-content"
@@ -34,98 +35,27 @@ export function StreamingMarkdown({
         onLink(link);
       }}
     >
-      {render(tree, hasLocation)}
+      {tree.children.map((node, index) => {
+        if (session && node.type === "code" && node.lang?.toLowerCase() === "margent") {
+          const block = views?.find((item) => item.offset === node.position?.start.offset)?.block;
+          return block ? (
+            <ReadingView id={block.id} key={block.id} view={block.view} session={session} links />
+          ) : (
+            <div key={index} className="view-loading" role="status">
+              {session.t("view.preparing")}
+            </div>
+          );
+        }
+        return render(
+          node,
+          (link) => {
+            if (link.type !== "link" || !link.url.startsWith("#")) return undefined;
+            const blockId = link.url.slice(1);
+            return hasLocation(blockId) ? { blockId } : undefined;
+          },
+          index,
+        );
+      })}
     </div>
   );
-}
-
-function render(node: Nodes, hasLocation: (blockId: string) => boolean, key?: number): ReactNode {
-  const children = () =>
-    "children" in node
-      ? node.children.map((child, index) => render(child, hasLocation, index))
-      : undefined;
-  switch (node.type) {
-    case "root":
-      return children();
-    case "paragraph":
-      return (
-        <p key={key} className="blk">
-          {children()}
-        </p>
-      );
-    case "heading":
-      return (
-        <p key={key} className="blk">
-          <strong>{children()}</strong>
-        </p>
-      );
-    case "text":
-    case "html":
-      return node.value;
-    case "emphasis":
-      return <em key={key}>{children()}</em>;
-    case "strong":
-      return <strong key={key}>{children()}</strong>;
-    case "delete":
-      return <del key={key}>{children()}</del>;
-    case "inlineCode":
-      return <code key={key}>{node.value}</code>;
-    case "code":
-      return (
-        <pre key={key} className="blk">
-          <code>{node.value}</code>
-        </pre>
-      );
-    case "break":
-      return <br key={key} />;
-    case "thematicBreak":
-      return <hr key={key} className="blk" />;
-    case "blockquote":
-      return (
-        <blockquote key={key} className="blk">
-          {children()}
-        </blockquote>
-      );
-    case "list":
-      return node.ordered === true ? (
-        <ol key={key} className="blk" start={node.start ?? 1}>
-          {children()}
-        </ol>
-      ) : (
-        <ul key={key} className="blk">
-          {children()}
-        </ul>
-      );
-    case "listItem":
-      return <li key={key}>{children()}</li>;
-    case "table":
-      return (
-        <table key={key} className="blk">
-          <tbody>{children()}</tbody>
-        </table>
-      );
-    case "tableRow":
-      return <tr key={key}>{children()}</tr>;
-    case "tableCell":
-      return <td key={key}>{children()}</td>;
-    case "link": {
-      const blockId = node.url.startsWith("#") ? node.url.slice(1) : undefined;
-      return blockId !== undefined && hasLocation(blockId) ? (
-        <a key={key} href={node.url} data-target={blockId} data-location="">
-          {children()}
-        </a>
-      ) : (
-        <span key={key}>{children()}</span>
-      );
-    }
-    case "image":
-      return node.alt ?? "";
-    case "definition":
-    case "footnoteDefinition":
-    case "footnoteReference":
-    case "yaml":
-      return null;
-    default:
-      return <span key={key}>{children()}</span>;
-  }
 }

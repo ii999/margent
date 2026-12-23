@@ -195,6 +195,16 @@ export function rewriteLeaf(
         ? ok({ ...block, origin, tex: spliceString(block.tex, range, text.value) })
         : text;
     }
+    case "readingView": {
+      const text = plainReplacement(replacement);
+      return text.ok
+        ? ok({
+            ...block,
+            origin,
+            view: { ...block.view, title: spliceString(block.view.title, range, text.value) },
+          })
+        : text;
+    }
     case "thematicBreak":
       // A thematic break has no text, so no anchor resolves to a range in it.
       return ok({ ...block, origin });

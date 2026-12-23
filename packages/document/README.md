@@ -30,12 +30,13 @@ A `SourceVersion` is a list of chapters, and each chapter is a tree of blocks. E
 | `table` | Rows of cells holding inline content; the first `headerRows` rows are header rows. |
 | `formula` | TeX source of displayed mathematics on a line of its own. |
 | `thematicBreak` | Nothing. |
+| `readingView` | A validated interactive explanation with a title and any source values needed to display it. A plot can open at the input used in a worked example (`initialX`). Parameter labels can be translated independently of the names used in expressions and code. |
 | `list` | Ordered or unordered, an optional start number, and items that hold blocks. |
 | `blockQuote` | Blocks. |
 | `footnote` | Blocks. Inline content refers to a footnote by its block ID. |
 | `callout` | Blocks set off from the text, such as an explanation a patch inserts or an admonition in documentation. |
 
-The first seven are leaf blocks, which hold text. The last four are containers. Inline content consists of `text`, `emphasis`, `strong`, `inlineCode`, `link` (to an outside address, or a location link to a block of the same source), `footnoteReference`, `lineBreak`, and `inlineFormula` (TeX source).
+The first eight are leaf blocks, which hold text. The last four are containers. Inline content consists of `text`, `emphasis`, `strong`, `inlineCode`, `link` (to an outside address, or a location link to a block of the same source), `footnoteReference`, `lineBreak`, and `inlineFormula` (TeX source).
 
 Every node type takes a type parameter for extra fields. Source content adds none, and composed content adds an `origin` to every node, so one family of types describes both.
 
@@ -51,6 +52,7 @@ Every leaf block has a plain-text projection, the text that anchors quote and th
 | `table` | The projections of the cells of a row joined by a tab, and the rows joined by a line feed. |
 | `formula` | The TeX source. |
 | `thematicBreak` | The empty string. |
+| `readingView` | The title. Local controls and their current values have no effect on text offsets. |
 
 The projection of inline content concatenates its nodes: `text` and `inlineCode` contribute their text, `inlineFormula` its TeX source, `lineBreak` a line feed, a `footnoteReference` nothing, and `emphasis`, `strong`, and `link` the projection of their children. Containers have no projection; anchors and positions always refer to leaf blocks.
 

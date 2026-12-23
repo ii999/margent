@@ -101,6 +101,7 @@ let address: string;
 beforeAll(async () => {
   webRoot = await mkdtemp(join(tmpdir(), "margent-transport-"));
   await writeFile(join(webRoot, "index.html"), PAGE);
+  await writeFile(join(webRoot, "reading-sandbox-abc123.js"), "");
   transport = await startTransport({
     secret: SECRET,
     webRoot,
@@ -261,6 +262,15 @@ describe("service interface", () => {
     const reply = await send("GET", "/", authorized());
     expect(String(reply.headers["content-security-policy"])).toContain(
       `script-src http://${address}`,
+    );
+  });
+
+  it("permits WebAssembly only in the standalone reading worker and disables its network", async () => {
+    const page = await send("GET", "/", authorized());
+    expect(page.headers["content-security-policy"]).not.toContain("unsafe-eval");
+    const worker = await send("GET", "/reading-sandbox-abc123.js", authorized());
+    expect(worker.headers["content-security-policy"]).toBe(
+      "default-src 'none'; script-src 'wasm-unsafe-eval'; worker-src 'none'",
     );
   });
 

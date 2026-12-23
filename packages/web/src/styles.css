@@ -967,6 +967,30 @@ body {
   background: var(--chrome);
 }
 
+.doc table.numeric-table,
+.doc .inserted-block table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.doc :is(table.numeric-table, .inserted-block table) :is(th, td) {
+  padding: 0.48em 0.72em;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: baseline;
+}
+.doc :is(table.numeric-table, .inserted-block table) th {
+  vertical-align: bottom;
+  color: var(--ink2);
+  border-bottom-color: var(--line-strong);
+  background: color-mix(in oklab, var(--chrome) 62%, transparent);
+}
+.doc table.numeric-table :is(th, td):not(:first-child) {
+  text-align: end;
+}
+.doc table.numeric-table td:not(:first-child) {
+  white-space: nowrap;
+}
 .doc .formula {
   overflow-x: auto;
   overflow-y: hidden;
@@ -1636,6 +1660,15 @@ body {
   color: color-mix(in oklab, var(--author-color) 84%, var(--ink));
   overflow-wrap: anywhere;
 }
+[data-author="agent"] .patch-content,
+.answer-popover[data-author="agent"] .streaming-text {
+  color: color-mix(in oklab, var(--agent) 14%, var(--ink));
+  font-size: 14px;
+  line-height: 1.65;
+}
+[data-author="agent"] .patch-content a[data-location] {
+  color: var(--agent);
+}
 .patch-content .blk {
   margin: 0 0 0.65em;
   content-visibility: visible;
@@ -1655,12 +1688,11 @@ body {
 .patch-content aside.callout > :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
-.patch-content :is(strong, b) {
+.patch-content :is(strong, b):not(:where(.reading-view *)) {
   color: var(--author-color);
   font-weight: 600;
 }
-.patch-content code,
-.patch-content pre {
+.patch-content :is(code, pre):not(:where(.reading-view *)) {
   font-family: Menlo, "PingFang SC", monospace;
   white-space: pre-wrap;
 }
@@ -1731,12 +1763,9 @@ body {
   transform: scale(0.97);
 }
 @media (hover: hover) and (pointer: fine) {
-  .doc .inserted-block .inserted-block-actions,
   .margin-note > button {
     opacity: 0.64;
   }
-  .doc .inserted-block:hover .inserted-block-actions,
-  .doc .inserted-block:focus-within .inserted-block-actions,
   .margin-note:hover > button,
   .margin-note:focus-within > button {
     opacity: 1;
@@ -1752,110 +1781,209 @@ body {
 }
 .doc .inserted-block {
   --inserted-fs: max(12.5px, calc(var(--fs) - 2px));
-  --inserted-lh: calc(var(--inserted-fs) * min(var(--doc-lh, 1.6), 1.62));
-  --inserted-gap: calc(var(--inserted-fs) * 0.58);
+  --inserted-gutter: 12px;
+  --inserted-lh: calc(var(--inserted-fs) * clamp(1.5, var(--doc-lh, 1.6), 1.8));
+  --inserted-gap: calc(var(--inserted-fs) * clamp(0.55, var(--doc-gap, 0.9) * 0.78, 1));
   position: relative;
-  margin: calc(var(--block-gap) * 0.9) 0 calc(var(--block-gap) * 1.15);
-  padding: 4px 0 4px 16px;
+  margin-block: calc(var(--block-gap) * 0.95) calc(var(--block-gap) * 1.15);
+  /* Put the rule in the gutter so both the prose and figures follow the book's measure. */
+  margin-inline: calc(-1 * var(--inserted-gutter)) 0;
+  padding: 2px 0;
+  padding-inline-start: calc(var(--inserted-gutter) - 1px);
   border: 0;
-  border-left: 1.5px solid color-mix(in oklab, var(--author-line) 58%, transparent);
+  border-inline-start: 1px solid var(--line-strong);
   border-radius: 0;
   background: none;
   font-size: var(--inserted-fs);
   line-height: var(--inserted-lh);
   color: color-mix(in oklab, var(--author-color) 84%, var(--ink));
 }
-.doc .inserted-block > .blk {
-  margin: 0 0 var(--inserted-gap);
+.doc[data-spread] > .inserted-block {
+  width: calc(var(--column-width) + var(--inserted-gutter));
 }
-.doc .inserted-block > .blk:last-child,
+.doc .inserted-block[data-author="agent"] {
+  color: color-mix(in oklab, var(--agent) 14%, var(--ink));
+  letter-spacing: var(--tracking);
+}
+:where(.inserted-block[data-author="agent"], [data-author="agent"] .patch-content)
+  [data-author="agent"] {
+  font-family: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+.doc .inserted-block p {
+  /* Appending a sentence must keep earlier line breaks on the same page. */
+  text-wrap: stable;
+}
+.doc .inserted-block .blk {
+  margin-block: 0 var(--inserted-gap);
+}
+.doc .inserted-block .blk:last-child,
 .doc .inserted-block > .blk:has(+ .inserted-block-actions) {
   margin-bottom: 0;
 }
 .doc .inserted-block :is(h1, h2, h3, h4, h5, h6) {
-  font-size: calc(var(--inserted-fs) * 1.05);
-  line-height: var(--inserted-lh);
+  font-size: 1.08em;
+  line-height: 1.42;
   font-weight: 600;
-  color: var(--author-color);
-  margin: calc(var(--inserted-fs) * 0.72) 0 calc(var(--inserted-fs) * 0.28);
+  text-wrap: balance;
+  color: var(--ink);
+  margin-block: 1.12em 0.32em;
 }
-.doc .inserted-block > :is(h1, h2, h3, h4, h5, h6):first-child {
+.doc .inserted-block :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
-.doc .inserted-block :is(strong, b) {
-  color: var(--author-color);
+.doc .inserted-block :where(strong, b):not(:where(.reading-view *)) {
+  color: var(--ink);
   font-weight: 600;
 }
 .doc .inserted-block :is(ul, ol) {
-  padding-left: 1.35em;
-  margin: 0 0 var(--inserted-gap);
+  padding-inline-start: 1.42em;
 }
-.doc .inserted-block li > .blk {
-  margin-bottom: calc(var(--inserted-fs) * 0.28);
+.doc .inserted-block li::marker {
+  color: var(--author-color);
+  font-variant-numeric: tabular-nums;
 }
-.doc .inserted-block li > .blk:last-child {
-  margin-bottom: 0;
+.doc .inserted-block li + li {
+  margin-top: 0.25em;
 }
-.doc .inserted-block code {
+.doc .inserted-block li > .blk:not(:last-child) {
+  margin-bottom: 0.28em;
+}
+.doc .inserted-block :not(pre) > code {
   font-size: 0.88em;
-  background: color-mix(in oklab, var(--author-tint) 60%, var(--code-bg));
+  background: var(--code-bg);
   border-radius: 4px;
-  padding: 0.08em 0.32em;
+  padding: 0.08em 0.3em;
 }
-.doc .inserted-block pre {
-  font-size: 0.86em;
-  line-height: 1.5;
-  padding: 10px 12px;
+.doc .inserted-block :is(pre.blk, .blk > pre):not(:where(.reading-view *)) {
+  font-size: max(12.5px, 0.86em);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.8em 1em;
   border-radius: 8px;
-  background: color-mix(in oklab, var(--author-tint) 38%, var(--code-bg));
 }
 .doc .inserted-block blockquote {
-  margin: 0 0 var(--inserted-gap);
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--chrome) 58%, transparent);
+  padding: 0.2em 1em;
+  border: none;
+  font: inherit;
+  font-family: var(--doc-font, var(--doc-serif));
   color: var(--ink2);
+}
+.doc .inserted-block aside.callout {
+  padding: 0.72em 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+.doc .inserted-block aside.callout > :first-child:not(:only-child) {
+  margin-bottom: 0.3em;
+}
+.doc .inserted-block aside.callout > p:first-child strong {
+  color: var(--author-color);
+}
+.doc .inserted-block a[data-location] {
+  color: var(--author-color);
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  text-underline-offset: 0.2em;
+}
+@media screen {
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation] {
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation] > * {
+    display: none;
+  }
+  /* Keep the number on the line with its sentence without adding text to the source projection. */
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation]::before {
+    content: "\2060";
+  }
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation]::after {
+    content: attr(data-citation);
+    display: inline-block;
+    min-width: 1.48em;
+    margin-inline: 0.12em 0.28em;
+    padding: 0.1em 0.26em;
+    vertical-align: 0.32em;
+    border-radius: 4px;
+    background: var(--author-tint);
+    text-align: center;
+    font: 600 max(11px, 0.72em)/1.28 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
+  }
+}
+@media screen and (pointer: coarse) {
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation]::after {
+    min-width: 24px;
+    line-height: 22px;
+    padding-block: 1px;
+    vertical-align: 0.16em;
+  }
 }
 .doc .inserted-block-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in oklab, var(--author-line) 16%, transparent);
-  transition: opacity 150ms ease;
+  gap: 0 14px;
+  justify-content: end;
+  margin-top: var(--inserted-gap);
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
 }
-.doc .inserted-block-actions button {
+.doc .inserted-block .inserted-block-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
   margin: 0;
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 11.5px;
-  line-height: 1.35;
-  background: color-mix(in oklab, var(--surface) 74%, transparent);
-  border-color: color-mix(in oklab, var(--author-line) 22%, var(--line));
+  font-family: var(--font-sans);
+  letter-spacing: normal;
+  text-decoration: none;
+  min-height: 28px;
+  padding: 2px 0;
+  border: none;
+  border-radius: 4px;
+  font-size: clamp(12px, 0.8em, 15px);
+  font-weight: 400;
+  background: none;
   color: var(--ink2);
 }
-.doc .inserted-block-actions button:hover {
-  background: var(--surface);
-  border-color: color-mix(in oklab, var(--author-line) 42%, var(--line-strong));
-  color: var(--author-color);
+@media (pointer: coarse) {
+  .doc .inserted-block .inserted-block-actions :is(button, a) {
+    min-height: 44px;
+  }
+}
+.doc .inserted-block-actions > a[data-location]:first-child:not(:has(+ button[aria-expanded])),
+.doc .inserted-block-actions button[aria-expanded] {
+  margin-inline-end: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .doc .inserted-block a[data-location]:hover {
+    text-decoration-color: currentColor;
+  }
+  .doc .inserted-block:not([data-quotations-open]) a[data-citation]:hover::after {
+    background: var(--author-color);
+    color: var(--paper);
+  }
+  .doc .inserted-block .inserted-block-actions :is(button, a):hover {
+    color: var(--author-color);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
 }
 [data-inserted-block-style="sheet"] .doc .inserted-block {
-  padding: 13px 16px 11px;
-  border: 1px solid color-mix(in oklab, var(--author-line) 24%, var(--line));
-  border-radius: 14px;
-  background: color-mix(in oklab, var(--author-tint) 24%, var(--surface));
-  box-shadow:
-    0 1px 3px rgb(34 26 12 / 5%),
-    0 0 0 0.5px color-mix(in oklab, var(--author-line) 8%, transparent);
+  --inserted-gutter: 0px;
+  padding: 0.9em 1em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--surface) 72%, var(--paper));
 }
 [data-inserted-block-style="indented"] .doc .inserted-block {
+  --inserted-gutter: 0px;
+  padding-inline-start: min(1.85em, 8%);
   border: 0;
-  border-radius: 0;
-  padding: 2px 0 2px 1.85em;
-  background: none;
-  box-shadow: none;
 }
 [data-margin-note-style="card"] .margin-note {
   padding: 10px 12px;
@@ -2107,6 +2235,51 @@ body {
 .location-preview .patch-content {
   font-size: 0.9em;
 }
+.passage-excerpt {
+  min-width: 0;
+  color: var(--ink2);
+  font-size: clamp(14px, 0.9em, 18px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.passage-excerpt > strong {
+  display: block;
+  margin-bottom: 0.4em;
+  font: 550 12px/1.45 var(--font-sans);
+  color: var(--ink3);
+}
+.passage-excerpt p {
+  margin: 0;
+  font-family: var(--doc-font, inherit);
+  white-space: pre-wrap;
+  text-align: start;
+}
+.passage-excerpt .math {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+.passage-excerpt pre {
+  margin: 0;
+  padding: 0.65em 0.8em;
+  border-radius: 6px;
+  font: 0.9em/1.6 var(--doc-mono, Menlo, monospace);
+  background: var(--code-bg);
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 4;
+}
+.passage-excerpt pre code {
+  font: inherit;
+  padding: 0;
+  background: none;
+}
+.passage-excerpt mark {
+  border-radius: 0.15em;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--agent-line) 20%, transparent);
+}
 .note-editor {
   field-sizing: content;
   height: auto;
@@ -2296,7 +2469,8 @@ body {
   border-color: color-mix(in oklab, var(--agent-line) 72%, var(--line));
 }
 .doc[data-view="pages"] .inserted-block.streaming {
-  min-height: calc(var(--inserted-lh) * 2 + 24px) !important;
+  /* Match the opening kept together in page-view.ts. */
+  min-height: calc(var(--page-height) / 4) !important;
 }
 .doc .inserted-block.streaming:empty::before {
   content: "";

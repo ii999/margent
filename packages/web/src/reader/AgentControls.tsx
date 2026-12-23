@@ -143,7 +143,15 @@ export function RunningOperations({ tracker }: { tracker: OperationTracker }) {
 }
 
 /** What happened to an operation that did not complete, and what the reader can do. */
-export function OperationReport({ report, onDismiss }: { report: Report; onDismiss: () => void }) {
+export function OperationReport({
+  report,
+  onDismiss,
+  onRetry,
+}: {
+  report: Report;
+  onDismiss: () => void;
+  onRetry: (() => void) | undefined;
+}) {
   const t = useT();
   const action = actionLabel(t, report.action);
   const text =
@@ -158,6 +166,11 @@ export function OperationReport({ report, onDismiss }: { report: Report; onDismi
       className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2.5 text-[13px] text-warn shadow-[var(--shadow)]"
     >
       <span className="min-w-0 flex-1">{text}</span>
+      {onRetry && (
+        <Button variant="outline" size="sm" className="h-7 rounded-full" onClick={onRetry}>
+          {t("agent.retry")}
+        </Button>
+      )}
       {report.kind === "noCredential" && shell.canOpenCredentials && (
         <Button
           variant="outline"
@@ -167,7 +180,7 @@ export function OperationReport({ report, onDismiss }: { report: Report; onDismi
             shell.openCredentials();
           }}
         >
-          {t("agent.addCredential")}
+          {t("agent.checkCredentials")}
         </Button>
       )}
       <Button variant="ghost" size="sm" className="h-7 rounded-full" onClick={onDismiss}>
