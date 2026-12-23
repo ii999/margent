@@ -1,4 +1,10 @@
-import { blockText, indexLeafBlocks, type Block, type Table } from "@margent/document";
+import {
+  blockText,
+  chartFromTable,
+  indexLeafBlocks,
+  type Block,
+  type Table,
+} from "@margent/document";
 import { BlockSchema } from "@margent/protocol";
 import { Compile } from "typebox/compile";
 import { expect, it } from "vitest";
@@ -271,4 +277,29 @@ it("checks the source of quotations and navigation links in study text and quiz 
       expect(createViewPreview("reply", evidence())(input, input)).toBeUndefined();
     }
   }
+});
+
+it("shows a message in place of the JSON of a fence nested in a list or a quotation", () => {
+  const spec = JSON.stringify(chart);
+  const body = answer(
+    `1. Look here\n\n   \`\`\`margent\n   ${spec}\n   \`\`\`\n\n> \`\`\`margent\n> ${spec}\n> \`\`\`\n${fence(chart)}`,
+  );
+  expect(JSON.stringify(body)).not.toContain("valueColumns");
+  expect(JSON.stringify(body).match(/missing data or contains unsupported fields/gu)).toHaveLength(
+    2,
+  );
+  expect(body.at(-1)).toMatchObject({ type: "readingView", id: "reply.view-0" });
+});
+
+it("charts negative amounts whether the sign precedes or follows the currency symbol", () => {
+  const amounts = ["-$5", "$−6", "−$1,200", "$7"];
+  const rows = [["Month", "Balance"], ...amounts.map((amount) => ["May", amount])];
+  const balance: Table = {
+    ...table,
+    rows: rows.map((row) => row.map((text) => ({ content: [{ type: "text", text }] }))),
+  };
+  const result = chartFromTable(balance, { title: "Balance" });
+  if (!result.ok) throw new Error(result.error);
+  expect(result.value.columns).toEqual([{ name: "Balance", unit: "$" }]);
+  expect(result.value.rows.map((row) => row.cells[0]?.value)).toEqual([-5, -6, -1200, 7]);
 });

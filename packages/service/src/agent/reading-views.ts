@@ -215,6 +215,8 @@ export interface ViewFence {
 // Bound expanded source data separately from the model's text and the transaction envelope.
 const SNAPSHOT_BYTES = 768 * 1024;
 
+const FENCE = /(?:`{3,}|~{3,})[ \t]*margent\b/iu;
+
 /** Parse only top-level Markdown fences in agent answers. An imported code example stays code. */
 export function viewFences(
   text: string,
@@ -222,7 +224,7 @@ export function viewFences(
   evidence: AnswerEvidence,
   stream?: { start: number; remaining: number },
 ): ViewFence[] {
-  if (!/(?:`{3,}|~{3,})[ \t]*margent\b/iu.test(text)) return [];
+  if (!FENCE.test(text)) return [];
   const entries: ViewFence[] = [];
   let remaining = stream?.remaining ?? SNAPSHOT_BYTES;
   let ordinal = 0;
@@ -310,18 +312,32 @@ export function createViewPreview(prefix: string, evidence: AnswerEvidence) {
   };
 }
 
+function hasNestedFence(text: string): boolean {
+  if (!FENCE.test(text)) return false;
+  const within = (node: Nodes): boolean =>
+    "children" in node &&
+    node.children.some(
+      (child) =>
+        (child.type === "code" && child.lang?.toLowerCase() === "margent") || within(child),
+    );
+  return fromMarkdown(text).children.some(within);
+}
+
 /** Keep the Markdown converter's link definitions and source checks across the whole answer.
  * Empty or malformed fences still occupy their own position and cannot displace a later view.
  */
 export function prepareReadingViews(text: string, prefix: string, evidence: AnswerEvidence) {
   const entries = viewFences(text, prefix, evidence);
-  if (!entries.length) return undefined;
+  const nested = hasNestedFence(text);
+  if (!entries.length && !nested) return undefined;
   const chinese = /^zh(?:-|$)/iu.test(evidence.language ?? "");
   const replacements = new Map<string, Block>();
   const parts: string[] = [];
   let cursor = 0;
   let quoted = false;
-  let issue: string | undefined;
+  let issue = nested
+    ? "Put each margent fence at the top level, outside lists and quotations."
+    : undefined;
   for (const [index, { offset, end, result }] of entries.entries()) {
     const id = `${prefix}.view-${String(index)}`;
     if (typeof result === "string") {
@@ -350,7 +366,14 @@ export function prepareReadingViews(text: string, prefix: string, evidence: Answ
     if (block.type !== "codeListing" || block.language !== "margent") return block;
     const resolved = replacements.get(block.code);
     replacements.delete(block.code);
-    return resolved ?? block;
+    // A fence inside a list or a quotation is never resolved. Its JSON means nothing to a reader.
+    return (
+      resolved ?? {
+        type: "paragraph",
+        id: block.id,
+        content: [{ type: "text", text: messages.format[chinese ? 1 : 0] }],
+      }
+    );
   };
   return { markdown: parts.join(""), quoted, issue, bind };
 }

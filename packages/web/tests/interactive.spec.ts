@@ -305,6 +305,9 @@ test("the JavaScript sandbox runs on demand with numeric inputs, interrupts loop
   await editor.fill("typeof temp");
   await run.click();
   await expect(view.locator(".view-output pre")).toHaveText("undefined");
+  await editor.fill('console.log("step 1"); null.x;');
+  await run.click();
+  await expect(view.locator(".view-output pre")).toHaveText(/^step 1\nTypeError: /u);
   await editor.fill("while(true) {}");
   await run.click();
   await view.getByRole("button", { name: "Stop" }).click();

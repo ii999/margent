@@ -93,9 +93,16 @@ export async function repairReadingAnswer(
   if (text !== original) plan = readingRepairPlan(text, evidence);
   let feedback: string | { field: string; problem: string }[] = "";
   let failed = false;
-  for (let attempt = 1; attempt <= MAX_REPAIR_ATTEMPTS && plan.issues.length; attempt++) {
+  // A null means that the source does not support the claim. Asking again would cost another
+  // call and press the model for words it has already declined to supply.
+  const declined = new Set<string>();
+  const identity = ({ field, original, blockIds }: RepairIssue) =>
+    JSON.stringify([field, original, blockIds]);
+  const outstanding = () => plan.issues.filter((issue) => !declined.has(identity(issue)));
+  for (let attempt = 1; attempt <= MAX_REPAIR_ATTEMPTS && outstanding().length; attempt++) {
     signal.throwIfAborted();
-    const input = correctionInput(plan.issues, evidence, options.anchorId);
+    const issues = outstanding();
+    const input = correctionInput(issues, evidence, options.anchorId);
     if (!input.sources.length && input.errors.every((e) => e.key.startsWith("quote"))) break;
     const includesView = input.errors.some((e) => e.key.startsWith("view"));
     const progress = chinese
@@ -137,6 +144,10 @@ export async function repairReadingAnswer(
     }
     const values = response.cutOff ? undefined : parseCorrections(response.text);
     if (values && input.errors.every((error) => values[error.key] === null)) break;
+    for (const issue of issues) {
+      if (issue.key.startsWith("quote") && values?.[issue.key] === null)
+        declined.add(identity(issue));
+    }
     const revised = values ? plan.apply(values) : text;
     const failures = plan.failures;
     if (revised !== text) {
@@ -144,16 +155,18 @@ export async function repairReadingAnswer(
       plan = readingRepairPlan(text, evidence);
     }
     feedback = values
-      ? plan.issues.slice(0, 12).map(({ field, original }) => {
-          const rejected = [...failures].find(
-            ([issue]) => issue.field === field && issue.original === original,
-          );
-          return {
-            field,
-            problem:
-              rejected?.[1] ?? "This field still needs a correction. Return its assigned key.",
-          };
-        })
+      ? outstanding()
+          .slice(0, 12)
+          .map(({ field, original }) => {
+            const rejected = [...failures].find(
+              ([issue]) => issue.field === field && issue.original === original,
+            );
+            return {
+              field,
+              problem:
+                rejected?.[1] ?? "This field still needs a correction. Return its assigned key.",
+            };
+          })
       : "The prior answer was truncated or invalid. Return a concise JSON object with only the assigned keys.";
   }
   if (!plan.issues.length) return text;
