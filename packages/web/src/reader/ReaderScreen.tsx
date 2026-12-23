@@ -70,7 +70,7 @@ import {
 import { resolveTypography } from "../typography.js";
 import { resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { TermMarker } from "../surface/explained-terms.js";
-import type { PreviewState, RulePreviews } from "../surface/patches.js";
+import type { PatchView, PreviewState, RulePreviews } from "../surface/patches.js";
 import { ViewSession } from "./views/session.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
 import {
@@ -162,6 +162,9 @@ interface NativeWheelGestureState {
 }
 
 type LoadState = "loading" | "ready" | "notFound" | "failed";
+
+/** A new map would display the chapter again and drop an open preview, although nothing changed. */
+const NO_INSERTIONS: PatchView["streaming"] = new Map();
 
 export function ReaderScreen({
   app,
@@ -528,19 +531,18 @@ export function ReaderScreen({
     }),
     [],
   );
-  const streaming = useMemo(
-    () =>
-      new Map(
-        tracker
-          .runningOn(readOnly ? undefined : session.versionId)
-          .flatMap((operation) =>
-            operation.insertion
-              ? [[`${PROVISIONAL_PREFIX}${operation.id}`, operation.insertion] as const]
-              : [],
-          ),
-      ),
-    [tracker, session, readOnly, operationRevision],
-  );
+  // Operation changes are shown at a limited rate, so a commit can reach the layer first. Reading
+  // both in one render keeps the operation's end from displaying the chapter a second time.
+  const streaming = useMemo(() => {
+    const insertions = tracker
+      .runningOn(readOnly ? undefined : session.versionId)
+      .flatMap((operation) =>
+        operation.insertion
+          ? [[`${PROVISIONAL_PREFIX}${operation.id}`, operation.insertion] as const]
+          : [],
+      );
+    return insertions.length > 0 ? new Map(insertions) : NO_INSERTIONS;
+  }, [tracker, session, readOnly, revision, operationRevision]);
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
     [sourceId, source?.id, document_?.source.language, t],
