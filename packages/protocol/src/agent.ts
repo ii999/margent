@@ -33,6 +33,7 @@ export type ModelChoice = Static<typeof ModelChoice>;
 export const ProviderStatus = Type.Object({
   id: ProviderId,
   name: Type.String(),
+  subscription: Type.Optional(Type.Boolean()),
   /** Whether the shell has handed the service a credential for the provider. */
   hasCredential: Type.Boolean(),
   /** Whether the reader has agreed to the notice about content sent to the provider. */

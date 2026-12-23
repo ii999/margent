@@ -252,8 +252,17 @@ struct ModelsSettingsTab: View {
     }
 
     private var selectedModelTag: String {
-        guard let chosen = store.agent?.chosen else { return Self.defaultModelTag }
+        guard let agent = store.agent, let chosen = agent.chosen,
+              agent.models.contains(where: { $0.choice == chosen }) else { return Self.defaultModelTag }
         return "\(chosen.provider)/\(chosen.id)"
+    }
+
+    private func modelLabel(_ choice: ModelChoiceDTO, in agent: AgentStatusDTO, name: String? = nil) -> String {
+        let provider = agent.providers.first { $0.id == choice.provider }
+        let source = provider?.name ?? choice.provider
+        let model = name ?? agent.models.first { $0.choice == choice }?.name ?? choice.id
+        if provider?.subscription == true { return Localized.string("subscription.planModel", source, model) }
+        return "\(source) — \(model)"
     }
 
     var body: some View {
@@ -275,21 +284,19 @@ struct ModelsSettingsTab: View {
                                 }
                             }
                         )) {
-                            Text(verbatim: Localized.string("settings.models.defaultOption"))
+                            Text(verbatim: (selectedModelTag == Self.defaultModelTag ? agent.model : nil).map {
+                                Localized.string("subscription.automatic", modelLabel($0, in: agent))
+                            } ?? Localized.string("settings.models.defaultOption"))
                                 .tag(Self.defaultModelTag)
                             ForEach(agent.models, id: \.uniqueID) { model in
-                                let providerName = agent.providers.first(where: { $0.id == model.provider })?.name
-                                    ?? model.provider
-                                Text(verbatim: "\(providerName) — \(model.name)")
+                                Text(verbatim: modelLabel(model.choice, in: agent, name: model.name))
                                     .tag(model.uniqueID)
                             }
                         }
 
-                        if let chosen = agent.chosen,
-                           !agent.models.contains(where: { $0.provider == chosen.provider && $0.id == chosen.id })
-                        {
+                        if let chosen = agent.chosen, selectedModelTag == Self.defaultModelTag {
                             Label(
-                                Localized.string("settings.models.chosenUnavailable", chosen.id),
+                                Localized.string("settings.models.chosenUnavailable", modelLabel(chosen, in: agent)),
                                 systemImage: "exclamationmark.triangle"
                             )
                             .font(.caption)
@@ -313,6 +320,11 @@ struct ModelsSettingsTab: View {
                 }
             }
 
+            if credentials.access.ready {
+                SubscriptionSection(credentials: credentials)
+                    .disabled(credentials.access.busy || !store.serviceReady)
+            }
+
             voiceSettings
 
             Section {
@@ -333,7 +345,7 @@ struct ModelsSettingsTab: View {
                     if credentials.access.migrationPending {
                         credentialWarning(Localized.string("credentials.error.migration"))
                     }
-                    ForEach(credentials.providers) { provider in
+                    ForEach(credentials.providers.filter { $0.subscription != true }) { provider in
                         let hasKey = credentials.withCredential.contains(provider.id)
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -358,6 +370,23 @@ struct ModelsSettingsTab: View {
                                     .liquidGlassButton()
                                 }
                             }
+                        }
+                    }
+                    ForEach(credentials.retired) { provider in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: provider.name)
+                                    .font(.body.weight(.medium))
+                                Text(verbatim: Localized.string("credentials.retired"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            Button(Localized.string("credentials.remove")) {
+                                credentials.remove(provider)
+                            }
+                            .liquidGlassButton()
                         }
                     }
                 }

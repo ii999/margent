@@ -183,6 +183,9 @@ internal sealed class WindowsStrings
         ? "尚未添加自定义端点。可接入 DeepSeek、OpenRouter、硅基流动，或本机运行的 Ollama / LM Studio。"
         : "No custom endpoints added yet. Connect DeepSeek, OpenRouter, or local Ollama / LM Studio.";
     public string HasApiKey => IsChinese ? "已添加 API 密钥" : "API key saved";
+    public string RetiredProvider => IsChinese
+        ? "Margent 已不再支持此提供商，你可以移除已保存的密钥。"
+        : "Margent no longer offers this provider. You can remove its saved key.";
     public string NoApiKey => IsChinese ? "未配置密钥" : "No API key";
     public string EndpointNeedsConsent => IsChinese ? "需确认发送地址授权" : "Address consent required";
     public string AddKeyButton => IsChinese ? "添加密钥" : "Add key";
@@ -226,6 +229,18 @@ internal sealed class WindowsStrings
     public string DeleteEndpointButton => IsChinese ? "删除端点" : "Delete endpoint";
     public string SaveEndpointButton => IsChinese ? "保存端点" : "Save endpoint";
     public string AgreeAndSaveEndpointButton => IsChinese ? "同意并保存端点" : "Agree & save endpoint";
+
+    public string ProviderRiskTitle => IsChinese ? "使用风险" : "Usage risk";
+    public string? ProviderRisk(string providerId) => providerId switch
+    {
+        "kimi-coding" => IsChinese
+            ? "Kimi Code 仅限个人交互使用，自动扫描或批量改写可能导致账户受限。"
+            : "Kimi Code is for personal, interactive use only. Automatic scans and batch rewrites may lead to usage restrictions.",
+        "opencode-go" => IsChinese
+            ? "OpenCode Go 面向编程助手。使用它处理阅读任务时，请求可能受到限制或被拒绝。"
+            : "OpenCode Go is designed for coding agents. Reading requests from Margent may be limited or rejected.",
+        _ => null,
+    };
 
     public string NoticeTitle(string target) =>
         IsChinese ? $"向 {target} 发送阅读内容的隐私说明" : $"Sending reading content to {target}";

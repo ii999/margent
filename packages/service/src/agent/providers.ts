@@ -1,11 +1,13 @@
 // The model providers the product offers, and the model each one uses unless the reader chooses
 // another.
 //
-// Every offered provider authenticates with a plain API key. Providers that need a cloud account's
-// configuration, and pi's sign-in with a personal subscription, are not offered; docs/directions.md
-// records why.
+// Subscription providers are added by shells that support interactive sign-in.
+
+import type { Provider } from "@earendil-works/pi-ai";
 
 export interface OfferedProvider {
+  readonly subscription?: Provider;
+  readonly name?: string;
   /** The provider's ID in pi's catalog, or the ID of an endpoint the reader added. */
   readonly id: string;
   /** The model operations use when the reader has chosen none of this provider's models. */
@@ -51,7 +53,8 @@ export const OFFERED_PROVIDERS: readonly OfferedProvider[] = [
   { id: "mistral", defaultModel: "mistral-medium-latest" },
   { id: "deepseek", defaultModel: "deepseek-v4-pro" },
   { id: "moonshotai", defaultModel: "kimi-k3.1-pro" },
-  { id: "zai", defaultModel: "glm-5.3" },
   { id: "groq", defaultModel: "openai/gpt-oss-120b" },
   { id: "openrouter", defaultModel: "~anthropic/claude-sonnet-latest" },
+  { id: "kimi-coding", defaultModel: "k3.1-pro" },
+  { id: "opencode-go", defaultModel: "minimax-m3" },
 ];

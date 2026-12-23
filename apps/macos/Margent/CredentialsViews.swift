@@ -11,7 +11,17 @@ final class CredentialsModel {
 
     var providers: [ModelProvider] = []
     let access = DesktopCredentials.shared
+    let login = SubscriptionLogin.shared
     var withCredential: Set<String> { access.accounts }
+    /// Saved keys of providers that this version no longer offers. The reader can only remove them.
+    var retired: [ModelProvider] {
+        guard !providers.isEmpty else { return [] }
+        let offered = Set(providers.map(\.id))
+        return withCredential
+            .filter { !offered.contains($0) && !$0.hasPrefix("endpoint-") }
+            .sorted()
+            .map { ModelProvider(id: $0, name: $0 == "zai" ? "Z.AI" : $0, subscription: nil) }
+    }
     var agreed: Set<String> = DesktopCredentials.agreed
     var endpoints: [ModelEndpoint] = ModelEndpoints.all()
     var agreedEndpoints: Set<String> = ModelEndpoints.agreed()
@@ -37,7 +47,11 @@ final class CredentialsModel {
         } else if let endpoint = endpoints.first(where: { $0.id == provider }) {
             editing = EndpointDraft(endpoint: endpoint)
         } else if let match = providers.first(where: { $0.id == provider }) {
-            adding = match
+            if match.subscription == true {
+                login.show(match)
+            } else {
+                adding = match
+            }
         }
     }
 
@@ -142,6 +156,9 @@ struct AddCredentialView: View {
             onConfirm: { onAdd(trimmedKey) },
             onCancel: onCancel
         ) {
+            if let risk = ProviderRiskNotice(providerID: provider.id) {
+                Section { risk }
+            }
             if needsAgreement {
                 Section {
                     Text(verbatim: Localized.string("notice.body", provider.name, provider.name))

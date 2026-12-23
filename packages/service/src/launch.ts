@@ -17,8 +17,11 @@ import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Endpoint, EndpointModel } from "./agent/providers.js";
 import { DiagnosticError } from "./diagnostics.js";
+import { subscriptionCommand, type SubscriptionCommand } from "./agent/subscription-login.js";
+import { MAX_SUBSCRIPTION_LENGTH } from "./agent/subscriptions.js";
 
 export interface LaunchConfig {
+  readonly subscriptionDevice?: string;
   readonly mobileKeychain?: boolean;
   readonly mobileIdentity?: { key: string; cert: string };
   readonly stableIPv6?: string[];
@@ -72,9 +75,8 @@ export class LaunchConfigError extends DiagnosticError {
 /**
  * A message the shell writes on standard input after the launch configuration.
  *
- * `credentials` replaces the model credentials the service holds: an API key for each provider
- * that has one, the providers whose notice the reader agreed to, and the OpenAI-compatible
- * endpoints the reader added.
+ * The shell replaces the service's API keys and subscription accounts together with
+ * the providers whose notices the reader accepted and the endpoints the reader added.
  */
 export interface CredentialsMessage {
   readonly type: "credentials";
@@ -91,6 +93,7 @@ interface IdentityMessage {
 }
 export type ShellMessage =
   | CredentialsMessage
+  | SubscriptionCommand
   | IdentityMessage
   | { type: "networkAddresses"; stableIPv6: string[]; privateAddresses?: string[] };
 
@@ -215,6 +218,11 @@ export function parseShellMessage(line: string): ShellMessage {
     throw new LaunchConfigError("A message from the shell is not a JSON object.");
   }
   const { type, credentials, agreed, endpoints } = value as Record<string, unknown>;
+  if (type === "subscription") {
+    const command = subscriptionCommand(value as Record<string, unknown>);
+    if (command) return command;
+    throw new LaunchConfigError("Invalid sign-in message.");
+  }
   if (type === "mobileIdentity" && "id" in value && typeof value.id === "string") {
     const identity = "identity" in value ? value.identity : null;
     if (identity == null) return { type, id: value.id, identity: undefined };
@@ -259,9 +267,10 @@ export function parseShellMessage(line: string): ShellMessage {
     if (!PROVIDER_PATTERN.test(provider)) {
       throw new LaunchConfigError("The credentials message names a provider with an invalid ID.");
     }
-    if (typeof key !== "string" || key === "" || key.length > MAX_KEY_LENGTH) {
+    const limit = provider.startsWith("plan-") ? MAX_SUBSCRIPTION_LENGTH : MAX_KEY_LENGTH;
+    if (typeof key !== "string" || key === "" || key.length > limit) {
       throw new LaunchConfigError(
-        `The credential for ${provider} must be a string of 1 to ${String(MAX_KEY_LENGTH)} characters.`,
+        `The credential for ${provider} must be a string of 1 to ${String(limit)} characters.`,
       );
     }
     keys[provider] = key;
@@ -461,8 +470,22 @@ export function parseLaunchConfig(line: string): LaunchConfig {
   if (typeof value !== "object" || value === null) {
     throw new LaunchConfigError("The launch configuration is not a JSON object.");
   }
-  const { secret, webRoot, dataFolder, port, version, mobileIdentity, stableIPv6 } =
-    value as Record<string, unknown>;
+  const {
+    secret,
+    webRoot,
+    dataFolder,
+    port,
+    version,
+    mobileIdentity,
+    stableIPv6,
+    subscriptionDevice,
+  } = value as Record<string, unknown>;
+  if (
+    subscriptionDevice !== undefined &&
+    (typeof subscriptionDevice !== "string" ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu.test(subscriptionDevice))
+  )
+    throw new LaunchConfigError("Invalid desktop sign-in identifier.");
   if (typeof secret !== "string" || !SECRET_PATTERN.test(secret)) {
     throw new LaunchConfigError(
       "The launch configuration needs `secret`: 64 lowercase hexadecimal digits.",
@@ -491,6 +514,7 @@ export function parseLaunchConfig(line: string): LaunchConfig {
     secret,
     webRoot,
     dataFolder,
+    ...(subscriptionDevice ? { subscriptionDevice } : {}),
     ...("mobileKeychain" in value && value.mobileKeychain === true ? { mobileKeychain: true } : {}),
     ...(typeof mobileIdentity === "object" &&
     mobileIdentity !== null &&

@@ -95,16 +95,31 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
   const names = agreed.map((provider) => provider.name).join(", ");
   const noticeProvider = names === "" ? t("settings.privacy.anyProvider") : names;
   const effective = status?.model;
+  const modelLabel = (model: { provider: string; id: string; name?: string }) => {
+    const provider = status?.providers.find((p) => p.id === model.provider);
+    const name = model.name ?? model.id;
+    return provider?.subscription
+      ? t("settings.agent.planModel", { provider: provider.name, model: name })
+      : `${provider?.name ?? model.provider} · ${name}`;
+  };
   const effectiveName =
     effective === null || effective === undefined
       ? undefined
-      : (status?.models.find(
-          (model) => model.provider === effective.provider && model.id === effective.id,
-        )?.name ?? effective.id);
+      : modelLabel(
+          status?.models.find(
+            (model) => model.provider === effective.provider && model.id === effective.id,
+          ) ?? effective,
+        );
+  const saved = status?.chosen;
   const chosen =
-    status?.chosen === null || status?.chosen === undefined
-      ? ""
-      : `${status.chosen.provider}/${status.chosen.id}`;
+    saved &&
+    status.models.some((model) => model.provider === saved.provider && model.id === saved.id)
+      ? `${saved.provider}/${saved.id}`
+      : "";
+  const automatic =
+    chosen === "" && effectiveName
+      ? t("settings.agent.defaultModel", { model: effectiveName })
+      : t("settings.agent.automatic");
 
   return (
     <>
@@ -159,11 +174,15 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                         )}
                       >
                         {t(
-                          provider.hasCredential
-                            ? "settings.agent.hasKey"
-                            : needsConsent
-                              ? "settings.agent.endpointUnagreed"
-                              : "settings.agent.noKey",
+                          provider.subscription
+                            ? provider.hasCredential
+                              ? "settings.agent.signedIn"
+                              : "settings.agent.signedOut"
+                            : provider.hasCredential
+                              ? "settings.agent.hasKey"
+                              : needsConsent
+                                ? "settings.agent.endpointUnagreed"
+                                : "settings.agent.noKey",
                         )}
                       </span>
                     </span>
@@ -196,7 +215,14 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                           shell.openCredentials(provider.id);
                         }}
                       >
-                        {actionLabel(t("settings.agent.editEndpoint"), windows)}
+                        {actionLabel(
+                          t(
+                            provider.subscription
+                              ? "settings.agent.reconnect"
+                              : "settings.agent.editEndpoint",
+                          ),
+                          windows,
+                        )}
                       </Button>
                     )}
                   {shell.canOpenCredentials &&
@@ -210,7 +236,10 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                           shell.openCredentials(provider.id);
                         }}
                       >
-                        {actionLabel(t("settings.agent.add"), windows)}
+                        {actionLabel(
+                          t(provider.subscription ? "settings.agent.signIn" : "settings.agent.add"),
+                          windows,
+                        )}
                       </Button>
                     )}
                 </li>
@@ -287,14 +316,11 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                 options={[
                   {
                     value: "",
-                    label: t("settings.agent.defaultModel", { model: effectiveName ?? "" }),
+                    label: automatic,
                   },
                   ...status.models.map((model) => ({
                     value: `${model.provider}/${model.id}`,
-                    label: `${
-                      status.providers.find((provider) => provider.id === model.provider)?.name ??
-                      model.provider
-                    } · ${model.name}`,
+                    label: modelLabel(model),
                   })),
                 ]}
               />
@@ -307,17 +333,13 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                   setModel(event.target.value);
                 }}
               >
-                <option value="">
-                  {t("settings.agent.defaultModel", { model: effectiveName ?? "" })}
-                </option>
+                <option value="">{automatic}</option>
                 {status.models.map((model) => (
                   <option
                     key={`${model.provider}/${model.id}`}
                     value={`${model.provider}/${model.id}`}
                   >
-                    {status.providers.find((provider) => provider.id === model.provider)?.name ??
-                      model.provider}{" "}
-                    · {model.name}
+                    {modelLabel(model)}
                   </option>
                 ))}
               </select>

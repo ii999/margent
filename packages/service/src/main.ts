@@ -20,6 +20,8 @@ import { Listings } from "./agent/listings.js";
 import { Operations } from "./agent/operations.js";
 import { PiRuntime } from "./agent/pi.js";
 import { OFFERED_PROVIDERS } from "./agent/providers.js";
+import { SubscriptionLogin } from "./agent/subscription-login.js";
+import { subscriptionProviders } from "./agent/subscriptions.js";
 import { afterVersion, createHandlers } from "./api.js";
 import { Measurement } from "./measurement/measurement.js";
 import { Versions } from "./versions.js";
@@ -61,7 +63,13 @@ function typeScriptCompiler(): string | undefined {
 async function run(): Promise<void> {
   const channel = new ShellChannel(process.stdin);
   const config = await channel.config;
-  const credentials = new Credentials(OFFERED_PROVIDERS);
+  const plans = config.subscriptionDevice ? subscriptionProviders() : [];
+  const login = config.subscriptionDevice
+    ? new SubscriptionLogin(plans, config.subscriptionDevice, (event) => {
+        process.stdout.write(JSON.stringify(event) + "\n");
+      })
+    : undefined;
+  const credentials = new Credentials([...OFFERED_PROVIDERS, ...plans], login?.store);
   const installation = await Installation.open(config.dataFolder);
   const libraryFolder = installation.settings.library;
 
@@ -241,18 +249,26 @@ async function run(): Promise<void> {
   });
   channel.listen(
     (message) => {
+      if (message.type === "subscription") {
+        login?.receive(message);
+        return;
+      }
       if (message.type === "networkAddresses") {
         stableIPv6 = message.stableIPv6;
         privateAddresses = message.privateAddresses ?? [];
         return;
       }
       if (message.type !== "credentials") return;
-      credentials.replace({
+      const invalid = credentials.replace({
         keys: message.credentials,
         agreed: message.agreed,
         endpoints: message.endpoints,
         refused: message.refused,
       });
+      for (const id of invalid) {
+        login?.status(id, true);
+        log("An unreadable subscription requires sign-in again.");
+      }
       log(
         `credentials received for ${String(credentials.providers().length)} providers and ${String(credentials.endpoints().length)} endpoints`,
       );
@@ -279,6 +295,7 @@ async function run(): Promise<void> {
       return;
     }
     stopping = true;
+    login?.close();
     log(`shutting down: ${cause}`);
     voice?.stop();
     runtime.dispose();

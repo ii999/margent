@@ -559,7 +559,7 @@ test("the rule list's footer shows the reading session's readiness and says when
   await open(page);
   const list = await openRules(page);
   await expect(list).toContainText(
-    "No model is available, so rules are not applied. Add an API key in Settings.",
+    "No model is available, so rules are not applied. Set up a provider in Settings.",
   );
   await expect.poll(() => peer.readingWindows.length).toBeGreaterThan(0);
   peer.ruleEvent({ type: "ruleReadiness", sourceId, versionId, ready: 18, total: 20 });

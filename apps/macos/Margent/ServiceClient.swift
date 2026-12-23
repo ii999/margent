@@ -409,6 +409,7 @@ nonisolated struct ProviderStatusDTO: Codable, Equatable, Identifiable, Sendable
     }
     let id: String
     let name: String
+    let subscription: Bool?
     let hasCredential: Bool
     let agreed: Bool
     let endpoint: EndpointInfo?

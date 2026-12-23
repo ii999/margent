@@ -182,7 +182,7 @@ test("gate and budget settings call setGate and setBudget, and library shows sca
 
   peer.setScanRejection({ error: "noCredential" });
   await page.getByRole("menuitem", { name: "Scan now", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("no model provider has an API key yet");
+  await expect(page.getByRole("alert")).toContainText("Scanning requires a model");
 
   peer.setScanRejection(undefined);
   await menuButton.click();

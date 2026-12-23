@@ -129,14 +129,16 @@ internal sealed class CredentialsDialog
             root.Children.Add(SectionHeader(s.BuiltInProvidersHeader));
             var builtInCard = CardContainer();
             var builtInStack = new StackPanel();
-            for (var i = 0; i < offered.Count; i++)
+            var providers = offered.Concat(_store.GetRetiredProviders(offered)).ToArray();
+            for (var i = 0; i < providers.Length; i++)
             {
-                var provider = offered[i];
+                var provider = providers[i];
+                var retired = i >= offered.Count;
                 if (i > 0)
                 {
                     builtInStack.Children.Add(RowDivider());
                 }
-                var hasKey = _store.HasBuiltInCredential(provider.Id);
+                var hasKey = retired || _store.HasBuiltInCredential(provider.Id);
                 var row = new Grid { Padding = new Thickness(14, 10, 14, 10), ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -154,7 +156,8 @@ internal sealed class CredentialsDialog
                 info.Children.Add(titleLine);
                 info.Children.Add(new TextBlock
                 {
-                    Text = hasKey ? s.HasApiKey : s.NoApiKey,
+                    Text = retired ? s.RetiredProvider : hasKey ? s.HasApiKey : s.NoApiKey,
+                    TextWrapping = TextWrapping.Wrap,
                     FontSize = 12,
                     Opacity = hasKey ? 0.9 : 0.65,
                     Margin = new Thickness(16, 0, 0, 0),
@@ -179,7 +182,10 @@ internal sealed class CredentialsDialog
                     nextModalAction = () => ShowBuiltInKeyDialogAsync(provider);
                     dialog?.Hide();
                 };
-                actions.Children.Add(configureBtn);
+                if (!retired)
+                {
+                    actions.Children.Add(configureBtn);
+                }
 
                 if (hasKey)
                 {
@@ -373,6 +379,10 @@ internal sealed class CredentialsDialog
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
 
+        if (s.ProviderRisk(provider.Id) is { } warning)
+        {
+            body.Children.Add(BuildNoticeCard(s.ProviderRiskTitle, warning));
+        }
         if (needsAgreement)
         {
             body.Children.Add(BuildNoticeCard(s.NoticeTitle(provider.Name), s.NoticeBody(provider.Name)));

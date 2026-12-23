@@ -92,6 +92,7 @@ struct CredentialVaultCheck {
         try await pairingMigration(in: root.appending(path: "pairing"))
         try await firstPairing(in: root.appending(path: "new"))
         try await refusedPairing(in: root.appending(path: "refused"))
+        try await subscription(in: root.appending(path: "subscription"))
         print("Credential vault checks passed.")
     }
 
@@ -370,6 +371,38 @@ struct CredentialVaultCheck {
         await partial.retryPairingIfNeeded()
         _ = try await partial.mobileIdentity()
         precondition(blocked.state.withLock { $0.reads["one"] == 1 && $0.unlocks == 1 })
+    }
+
+    private static func subscription(in folder: URL) async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "agreedModelProviders")
+        defer { defaults.set(previous, forKey: "agreedModelProviders") }
+        let keychain = TestKeychain()
+        let session = DesktopCredentials(folder: folder, keychain: keychain)
+        let id = "plan-openai"
+        let version = UUID()
+        func credential(_ revision: UUID) throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "type": "oauth", "margentLogin": "fixture", "margentId": revision.uuidString, "access": String(repeating: "fixture", count: 1000),
+                "refresh": "synthetic-refresh", "expires": 2_000_000_000_000,
+            ])
+            return String(decoding: data, as: UTF8.self)
+        }
+        let first = try credential(version)
+        try await session.saveSubscription(first, for: id)
+        try await session.store("test-key", for: "openai")
+        let rotated = try credential(UUID())
+        try await session.saveSubscription(rotated, for: id, replacing: version)
+        try await expectFailure { try await session.saveSubscription(first, for: id, replacing: version) }
+        let file = try Data(contentsOf: folder.appending(path: "Credentials/model-keys"))
+        precondition(file.range(of: Data("synthetic-refresh".utf8)) == nil)
+        precondition(keychain.state.withLock { $0.unlocks == 1 })
+        let restarted = DesktopCredentials(folder: folder, keychain: keychain)
+        let handover = await restarted.handover()
+        precondition(handover.credentials[id] == rotated)
+        try await restarted.store(nil, for: id)
+        try await expectFailure { try await restarted.saveSubscription(first, for: id, replacing: version) }
+        precondition(restarted.accounts == ["openai"])
     }
 
     private static func checkCertificate(_ identity: MobileTLSIdentity, expected: P256.Signing.PublicKey) throws {

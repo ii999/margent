@@ -7,6 +7,7 @@ import os
 struct ModelProvider: Decodable, Sendable, Equatable, Identifiable {
     let id: String
     let name: String
+    let subscription: Bool?
 }
 
 /// Model settings and mobile hosting share one unlock and serialize changes to the same file.
@@ -22,6 +23,11 @@ final class DesktopCredentials {
 
     /// The longest key the service takes, in UTF-16 code units.
     static let maximumKeyLength = 4096
+    private static let maximumAccountLength = 256 * 1024
+
+    private struct AccountVersion: Decodable {
+        let margentId: UUID
+    }
 
     private let folder: URL
     private let keychain: any CredentialKeychain
@@ -37,6 +43,7 @@ final class DesktopCredentials {
     var ready: Bool { vault != nil }
     var busy: Bool { operation != nil }
     var accounts: Set<String> { vault?.accounts ?? [] }
+    var hasSubscription: Bool { accounts.contains { $0.hasPrefix("plan-") } }
     var migrationPending: Bool { vault?.migrationPending == true }
 
     static var agreed: Set<String> {
@@ -161,7 +168,8 @@ final class DesktopCredentials {
             for provider in agreed {
                 let account = stored.keyAccounts[provider] ?? provider
                 guard let key = keys[account] else { continue }
-                guard !key.isEmpty, key.utf16.count <= Self.maximumKeyLength else {
+                let limit = provider.hasPrefix("plan-") ? Self.maximumAccountLength : Self.maximumKeyLength
+                guard !key.isEmpty, key.utf16.count <= limit else {
                     Self.logger.error("A model key has an invalid length and is not used")
                     continue
                 }
@@ -180,6 +188,36 @@ final class DesktopCredentials {
         agreed.insert(provider)
         UserDefaults.standard.set(agreed.sorted(), forKey: Self.agreedKey)
         try await store(key, for: provider)
+    }
+
+    /// A refresh can finish after logout or a new sign-in. Compare the original revision
+    /// while holding the same write slot as provider edits and mobile key creation.
+    func saveSubscription(_ text: String, for provider: String, replacing revision: UUID? = nil) async throws {
+        guard provider.hasPrefix("plan-"), text.utf16.count <= Self.maximumAccountLength,
+              (try? JSONDecoder().decode(AccountVersion.self, from: Data(text.utf8))) != nil
+        else { throw CredentialError.storage }
+        await unlock()
+        guard ready else { throw error ?? .storage }
+        if let revision {
+            guard let previous = try vault?.keys()[provider],
+                  try JSONDecoder().decode(AccountVersion.self, from: Data(previous.utf8)).margentId == revision
+            else { throw CredentialError.storage }
+        }
+        var failure: CredentialError?
+        let write = Task {
+            defer { operation = nil }
+            do throws(CredentialError) {
+                if revision == nil {
+                    try await add(text, for: provider)
+                } else {
+                    try await store(text, for: provider)
+                }
+            } catch { failure = error }
+        }
+        operation = write
+        await write.value
+        if let failure { throw failure }
+        if revision == nil { NotificationCenter.default.post(name: Self.didChange, object: nil) }
     }
 
     func store(_ key: String?, for account: String) async throws(CredentialError) {
