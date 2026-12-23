@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Observable Keychain & endpoint state owned by `SettingsWindow` on the Models & Credentials tab.
+/// Observable provider and endpoint state on the Models & Credentials tab.
 ///
-/// Keychain secrets never leave `ModelCredentials` except over `ServiceProcess`'s standard input
+/// Saved keys never leave `DesktopCredentials` except over `ServiceProcess`'s standard input
 /// pipe; neither `WKWebView` nor `ServiceClient` HTTP requests ever receive an API key.
 @Observable
 final class CredentialsModel {
@@ -10,22 +10,27 @@ final class CredentialsModel {
     static let newEndpoint = "endpoint"
 
     var providers: [ModelProvider] = []
-    var withCredential: Set<String> = ModelCredentials.providersWithCredential()
-    var agreed: Set<String> = ModelCredentials.agreed
+    let access = DesktopCredentials.shared
+    var withCredential: Set<String> { access.accounts }
+    var agreed: Set<String> = DesktopCredentials.agreed
     var endpoints: [ModelEndpoint] = ModelEndpoints.all()
     var agreedEndpoints: Set<String> = ModelEndpoints.agreed()
-    var adding: ModelProvider?
-    var editing: EndpointDraft?
+    var adding: ModelProvider? {
+        didSet { error = nil }
+    }
+    var editing: EndpointDraft? {
+        didSet { error = nil }
+    }
     var error: String?
 
     func refresh() {
-        withCredential = ModelCredentials.providersWithCredential()
-        agreed = ModelCredentials.agreed
+        agreed = DesktopCredentials.agreed
         endpoints = ModelEndpoints.all()
         agreedEndpoints = ModelEndpoints.agreed()
     }
 
     func openForm(for provider: String) {
+        guard access.ready else { return }
         refresh()
         if provider == Self.newEndpoint {
             editing = EndpointDraft(endpoint: nil)
@@ -37,45 +42,31 @@ final class CredentialsModel {
     }
 
     func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) {
-        do {
-            try ModelEndpoints.save(endpoint, key: key, agreeing: agreeing)
-            editing = nil
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        refresh()
+        change { try await ModelEndpoints.save(endpoint, key: key, agreeing: agreeing) }
     }
 
     func remove(_ endpoint: ModelEndpoint) {
-        do {
-            try ModelEndpoints.remove(endpoint)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        refresh()
+        change { try await ModelEndpoints.remove(endpoint) }
     }
 
     func add(_ key: String, for provider: ModelProvider) {
-        do {
-            try ModelCredentials.add(key, for: provider.id)
-            adding = nil
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        refresh()
+        change { try await self.access.add(key, for: provider.id) }
     }
 
     func remove(_ provider: ModelProvider) {
-        do {
-            try ModelCredentials.remove(for: provider.id)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+        change { try await self.access.store(nil, for: provider.id) }
+    }
+
+    private func change(_ action: @escaping () async throws -> Void) {
+        access.edit {
+            do {
+                try await action()
+                self.adding = nil
+                self.editing = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
-        refresh()
     }
 }
 
@@ -134,6 +125,7 @@ struct EndpointDraft: Identifiable {
 struct AddCredentialView: View {
     let provider: ModelProvider
     let needsAgreement: Bool
+    let error: String?
     let onAdd: (String) -> Void
     let onCancel: () -> Void
     @State private var key = ""
@@ -146,7 +138,7 @@ struct AddCredentialView: View {
         SettingsSheet(
             title: Localized.string(needsAgreement ? "notice.title" : "credentials.addFor", provider.name),
             confirm: Localized.string(needsAgreement ? "notice.agree" : "credentials.add"),
-            canConfirm: !trimmedKey.isEmpty && trimmedKey.utf16.count <= ModelCredentials.maximumKeyLength,
+            canConfirm: !trimmedKey.isEmpty && trimmedKey.utf16.count <= DesktopCredentials.maximumKeyLength,
             onConfirm: { onAdd(trimmedKey) },
             onCancel: onCancel
         ) {
@@ -161,9 +153,11 @@ struct AddCredentialView: View {
                 SecureField(Localized.string("credentials.keyField"), text: $key)
                     .textFieldStyle(.roundedBorder)
             } footer: {
-                if trimmedKey.utf16.count > ModelCredentials.maximumKeyLength {
+                if trimmedKey.utf16.count > DesktopCredentials.maximumKeyLength {
                     Text(verbatim: Localized.string("credentials.invalid.keyLength"))
                         .foregroundStyle(.red)
+                } else if let error {
+                    Text(verbatim: error).foregroundStyle(.red)
                 }
             }
         }
@@ -177,6 +171,7 @@ struct AddCredentialView: View {
 struct EndpointForm: View {
     let draft: EndpointDraft
     let hasStoredKey: Bool
+    let error: String?
     let onSave: (ModelEndpoint, String?, Bool) -> Void
     let onCancel: () -> Void
 
@@ -209,7 +204,7 @@ struct EndpointForm: View {
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var keyMissing: Bool { trimmedKey.isEmpty && !hasStoredKey }
-    private var keyTooLong: Bool { trimmedKey.utf16.count > ModelCredentials.maximumKeyLength }
+    private var keyTooLong: Bool { trimmedKey.utf16.count > DesktopCredentials.maximumKeyLength }
 
     var body: some View {
         let endpoint = endpoint
@@ -242,6 +237,9 @@ struct EndpointForm: View {
                     if endpoint.isUnencryptedRemote {
                         Text(verbatim: Localized.string("endpoint.unencrypted"))
                             .foregroundStyle(.orange)
+                    }
+                    if let error {
+                        Text(verbatim: error).foregroundStyle(.red)
                     }
                 }
                 .font(.caption)

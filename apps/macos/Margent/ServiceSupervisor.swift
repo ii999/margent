@@ -29,7 +29,7 @@ final class ServiceSupervisor {
     init(onEvent: @escaping (Event) -> Void) {
         self.onEvent = onEvent
         NotificationCenter.default.addObserver(
-            forName: ModelCredentials.didChange,
+            forName: DesktopCredentials.didChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -40,11 +40,11 @@ final class ServiceSupervisor {
         }
     }
 
-    /// Hands the running service the credentials in the Keychain.
+    /// Hands the running service the credentials the reader agreed to use.
     private func sendCredentials() async {
         credentialReads += 1
         let read = credentialReads
-        let handover = await ModelCredentials.handover()
+        let handover = await DesktopCredentials.shared.handover()
         guard read == credentialReads else { return }
         current?.send(credentials: handover.credentials, agreed: handover.agreed, endpoints: handover.endpoints)
     }

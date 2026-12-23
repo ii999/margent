@@ -37,7 +37,7 @@ These decisions have several consequences for the rest of the design:
 - The desktop application exposes a service on the network. Access to it is a security boundary that needs pairing, encryption, and revocation, described under [Service and clients](architecture.md#service-and-clients).
 - Heavily designed books render poorly under the normalized model. A model built for the product has to supply what an editor framework would have provided, which [Document model](architecture.md#document-model) lists.
 - pi requires Node.js 22.19 or newer according to its README, which sets the minimum version of the bundled runtime.
-- Model credentials stay on the desktop, in the secure credential store of the platform.
+- Model credentials stay on the desktop. The macOS app encrypts them with a key in the Keychain. The Windows app uses Windows Credential Manager.
 - Starting live voice sends audio through the desktop service to the selected OpenAI or Google model. When spoken replies are enabled, the voice model can receive the reading agent's answer. Margent stores delegated requests and written answers in the book's conversations and keeps no recordings.
 - In the common case one service writes to the library, so conflicting changes from file synchronization arise only for a reader who runs the service on several desktop computers.
 - The product records model usage per operation and per document, so that cost data exists when cost and pricing are decided.

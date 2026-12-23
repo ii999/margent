@@ -540,7 +540,7 @@
   "agent.report.cancelled": "{action} was cancelled, and nothing was added.",
   "settings.agent": "Model providers",
   "settings.agent.remoteDescription": "Manage API keys in Margent on the connected computer. Your keys stay on that computer.",
-  "settings.agent.description": "Margent asks the model of a provider you have added an API key for. Keys are kept in the Keychain of this Mac and never shown here.",
+  "settings.agent.description": "Margent uses a provider you’ve added an API key for. API keys are encrypted on this Mac and never shown here.",
   "settings.agent.windowsDescription": "Margent asks the model of a provider you have added an API key for. Keys are encrypted in your Windows Credential Manager and never shown here.",
   "settings.agent.hasKey": "API key added",
   "settings.agent.noKey": "No API key",

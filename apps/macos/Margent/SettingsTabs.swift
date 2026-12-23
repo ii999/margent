@@ -321,10 +321,18 @@ struct ModelsSettingsTab: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if credentials.providers.isEmpty {
+                if let error = credentials.access.error {
+                    credentialWarning(error.localizedDescription)
+                } else if !credentials.access.ready && !credentials.providers.isEmpty {
+                    ProgressView(Localized.string("credentials.unlocking"))
+                        .controlSize(.small)
+                } else if credentials.providers.isEmpty {
                     Text(verbatim: Localized.string("credentials.serviceStarting"))
                         .foregroundStyle(.secondary)
                 } else {
+                    if credentials.access.migrationPending {
+                        credentialWarning(Localized.string("credentials.error.migration"))
+                    }
                     ForEach(credentials.providers) { provider in
                         let hasKey = credentials.withCredential.contains(provider.id)
                         HStack {
@@ -362,6 +370,7 @@ struct ModelsSettingsTab: View {
             } header: {
                 Text(verbatim: Localized.string("credentials.title"))
             }
+            .disabled(credentials.access.busy)
 
             Section {
                 Text(verbatim: Localized.string("credentials.endpoints.intro"))
@@ -412,12 +421,26 @@ struct ModelsSettingsTab: View {
             } header: {
                 Text(verbatim: Localized.string("credentials.endpoints"))
             }
+            .disabled(!credentials.access.ready || credentials.access.busy)
         }
         .formStyle(.grouped)
         .liquidGlassScrollEdge(.top)
     }
 
+    private func credentialWarning(_ message: String) -> some View {
+        HStack {
+            Text(verbatim: message)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button(Localized.string("credentials.retry")) { store.credentials.access.retry() }
+                .liquidGlassButton()
+        }
+    }
+
     private func endpointStatus(_ endpoint: ModelEndpoint, credentials: CredentialsModel) -> String {
+        guard credentials.access.ready else { return endpoint.baseUrl }
         let stateKey = !credentials.withCredential.contains(ModelEndpoints.keyAccount(for: endpoint.id))
             ? "credentials.none"
             : credentials.agreedEndpoints.contains(endpoint.id)
