@@ -111,6 +111,25 @@ describe("operations after a reconnection", () => {
     ]);
   });
 
+  it("keeps the completed views of a running note until the replay sends its text again", () => {
+    const tracker = new OperationTracker(sourceId);
+    const view = { type: "checklist" as const, title: "Steps", items: ["Read"] };
+    const views = [{ offset: 0, block: { type: "readingView" as const, id: "op-1.view-0", view } }];
+    tracker.receive(started("op-1", "t-1", "insertBlocks"));
+    tracker.receive({
+      type: "operationOutput",
+      operationId: "op-1",
+      sourceId,
+      offset: 0,
+      text: "```margent\n{}\n```\n",
+      views,
+    });
+    tracker.receive(resubscribed);
+    tracker.receive(started("op-1", "t-1", "insertBlocks"));
+
+    expect(tracker.running[0]?.views).toEqual(views);
+  });
+
   it("shows the kept result of this window's popover that ended while disconnected", async () => {
     const tracker = new OperationTracker(sourceId);
     const transactionId = await startOwn(tracker);

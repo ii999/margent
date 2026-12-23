@@ -55,18 +55,25 @@ async function run({ code, parameters }: Experiment): Promise<ExecutionResult> {
     );
     if (setup.error) return { kind: "unavailable", text: "" };
     const result = scope.manage(context.evalCode(code, "example.js", options));
-    const output = result.error
-      ? result
-      : scope.manage(context.callFunction(setup.value, context.undefined, result.value));
-    const text = context.getString(output.error ?? output.value);
+    // What the example printed before it failed shows how far it came.
+    const output = scope.manage(
+      context.callFunction(
+        setup.value,
+        context.undefined,
+        result.error ? context.undefined : result.value,
+      ),
+    );
+    const failure = result.error ?? output.error;
+    const reason = failure ? context.getString(failure) : "";
+    const text = (output.error ? "" : context.getString(output.value)) + reason;
     if (
       expired ||
       text.length > OUTPUT_LIMIT ||
-      (output.error && /out of memory|Output limit reached/iu.test(text))
+      /out of memory|Output limit reached/iu.test(reason)
     ) {
       return { kind: "limit", text: "" };
     }
-    return { kind: output.error ? "error" : "success", text: text.trimEnd() };
+    return { kind: failure ? "error" : "success", text: text.trimEnd() };
   });
 }
 
