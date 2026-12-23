@@ -16,6 +16,7 @@ import {
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { call } from "../api.js";
 import type { Connection } from "../connection.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
@@ -54,7 +55,7 @@ export function useModelAvailable(connection: Connection): boolean | undefined {
         },
       );
     };
-    load();
+    if (!connection.offline) load();
     const unlisten = connection.onMessage((message) => {
       if (message.type === "agentChanged" || message.type === "hello") load();
     });
@@ -119,6 +120,7 @@ function RuleForm({
   const [wording, setWording] = useState("");
   const [scope, setScope] = useState<"chapter" | "document">("chapter");
   const [busy, setBusy] = useState(false);
+  const offline = useOffline();
   const [error, setError] = useState<string>();
   const parameters = ((): RuleParameters | undefined => {
     switch (kind) {
@@ -144,7 +146,7 @@ function RuleForm({
       className="rule-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (parameters === undefined) return;
+        if (offline || parameters === undefined) return;
         setBusy(true);
         setError(undefined);
         onSubmit(parameters, wording.trim(), scope).then(
@@ -363,7 +365,7 @@ function RuleForm({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy || parameters === undefined}>
+        <Button type="submit" size="sm" disabled={busy || offline || parameters === undefined}>
           {submitLabel}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
@@ -500,12 +502,14 @@ function WordingEditor({
   const t = useT();
   const [wording, setWording] = useState(rule.wording);
   const [busy, setBusy] = useState(false);
+  const offline = useOffline();
   const [error, setError] = useState<string>();
   return (
     <form
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
+        if (offline) return;
         setBusy(true);
         setError(undefined);
         onSave(rule, wording.trim()).then(
@@ -526,7 +530,7 @@ function WordingEditor({
           {error}
         </p>
       )}
-      <Button type="submit" className="justify-self-start" disabled={busy}>
+      <Button type="submit" className="justify-self-start" disabled={busy || offline}>
         {t("rules.saveWording")}
       </Button>
     </form>
@@ -837,6 +841,7 @@ export function DeleteRuleDialog({
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const offline = useOffline();
   const [error, setError] = useState<string>();
   const count = rule === undefined ? 0 : revertedBlocks(rule.id, layer).size;
   let body: ReactNode = null;
@@ -852,7 +857,7 @@ export function DeleteRuleDialog({
         <div className="flex gap-2">
           <Button
             variant="destructive"
-            disabled={busy}
+            disabled={busy || offline}
             onClick={() => {
               setBusy(true);
               setError(undefined);

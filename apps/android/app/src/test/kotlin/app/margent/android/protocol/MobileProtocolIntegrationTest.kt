@@ -62,6 +62,7 @@ class MobileProtocolIntegrationTest {
         import { networkInterfaces, tmpdir } from "node:os";
         import { join } from "node:path";
         import { createInterface } from "node:readline";
+        import { createRequire } from "node:module";
 
         const dir = mkdtempSync(join(tmpdir(), "margent-android-test-"));
         const secret = randomBytes(32).toString("hex");
@@ -133,8 +134,8 @@ class MobileProtocolIntegrationTest {
           loopbackPort = await listening;
         }
 
-        async function admin(path, method = "GET", body) {
-          const res = await fetch("http://127.0.0.1:" + loopbackPort + path, {
+        async function admin(path, method = "GET", body, port = loopbackPort) {
+          const res = await fetch("http://127.0.0.1:" + port + path, {
             method,
             headers: {
               Cookie: "margent_secret=" + secret,
@@ -150,7 +151,26 @@ class MobileProtocolIntegrationTest {
         const status = await admin("/api/mobile");
         const addresses = status.body?.addresses ?? [];
         const ipv4 = addresses.find((a) => !a.includes(":"));
-        const ipv6 = addresses.find((a) => a.includes(":"));
+        // A VPN can advertise a local IPv6 address without routing connections back to it.
+        // Use the service transport's address provider to exercise IPv6 on every test host.
+        let ipv6;
+        async function ipv6Code(port) {
+          const root = join(process.cwd(), "packages/service");
+          const require = createRequire(join(root, "package.json"));
+          const outfile = join(dir, "transport.cjs");
+          await require("esbuild").build({
+            entryPoints: [join(root, "src/transport.ts")], outfile,
+            bundle: true, platform: "node", format: "cjs", target: "node22.19"
+          });
+          const dataFolder = mkdtempSync(join(dir, "ipv6-"));
+          ipv6 = await require(outfile).startTransport({
+            secret, webRoot: join(process.cwd(), "packages/web/dist"), log: console.error, handlers: () => ({}),
+            mobile: { dataFolder, identity: primaryId, addresses: async () => ["::1"] },
+          });
+          const result = await admin("/api/mobile", "PUT", {address:"::1", port}, ipv6.port);
+          if (result.status !== 204) throw new Error("The IPv6 loopback listener did not start.");
+          return admin("/api/mobile/code", "POST", undefined, ipv6.port);
+        }
         if (!ipv4) throw new Error("No non-loopback IPv4 address available for mobile service test");
 
         let altRequests = 0;
@@ -181,7 +201,6 @@ class MobileProtocolIntegrationTest {
           ready: true,
           pin: primaryId.pin,
           ipv4,
-          ipv6: ipv6 ?? "",
           altPort,
           redirectPort,
           incompatPort,
@@ -192,6 +211,9 @@ class MobileProtocolIntegrationTest {
           try {
             if (cmd.op === "enable") {
               const res = await admin("/api/mobile", "PUT", { address: cmd.address, port: cmd.port });
+              process.stdout.write(JSON.stringify({ ok: true, res }) + "\n");
+            } else if (cmd.op === "ipv6Code") {
+              const res = await ipv6Code(cmd.port);
               process.stdout.write(JSON.stringify({ ok: true, res }) + "\n");
             } else if (cmd.op === "tunnel") {
               const res = await admin("/api/mobile", "PUT", {
@@ -222,6 +244,12 @@ class MobileProtocolIntegrationTest {
             } else if (cmd.op === "reissue") {
               const renewed = makeIdentity(primaryId.key);
               await startService(renewed);
+              // The loopback listener can be ready before the saved mobile endpoint has rebound.
+              const deadline = Date.now() + 5000;
+              while (!(await admin("/api/mobile")).body?.online) {
+                if (Date.now() >= deadline) throw new Error("Mobile listener did not restart.");
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
               process.stdout.write(JSON.stringify({ ok: true, pin: renewed.pin }) + "\n");
             } else if (cmd.op === "altCount") {
               process.stdout.write(JSON.stringify({ ok: true, count: altRequests }) + "\n");
@@ -229,6 +257,7 @@ class MobileProtocolIntegrationTest {
               altServer.close();
               redirectServer.close();
               incompatServer.close();
+              await ipv6?.close();
               await stopService();
               rmSync(dir, { recursive: true, force: true });
               process.exit(0);
@@ -350,7 +379,6 @@ class MobileProtocolIntegrationTest {
       val init = harness.readLineJson()
       val pin = init["pin"]!!.jsonPrimitive.content
       val ipv4 = init["ipv4"]!!.jsonPrimitive.content
-      val ipv6 = init["ipv6"]!!.jsonPrimitive.content
       val altPort = init["altPort"]!!.jsonPrimitive.int
       val redirectPort = init["redirectPort"]!!.jsonPrimitive.int
       val incompatPort = init["incompatPort"]!!.jsonPrimitive.int
@@ -500,28 +528,25 @@ class MobileProtocolIntegrationTest {
           conn2.invalidate()
         }
 
-        // 11. Bracketed IPv6 endpoint pairing and session check (when an IPv6 address is assigned).
-        if (ipv6.isNotEmpty()) {
-          val ipv6Port = freePort()
-          val enableV6 = harness.command("""{"op":"enable","address":"$ipv6","port":$ipv6Port}""")
-          assertTrue(enableV6["res"]!!.jsonObject["status"]!!.jsonPrimitive.int in listOf(200, 204))
-          val v6CodeResp = harness.command("""{"op":"code"}""")
-          assertEquals(200, v6CodeResp["res"]!!.jsonObject["status"]!!.jsonPrimitive.int)
-          val v6Scan = PairingCode.decode(v6CodeResp["res"]!!.jsonObject["body"]!!.toString())
-          assertTrue(v6Scan is PairingCode.Scan.Pair)
-          val v6Code = (v6Scan as PairingCode.Scan.Pair).code
-          assertEquals("[$ipv6]", v6Code.endpoint.displayHost)
-          val v6Conn = PinnedConnection(v6Code.endpoint, v6Code.pin)
-          try {
-            val v6Pair = HostClient(v6Conn).pair(v6Code.secret, "Android IPv6", proof = null)
-            assertTrue("Expected IPv6 Paired, got $v6Pair", v6Pair is HostClient.Pairing.Paired)
-            assertEquals(
-              HostClient.Check.Ready,
-              HostClient(v6Conn).checkSession((v6Pair as HostClient.Pairing.Paired).credential),
-            )
-          } finally {
-            v6Conn.invalidate()
-          }
+        // 11. Bracketed IPv6 pairing and a session check use the same production TLS transport.
+        val code = harness.command("""{"op":"ipv6Code","port":${freePort()}}""")
+        assertTrue("Could not start the IPv6 fixture", code["ok"]?.jsonPrimitive?.content == "true")
+        val response = code["res"]!!.jsonObject
+        assertEquals(200, response["status"]!!.jsonPrimitive.int)
+        val scan = PairingCode.decode(response["body"]!!.toString())
+        assertTrue(scan is PairingCode.Scan.Pair)
+        val v6Code = (scan as PairingCode.Scan.Pair).code
+        assertEquals("[::1]", v6Code.endpoint.displayHost)
+        val v6Conn = PinnedConnection(v6Code.endpoint, v6Code.pin)
+        try {
+          val pair = HostClient(v6Conn).pair(v6Code.secret, "Android IPv6", proof = null)
+          assertTrue("IPv6 pairing failed", pair is HostClient.Pairing.Paired)
+          assertEquals(
+            HostClient.Check.Ready,
+            HostClient(v6Conn).checkSession((pair as HostClient.Pairing.Paired).credential),
+          )
+        } finally {
+          v6Conn.invalidate()
         }
       } finally {
         conn1.invalidate()

@@ -22,6 +22,7 @@ export class LayerSession {
   readonly #transport: Transport;
   readonly #sourceId: string;
   #snapshot: LayerSnapshot | undefined;
+  #saved: Pick<LayerSnapshot, "versionId" | "layer"> | undefined;
   #resyncing = false;
   #undo: Transaction[] = [];
   #redo: Transaction[] = [];
@@ -44,11 +45,22 @@ export class LayerSession {
     this.#transport = transport;
   }
 
+  get snapshot(): LayerSnapshot | undefined {
+    return this.#snapshot;
+  }
+
+  /** A local layer has no authority to advance the computer's event cursor. */
+  restore(versionId: string, layer: PatchLayer): void {
+    if (this.#snapshot !== undefined) return;
+    this.#saved = { versionId, layer };
+    this.#notify();
+  }
+
   get layer(): PatchLayer {
-    return this.#snapshot?.layer ?? emptyLayer;
+    return this.#snapshot?.layer ?? this.#saved?.layer ?? emptyLayer;
   }
   get versionId(): string | undefined {
-    return this.#snapshot?.versionId;
+    return this.#snapshot?.versionId ?? this.#saved?.versionId;
   }
   get ready(): boolean {
     return this.#snapshot !== undefined && !this.#resyncing;
@@ -85,6 +97,7 @@ export class LayerSession {
         this.error = "resynced";
       }
       this.#unconfirmed.clear();
+      this.#saved = undefined;
       this.#snapshot = message.snapshot;
       this.#resyncing = false;
       this.#notify();

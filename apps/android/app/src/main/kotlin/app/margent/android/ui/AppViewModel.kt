@@ -2,6 +2,7 @@ package app.margent.android.ui
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.margent.android.R
@@ -15,6 +16,8 @@ import app.margent.android.storage.FilePairedDesktopStore
 import app.margent.android.storage.PairedDesktop
 import app.margent.android.storage.PairedDesktopStore
 import app.margent.android.storage.ReaderPlaceStore
+import app.margent.android.storage.ReadingCache
+import kotlinx.coroutines.Dispatchers
 import app.margent.android.storage.SharedPrefsReaderPlaceStore
 import app.margent.android.storage.StorageException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,7 +177,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
       _uiState.update { it.copy(session = null) }
     }
     try {
-      desktopStore.remove(desktop.pin)
+      removeEnrollment(desktop.pin)
     } catch (_: StorageException) {
       _uiState.update { it.copy(notice = Notice.StorageFailed) }
     }
@@ -226,7 +229,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
               _uiState.value.session?.retire()
               _uiState.update { it.copy(session = null) }
             }
-            runCatching { desktopStore.remove(saved.pin) }
+            runCatching { removeEnrollment(saved.pin) }
             reloadDesktops()
           }
           is HostClient.Check.Incompatible -> {
@@ -324,11 +327,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     next.start()
   }
 
+  private fun removeEnrollment(pin: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching { ReadingCache.forget(getApplication(), pin) }.onFailure {
+        Log.w("AppViewModel", "Could not remove the forgotten computer's saved books.", it)
+      }
+    }
+    desktopStore.remove(pin)
+  }
+
   private fun handleRevoked(revoked: ReaderSession) {
     if (_uiState.value.session !== revoked) return
     val desktop = revoked.desktop
     val removed = try {
-      desktopStore.remove(desktop.pin)
+      removeEnrollment(desktop.pin)
       true
     } catch (_: StorageException) {
       false

@@ -37,6 +37,7 @@ import app.margent.android.protocol.PinnedConnection
 import app.margent.android.protocol.UpdateTarget
 import app.margent.android.storage.PairedDesktop
 import app.margent.android.storage.ReaderPlaceStore
+import app.margent.android.storage.ReadingCache
 import app.margent.android.ui.ActiveChromeSheet
 import app.margent.android.ui.MobileChromeState
 import app.margent.android.ui.MobilePreferences
@@ -48,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +130,8 @@ class ReaderSession(
   private var transport: ReaderTransport? = null
   private var webViewContext: MutableContextWrapper? = null
   private var retired = false
+  private var useSavedReader = true
+  private var readerReady = false
   private var checkJob: Job? = null
   private var startupJob: Job? = null
   private var chromeAutoHideJob: Job? = null
@@ -437,12 +441,34 @@ class ReaderSession(
     }
   }
 
-  private suspend fun checkBeforeLoad() {
+  private suspend fun CoroutineScope.checkBeforeLoad() {
+    // Run the Keystore read and the first TLS check concurrently. A slow discovery or domain
+    // connection should not delay opening a saved book.
+    val saved = if (useSavedReader && _state.value.webView == null) {
+      val cache = ReadingCache.create(appContext, desktop)
+      async(Dispatchers.IO) { cache.canRestore() }
+    } else null
     while (true) {
-      val result = reconnect()
+      val fallback = if (saved != null) launch {
+        delay(650)
+        if (saved.await() && !retired && _state.value.phase == Phase.Checking) loadWebView(cached = true)
+      } else null
+      val result = try {
+        reconnect()
+      } finally {
+        fallback?.cancel()
+      }
       if (retired) return
       if (result is HostClient.Check.Unreachable || result == HostClient.Check.IdentityChanged) {
-        if (_state.value.webView != null) return
+        if (_state.value.webView != null) {
+          if (result == HostClient.Check.IdentityChanged) applyCheck(result)
+          return
+        }
+        if (result is HostClient.Check.Unreachable && saved?.await() == true && !retired &&
+          _state.value.phase == Phase.Checking) {
+          loadWebView(cached = true)
+          return
+        }
         val phase = if (result == HostClient.Check.IdentityChanged) Phase.IdentityChanged else Phase.Unreachable
         _state.update { it.copy(phase = phase) }
         delay(RETRY_DELAY_MS)
@@ -479,7 +505,7 @@ class ReaderSession(
   }
 
   @SuppressLint("SetJavaScriptEnabled")
-  private fun loadWebView() {
+  private fun loadWebView(cached: Boolean = false) {
     if (retired) return
     if (
       !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
@@ -494,13 +520,15 @@ class ReaderSession(
       return
     }
 
-    _state.update { it.copy(phase = Phase.Loading) }
+    _state.update { it.copy(phase = Phase.Loading, streamOffline = cached) }
     ReaderTransport.installServiceWorkerLockdown()
     purgeWebViewStorage()
 
     val nextTransport = ReaderTransport(
       connection = connection,
       credential = desktop.credential,
+      cache = ReadingCache.create(appContext, desktop),
+      online = !cached,
       scope = scope,
       onRevoked = { scope.launch { revoke() } },
       onConnectionEvent = { event -> handleConnectionEvent(event) },
@@ -546,7 +574,7 @@ class ReaderSession(
       shouldSuppressSystemSelectionMenu = {
         val current = _state.value
         val reader = (current.chromeState as? MobileChromeState.Reader)?.state
-        reader != null && !reader.readOnly && !current.hasModal
+        reader != null && !reader.readOnly && !current.streamOffline && !current.hasModal
       },
     ).apply {
       layoutParams = ViewGroup.LayoutParams(
@@ -664,7 +692,8 @@ class ReaderSession(
       allowedOrigins,
       nextTransport,
     )
-    WebViewCompat.addDocumentStartJavaScript(view, bridgeScript, allowedOrigins)
+    val script = if (cached) "window.__margentOffline = true;\n$bridgeScript" else bridgeScript
+    WebViewCompat.addDocumentStartJavaScript(view, script, allowedOrigins)
 
     transport = nextTransport
     _state.update { it.copy(webView = view) }
@@ -679,26 +708,41 @@ class ReaderSession(
 
     startupJob?.cancel()
     startupJob = scope.launch {
-      delay(STARTUP_BOUND_MS)
+      delay(if (cached) 6000L else STARTUP_BOUND_MS)
       if (!retired && _state.value.phase == Phase.Loading) {
         reloadAfter(Phase.Unreachable)
       }
     }
   }
 
+  private fun revealReader() {
+    if (_state.value.phase != Phase.Loading) return
+    startupJob?.cancel()
+    _state.value.webView?.visibility = View.VISIBLE
+    _state.update { it.copy(phase = Phase.Live) }
+    lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
+  }
+
   private suspend fun handleConnectionEvent(event: String): Boolean {
     if (retired) return false
     return when (event) {
       "authorize" -> authorize()
+      "cached" -> {
+        readerReady = true
+        transport?.commitReader()
+        if (_state.value.streamOffline) revealReader()
+        true
+      }
       "live" -> {
-        startupJob?.cancel()
-        _state.value.webView?.visibility = View.VISIBLE
-        _state.update { it.copy(phase = Phase.Live, streamOffline = false) }
-        lastInsets?.let { transport?.sendSafeAreaInsets(it.top, it.right, it.bottom, it.left) }
+        transport?.online = true
+        _state.update { it.copy(streamOffline = false) }
+        revealReader()
         true
       }
       "offline" -> {
+        transport?.online = false
         _state.update { it.copy(streamOffline = true) }
+        if (readerReady) revealReader()
         true
       }
       "revoked" -> {
@@ -719,6 +763,7 @@ class ReaderSession(
     if (retired) return false
     when (result) {
       HostClient.Check.Ready -> {
+        transport?.online = true
         _state.update { it.copy(localNetworkDenied = false) }
         if (_state.value.phase != Phase.Live && _state.value.phase != Phase.Loading) {
           _state.update { it.copy(phase = Phase.Loading) }
@@ -747,6 +792,7 @@ class ReaderSession(
   }
 
   private fun reloadAfter(next: Phase) {
+    useSavedReader = _state.value.phase == Phase.Live || !_state.value.streamOffline
     tearDownWebView()
     _state.update {
       it.copy(
@@ -763,6 +809,7 @@ class ReaderSession(
   }
 
   private fun tearDownWebView() {
+    readerReady = false
     startupJob?.cancel()
     startupJob = null
     cancelReaderChromeAutoHide()

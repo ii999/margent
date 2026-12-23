@@ -13,6 +13,8 @@ import {
   type RouteResponse,
 } from "@margent/protocol";
 
+import { isOffline, OfflineError } from "./mobile-cache.js";
+
 export const clientId = crypto.randomUUID();
 
 /** A request that the service answered with an error status. */
@@ -43,6 +45,7 @@ export async function call<Name extends RouteName>(
   body: RouteBody<Name>,
   signal?: AbortSignal,
 ): Promise<RouteResponse<Name>> {
+  if (isOffline()) throw new OfflineError();
   const route = routes[name];
   const response = await fetch(pathOf(route.path, params as Record<string, string>), {
     method: route.method,

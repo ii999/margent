@@ -100,7 +100,7 @@ export function useConversationList(sourceId: string, connection: Connection) {
         if (generation.current === request) setError(true);
       }
     };
-    void refresh();
+    if (!connection.offline) void refresh();
     const events = connection.onMessage((event) => {
       if (
         (event.type === "conversationChanged" && event.sourceId === sourceId) ||
@@ -313,7 +313,7 @@ export function Conversation({
         }
       }
     };
-    void refresh();
+    if (!connection.offline) void refresh();
     const stop = connection.onMessage((event) => {
       if (missing) return;
       if (event.type === "hello") {
@@ -426,6 +426,7 @@ export function Conversation({
         preview.card}
       {!readOnly && stream && (
         <Button
+          disabled={connection.offline}
           size="sm"
           onClick={() => {
             perform(() => call("cancelConversation", { conversationId: id }, null));
@@ -462,6 +463,7 @@ export function Conversation({
           <Button
             size="sm"
             variant="ghost"
+            disabled={connection.offline}
             onClick={() => {
               setConfirm(true);
             }}
@@ -473,6 +475,7 @@ export function Conversation({
               <DialogTitle>{t("chat.delete")}</DialogTitle>
               <DialogDescription>{t("chat.confirm")}</DialogDescription>
               <Button
+                disabled={connection.offline}
                 onClick={() => {
                   perform(async () => {
                     await call("deleteConversation", { sourceId, conversationId: id }, null);

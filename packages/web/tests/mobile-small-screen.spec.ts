@@ -713,7 +713,10 @@ test("Android __margentMobileChrome bridge synchronizes state, applies --safe-ar
         systemAccent: { light: "#23684a", dark: "#75c79f" },
       },
       __margentMobile: {
-        postMessage: () => Promise.resolve(true),
+        postMessage: (event: string) =>
+          Promise.resolve(
+            event !== "authorize" || !document.documentElement.hasAttribute("data-test-offline"),
+          ),
         copyText: (text: string) => {
           copied.push(text);
         },
@@ -730,7 +733,7 @@ test("Android __margentMobileChrome bridge synchronizes state, applies --safe-ar
     });
   });
 
-  await library(context, [], { kind: "epub" });
+  const peer = await library(context, [], { kind: "epub" });
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
 
@@ -804,6 +807,22 @@ test("Android __margentMobileChrome bridge synchronizes state, applies --safe-ar
     .locator('[role="tabpanel"]')
     .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
   expect(tabPanelPaddingBottom).toBeGreaterThanOrEqual(48 + 18);
+
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-test-offline", "");
+  });
+  await peer.disconnect();
+  await expect(page.getByText("Reading offline", { exact: true })).toBeVisible();
+  await selectPassage(page, visibleBlockId, 0, 18);
+  await expect(selectionToolbar.getByRole("button")).toHaveCount(1);
+  await selectionToolbar.getByRole("button", { name: "Copy" }).click();
+  const copied = await page.evaluate(
+    () => (window as unknown as { __margentCopied: string[] }).__margentCopied,
+  );
+  expect(copied).toHaveLength(2);
+  expect(copied[1]).toBe(copied[0]);
 });
 
 test("Android library recovers from empty filters and carries the query into full text search", async ({

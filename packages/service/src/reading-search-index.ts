@@ -3,12 +3,7 @@ import { closeSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { DiagnosticError } from "./diagnostics.js";
 
-/** The same projection is used for both candidate selection and the final literal comparison. */
-export function foldSearchText(text: string): string {
-  // The round trip unifies case variants including µ/μ and ß/ẞ. Ordinary sigma also matches
-  // the word-final spelling. An expanded spelling keeps its original range in the result.
-  return text.toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
-}
+import { foldSearchText } from "@margent/protocol";
 
 export const BLOCKS_PER_GROUP = 32;
 const APPLICATION_ID = 0x4d525347;

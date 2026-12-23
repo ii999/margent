@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { GlassPill, GlassSurface } from "../components/ui/glass.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import { fixedContainingBounds, useCompactLayout } from "../lib/compact.js";
 import { shell } from "../shell.js";
@@ -127,6 +128,7 @@ export function SelectionPill({
   readonly onClearSelection: () => void;
 }) {
   const t = useT();
+  const offline = useOffline();
   const compact = useCompactLayout();
   const [moreOpen, setMoreOpen] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -135,11 +137,12 @@ export function SelectionPill({
   const activeBox = anchorBox ?? lastBoxRef.current;
 
   const showAsk = draft !== undefined;
-  const showReanchor = !showAsk && reanchoring && selection !== undefined;
+  const showReanchor = !showAsk && !offline && reanchoring && selection !== undefined;
+  const copyOnly = readOnly && offline && shell.usesAndroidChrome && selection !== undefined;
   const showSelection =
     !showAsk &&
     !reanchoring &&
-    !readOnly &&
+    (!readOnly || copyOnly) &&
     (selection !== undefined || Boolean(firstSelectionAction));
   const visible = showAsk || showReanchor || showSelection;
 
@@ -194,6 +197,7 @@ export function SelectionPill({
                 closesOnSend
                 label={t(draft.seed ? "chat.follow" : "chat.ask")}
                 placeholder={t(draft.seed ? "chat.followPlaceholder" : "chat.askPlaceholder")}
+                disabled={offline}
                 send={onSendAsk}
               />
             </div>
@@ -242,6 +246,28 @@ export function SelectionPill({
   }
 
   const selectionActions = selection === undefined ? undefined : SELECTION_ACTIONS[selection.kind];
+  const iconOnly = compact && !copyOnly;
+  const copyButton = shell.usesAndroidChrome && selection && (
+    <Button
+      variant="inset"
+      size={iconOnly ? "icon" : "sm"}
+      className={
+        iconOnly
+          ? "size-8 shrink-0 rounded-full text-ink"
+          : "h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+      }
+      aria-label={t("action.copy")}
+      title={t("action.copy")}
+      onClick={() => {
+        void shell.copyText(selection.text);
+        window.getSelection()?.removeAllRanges();
+        onClearSelection();
+      }}
+    >
+      <CopyIcon className="size-3.5" aria-hidden="true" />
+      {!iconOnly && t("action.copy")}
+    </Button>
+  );
   const hasCompactOverflow =
     selection !== undefined &&
     selectionActions !== undefined &&
@@ -277,8 +303,8 @@ export function SelectionPill({
             : "flex-wrap gap-1 p-1.5"
         }
       >
-        {firstSelectionAction}
-        {selection !== undefined && (
+        {copyOnly ? copyButton : firstSelectionAction}
+        {selection !== undefined && !copyOnly && (
           <>
             <Button
               variant="ghost"
@@ -371,22 +397,7 @@ export function SelectionPill({
                   </span>
                 </Button>
 
-                {shell.usesAndroidChrome && (
-                  <Button
-                    variant="inset"
-                    size="icon"
-                    className="size-8 shrink-0 rounded-full text-ink"
-                    aria-label={t("action.copy")}
-                    title={t("action.copy")}
-                    onClick={() => {
-                      void shell.copyText(selection.text);
-                      window.getSelection()?.removeAllRanges();
-                      onClearSelection();
-                    }}
-                  >
-                    <CopyIcon className="size-3.5" aria-hidden="true" />
-                  </Button>
-                )}
+                {copyButton}
 
                 {hasCompactOverflow && (
                   <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
@@ -476,21 +487,7 @@ export function SelectionPill({
                   </Button>
                 )}
 
-                {shell.usesAndroidChrome && (
-                  <Button
-                    variant="inset"
-                    size="sm"
-                    className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
-                    onClick={() => {
-                      void shell.copyText(selection.text);
-                      window.getSelection()?.removeAllRanges();
-                      onClearSelection();
-                    }}
-                  >
-                    <CopyIcon className="size-3.5" aria-hidden="true" />
-                    {t("action.copy")}
-                  </Button>
-                )}
+                {copyButton}
               </>
             )}
           </>

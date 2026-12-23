@@ -87,16 +87,17 @@ export function SettingsDialog({
 }) {
   const t = useT();
   const [selectedTab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
-  const iosSection = shell.usesIOSChrome && !shell.usesAndroidChrome ? section : undefined;
-  const tab = iosSection ?? selectedTab;
+  const iosSection =
+    !app.offline && shell.usesIOSChrome && !shell.usesAndroidChrome ? section : undefined;
+  const tab = app.offline ? "general" : (iosSection ?? selectedTab);
   const [settings, setSettings] = useState<ClientSettings | undefined>();
   const [typedPath, setTypedPath] = useState("");
   const shown = useRef<ClientSettings | undefined>(undefined);
   const saves = useRef({ pending: 0, queue: Promise.resolve() });
   const tabpanelRef = useRef<HTMLDivElement>(null);
-  const agent = useAgentStatus(app.connection, open);
-  const memory = useMemoryData(app.connection, open);
-  const measurement = useMeasurementData(open);
+  const agent = useAgentStatus(app.connection, open && !app.offline);
+  const memory = useMemoryData(app.connection, open && !app.offline);
+  const measurement = useMeasurementData(open && !app.offline);
 
   useEffect(() => {
     if (open) {
@@ -116,13 +117,18 @@ export function SettingsDialog({
   }, []);
   const settingsRequest = useRef(0);
   const load = useCallback(() => {
+    if (app.offline) return;
     const request = ++settingsRequest.current;
-    void call("settings", {}, null).then((value) => {
-      if (request === settingsRequest.current && saves.current.pending === 0) {
-        show(value ?? undefined);
-      }
-    });
-  }, [show]);
+    void call("settings", {}, null)
+      .then((value) => {
+        if (request === settingsRequest.current && saves.current.pending === 0) {
+          show(value ?? undefined);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!app.connection.offline) console.warn("Could not load settings", error);
+      });
+  }, [show, app.offline, app.connection]);
 
   useEffect(() => {
     load();
@@ -212,7 +218,9 @@ export function SettingsDialog({
   const language = app.preferences.language ?? "system";
   const theme = resolveTheme(app.preferences.theme);
   const windows = shell.usesWindowsChrome;
-  const tabs: SettingsTab[] = ["general", "models", "memory", "safety", "insights"];
+  const tabs: SettingsTab[] = app.offline
+    ? ["general"]
+    : ["general", "models", "memory", "safety", "insights"];
   if (windows) tabs.splice(1, 0, "phones");
   const compact = useCompactLayout();
   const typography = resolveTypography(app.preferences, shell);
@@ -274,15 +282,19 @@ export function SettingsDialog({
           <div className="grid gap-3.5">
             <DialogTitle>{t("settings.title")}</DialogTitle>
             <div className={compact && !windows ? "" : "overflow-x-auto pb-0.5"}>
-              <ResponsiveTabBar
-                ariaLabel={t("settings.tabs")}
-                value={tab}
-                onValueChange={setTab}
-                options={tabs.map((value) => {
-                  const label = t(`settings.tab.${value}`);
-                  return { value, label, selectLabel: label };
-                })}
-              />
+              {app.offline ? (
+                <p className="m-0 text-sm text-ink2">{t("connection.localSettings")}</p>
+              ) : (
+                <ResponsiveTabBar
+                  ariaLabel={t("settings.tabs")}
+                  value={tab}
+                  onValueChange={setTab}
+                  options={tabs.map((value) => {
+                    const label = t(`settings.tab.${value}`);
+                    return { value, label, selectLabel: label };
+                  })}
+                />
+              )}
             </div>
           </div>
         )}

@@ -147,6 +147,7 @@ struct IOSSettingsHome: View {
                     Text(verbatim: IOSLocalized.string("settings.computer", language: language))
                 }
                 .readerSettingsRows()
+                .disabled(session.streamOffline)
             }
             .readerSettingsList()
             .navigationTitle(Text(verbatim: IOSLocalized.string("toolbar.settings", language: language)))

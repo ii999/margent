@@ -30,8 +30,9 @@ import {
   type RefObject,
 } from "react";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
+import { readingLibrary } from "../reading-library.js";
 import { navigate, type AppContext } from "../App.js";
-import { ConnectionNotice } from "../ConnectionNotice.js";
+import { ConnectionNotice, useOffline } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import {
@@ -177,7 +178,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const load = useCallback(() => {
     const request = ++libraryRequest.current;
     setLoadFailed(false);
-    call("library", {}, null).then(
+    readingLibrary.library().then(
       (response) => {
         if (request !== libraryRequest.current) return;
         setSources(response?.sources ?? []);
@@ -273,6 +274,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           setSearch(action.query);
           break;
         case "import":
+          if (app.connection.offline) return;
           if (action.kind === "address") setDialog("address");
           else void chooseAndImport(action.kind);
           break;
@@ -296,6 +298,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           setDialog("settings");
           break;
         case "refreshLibrary":
+          if (app.connection.offline) return;
           refresh();
           break;
         case "dismissImport":
@@ -306,7 +309,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           break;
       }
     });
-  }, [chooseAndImport, refresh, runImport, setNotice, sources]);
+  }, [app.connection, chooseAndImport, refresh, runImport, setNotice, sources]);
 
   const requestRemove = useCallback(
     async (source: SourceSummary) => {
@@ -376,7 +379,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
     dialog !== undefined || details !== undefined || removing !== undefined || findOpen;
   const pullIndicator = usePullToRefresh(
     shelf,
-    android && (loaded || loadFailed) && !webDialogOpen && !refreshing,
+    android && !app.offline && (loaded || loadFailed) && !webDialogOpen && !refreshing,
     refresh,
   );
   useEffect(() => {
@@ -594,6 +597,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
                     variant="prominent"
                     size="sm"
                     className="h-9 rounded-full px-3.5 shadow-sm max-sm:size-9 max-sm:px-0"
+                    disabled={app.offline}
                     aria-label={t("import.menu")}
                   >
                     <PlusIcon className="size-4 sm:size-3.5" />
@@ -780,6 +784,9 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
             {t("library.loading")}
           </p>
         )}
+        {app.offline && loaded && sources.length === 0 && (
+          <p className="shelf-status">{t("library.offlineEmpty")}</p>
+        )}
         {loadFailed && (
           <div className="shelf-status">
             <p role="alert" className="text-warn">
@@ -795,7 +802,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           </div>
         )}
 
-        {loaded && !loadFailed && (
+        {loaded && !loadFailed && !app.offline && (
           <LibraryIntroduction
             app={app}
             empty={sources.length === 0}
@@ -845,6 +852,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
                 key={source.id}
                 source={source}
                 apple={apple}
+                offline={app.offline}
                 index={index}
                 eagerCount={EAGER_COVER_COUNT[layout][size]}
                 layout={layout}
@@ -1198,6 +1206,7 @@ function RemoveSourceDialog({
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const offline = useOffline();
   const remove = async (): Promise<void> => {
     setBusy(true);
     setFailed(false);
@@ -1236,7 +1245,7 @@ function RemoveSourceDialog({
             variant="destructive"
             className="rounded-full"
             onClick={() => void remove()}
-            disabled={busy}
+            disabled={busy || offline}
           >
             {t("library.removeConfirm")}
           </Button>
@@ -1513,6 +1522,7 @@ function truncateMenuLabel(text: string): string {
 }
 
 function SourceCard({
+  offline,
   source,
   apple,
   index,
@@ -1524,6 +1534,7 @@ function SourceCard({
 }: {
   source: SourceSummary;
   apple: boolean;
+  offline: boolean;
   index: number;
   eagerCount: number;
   layout: LibraryLayout;
@@ -1725,6 +1736,7 @@ function SourceCard({
     </div>
   );
 
+  const unavailable = offline && !readingLibrary.hasBook(source.id);
   const menuControl = shell.usesNativeChrome ? (
     <Button
       variant="ghost"
@@ -1770,6 +1782,7 @@ function SourceCard({
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem
+          disabled={unavailable}
           onSelect={() => {
             navigate({ screen: "reader", sourceId: source.id });
           }}
@@ -1779,7 +1792,7 @@ function SourceCard({
         </DropdownMenuItem>
         {canScan && (
           <DropdownMenuItem
-            disabled={scanning}
+            disabled={scanning || offline}
             onSelect={() => {
               void runScan();
             }}
@@ -1789,6 +1802,7 @@ function SourceCard({
           </DropdownMenuItem>
         )}
         <DropdownMenuItem
+          disabled={offline}
           onSelect={() => {
             void checkForUpdate(t, source).then((text) => {
               onFeedback({ kind: "status", text });
@@ -1810,6 +1824,7 @@ function SourceCard({
           </DropdownMenuCheckboxItem>
         )}
         <DropdownMenuCheckboxItem
+          disabled={offline}
           checked={source.fiction}
           onCheckedChange={() => {
             setFiction(!source.fiction);
@@ -1819,6 +1834,7 @@ function SourceCard({
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
+          disabled={offline}
           className="text-warn [&_svg]:text-warn"
           onSelect={() => {
             onRemove(source);
@@ -1832,7 +1848,7 @@ function SourceCard({
   );
 
   return (
-    <li className="min-w-0">
+    <li className={cn("min-w-0", unavailable && "opacity-55")}>
       <article
         className={
           isList
@@ -1852,14 +1868,19 @@ function SourceCard({
             <div className="min-w-0 flex-1">
               <h2 className={listStyle.title}>
                 <a
-                  href={`#/read/${source.id}`}
+                  href={unavailable ? undefined : `#/read/${source.id}`}
+                  aria-disabled={unavailable || undefined}
                   title={source.title}
                   className="source-card-link block truncate text-inherit no-underline"
                 >
                   {source.title}
                 </a>
               </h2>
-              {subtitle && <p className={listStyle.author}>{subtitle}</p>}
+              {(unavailable || subtitle) && (
+                <p className={listStyle.author}>
+                  {unavailable ? t("library.notCached") : subtitle}
+                </p>
+              )}
             </div>
             {apple && <span className="shelf-date">{dateLine}</span>}
             {menuControl}
@@ -1869,18 +1890,21 @@ function SourceCard({
             <div className="min-w-0 flex-1">
               <h2 className={gridStyle.title}>
                 <a
-                  href={`#/read/${source.id}`}
+                  href={unavailable ? undefined : `#/read/${source.id}`}
+                  aria-disabled={unavailable || undefined}
                   title={source.title}
                   className="source-card-link line-clamp-2 text-inherit no-underline"
                 >
                   {source.title}
                 </a>
               </h2>
-              {subtitle && (
+              {(unavailable || subtitle) && (
                 <p className={gridStyle.author}>
-                  {apple && !authors && !showCoverImage
-                    ? t.date(source.updatedAt ?? source.importedAt)
-                    : subtitle}
+                  {unavailable
+                    ? t("library.notCached")
+                    : apple && !authors && !showCoverImage
+                      ? t.date(source.updatedAt ?? source.importedAt)
+                      : subtitle}
                 </p>
               )}
             </div>

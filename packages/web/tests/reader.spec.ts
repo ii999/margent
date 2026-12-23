@@ -85,8 +85,13 @@ test("the mobile reader keeps the visible passage during reconnection and catche
     document.documentElement.setAttribute("data-test-offline", "");
   });
   await peer.disconnect();
-  const notice = page.getByRole("status").filter({ hasText: "Reconnecting" });
+  const notice = page.getByRole("status").filter({ hasText: "Reading offline" });
+  const chat = page.getByRole("button", { name: "Chat", exact: true });
+  await expect(chat).toBeDisabled();
   await expect(notice).toBeVisible();
+  // The notice fades while the service is still down, even as the connection retries.
+  await expect(notice).toBeHidden();
+  await expect(chat).toBeDisabled();
   await expect(passage).toBeInViewport();
   expect(await scrollTop()).toBe(position);
   expect(
@@ -99,7 +104,7 @@ test("the mobile reader keeps the visible passage during reconnection and catche
   await page.evaluate(() => {
     document.documentElement.removeAttribute("data-test-offline");
   });
-  await expect(notice).toBeHidden();
+  await expect(chat).toBeEnabled({ timeout: 10000 });
   await expect(page.getByText("Change made while disconnected", { exact: true })).toBeAttached();
   expect(await scrollTop()).toBe(position);
 });

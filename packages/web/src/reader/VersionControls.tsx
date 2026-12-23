@@ -7,6 +7,7 @@ import type { SourceSummary, VersionSummary } from "@margent/protocol";
 import { CheckCircle2Icon, HistoryIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call } from "../api.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { navigate, type VersionUpdate } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
@@ -144,14 +145,17 @@ export function EarlierVersionBar({
   versionId: string;
 }) {
   const t = useT();
-  const versions = useVersions(sourceId, versionId);
+  const offline = useOffline();
+  const versions = useVersions(sourceId, versionId, !offline);
   const version = versions?.find((entry) => entry.id === versionId);
   return (
     <GlassPill className="mx-auto max-w-[min(740px,100%)] px-3.5 py-1.5">
       <div role="status" className="flex w-full flex-wrap items-center gap-3 text-[13px] text-ink">
         <HistoryIcon className="size-4 shrink-0 text-ink2" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          {version === undefined ? "" : t("versions.earlier", { date: t.date(version.importedAt) })}
+          {version === undefined
+            ? t("versions.savedEarlier")
+            : t("versions.earlier", { date: t.date(version.importedAt) })}
         </span>
         <Button
           size="sm"

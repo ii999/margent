@@ -3,6 +3,7 @@ import type { Rule, SourceSummary } from "@margent/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { ResponsiveTabBar, type ResponsiveTabOption } from "../components/ui/preference-select.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import type { FolioTab } from "../shell.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
@@ -56,12 +57,18 @@ export function FolioDialog({
   readonly onVersionChecked: (notice: string) => void;
 }) {
   const t = useT();
+  const offline = useOffline();
   const [deletingRule, setDeletingRule] = useState<Rule>();
   const tabpanelRef = useRef<HTMLDivElement>(null);
 
   const open = tab !== undefined;
-  const activeTab = tab ?? "patches";
-  const versions = useVersions(sourceId, source?.versionId, open && source !== undefined);
+  const activeTab =
+    offline && (tab === "rules" || tab === "versions") ? "patches" : (tab ?? "patches");
+  const versions = useVersions(
+    sourceId,
+    source?.versionId,
+    open && !offline && source !== undefined,
+  );
   const ruleCount = ruleProps.session.rules?.length ?? 0;
 
   useLayoutEffect(() => {
@@ -106,11 +113,15 @@ export function FolioDialog({
           },
         ]
       : []),
-    {
-      value: "versions",
-      label: t("versions.menu"),
-      selectLabel: t("versions.menu"),
-    },
+    ...(!offline
+      ? [
+          {
+            value: "versions" as const,
+            label: t("versions.menu"),
+            selectLabel: t("versions.menu"),
+          },
+        ]
+      : []),
   ];
 
   const title = ((): string => {

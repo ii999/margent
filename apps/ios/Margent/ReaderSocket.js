@@ -1,5 +1,6 @@
 (() => {
     const bridge = window.webkit.messageHandlers.readerSocket;
+    window.__margentReadingCache = window.webkit.messageHandlers.margentReadingCache;
     let nextID = 0;
     class ReaderSocket extends EventTarget {
         id = String(++nextID);

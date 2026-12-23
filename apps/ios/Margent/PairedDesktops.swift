@@ -99,6 +99,7 @@ nonisolated enum PairedDesktops {
     }
 
     static func remove(pin: String) throws {
+        Task { await ReadingCache.forget(pin: pin) }
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

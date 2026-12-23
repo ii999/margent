@@ -14,6 +14,14 @@ The desktop advertises `_margent._tcp.local.` on the selected interface only whi
 
 If the network blocks multicast, a cached IP can still work. If the address has also changed, use a previously configured HTTPS domain or scan a new code. Client isolation can prevent direct connections even when the phone and desktop share Wi-Fi.
 
+## Offline reading
+
+Use an updated desktop and mobile app together. The first connection downloads the reader and library list. Margent saves books as you open them and downloads the five most recently added titles in the background. The current book takes priority. A book can open as soon as a chapter has been saved. An interruption leaves any missing chapters unavailable until the connection returns. A new edition replaces the saved copy once the download finishes.
+
+You can restart the phone app offline. You can browse the shelf, open saved chapters, turn pages, follow internal links, adjust appearance and search saved text, notes and pinned explanations. The phone keeps its place in each book. If the connection stays down, the library briefly shows an offline notice. In a book a small icon appears in the margin and fades. The library marks titles that still need a connection. Agent requests, annotation edits, imports, version checks and computer settings require a connected desktop.
+
+The app checks the computer in the background. After an authenticated heartbeat, it restores the connected controls, refreshes the library and annotations, and sends the latest unsynced position for each book. It keeps the current passage on screen during reconnection. Network loss alone cannot confirm revocation. If a computer removes a phone while it is offline, the cached books remain readable until the phone learns of the removal. Forgetting a computer on the phone clears its cache immediately, including unsynced positions.
+
 ## HTTPS domain setup
 
 For local access, you can connect directly to the desktop’s IP address over HTTPS. To use a domain instead, set up an HTTPS endpoint that supports WebSockets. A reverse proxy on the desktop works entirely within the LAN. You can also use a compatible tunnel or proxy for remote access.
@@ -49,7 +57,7 @@ Inspect the version before exchanging secrets. A newer QR version requires a pho
 | Authenticated but incompatible versions | HTTP 409 identifies the app to update in `update` (`phone`, `desktop`, or `both` for opposing gaps). Retain the saved enrollment, conceal the library and recheck after updating. |
 | Reader, API, images and WSS `/events` | Use `Authorization: Bearer <credential>`. Both request and upgrade must use the paired endpoint. A confirmed revocation closes the affected device’s event streams with code 4001. |
 
-Both range fields use inclusive integer bounds, for example `{"service":{"min":1,"max":1},"bridge":{"min":1,"max":1}}`. A phone performs the stable session check before loading the reader or resubscribing, including after a version change. Treat network errors as unavailability. Only a 401 from the pinned host or its revocation close code confirms loss of enrollment.
+Both range fields use inclusive integer bounds, for example `{"service":{"min":1,"max":1},"bridge":{"min":1,"max":1}}`. The phone checks the saved session before loading from a desktop or resubscribing, including after a version change. An unreachable host leaves the enrollment intact. The phone verifies a revocation close code with an HTTPS session check. Only a 401 from the pinned host confirms loss of enrollment.
 
 The authenticated session response can include `routes` with `name`, `automatic` and optional HTTPS origins `local` and `domain`. A phone stores them alongside the last verified endpoint, keyed by the desktop pin. The name is for display and never overrides a custom name. The phone tries local HTTPS, searches briefly for a matching LAN service during recovery, then tries the saved domain. Every candidate uses its own pinned connection. Only a successful session replaces the active transport. A device with the wrong key never receives a credential. A pinned revocation or incompatibility stops route selection.
 

@@ -1,6 +1,7 @@
 package app.margent.android.reader
 
 import android.net.Uri
+import android.util.Log
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -11,6 +12,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.margent.android.protocol.PinnedConnection
+import app.margent.android.storage.ReadingCache
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +49,8 @@ import okhttp3.WebSocketListener
 class ReaderTransport(
   @Volatile var connection: PinnedConnection,
   private val credential: String,
+  private val cache: ReadingCache,
+  @Volatile var online: Boolean,
   private val scope: CoroutineScope,
   private val onRevoked: () -> Unit,
   private val onConnectionEvent: suspend (String) -> Boolean,
@@ -59,6 +63,8 @@ class ReaderTransport(
 ) : WebViewCompat.WebMessageListener {
   enum class PositionWrite { NONE, PENDING, SAVED, FAILED }
 
+  @Volatile private var pendingIndex: ReadingCache.Resource? = null
+  @Volatile private var staticWriteFailed = false
   private val invalidated = AtomicBoolean(false)
   private val replyProxyRef = AtomicReference<JavaScriptReplyProxy?>(null)
   private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
@@ -94,6 +100,18 @@ class ReaderTransport(
     val method = request.method.uppercase()
     if (method != "GET" && method != "HEAD") return blockedResponse()
     val local = request.url ?: return blockedResponse()
+    if (!isLocalUri(local)) return blockedResponse()
+    val key = if (method == "GET" && local.encodedQuery == null) {
+      ReadingCache.resourceKey(local.encodedPath ?: "/")
+    } else null
+    if (key != null && (key != "web/index" || !online)) {
+      cache.resource(key)?.let { saved ->
+        if (invalidated.get()) return blockedResponse()
+        val (mime, encoding) = splitContentType(saved.headers["Content-Type"])
+        return WebResourceResponse(mime, encoding, 200, "OK", saved.headers, ByteArrayInputStream(saved.bytes))
+      }
+    }
+    if (!online || invalidated.get()) return errorResponse(503, "Offline")
     val connection = this.connection
     val remote = mapLocalToRemote(local, connection) ?: return blockedResponse()
 
@@ -133,6 +151,11 @@ class ReaderTransport(
             rewriteCsp(policy, connection.endpoint.origin)
           }
         }
+        if (key != null && response.code == 200) {
+          val resource = ReadingCache.Resource(headers, bodyBytes)
+          if (key == "web/index") pendingIndex = resource else store(key, resource)
+        }
+        if (invalidated.get()) return blockedResponse()
         val (mimeType, encoding) = splitContentType(response.header("Content-Type"))
         WebResourceResponse(
           mimeType,
@@ -147,6 +170,23 @@ class ReaderTransport(
       errorResponse(502, "Bad Gateway")
     } finally {
       activeCalls.remove(call)
+    }
+  }
+
+  /** A working previous entry point survives a partial web core download. */
+  fun commitReader() {
+    val index = pendingIndex ?: return
+    if (staticWriteFailed || invalidated.get()) return
+    pendingIndex = null
+    scope.launch(Dispatchers.IO) { store("web/index", index) }
+  }
+
+  private fun store(key: String, resource: ReadingCache.Resource) {
+    try {
+      cache.store(key, resource)
+    } catch (error: Exception) {
+      if (key.startsWith("web/")) staticWriteFailed = true
+      Log.w("ReaderTransport", "Could not save a reader resource.", error)
     }
   }
 
@@ -180,6 +220,7 @@ class ReaderTransport(
         val text = obj.stringOrNull("text")
         if (!text.isNullOrEmpty() && text.length <= MAX_BODY_BYTES) onCopyText(text)
       }
+      "cache" -> handleCache(obj, replyProxy)
       "fetch" -> handleFetch(obj, replyProxy)
       "fetchAbort" -> {
         val id = obj.stringOrNull("id") ?: return
@@ -217,8 +258,29 @@ class ReaderTransport(
     }
   }
 
+  private fun handleCache(obj: JsonObject, replyProxy: JavaScriptReplyProxy) {
+    val id = obj.stringOrNull("id") ?: return
+    val operation = obj.stringOrNull("operation") ?: return
+    val key = obj.stringOrNull("key") ?: return
+    scope.launch(Dispatchers.IO) {
+      if (invalidated.get()) return@launch
+      val response = runCatching { cache.perform(operation, key, obj.stringOrNull("value")) }
+      response.exceptionOrNull()?.let { Log.w("ReaderTransport", "Reading cache operation failed.", it) }
+      postToPage(replyProxy, buildJsonObject {
+        put("type", "cacheReply")
+        put("id", id)
+        put("ok", response.isSuccess)
+        response.getOrNull()?.let { put("value", it) }
+      })
+    }
+  }
+
   private fun handleFetch(obj: JsonObject, replyProxy: JavaScriptReplyProxy) {
     val id = obj.stringOrNull("id") ?: return
+    if (!online) {
+      postFetchError(replyProxy, id, "Reader offline.")
+      return
+    }
     val method = obj.stringOrNull("method")?.uppercase() ?: return
     val rawPath = obj.stringOrNull("path") ?: return
     val normalized = normalizeApiPath(rawPath)
@@ -331,7 +393,7 @@ class ReaderTransport(
     val rawUrl = obj.stringOrNull("url") ?: return
     val local = rawUrl.toHttpUrlOrNull()
     if (
-      local == null ||
+      !online || local == null ||
       local.scheme != "https" ||
       local.host != READER_HOST ||
       local.port != 443 ||
@@ -557,6 +619,7 @@ class ReaderTransport(
   /** Stops every request, WebSocket, and pending callback so retired sessions cannot affect state. */
   fun invalidate() {
     if (!invalidated.compareAndSet(false, true)) return
+    cache.close()
     replyProxyRef.set(null)
     for (call in activeCalls) call.cancel()
     activeCalls.clear()

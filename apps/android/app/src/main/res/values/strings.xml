@@ -79,9 +79,9 @@
     <string name="desktops_connected">Connected</string>
     <string name="desktops_offline">Offline</string>
     <string name="desktops_finding">Looking for computer</string>
-    <string name="desktops_footer">Keep Margent running. With automatic discovery on, paired devices can reconnect when you change networks.</string>
+    <string name="desktops_footer">You can read saved books offline. Reading positions sync when Margent reconnects to your computer.</string>
     <string name="desktops_forget">Forget</string>
-    <string name="desktops_forget_body">This removes “%1$s” from this device. You’ll need a new code to reconnect. You can also remove this device in Mobile settings on the computer.</string>
+    <string name="desktops_forget_body">Forgetting “%1$s” removes its saved books and any unsynced reading positions from this device. You’ll need a new code to reconnect.</string>
     <string name="desktops_forget_title">Forget this computer?</string>
     <string name="desktops_more_actions">More actions</string>
     <string name="desktops_pair">Pair a Computer</string>
@@ -143,7 +143,7 @@
     <string name="pair_problem_unreachable">Check your connection. In Margent on the computer, open Settings › Mobile and make sure access is on.</string>
     <string name="pair_scan_again">Scan a New Code</string>
 
-    <string name="reader_connecting">Connecting to “%1$s”…</string>
+    <string name="reader_connecting">Connecting to “%1$s”</string>
     <string name="reader_failed_body">The reader couldn’t start. Update Android System WebView and try again.</string>
     <string name="reader_failed_title">The reader couldn’t start</string>
     <string name="reader_identity_body">The computer at %1$s presented a different identity, so Margent stopped before sending anything. If you reinstalled Margent there, scan a new pairing code.</string>
@@ -184,7 +184,7 @@
     <string name="update_phone">Update Margent on this device. Your pairing is saved.</string>
     <string name="update_title">Update required</string>
 
-    <string name="welcome_body">Pair your computer to read here. Your books and documents stay on the computer.</string>
+    <string name="welcome_body">Pair your computer to read here. Margent saves books on this device for offline reading.</string>
     <string name="welcome_settings_title">Open Margent on your computer</string>
     <string name="welcome_settings">Go to Settings › Mobile.</string>
     <string name="welcome_code_title">Show or copy the pairing code</string>

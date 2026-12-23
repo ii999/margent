@@ -1,3 +1,4 @@
+import { isOffline } from "../mobile-cache.js";
 import type { Connection } from "../connection.js";
 
 interface Report<Request> {
@@ -46,7 +47,7 @@ export class ReportQueue<Request> {
   }
 
   async #send(report: Report<Request>): Promise<void> {
-    if (report.status !== "pending") return;
+    if (report.status !== "pending" || isOffline()) return;
     report.status = "sending";
     let attempt: number;
     do {

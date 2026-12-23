@@ -11,6 +11,7 @@
  * and an exported file is downloaded.
  */
 
+import { cacheWrite, savedPreferences } from "./mobile-cache.js";
 import type { MobileEndpoint, MobileHostStatus } from "@margent/protocol";
 
 export type Language = "en" | "zh-Hans";
@@ -311,7 +312,9 @@ interface MessageHandler {
 }
 
 export interface MobileHost {
-  postMessage(event: "authorize" | "offline" | "live" | "revoked" | "computers"): Promise<boolean>;
+  postMessage(
+    event: "authorize" | "offline" | "cached" | "live" | "revoked" | "computers",
+  ): Promise<boolean>;
   openExternal?(url: string): void;
   copyText?(text: string): void;
 }
@@ -521,6 +524,7 @@ export const shell = {
       // Keep the first page turn in sync with Android's native Appearance default.
       memoryPreferences = {
         ...(shell.usesAndroidChrome ? { pageTurnAnimation: "slide" as const } : {}),
+        ...(await savedPreferences()),
         ...seeded,
         ...memoryPreferences,
       };
@@ -534,6 +538,7 @@ export const shell = {
     const native = handler();
     if (native === undefined) {
       memoryPreferences = { ...memoryPreferences, ...preferences };
+      await cacheWrite("preferences", memoryPreferences);
       return;
     }
     await native.postMessage({ command: "setPreferences", preferences });

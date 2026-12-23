@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import WebKit
 
 /// Carries one reader's requests and its event stream to one desktop. WebKit sees only the
@@ -17,6 +18,11 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
     enum PositionWrite { case none, pending, saved, failed }
 
     var connection: PinnedConnection
+    var online: Bool
+    private let cache: ReadingCache
+    private var pendingIndex: ReadingCache.Resource?
+    private var staticWriteFailed = false
+    private static let log = Logger(subsystem: "app.margent.Margent", category: "reader-transport")
     private let credential: String
     private let onRevoked: () -> Void
     private var loads = [ObjectIdentifier: Task<Void, Never>]()
@@ -26,7 +32,9 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
     private var positionWrites = 0
     private var positionFailed = false
 
-    init(connection: PinnedConnection, credential: String, onRevoked: @escaping () -> Void) {
+    init(connection: PinnedConnection, credential: String, cache: ReadingCache, online: Bool, onRevoked: @escaping () -> Void) {
+        self.cache = cache
+        self.online = online
         self.connection = connection
         self.credential = credential
         self.onRevoked = onRevoked
@@ -65,6 +73,23 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
         request.httpMethod == "PUT" && request.url?.path().wholeMatch(of: /\/api\/sources\/[^\/]+\/position/) != nil
     }
 
+    /// Publish the new entry point only after this web core has started and its dependencies
+    /// have reached disk. An interrupted upgrade leaves the previous reader usable.
+    func commitReader() async {
+        guard !invalidated, let index = pendingIndex, !staticWriteFailed else { return }
+        pendingIndex = nil
+        await store(index, for: "web/index")
+    }
+
+    private func store(_ resource: ReadingCache.Resource, for key: String) async {
+        do {
+            try await cache.store(resource, for: key)
+        } catch {
+            if key.hasPrefix("web/") { staticWriteFailed = true }
+            Self.log.error("Saving a reader resource failed: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Requests
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -91,21 +116,28 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
             }
             upstream.httpBody = body
         }
+        let key = method == "GET" && local.query == nil ? ReadingCache.resourceKey(local.path()) : nil
         let tracksPosition = Self.isPositionWrite(upstream)
         if tracksPosition { positionWrites += 1 }
         let id = ObjectIdentifier(task)
         loads[id] = Task { [connection] in
             var succeeded = false
             defer {
+                loads[id] = nil
                 if tracksPosition, !invalidated {
                     positionWrites -= 1
                     positionFailed = !succeeded
                 }
             }
             do {
+                if let key, key != "web/index" || !online, let saved = await cache.resource(for: key) {
+                    guard !invalidated, !Task.isCancelled else { return }
+                    try Self.finish(task, local: local, status: 200, resource: saved)
+                    return
+                }
+                guard online, !Task.isCancelled, !invalidated else { throw URLError(.notConnectedToInternet) }
                 let (data, response) = try await connection.data(for: upstream)
                 guard !Task.isCancelled, !invalidated else { return }
-                loads[id] = nil
                 guard let http = response as? HTTPURLResponse, !(300..<400).contains(http.statusCode)
                 else { throw URLError(.badServerResponse) }
                 if http.statusCode == 401 {
@@ -122,18 +154,29 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
                     headers["Content-Security-Policy"] = policy.replacingOccurrences(
                         of: connection.endpoint.absoluteString, with: Self.origin.absoluteString)
                 }
-                guard let result = HTTPURLResponse(
-                    url: local, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: headers)
-                else { throw URLError(.badServerResponse) }
-                task.didReceive(result)
-                task.didReceive(data)
-                task.didFinish()
+                let resource = ReadingCache.Resource(headers: headers, data: data)
+                if let key, http.statusCode == 200 {
+                    if key == "web/index" { pendingIndex = resource }
+                    else { await store(resource, for: key) }
+                }
+                guard !invalidated, !Task.isCancelled else { return }
+                try Self.finish(task, local: local, status: http.statusCode, resource: resource)
             } catch {
                 guard !Task.isCancelled, !invalidated else { return }
-                loads[id] = nil
                 task.didFailWithError(error)
             }
         }
+    }
+
+    private static func finish(
+        _ task: any WKURLSchemeTask, local: URL, status: Int, resource: ReadingCache.Resource
+    ) throws {
+        guard let result = HTTPURLResponse(
+            url: local, statusCode: status, httpVersion: "HTTP/1.1", headerFields: resource.headers)
+        else { throw URLError(.badServerResponse) }
+        task.didReceive(result)
+        task.didReceive(resource.data)
+        task.didFinish()
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
@@ -174,13 +217,26 @@ final class ReaderTransport: NSObject, WKURLSchemeHandler, WKScriptMessageHandle
     ) {
         guard !invalidated, message.frameInfo.isMainFrame,
               let frame = message.frameInfo.request.url, Self.isLocal(frame),
-              let args = message.body as? [String: String], let id = args["id"],
-              let operation = args["operation"]
+              let args = message.body as? [String: String], let operation = args["operation"]
         else {
             reply(nil, "Invalid reader request.")
             return
         }
+        if message.name == "margentReadingCache" {
+            Task {
+                guard !invalidated else { reply(nil, "Reader closed."); return }
+                do {
+                    let value = try await cache.perform(args)
+                    reply(invalidated ? nil : value ?? NSNull(), nil)
+                } catch {
+                    reply(nil, "Could not access the reading cache.")
+                }
+            }
+            return
+        }
+        guard let id = args["id"] else { reply(nil, "Invalid reader request."); return }
         if operation == "open" {
+            guard online else { reply(nil, "Reader offline."); return }
             guard let text = args["url"], let local = URL(string: text),
                   let remote = remoteURL(local, scheme: "wss"), remote.path() == "/events"
             else {

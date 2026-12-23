@@ -56,6 +56,9 @@ import { cn } from "../lib/utils.js";
 import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
+import { mobileCache, OfflineError, reportCacheIssue } from "../mobile-cache.js";
+import { readingLibrary } from "../reading-library.js";
+import { readingPositions } from "./reading-positions.js";
 import { useReaderMemory } from "../reader-memory.js";
 import {
   margent,
@@ -130,13 +133,6 @@ import { currentSelectionBox, SelectionPill, type AnchorBox } from "./SelectionP
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
 import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
-/** The outline of the source's latest version, or of an earlier version without a position. */
-function readDocument(sourceId: string, versionId: string | undefined) {
-  return versionId === undefined
-    ? call("document", { sourceId }, null)
-    : call("versionDocument", { sourceId, versionId }, null);
-}
-
 /** How long after the last scroll the position is stored. */
 const POSITION_DELAY_MS = 400;
 /** The shortest interval between two displays of streamed text. */
@@ -184,7 +180,14 @@ export function ReaderScreen({
   onDismissUpdate: () => void;
 }) {
   const t = useT();
-  const readOnly = earlier !== undefined;
+  const { offline } = app;
+  const readOnly = earlier !== undefined || offline;
+  useEffect(() => {
+    readingLibrary.setActive(sourceId);
+    return () => {
+      readingLibrary.setActive(undefined);
+    };
+  }, [sourceId]);
   const earlierVersion = earlier?.versionId;
   const [checkNotice, setCheckNotice] = useState<string>();
   const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
@@ -253,7 +256,7 @@ export function ReaderScreen({
         : undefined,
     [sourceId, memoryVersion],
   );
-  const { value: terms } = useReaderMemory(app.connection, "history", readTerms);
+  const { value: terms } = useReaderMemory(app.connection, "history", readTerms, !offline);
   const [selectedMarker, setSelectedMarker] = useState<TermMarker>();
   const [openMarker, setOpenMarker] = useState<TermMarker>();
   const closeMarker = useCallback(() => {
@@ -594,9 +597,9 @@ export function ReaderScreen({
     });
     if (earlierVersion !== undefined) {
       // An earlier version's layer is read once; no client changes it.
-      void call("versionLayer", { sourceId, versionId: earlierVersion }, null).then(
-        (response) => {
-          if (response !== null)
+      void readingLibrary.earlierLayer(sourceId, earlierVersion).then(
+        (layer) => {
+          if (layer)
             session.receive({
               type: "layerSnapshot",
               snapshot: {
@@ -604,7 +607,7 @@ export function ReaderScreen({
                 versionId: earlierVersion,
                 epoch: "earlier",
                 sequence: 0,
-                layer: response.layer,
+                layer,
               },
             });
         },
@@ -631,6 +634,8 @@ export function ReaderScreen({
       if (message.type === "hello" && view !== undefined) callbacks.current.reportView(view);
     });
     void rules.load();
+    if (app.connection.mobileHost && readingView.current)
+      callbacks.current.reportView(readingView.current);
     return () => {
       unsubscribe();
       unlisten();
@@ -712,9 +717,11 @@ export function ReaderScreen({
     }
     window.clearTimeout(waiting.timer);
     pending.current = undefined;
-    await call("setPosition", { sourceId }, { versionId, position: waiting.position }).catch(
-      () => undefined,
-    );
+    await readingPositions
+      .save(sourceId, { versionId, position: waiting.position })
+      .catch((error: unknown) => {
+        console.warn("Could not save the reading position", error);
+      });
   }, [sourceId, earlierVersion]);
 
   const reportPosition = useCallback(
@@ -843,6 +850,13 @@ export function ReaderScreen({
 
   const followLink = useCallback(
     async (blockId: string) => {
+      const chapterId = windowRef.current?.outline.chapters.find((entry) =>
+        entry.blockIds.includes(blockId),
+      )?.id;
+      if (chapterId) {
+        openChapter(chapterId, { blockId, offset: 0 }, true);
+        return;
+      }
       const located = await call("locate", { sourceId, blockId }, null).catch(() => null);
       if (located !== null) {
         openChapter(located.chapterId, { blockId, offset: 0 }, true);
@@ -1274,9 +1288,14 @@ export function ReaderScreen({
   const { connection } = app;
 
   const refreshDocument = useCallback(() => {
-    void readDocument(sourceId, earlierVersion).then(
+    void readingLibrary.document(sourceId, earlierVersion).then(
       (response) => {
-        if (response !== null) setDocument(response);
+        if (!response) return;
+        if (windowRef.current && windowRef.current.outline.versionId !== response.versionId) {
+          setLoadAttempt((attempt) => attempt + 1);
+          return;
+        }
+        setDocument(response);
       },
       (error: unknown) => {
         if (isSourceRemoved(error)) setRemoved(true);
@@ -1299,7 +1318,7 @@ export function ReaderScreen({
       if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
       else setState(failure);
     };
-    readDocument(sourceId, earlierVersion).then(
+    readingLibrary.document(sourceId, earlierVersion).then(
       (response) => {
         if (cancelled()) return;
         if (response === null) {
@@ -1307,6 +1326,11 @@ export function ReaderScreen({
           return;
         }
         titleRef.current = response.source.title;
+        if (mobileCache && !earlierVersion && !session.snapshot) {
+          void readingLibrary.layer(sourceId, response.versionId).then((layer) => {
+            if (!cancelled() && layer) session.restore(response.versionId, layer);
+          });
+        }
         const first = response.position?.chapterId ?? response.chapters[0]?.id;
         const target =
           earlier?.blockId === undefined
@@ -1335,6 +1359,12 @@ export function ReaderScreen({
               return;
             }
             if (cancelled()) return;
+            if (error instanceof OfflineError && chapterRef.current) {
+              navigation.current = undefined;
+              setLoadingChapter(undefined);
+              reportCacheIssue("chapter");
+              return;
+            }
             if (id === target && !chapterRef.current) {
               if (reconnected()) {
                 setLoadAttempt((attempt) => attempt + 1);
@@ -1380,7 +1410,20 @@ export function ReaderScreen({
       windowRef.current?.close();
       windowRef.current = undefined;
     };
-  }, [sourceId, loadAttempt, connection, refreshDocument, earlierVersion, earlier?.blockId]);
+  }, [
+    sourceId,
+    loadAttempt,
+    connection,
+    refreshDocument,
+    earlierVersion,
+    earlier?.blockId,
+    session,
+  ]);
+
+  useEffect(() => {
+    if (offline || !chapterRef.current) return;
+    windowRef.current?.prefetch(chapterRef.current);
+  }, [offline]);
 
   useEffect(() => {
     let active = true;
@@ -1583,7 +1626,8 @@ export function ReaderScreen({
   const hostPage = windowsChrome || iosChrome ? page : undefined;
   const iosPreferences = iosChrome ? app.preferences : undefined;
   const selectionOverlayOpen =
-    !readOnly && (selection !== undefined || selectedMarker !== undefined);
+    (!readOnly && (selection !== undefined || selectedMarker !== undefined)) ||
+    (offline && shell.usesAndroidChrome && selection !== undefined);
   const answerPopoverOpen =
     !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
   const hostOverlayOpen =
@@ -1593,7 +1637,7 @@ export function ReaderScreen({
       folioTab !== undefined ||
       commandsOpen ||
       (iosChrome &&
-        ((chatOpen && !readOnly) ||
+        ((chatOpen && !earlier) ||
           draft !== undefined ||
           selectionOverlayOpen ||
           reanchoring !== undefined ||
@@ -1629,7 +1673,7 @@ export function ReaderScreen({
         headings: chapter.headings.filter((heading) => heading.level <= 3),
       })),
       chapterId,
-      readOnly,
+      readOnly: earlierVersion !== undefined,
       canGoBack: history.length > 0,
       detachedCount: detached.size,
       ruleCount,
@@ -1682,7 +1726,7 @@ export function ReaderScreen({
     document_?.source.authors,
     chapters,
     chapterId,
-    readOnly,
+    earlierVersion,
     history.length,
     detached.size,
     ruleCount,
@@ -1718,7 +1762,8 @@ export function ReaderScreen({
           goBackHistory();
           break;
         case "openFolio":
-          openFolio(action.tab);
+          if (!offline || (action.tab !== "versions" && action.tab !== "rules"))
+            openFolio(action.tab);
           break;
         case "toggleChat":
           if (!readOnly) setChatOpen((open) => !open);
@@ -1901,7 +1946,7 @@ export function ReaderScreen({
           break;
         }
         case "checkForUpdates":
-          if (document_?.source !== undefined) {
+          if (!offline && document_?.source !== undefined) {
             void checkForUpdate(t, document_.source).then(setCheckNotice);
           }
           break;
@@ -1915,6 +1960,7 @@ export function ReaderScreen({
     openChapter,
     goBackHistory,
     openFolio,
+    offline,
     readOnly,
     stepTextSize,
     changeViewForm,
@@ -2272,8 +2318,10 @@ export function ReaderScreen({
       id={id}
       reader={chatReader}
       thread={thread}
-      readOnly={readOnly}
-      replyDisabled={chats.entries?.find((entry) => entry.id === id)?.passagePending === true}
+      readOnly={earlierVersion !== undefined}
+      replyDisabled={
+        offline || chats.entries?.find((entry) => entry.id === id)?.passagePending === true
+      }
       onClose={closeConversation}
       preview={
         preview?.conversationId === id && preview.messageId
@@ -2432,7 +2480,7 @@ export function ReaderScreen({
         chapterIndex={index}
         chapterCount={chapters.length}
         isFileSet={fileSetSource}
-        readOnly={readOnly}
+        readOnly={earlierVersion !== undefined}
         canGoBack={history.length > 0}
         tocOpen={tocOpen}
         appearanceOpen={appearanceOpen}
@@ -2579,7 +2627,9 @@ export function ReaderScreen({
           <p className="mt-28 text-center text-ink2">{t("reader.notFound")}</p>
         )}
         {state === "failed" && (
-          <p className="mt-28 text-center text-warn">{t("reader.loadFailed")}</p>
+          <p className="mx-6 mt-28 text-center text-ink2">
+            {t(offline ? "reader.bookOffline" : "reader.loadFailed")}
+          </p>
         )}
         <div
           className={
@@ -2812,7 +2862,7 @@ export function ReaderScreen({
 
       <NoteEditorDialog
         editor={noteEditor}
-        saving={noteSaving}
+        saving={noteSaving || offline}
         onChange={(text) => {
           setNoteEditor((current) => (current === undefined ? undefined : { ...current, text }));
         }}
@@ -2828,7 +2878,7 @@ export function ReaderScreen({
         abovePageFoot={viewForm === "pages"}
         reanchoring={reanchoring}
         deleted={
-          session.layer.patches.some((entry) => entry.id === deletedPatch?.id)
+          offline || session.layer.patches.some((entry) => entry.id === deletedPatch?.id)
             ? undefined
             : deletedPatch
         }
@@ -2858,7 +2908,7 @@ export function ReaderScreen({
       />
 
       <FloatingChat
-        open={chatOpen && !readOnly}
+        open={chatOpen && earlier === undefined}
         abovePageFoot={viewForm === "pages" && !iosChrome}
         newChat={newChat}
         activeChat={activeChat}

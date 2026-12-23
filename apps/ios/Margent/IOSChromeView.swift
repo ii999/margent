@@ -221,6 +221,7 @@ private struct IOSLibraryChromeView: View {
                         } label: {
                             Label(IOSLocalized.string("ios.refreshLibrary", language: lang), systemImage: "arrow.clockwise")
                         }
+                        .disabled(session.streamOffline)
                         Divider()
                         Button {
                             model.showingComputers = true
@@ -252,6 +253,7 @@ private struct IOSLibraryChromeView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(IOSLocalized.string("ios.importWebPage", language: lang))
+                .disabled(session.streamOffline)
             }
 
             GlassEffectContainer(spacing: 8) {
@@ -422,6 +424,7 @@ private struct IOSReaderChromeView: View {
                             session.hideReaderChrome()
                             session.dispatchAction(["type": "toggleChat"])
                         }
+                        .disabled(session.streamOffline)
                     }
                     moreMenu(lang: lang, column: column)
                 }
@@ -571,6 +574,7 @@ private struct IOSReaderChromeView: View {
                         systemImage: "slider.horizontal.3"
                     )
                 }
+                .disabled(session.streamOffline)
             }
 
             Button {
@@ -582,6 +586,7 @@ private struct IOSReaderChromeView: View {
                     systemImage: "clock.arrow.circlepath"
                 )
             }
+            .disabled(session.streamOffline)
 
             Divider()
 

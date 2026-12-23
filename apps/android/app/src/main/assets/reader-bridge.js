@@ -8,6 +8,7 @@
 
   const pendingConnections = new Map();
   const pendingFetches = new Map();
+  const pendingCache = new Map();
   const sockets = new Map();
 
   function send(payload) {
@@ -45,6 +46,15 @@
         if (entry) {
           pendingConnections.delete(msg.id);
           entry.resolve(Boolean(msg.ok));
+        }
+        break;
+      }
+      case "cacheReply": {
+        const entry = pendingCache.get(msg.id);
+        if (entry) {
+          pendingCache.delete(msg.id);
+          if (msg.ok) entry.resolve(msg.value ?? null);
+          else entry.reject(new Error("Could not access the reading cache."));
         }
         break;
       }
@@ -182,6 +192,15 @@
     },
   };
   window.__margentMobile = mobileHandle;
+  window.__margentReadingCache = {
+    postMessage({ operation, key, value }) {
+      const id = String(++nextId);
+      return new Promise((resolve, reject) => {
+        pendingCache.set(id, { resolve, reject });
+        send({ type: "cache", id, operation, key, value });
+      });
+    },
+  };
   window.webkit = window.webkit || {};
   window.webkit.messageHandlers = window.webkit.messageHandlers || {};
   window.webkit.messageHandlers.margentConnection = mobileHandle;

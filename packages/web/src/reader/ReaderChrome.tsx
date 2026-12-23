@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { GlassPill } from "../components/ui/glass.js";
+import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
@@ -91,6 +92,7 @@ export function ReaderChrome({
   onOpenFind,
 }: ReaderChromeProps) {
   const t = useT();
+  const offline = useOffline();
   const compact = useCompactLayout();
 
   if (shell.usesWindowsChrome || shell.usesIOSChrome) return null;
@@ -280,6 +282,7 @@ export function ReaderChrome({
                     "size-8 rounded-full text-ink",
                     chatOpen && "bg-accent-tint text-accent hover:bg-accent-tint hover:text-accent",
                   )}
+                  disabled={offline}
                   aria-label={t("chat.panel")}
                   title={t("chat.panel")}
                   aria-pressed={chatOpen}
@@ -335,6 +338,7 @@ export function ReaderChrome({
                   </DropdownMenuItem>
                   {!readOnly && (
                     <DropdownMenuItem
+                      disabled={offline}
                       onSelect={() => {
                         onOpenFolio("rules");
                       }}
@@ -344,6 +348,7 @@ export function ReaderChrome({
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem
+                    disabled={offline}
                     onSelect={() => {
                       onOpenFolio("versions");
                     }}
@@ -534,6 +539,7 @@ export function ReaderChrome({
                 variant="ghost"
                 size="icon"
                 className="relative size-8 rounded-full text-ink"
+                disabled={offline}
                 aria-label={t("rules.button", { count: ruleCount })}
                 title={t("rules.button", { count: ruleCount })}
                 aria-haspopup="dialog"
@@ -557,6 +563,7 @@ export function ReaderChrome({
               variant="ghost"
               size="icon"
               className="size-8 rounded-full text-ink"
+              disabled={offline}
               aria-label={t("versions.menu")}
               title={t("versions.menu")}
               aria-haspopup="dialog"
@@ -575,6 +582,7 @@ export function ReaderChrome({
                   "size-8 rounded-full text-ink",
                   chatOpen && "bg-accent-tint text-accent hover:bg-accent-tint hover:text-accent",
                 )}
+                disabled={offline}
                 aria-label={t("chat.panel")}
                 title={`${t("chat.panel")} (⌘J)`}
                 aria-pressed={chatOpen}
