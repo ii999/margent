@@ -871,7 +871,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
         <div
           className={cn(
             "pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4",
-            android ? "bottom-24" : "bottom-5",
+            iosChrome ? "bottom-24" : "bottom-5",
           )}
         >
           <GlassPill className="pointer-events-auto max-w-[min(560px,100%)] px-4 py-1.5">

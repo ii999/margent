@@ -127,7 +127,7 @@ struct IOSChromeOverlay: View {
                         }
                     }
             }
-            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(310), .large])
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(262), .large])
         case .settings:
             IOSSettingsHome(session: session, model: model, onSection: { destination in
                 afterDismiss = {
@@ -165,6 +165,17 @@ private struct IOSLibraryChromeView: View {
         let column = placement.bar.isColumn
 
         ZStack {
+            // The shelf scrolls under the status bar, so it fades out before it reaches the time.
+            Color.clear
+                .frame(height: 0)
+                .frame(maxWidth: .infinity)
+                .background(alignment: .bottom) {
+                    edgeFade(from: .bottom)
+                        .padding(.bottom, -28)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+
             ChromeBar(placement: placement.bar, overlayMargin: 16) {
                 Menu {
                     Picker(IOSLocalized.string("toolbar.filter", language: lang), selection: Binding(
@@ -308,15 +319,10 @@ private struct IOSLibraryChromeView: View {
             .padding(placement.foldClearance)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity)
-            .background(alignment: .bottom) {
-                LinearGradient(
-                    colors: [.clear, preferences.theme.paperColor.opacity(0.88)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 86)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            .background {
+                edgeFade(from: .top)
+                    .padding(.top, -34)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
@@ -326,6 +332,23 @@ private struct IOSLibraryChromeView: View {
             pendingSearch = nil
             searchText = external
         }
+    }
+
+    /// Dissolves the shelf into the paper toward an edge of the screen, as the system's soft scroll
+    /// edge does. That effect needs a scroll view, and the page scrolls inside the web view.
+    private func edgeFade(from start: UnitPoint) -> some View {
+        let paper = preferences.theme.paperColor
+        return LinearGradient(
+            stops: [
+                .init(color: paper.opacity(0), location: 0),
+                .init(color: paper.opacity(0.55), location: 0.45),
+                .init(color: paper.opacity(0.92), location: 1),
+            ],
+            startPoint: start,
+            endPoint: start == .top ? .bottom : .top
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func updateSearch(_ query: String) {

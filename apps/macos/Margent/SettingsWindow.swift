@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native macOS Settings window (`Cmd+,`) with zero sidebar and six top-segmented tabs:
-/// General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Mobile.
+/// Native macOS Settings window (`Cmd+,`) with zero sidebar and six tabs in the system's settings
+/// toolbar: General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Mobile.
 ///
 /// Absorbs `CredentialsWindow` directly into the Models & Credentials tab so Keychain API keys
 /// remain isolated in the native shell while local-service settings communicate directly over
 /// loopback via `ServiceClient`.
-final class SettingsWindow: NSObject, NSWindowDelegate {
+final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let store = SettingsStore()
     var onPreferencesChange: ((DevicePreferences.Change) -> Void)?
 
@@ -45,7 +45,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Refreshes SwiftUI labels and window title after an interface language switch.
     func refreshLocalization() {
         store.languageRevision += 1
-        window?.title = Localized.string("settings.title")
+        for item in window?.toolbar?.items ?? [] { label(item) }
+        syncSelectedTab()
     }
 
     /// Shows the unified Settings window on `tab`, optionally opening the credential/endpoint sheet
@@ -56,7 +57,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         store.credentials.refresh()
         let window = window ?? makeWindow()
         self.window = window
-        window.title = Localized.string("settings.title")
         window.appearance = NSAppearance(named: PaperTheme.current.appearanceName)
         window.makeKeyAndOrderFront(nil)
         Task { await store.reloadCurrentTab() }
@@ -64,31 +64,76 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             store.selectedTab = .models
             store.credentials.openForm(for: provider)
         }
+        syncSelectedTab()
     }
 
     private func makeWindow() -> NSWindow {
-        var styleMask: NSWindow.StyleMask = [.titled, .closable, .resizable]
-        if #available(macOS 26.0, *) {
-            styleMask.insert(.fullSizeContentView)
-        }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 880, height: 640),
-            styleMask: styleMask,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.titlebarSeparatorStyle = .none
-        if #available(macOS 26.0, *) {
-            window.titlebarAppearsTransparent = true
-        }
+        window.toolbarStyle = .preference
+        let toolbar = NSToolbar(identifier: "MargentSettingsToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 840, height: 500)
         window.contentViewController = NSHostingController(rootView: SettingsRootView(store: store))
+        // Installing the controller shrinks the window to the smallest size its content accepts.
+        window.setContentSize(NSSize(width: 880, height: 640))
         window.setFrameAutosaveName("MargentSettings")
         window.center()
         window.delegate = self
         return window
+    }
+
+    // MARK: - Tabs
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsTab.allCases.map { NSToolbarItem.Identifier($0.rawValue) }
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.target = self
+        item.action = #selector(selectTab(_:))
+        label(item)
+        return item
+    }
+
+    private func label(_ item: NSToolbarItem) {
+        guard let tab = SettingsTab(rawValue: item.itemIdentifier.rawValue) else { return }
+        item.label = tab.localizedTitle
+        item.paletteLabel = tab.localizedTitle
+        item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.localizedTitle)
+    }
+
+    @objc private func selectTab(_ sender: NSToolbarItem) {
+        guard let tab = SettingsTab(rawValue: sender.itemIdentifier.rawValue) else { return }
+        store.selectedTab = tab
+        syncSelectedTab()
+    }
+
+    private func syncSelectedTab() {
+        window?.title = store.selectedTab.localizedTitle
+        window?.toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(store.selectedTab.rawValue)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -767,32 +812,10 @@ private struct SettingsRootView: View {
         Group {
             if #available(macOS 26.0, *) {
                 tabContent
-                    .safeAreaBar(edge: .top, spacing: 0) {
-                        VStack(spacing: 8) {
-                            segmentedHeader
-                                .padding(.top, 6)
-                            bannersView
-                                .padding(.horizontal, 16)
-                        }
-                        .padding(.bottom, 8)
-                        .frame(maxWidth: .infinity)
-                        .background {
-                            if store.selectedTab == .mobile {
-                                Color(nsColor: .windowBackgroundColor).ignoresSafeArea(edges: .top)
-                            }
-                        }
-                    }
+                    .safeAreaBar(edge: .top, spacing: 0) { bannersView }
             } else {
-                VStack(spacing: 0) {
-                    segmentedHeader
-                        .padding(.top, 12)
-                        .padding(.bottom, 10)
-                    Divider()
-                    bannersView
-                        .padding(.horizontal, 16)
-                        .padding(.top, hasBanners ? 8 : 0)
-                    tabContent
-                }
+                tabContent
+                    .safeAreaInset(edge: .top, spacing: 0) { bannersView }
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.settingsWarning)
@@ -837,23 +860,6 @@ private struct SettingsRootView: View {
         store.settingsWarning != nil || store.error != nil || store.statusNotice != nil
     }
 
-    private var segmentedHeader: some View {
-        HStack {
-            Picker(Localized.string("settings.title"), selection: $store.selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Text(verbatim: tab.localizedTitle).tag(tab)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            // AppKit keeps the selected segment's label white in both appearances.
-            .tint(store.accent.swiftUIColor(for: .light))
-            .frame(maxWidth: 820)
-        }
-        .padding(.horizontal, 16)
-    }
-
     @ViewBuilder
     private var bannersView: some View {
         if hasBanners {
@@ -879,7 +885,7 @@ private struct SettingsRootView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .liquidGlassCard(cornerRadius: 12, tint: .orange.opacity(0.16))
+                        .liquidGlassCard(tint: .orange.opacity(0.16))
                     }
 
                     if let error = store.error {
@@ -898,7 +904,7 @@ private struct SettingsRootView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .liquidGlassCard(cornerRadius: 12, tint: .red.opacity(0.14))
+                        .liquidGlassCard(tint: .red.opacity(0.14))
                     } else if let notice = store.statusNotice {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill")
@@ -914,10 +920,12 @@ private struct SettingsRootView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .liquidGlassCard(cornerRadius: 12, tint: .green.opacity(0.14))
+                        .liquidGlassCard(tint: .green.opacity(0.14))
                     }
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
         }
     }
 

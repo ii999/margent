@@ -581,8 +581,10 @@ private struct ReaderScreen: View {
 private struct ConnectionScreen<Content: View>: View {
     let model: AppModel
     @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let paper: PaperTheme = scheme == .dark ? .dark : .light
         Group {
             if #available(iOS 26.0, *) {
                 content
@@ -598,7 +600,8 @@ private struct ConnectionScreen<Content: View>: View {
                     }
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(paper.paperColor.ignoresSafeArea())
+        .tint(ColorPreset.teal.color(for: paper))
     }
 
     private var computersButton: some View {
@@ -669,7 +672,7 @@ extension View {
             if prominent {
                 buttonStyle(.glassProminent)
             } else {
-                buttonStyle(.glass)
+                buttonStyle(.glass).tint(nil as Color?)
             }
         } else {
             if prominent {

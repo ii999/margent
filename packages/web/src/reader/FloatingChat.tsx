@@ -141,7 +141,7 @@ export function FloatingChat({
           <div
             className={cn(
               "min-h-0 w-full flex-1 overflow-y-auto overscroll-contain",
-              newChat ? "p-1" : "rounded-[13px] bg-paper p-3",
+              newChat ? "p-1" : "glass-well rounded-[13px] bg-paper p-3",
             )}
           >
             {newChat ? (

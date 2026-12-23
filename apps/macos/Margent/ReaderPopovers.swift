@@ -744,7 +744,6 @@ struct AppearancePopoverView: View {
                     model.textSize = next
                     model.onApply?(["textSize": next])
                 }
-                .tint(model.accent.swiftUIColor(for: .light))
 
                 ReaderPaperPicker(theme: model.theme, accent: model.accent, font: model.fontFamily, compact: true) { next in
                     model.theme = next
@@ -798,8 +797,6 @@ struct AppearancePopoverView: View {
                                 .font(.caption2.weight(.medium))
                             }
                             .liquidGlassButton()
-                            .tint(model.accent.swiftUIColor(for: .light))
-                            .buttonBorderShape(.capsule)
                             .controlSize(.small)
                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
@@ -833,8 +830,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.lineHeight.loose")).tag("loose")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -853,8 +849,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.paragraphSpacing.wide")).tag("wide")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -873,8 +868,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.letterSpacing.wide")).tag("wide")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -893,8 +887,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.contentWidth.wide")).tag("wide")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -912,8 +905,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.textAlign.justify")).tag("justify")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
                 }
 
@@ -940,8 +932,7 @@ struct AppearancePopoverView: View {
                         Text(verbatim: Localized.string("appearance.view.pages")).tag("pages")
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: .infinity)
+                    .glassSegments(filling: true)
                 }
 
                 if model.view == "pages" {
@@ -976,8 +967,7 @@ struct AppearancePopoverView: View {
                             Text(verbatim: Localized.string("appearance.pageTurnAnimation.cover")).tag("cover")
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: .infinity)
+                        .glassSegments(filling: true)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -998,8 +988,7 @@ struct AppearancePopoverView: View {
                         Text(verbatim: Localized.string("appearance.style.indented")).tag("indented")
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: .infinity)
+                    .glassSegments(filling: true)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -1018,8 +1007,7 @@ struct AppearancePopoverView: View {
                         Text(verbatim: Localized.string("appearance.style.plain")).tag("plain")
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: .infinity)
+                    .glassSegments(filling: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1081,8 +1069,7 @@ struct LibraryDisplayPopoverView: View {
                     Text(verbatim: Localized.string("library.display.layout.list")).tag("list")
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: .infinity)
+                .glassSegments(filling: true)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -1101,8 +1088,7 @@ struct LibraryDisplayPopoverView: View {
                     Text(verbatim: Localized.string("library.display.size.large")).tag("large")
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: .infinity)
+                .glassSegments(filling: true)
             }
 
             Divider()
@@ -1125,6 +1111,7 @@ struct LibraryDisplayPopoverView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .buttonBorderShape(.capsule)
                 .fixedSize()
             }
         }
@@ -1213,7 +1200,6 @@ struct ReaderTextSizeRow: View {
                 .frame(width: 26, height: 24)
         }
         .liquidGlassButton()
-        .buttonBorderShape(.capsule)
         .disabled(next == size)
         .help(Localized.string(label))
         .accessibilityLabel(Localized.string(label))
@@ -1246,6 +1232,7 @@ struct ReaderFontPickerRow: View {
                         VStack(spacing: 3) {
                             Text(verbatim: previewGlyph)
                                 .font(option.previewFont(isChinese: isChinese, size: compact ? 15 : 16))
+                                .frame(height: 20)
                                 .foregroundStyle(isSelected ? .primary : .secondary)
                             Text(verbatim: option.localizedTitle)
                                 .font(.caption2.weight(isSelected ? .semibold : .regular))
@@ -1257,10 +1244,10 @@ struct ReaderFontPickerRow: View {
                         .padding(.horizontal, 4)
                         .background(
                             isSelected ? activeAccent.opacity(0.14) : Color.primary.opacity(0.04),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(
                                     isSelected ? activeAccent : Color.primary.opacity(0.12),
                                     lineWidth: isSelected ? 1.5 : 1
@@ -1674,13 +1661,15 @@ struct AdaptiveGlassContainer<Content: View>: View {
 }
 
 extension View {
+    /// A glass button. Only a prominent one takes the reader's accent: glass fills with whatever
+    /// tint it inherits, which would make every action look like the main one.
     @ViewBuilder
     func liquidGlassButton(prominent: Bool = false) -> some View {
         if #available(macOS 26.0, *) {
             if prominent {
-                buttonStyle(.glassProminent)
+                buttonStyle(.glassProminent).buttonBorderShape(.capsule)
             } else {
-                buttonStyle(.glass)
+                buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil as Color?)
             }
         } else {
             if prominent {
@@ -1688,6 +1677,20 @@ extension View {
             } else {
                 buttonStyle(.bordered)
             }
+        }
+    }
+
+    /// A segmented picker in the capsule shape of the toolbar's glass groups. `filling` stretches
+    /// the segments over the width the picker is offered.
+    @ViewBuilder
+    func glassSegments(filling: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            pickerStyle(.segmented)
+                .buttonBorderShape(.capsule)
+                .buttonSizing(filling ? .flexible : .automatic)
+        } else {
+            pickerStyle(.segmented)
+                .frame(maxWidth: filling ? .infinity : nil)
         }
     }
 

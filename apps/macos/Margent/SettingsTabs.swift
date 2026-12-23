@@ -55,7 +55,6 @@ struct GeneralSettingsTab: View {
                 ReaderTextSizeRow(size: store.textSize, compact: false) { next in
                     store.updateDevicePreferences(["textSize": next])
                 }
-                .tint(store.accent.swiftUIColor(for: .light))
 
                 Picker(Localized.string("appearance.lineHeight"), selection: Binding(
                     get: { store.lineHeight },
@@ -68,7 +67,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("appearance.lineHeight.relaxed")).tag("relaxed")
                     Text(verbatim: Localized.string("appearance.lineHeight.loose")).tag("loose")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("appearance.paragraphSpacing"), selection: Binding(
                     get: { store.paragraphSpacing },
@@ -80,7 +79,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("appearance.paragraphSpacing.standard")).tag("standard")
                     Text(verbatim: Localized.string("appearance.paragraphSpacing.wide")).tag("wide")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("appearance.letterSpacing"), selection: Binding(
                     get: { store.letterSpacing },
@@ -92,7 +91,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("appearance.letterSpacing.relaxed")).tag("relaxed")
                     Text(verbatim: Localized.string("appearance.letterSpacing.wide")).tag("wide")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("appearance.contentWidth"), selection: Binding(
                     get: { store.contentWidth },
@@ -104,7 +103,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("appearance.contentWidth.standard")).tag("standard")
                     Text(verbatim: Localized.string("appearance.contentWidth.wide")).tag("wide")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("appearance.textAlign"), selection: Binding(
                     get: { store.textAlign },
@@ -115,7 +114,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("appearance.textAlign.start")).tag("start")
                     Text(verbatim: Localized.string("appearance.textAlign.justify")).tag("justify")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
             } header: {
                 HStack {
                     Text(verbatim: Localized.string("appearance.typography"))
@@ -125,8 +124,6 @@ struct GeneralSettingsTab: View {
                             store.updateDevicePreferences(DevicePreferences.defaultTypographyPreferences())
                         }
                         .liquidGlassButton()
-                        .tint(store.accent.swiftUIColor(for: .light))
-                        .buttonBorderShape(.capsule)
                         .controlSize(.small)
                     }
                 }
@@ -151,7 +148,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("library.display.layout.grid")).tag("grid")
                     Text(verbatim: Localized.string("library.display.layout.list")).tag("list")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("library.display.size"), selection: Binding(
                     get: { store.librarySize },
@@ -163,7 +160,7 @@ struct GeneralSettingsTab: View {
                     Text(verbatim: Localized.string("library.display.size.medium")).tag("medium")
                     Text(verbatim: Localized.string("library.display.size.large")).tag("large")
                 }
-                .pickerStyle(.segmented)
+                .glassSegments()
 
                 Picker(Localized.string("library.display.sort"), selection: Binding(
                     get: { store.librarySort },
@@ -350,7 +347,7 @@ struct ModelsSettingsTab: View {
                                     Button(Localized.string(hasKey ? "credentials.replace" : "credentials.add")) {
                                         credentials.adding = provider
                                     }
-                                    .liquidGlassButton(prominent: !hasKey)
+                                    .liquidGlassButton()
                                 }
                             }
                         }
@@ -618,44 +615,27 @@ struct EditProfileEntrySheet: View {
 
     var body: some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        VStack(alignment: .leading, spacing: 14) {
-            Text(verbatim: Localized.string("settings.memory.editTitle"))
-                .font(.headline)
-            Picker(Localized.string("settings.memory.category"), selection: $category) {
-                Text(verbatim: MemorySettingsTab.categoryTitle("knowledge")).tag("knowledge")
-                Text(verbatim: MemorySettingsTab.categoryTitle("style")).tag("style")
-                Text(verbatim: MemorySettingsTab.categoryTitle("environment")).tag("environment")
-            }
-            TextEditor(text: $text)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .frame(height: 108)
-                .background(
-                    Color(nsColor: .textBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
-                )
-            AdaptiveGlassContainer(spacing: 8) {
-                HStack {
-                    Spacer()
-                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                        .liquidGlassButton()
-                        .keyboardShortcut(.cancelAction)
-                    Button(Localized.string("endpoint.save")) {
-                        onSave(category, trimmed)
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmed.isEmpty || trimmed.utf16.count > 500)
+        SettingsSheet(
+            title: Localized.string("settings.memory.editTitle"),
+            confirm: Localized.string("endpoint.save"),
+            canConfirm: !trimmed.isEmpty && trimmed.utf16.count <= 500,
+            onConfirm: { onSave(category, trimmed) },
+            onCancel: onCancel
+        ) {
+            Section {
+                Picker(Localized.string("settings.memory.category"), selection: $category) {
+                    Text(verbatim: MemorySettingsTab.categoryTitle("knowledge")).tag("knowledge")
+                    Text(verbatim: MemorySettingsTab.categoryTitle("style")).tag("style")
+                    Text(verbatim: MemorySettingsTab.categoryTitle("environment")).tag("environment")
                 }
+                TextEditor(text: $text)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 108)
+                    .accessibilityLabel(Localized.string("settings.memory.editTitle"))
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
     }
 }
 
@@ -683,7 +663,7 @@ struct SafetySettingsTab: View {
                                 Text(verbatim: Localized.string("settings.safety.budget.high")).tag("high")
                             }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
+                            .glassSegments()
                             .fixedSize()
                         }
 
@@ -753,7 +733,7 @@ struct SafetySettingsTab: View {
                                     Text(verbatim: Localized.string("settings.safety.budget.tokenTier.max")).tag("max")
                                 }
                                 .labelsHidden()
-                                .pickerStyle(.segmented)
+                                .glassSegments()
                                 .fixedSize()
                             }
 
@@ -883,7 +863,7 @@ struct InsightsSettingsTab: View {
                         }
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
+                    .glassSegments()
                     .onChange(of: store.period) { _, _ in
                         Task { await store.loadInsights() }
                     }

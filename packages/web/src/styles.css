@@ -3015,6 +3015,47 @@ body {
   --lg-glass: color-mix(in srgb, var(--surface) 96%, transparent);
   background-color: color-mix(in srgb, var(--surface) 91%, transparent);
 }
+/* The Apple shells draw their own bars, so what floats over the page here is a panel that shares the
+ * translucency of the native popovers and sheets. */
+:root:is([data-mac-chrome], [data-ios-chrome]:not([data-android-client])) {
+  & .lg-glass:is(.margent-glass-pill, .margent-glass-surface) {
+    --lg-glass: var(--menu-bg);
+    --lg-blur: 28px;
+    background: var(--glass-inner-glow), var(--menu-bg);
+  }
+
+  & .glass-well {
+    background: color-mix(in srgb, var(--paper) 58%, transparent);
+  }
+
+  /* Buttons take the capsule shape and accent fill of the native ones beside them. */
+  & .margent-button.rounded-lg {
+    border-radius: 999px;
+  }
+
+  & .margent-button.bg-ink {
+    background: var(--accent);
+    color: var(--accent-fg);
+
+    @media (hover: hover) {
+      &:hover {
+        background: color-mix(in srgb, var(--accent) 90%, transparent);
+      }
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root:is([data-mac-chrome], [data-ios-chrome]:not([data-android-client])) {
+    & .lg-glass:is(.margent-glass-pill, .margent-glass-surface) {
+      background: var(--surface);
+    }
+
+    & .glass-well {
+      background: var(--paper);
+    }
+  }
+}
+
 .paper-canvas[data-tools] > .top-edge-fade {
   height: 80px;
   background: linear-gradient(

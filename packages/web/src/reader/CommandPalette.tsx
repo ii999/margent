@@ -410,7 +410,7 @@ export function CommandPalette({
               </button>
             </GlassInset>
 
-            <div className="max-h-[min(52dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-7.5rem),380px)] overflow-y-auto overscroll-contain rounded-[13px] border border-line bg-paper p-1.5">
+            <div className="max-h-[min(52dvh,calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-7.5rem),380px)] overflow-y-auto overscroll-contain glass-well rounded-[13px] border border-line bg-paper p-1.5">
               {filtered.length === 0 ? (
                 <p className="m-0 py-8 text-center text-[13px] text-ink3">
                   {t("reader.commandsEmpty")}

@@ -566,7 +566,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             let button = NSButton(title: "", target: self, action: #selector(toggleLocation(_:)))
             button.translatesAutoresizingMaskIntoConstraints = false
             button.bezelStyle = .toolbar
-            button.isBordered = false
+            button.isBordered = true
             button.font = .systemFont(ofSize: 13, weight: .medium)
             button.lineBreakMode = .byTruncatingTail
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

@@ -79,6 +79,50 @@ final class CredentialsModel {
     }
 }
 
+/// The frame of every sheet over the Settings window: a title, grouped rows like those of the tabs
+/// below it, and the actions. The rows scroll when they outgrow the sheet, and the sheet's own
+/// material shows between them.
+struct SettingsSheet<Content: View>: View {
+    let title: String
+    let confirm: String
+    let canConfirm: Bool
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: title)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 28)
+                .padding(.top, 20)
+            Form { content }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .liquidGlassScrollEdge()
+                .frame(maxHeight: 560)
+                .fixedSize(horizontal: false, vertical: true)
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
+                        .liquidGlassButton()
+                        .keyboardShortcut(.cancelAction)
+                    Button(confirm, action: onConfirm)
+                        .liquidGlassButton(prominent: true)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canConfirm)
+                }
+                .controlSize(.large)
+            }
+            .padding(20)
+        }
+    }
+}
+
 /// The endpoint the form edits: an existing one, or a new one when `endpoint` is nil.
 struct EndpointDraft: Identifiable {
     let id = UUID()
@@ -99,44 +143,30 @@ struct AddCredentialView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        SettingsSheet(
+            title: Localized.string(needsAgreement ? "notice.title" : "credentials.addFor", provider.name),
+            confirm: Localized.string(needsAgreement ? "notice.agree" : "credentials.add"),
+            canConfirm: !trimmedKey.isEmpty && trimmedKey.utf16.count <= ModelCredentials.maximumKeyLength,
+            onConfirm: { onAdd(trimmedKey) },
+            onCancel: onCancel
+        ) {
             if needsAgreement {
-                Text(verbatim: Localized.string("notice.title", provider.name))
-                    .font(.headline)
-                ScrollView {
+                Section {
                     Text(verbatim: Localized.string("notice.body", provider.name, provider.name))
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
-                .frame(minHeight: 220)
-            } else {
-                Text(verbatim: Localized.string("credentials.addFor", provider.name))
-                    .font(.headline)
             }
-            SecureField(Localized.string("credentials.keyField"), text: $key)
-                .textFieldStyle(.roundedBorder)
-            if trimmedKey.utf16.count > ModelCredentials.maximumKeyLength {
-                Text(verbatim: Localized.string("credentials.invalid.keyLength"))
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            AdaptiveGlassContainer(spacing: 8) {
-                HStack {
-                    Spacer()
-                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                        .liquidGlassButton()
-                        .keyboardShortcut(.cancelAction)
-                    Button(Localized.string(needsAgreement ? "notice.agree" : "credentials.add")) {
-                        onAdd(trimmedKey)
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedKey.isEmpty || trimmedKey.utf16.count > ModelCredentials.maximumKeyLength)
+            Section {
+                SecureField(Localized.string("credentials.keyField"), text: $key)
+                    .textFieldStyle(.roundedBorder)
+            } footer: {
+                if trimmedKey.utf16.count > ModelCredentials.maximumKeyLength {
+                    Text(verbatim: Localized.string("credentials.invalid.keyLength"))
+                        .foregroundStyle(.red)
                 }
             }
         }
-        .padding(20)
         .frame(width: 520)
     }
 }
@@ -185,96 +215,93 @@ struct EndpointForm: View {
         let endpoint = endpoint
         let problems = endpoint.problems()
         let needsAgreement = problems.isEmpty && ModelEndpoints.needsAgreement(endpoint)
-        VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: draft.endpoint.map { Localized.string("endpoint.title.edit", $0.name) }
-                ?? Localized.string("endpoint.title.add"))
-                .font(.headline)
-            Form {
+        SettingsSheet(
+            title: draft.endpoint.map { Localized.string("endpoint.title.edit", $0.name) }
+                ?? Localized.string("endpoint.title.add"),
+            confirm: Localized.string(needsAgreement ? "endpoint.agreeAndSave" : "endpoint.save"),
+            canConfirm: problems.isEmpty && !keyMissing && !keyTooLong,
+            onConfirm: { onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement) },
+            onCancel: onCancel
+        ) {
+            Section {
                 TextField(Localized.string("endpoint.name"), text: $name)
                 TextField(
                     Localized.string("endpoint.baseUrl"),
                     text: $baseUrl,
                     prompt: Text(verbatim: "https://api.example.com/v1")
                 )
-                Text(verbatim: Localized.string("endpoint.baseUrl.help"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 SecureField(
                     Localized.string("credentials.keyField"),
                     text: $key,
                     prompt: Text(verbatim: Localized.string(hasStoredKey ? "endpoint.key.keep" : "endpoint.key.help"))
                 )
-            }
-            if endpoint.isUnencryptedRemote {
-                Text(verbatim: Localized.string("endpoint.unencrypted"))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text(verbatim: Localized.string("endpoint.models"))
-                .font(.subheadline.weight(.semibold))
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                GridRow {
-                    Text(verbatim: Localized.string("endpoint.model.id"))
-                    Text(verbatim: Localized.string("endpoint.model.contextWindow"))
-                    Text(verbatim: Localized.string("endpoint.model.maxTokens"))
-                    Color.clear.frame(width: 1, height: 1)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                ForEach($models) { $row in
-                    GridRow {
-                        TextField("", text: $row.modelID).frame(minWidth: 200)
-                        TextField("", text: $row.contextWindow).frame(width: 100)
-                        TextField("", text: $row.maxTokens).frame(width: 90)
-                        Button {
-                            models.removeAll { $0.id == row.id }
-                        } label: {
-                            Image(systemName: "minus.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(Localized.string("endpoint.model.remove"))
-                        .disabled(models.count == 1)
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: Localized.string("endpoint.baseUrl.help"))
+                        .foregroundStyle(.secondary)
+                    if endpoint.isUnencryptedRemote {
+                        Text(verbatim: Localized.string("endpoint.unencrypted"))
+                            .foregroundStyle(.orange)
                     }
                 }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .textFieldStyle(.roundedBorder)
-            Button(Localized.string("endpoint.model.add")) { models.append(ModelRow()) }
-                .liquidGlassButton()
-                .disabled(models.count >= 50)
-            ForEach(messages(for: problems), id: \.self) { message in
-                Text(verbatim: message)
+            Section(Localized.string("endpoint.models")) {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                    GridRow {
+                        Text(verbatim: Localized.string("endpoint.model.id"))
+                        Text(verbatim: Localized.string("endpoint.model.contextWindow"))
+                        Text(verbatim: Localized.string("endpoint.model.maxTokens"))
+                        Color.clear.frame(width: 1, height: 1)
+                    }
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.secondary)
+                    ForEach($models) { $row in
+                        GridRow {
+                            TextField(Localized.string("endpoint.model.id"), text: $row.modelID)
+                                .frame(minWidth: 200)
+                            TextField(Localized.string("endpoint.model.contextWindow"), text: $row.contextWindow)
+                                .frame(width: 100)
+                            TextField(Localized.string("endpoint.model.maxTokens"), text: $row.maxTokens)
+                                .frame(width: 90)
+                            Button {
+                                models.removeAll { $0.id == row.id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(Localized.string("endpoint.model.remove"))
+                            .disabled(models.count == 1)
+                        }
+                    }
+                }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                Button(Localized.string("endpoint.model.add")) { models.append(ModelRow()) }
+                    .liquidGlassButton()
+                    .disabled(models.count >= 50)
+            }
+            let messages = messages(for: problems)
+            if !messages.isEmpty {
+                Section {
+                    ForEach(messages, id: \.self) { message in
+                        Text(verbatim: message)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
+                }
             }
             if needsAgreement {
                 let named = Localized.string("endpoint.noticeName", endpoint.name, endpoint.host)
-                Divider()
-                Text(verbatim: Localized.string("notice.title", named)).font(.headline)
-                ScrollView {
+                Section(Localized.string("notice.title", named)) {
                     Text(verbatim: Localized.string("notice.body", named, named))
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
-                }
-                .frame(minHeight: 160)
-            }
-            AdaptiveGlassContainer(spacing: 8) {
-                HStack {
-                    Spacer()
-                    Button(Localized.string("notice.cancel"), role: .cancel, action: onCancel)
-                        .liquidGlassButton()
-                        .keyboardShortcut(.cancelAction)
-                    Button(Localized.string(needsAgreement ? "endpoint.agreeAndSave" : "endpoint.save")) {
-                        onSave(endpoint, trimmedKey.isEmpty ? nil : trimmedKey, needsAgreement)
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!problems.isEmpty || keyMissing || keyTooLong)
                 }
             }
         }
-        .padding(20)
         .frame(width: 600)
         .onAppear {
             guard let existing = draft.endpoint else { return }
