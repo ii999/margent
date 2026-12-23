@@ -1,6 +1,8 @@
 import {
   indexLeafBlocks,
+  matchQuote,
   type ComposedDocument,
+  type IndexedBlock,
   type PatchLayer,
   type SourceVersion,
   type Patch,
@@ -9,19 +11,18 @@ import {
 import type { FlaggedPassage } from "@margent/protocol";
 import type { Translator } from "../i18n/i18n.js";
 import { placeTopLayerPopover } from "../lib/compact.js";
-import { PROVISIONAL_PREFIX } from "../reader/operations.js";
+import { PROVISIONAL_PREFIX, type Insertion } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
+import { sourceFragment } from "./excerpt.js";
+import { viewElement } from "../reader/views/ReadingView.js";
 import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
   readonly source: SourceVersion;
   /** An earlier version, shown read-only without controls that change patches or start threads. */
   readonly readOnly?: boolean;
-  /**
-   * The number of words each running operation's result is expected to have, by the ID of its
-   * provisional patch, for the place reserved before its first words arrive.
-   */
-  readonly streaming: ReadonlyMap<string, number>;
+  /** Reserved length and, on commit, the saved block for each provisional insertion. */
+  readonly streaming: ReadonlyMap<string, Readonly<Insertion>>;
   readonly layer: PatchLayer;
   readonly composed: ComposedDocument;
   readonly flagged?: readonly FlaggedPassage[];
@@ -141,11 +142,33 @@ export function decorateChapter(
       copy.removeAttribute("style");
     }
     rewriteCopy.classList.add("comparison-rewrite");
+    if (source.block.type === "codeListing" && context.views) {
+      comparison.append(
+        viewElement(
+          {
+            type: "readingView",
+            id: `rewrite:${patch.id}`,
+            view: {
+              type: "diff",
+              title: t("view.diffHeading"),
+              blockId,
+              original: source.block.code,
+              revised: leafText?.get(blockId) ?? element.querySelector("code")?.textContent ?? "",
+            },
+          },
+          context.views,
+          false,
+        ),
+      );
+    } else {
+      comparison.append(
+        label(t("patch.source")),
+        label(t("patch.rewrite")),
+        sourceCopy,
+        rewriteCopy,
+      );
+    }
     comparison.append(
-      label(t("patch.source")),
-      label(t("patch.rewrite")),
-      sourceCopy,
-      rewriteCopy,
       ...(view.readOnly
         ? []
         : [
@@ -508,7 +531,7 @@ export function decorateChapter(
       details.append(control);
     }
     if (patch.operation === "insertBlocks" && state.status === "attached") {
-      const words = view.streaming.get(patch.id);
+      const words = view.streaming.get(patch.id)?.targetWords;
       for (const block of patch.blocks) {
         const element = leaf(block.id);
         if (element !== null && words !== undefined) {
@@ -523,6 +546,25 @@ export function decorateChapter(
           const actions = document.createElement("div");
           actions.className = "inserted-block-actions";
           actions.dataset["len"] = "0";
+          if (patch.author === "agent") {
+            // The selection may be many lines or even a page above the note. Use the
+            // original anchor, since intervening rewrites can shift the displayed range.
+            if (patch.trigger.kind === "readerAction" && !patch.anchor.transformId) {
+              const original = sources.get(state.blockId);
+              const match = original && matchQuote(original.text, patch.anchor);
+              if (original && match?.kind === "found") {
+                const link = document.createElement("a");
+                link.href = `#${state.blockId}`;
+                link.dataset["target"] = state.blockId;
+                link.dataset["location"] = "";
+                link.dataset["quote"] = original.text.slice(match.range.start, match.range.end);
+                link.dataset["offset"] = String(match.range.start);
+                link.textContent = t("patch.viewSelection");
+                actions.append(link);
+              }
+            }
+            addCitations(element, actions, context, block.id, sources, t);
+          }
           addFollow(actions, patch);
           actions.append(
             button(t("patch.editDetails"), () => {
@@ -670,6 +712,65 @@ function margin(element: HTMLElement): HTMLElement {
   }
   return column;
 }
+/** Keep the verified quote in the text projection. A quotation that completes a sentence
+ * is part of the prose and must stay readable even with supporting citations folded. */
+function addCitations(
+  block: HTMLElement,
+  actions: HTMLElement,
+  context: RenderContext,
+  id: string,
+  sources: ReadonlyMap<string, IndexedBlock>,
+  t: Translator,
+) {
+  let number = 0;
+  const range = document.createRange();
+  for (const link of block.querySelectorAll<HTMLAnchorElement>("p[data-leaf] a[data-location]")) {
+    const paragraph = link.closest("p");
+    const text = link.textContent;
+    if (!paragraph || !/^“[\s\S]+”$/u.test(text)) continue;
+    const quote = text.slice(1, -1);
+    const source = sources.get(link.dataset["target"] ?? "");
+    if (source) {
+      const start = source.text.indexOf(quote);
+      if (start >= 0) {
+        const words = document.createElement("span");
+        words.append(
+          "“",
+          sourceFragment(source.block, source.text, {
+            start,
+            end: start + quote.length,
+          }),
+          "”",
+        );
+        link.dataset["quote"] = quote;
+        link.replaceChildren(words);
+      }
+    }
+    range.setStart(paragraph, 0);
+    range.setEndBefore(link);
+    if (!/[。！？.!?]\s*$/u.test(range.toString())) continue;
+
+    number++;
+    link.dataset["citation"] = String(number);
+    link.title = text;
+    link.setAttribute("aria-label", t("patch.citation", { number, text }));
+  }
+  if (!number) return;
+  const controls = context.views?.controls(id);
+  const toggle = button("", () => {
+    const open = !block.hasAttribute("data-quotations-open");
+    controls?.update({ quotationsOpen: open });
+    display(open);
+  });
+  const display = (open: boolean) => {
+    block.toggleAttribute("data-quotations-open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = t(open ? "patch.collapseQuotes" : "patch.expandQuotes");
+  };
+  display(controls?.snapshot().quotationsOpen ?? false);
+  actions.append(toggle);
+}
+
 function button(text: string, action: (event: MouseEvent) => void): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";

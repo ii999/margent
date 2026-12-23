@@ -1411,6 +1411,53 @@ test("starting an inserted answer on a passage near the page bottom turns to sho
   }
 });
 
+test("a note committed without a preview stays on the page opened for the insertion", async ({
+  page,
+  context,
+}) => {
+  const blocks: Block[] = Array.from({ length: 30 }, (_, i) => ({
+    id: "p" + String(i),
+    type: "paragraph",
+    content: [{ type: "text", text: String(i) + ". " + passage.trim().slice(0, 40) }],
+  }));
+  const peer = await library(context, [], {
+    kind: "epub",
+    chapter: { id: "chapter", title: "", blocks },
+  });
+  await openPages(page, 18, "p0");
+  const last = (await readPage(page)).visible.at(-1)?.leaf;
+  if (!last) throw new Error("Expected a paragraph at the foot of the page");
+  const offset = last.length + 1;
+  await select(page, last, offset, offset + "The reader follows a passage".length);
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect.poll(() => peer.operationRequests.length).toBe(1);
+  const request = peer.operationRequests[0];
+  if (!request) throw new Error("No operation was requested");
+  const operation = peer.operation("direct", request);
+  operation.start("insertBlocks", 75);
+  const reserved = page.locator(".inserted-block.streaming");
+  await expect(reserved).toBeInViewport();
+  await expect(reserved).toHaveText("");
+  const top = await reserved.evaluate((node) => node.getBoundingClientRect().top);
+  const patch = {
+    ...inserted("direct-answer", last, "An explanation in context."),
+    anchor: request.selection.anchor,
+  };
+  operation.end(
+    { kind: "committed", epoch: "test", sequence: 1 },
+    {
+      operations: [{ type: "add", patch }],
+    },
+  );
+  const result = page.locator('[data-block="direct-answer-callout"]');
+  await expect(result).toBeInViewport({ ratio: 1 });
+  expect(
+    Math.abs((await result.evaluate((node) => node.getBoundingClientRect().top)) - top),
+  ).toBeLessThan(2);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(`[data-block="${last}"]`)).toBeInViewport();
+});
+
 test("running operations and reports sit above the paginated page controls without blocking hover or clicks", async ({
   page,
   context,

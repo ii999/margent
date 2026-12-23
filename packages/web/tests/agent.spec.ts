@@ -266,6 +266,41 @@ test("selecting a rendered formula sends its original TeX to the selected action
     });
 });
 
+test("a model that was not ready can retry the same selection without repeating the request automatically", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context);
+  await page.route(
+    "**/operations",
+    async (route) => {
+      await route.fulfill({ status: 409, json: { error: "noCredential" } });
+    },
+    { times: 1 },
+  );
+  await open(page);
+  await select(page, "p3", 3, 31);
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  const warning = page.getByRole("alert").filter({ hasText: "No model is available" });
+  await expect(warning).toBeVisible();
+  expect(peer.operationRequests).toHaveLength(0);
+  await warning.getByRole("button", { name: "Try again" }).click();
+  await expect(warning).toHaveCount(0);
+  await expect
+    .poll(() => peer.operationRequests)
+    .toMatchObject([
+      {
+        action: "background",
+        selection: {
+          kind: "prose",
+          text: "The reader follows a passage",
+          anchor: { blockId: "p3", quote: "The reader follows a passage" },
+        },
+      },
+    ]);
+  expect(peer.chatRequests).toHaveLength(0);
+});
+
 test("a failed or cancelled operation says what happened and leaves nothing", async ({
   page,
   context,
@@ -299,4 +334,41 @@ test("a failed or cancelled operation says what happened and leaves nothing", as
   cancelled.end({ kind: "cancelled" });
   await expect(page.getByRole("alert")).toContainText("Example was cancelled");
   expect(peer.layer.patches).toEqual([]);
+});
+
+test("a triple-click explains just the selected paragraph, including in a paginated book", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], { kind: "epub" });
+  await open(page);
+  const paragraph = page.locator('[data-block="p1"]').first();
+  const text = (await paragraph.innerText()).trim();
+  await paragraph.click({ clickCount: 3, position: { x: 110, y: 10 } });
+  const explain = page.getByRole("button", { name: "Explain", exact: true });
+  await expect(explain).toBeVisible();
+  // The first character of a different block must not be silently dropped.
+  await paragraph.evaluate((el) => {
+    const next = el.nextElementSibling?.firstChild;
+    if (!next) throw new Error("Missing second paragraph");
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEnd(next, 1);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await expect(explain).toHaveCount(0);
+  await page.evaluate(() => {
+    window.getSelection()?.removeAllRanges();
+  });
+  await paragraph.click({ clickCount: 3, position: { x: 110, y: 10 } });
+  await explain.click();
+  await expect
+    .poll(() => peer.operationRequests[0])
+    .toMatchObject({
+      action: "explain",
+      selection: { text, anchor: { blockId: "p1", quote: text } },
+    });
+  expect(peer.chatRequests).toHaveLength(0);
 });

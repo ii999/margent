@@ -18,6 +18,7 @@ import { IdAllocator } from "../import/ids.js";
 import { parseMarkdown } from "../import/markdown.js";
 import { OUTSIDE_IMAGE } from "../gate/gate.js";
 import { resolveEvidence, type AnswerEvidence } from "./evidence.js";
+import { prepareReadingViews } from "./reading-views.js";
 import { canonicalAddress } from "../gate/material.js";
 
 const EVIDENCE_NOTICE = ".evidence-notice";
@@ -29,7 +30,17 @@ export function answerBlocks(
   hasLocation: (id: string) => boolean = () => false,
   evidence?: AnswerEvidence,
 ): Block[] {
-  const parsed = parseMarkdown(markdown).body;
+  return renderAnswer(markdown, idPrefix, hasLocation, evidence).blocks;
+}
+
+export function renderAnswer(
+  markdown: string,
+  idPrefix: string,
+  hasLocation: (id: string) => boolean,
+  evidence?: AnswerEvidence,
+) {
+  const views = evidence && prepareReadingViews(markdown, idPrefix, evidence);
+  const parsed = parseMarkdown(views?.markdown ?? markdown).body;
   const { body, notice } =
     evidence === undefined ? { body: parsed } : resolveEvidence(parsed, evidence);
   const conversion = convertDocuments(
@@ -57,15 +68,16 @@ export function answerBlocks(
     ],
     new IdAllocator(idPrefix),
   );
-  const blocks = conversion.chapters.flatMap((chapter) => chapter.blocks);
+  const converted = conversion.chapters.flatMap((chapter) => chapter.blocks);
+  const blocks = views ? converted.map(views.bind) : converted;
   // A reserved suffix distinguishes interface feedback from an explanation in reader memory.
-  if (notice !== undefined)
+  if (notice !== undefined && !views?.quoted)
     blocks.push({
       id: idPrefix + EVIDENCE_NOTICE,
       type: "paragraph",
       content: [{ type: "emphasis", children: [{ type: "text", text: notice }] }],
     });
-  return blocks;
+  return { blocks, issue: views?.issue };
 }
 
 /** An answer as blocks inserted after the selection's block: one callout that holds it. */
@@ -75,11 +87,15 @@ export function insertedAnswer(
   hasLocation?: (id: string) => boolean,
   evidence?: AnswerEvidence,
 ): InsertedBlock[] {
+  return asCallout(answerBlocks(markdown, idPrefix, hasLocation, evidence), idPrefix);
+}
+
+export function asCallout(blocks: readonly Block[], idPrefix: string): InsertedBlock[] {
   return [
     {
       type: "callout",
       id: `${idPrefix}.answer`,
-      blocks: answerBlocks(markdown, idPrefix, hasLocation, evidence),
+      blocks,
     },
   ];
 }
@@ -89,6 +105,10 @@ export function historyBody(blocks: readonly Block[]): Block[] {
   return blocks.flatMap((block): Block[] => {
     if (block.id.endsWith(EVIDENCE_NOTICE)) return [];
     switch (block.type) {
+      case "readingView":
+        return [
+          { type: "paragraph", id: block.id, content: [{ type: "text", text: block.view.title }] },
+        ];
       case "figure": {
         const caption = historyInlines(block.caption);
         const content: Inline[] =

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Block } from "@margent/document";
+import { mergeViewPreviews } from "@margent/protocol";
 import type {
   ConversationOutcome,
   ConversationResponse,
@@ -219,7 +220,10 @@ export function Blocks({
   const ref = useRef<HTMLDivElement>(null);
   const linksEnabled = onLink !== undefined;
   useLayoutEffect(() => {
-    const rendered = renderChapter({ id: "", title: "", blocks }, context).element;
+    const rendered = renderChapter(
+      { id: "", title: "", blocks },
+      { ...context, viewLinks: linksEnabled },
+    ).element;
     for (const node of rendered.querySelectorAll("[data-block], [data-leaf]")) {
       node.removeAttribute("data-block");
       node.removeAttribute("data-leaf");
@@ -326,12 +330,15 @@ export function Conversation({
         streamRevision++;
         // An answer under way supersedes the failure of an earlier one.
         setError("");
-        setStream((previous) => ({
-          messageId: event.messageId,
-          text:
-            (previous?.messageId === event.messageId ? previous.text : "").slice(0, event.offset) +
-            event.text,
-        }));
+        setStream((previous) => {
+          const current = previous?.messageId === event.messageId ? previous : undefined;
+          const views = mergeViewPreviews(current?.views, event);
+          return {
+            messageId: event.messageId,
+            ...(views && { views }),
+            text: (current?.text ?? "").slice(0, event.offset) + event.text,
+          };
+        });
       }
       if (event.type === "conversationEnded") {
         streamRevision++;
@@ -373,6 +380,8 @@ export function Conversation({
         {stream.text ? (
           <StreamingMarkdown
             text={stream.text}
+            views={stream.views}
+            session={reader.context.views}
             hasLocation={reader.hasLocation}
             onLink={reader.onLink}
           />

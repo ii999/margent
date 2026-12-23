@@ -1,6 +1,6 @@
 # Margent Design
 
-Margent is a product concept: a reading application in which an AI agent talks with a reader about the e-book, blog post, or document they are reading, and changes the displayed content directly. The name comes from *margent*, an older word for the margin of a printed page where a reader writes notes beside the text. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, adds figures and exercises, and applies reader-specified rules across the whole text.
+Margent helps a reader understand an e-book, web page or document by changing the displayed content in place. The name comes from *margent*, an older word for the margin of a printed page where a reader writes notes beside the text. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, adds figures and exercises, and applies reader-specified rules across the whole text.
 
 The product is built for individual readers first, on macOS and iOS before other platforms. It reads web pages, DRM-free e-books, Markdown files, and plain text, uses model credentials that the reader supplies, and keeps its data as files on the reader's desktop computer. The desktop application holds the library and runs the agent, and the mobile applications are clients that connect to it over the network. [Scope and open decisions](directions.md#product-decisions) lists the product decisions in full.
 
@@ -8,7 +8,9 @@ These documents describe the concept, the technical background it rests on, the 
 
 ## Core idea
 
-Most AI reading tools answer in a chat panel beside the text. This product puts the result into the text the reader is looking at. An explanation appears under the paragraph it explains, a rule such as "show every code example in Rust" changes every example in the document, and an answer to a question is shown by highlighting the passages that support it.
+The reader identifies a passage and a need. A selection and a single action such as **Explain** or **Background** are enough. The agent uses the surrounding text to choose the form of the explanation and places it beside the source. A short note can clarify a term. A reader comparing quantities may benefit from an interactive chart or an adjustable example. Readers should be able to get either result without knowing which presentation would help them.
+
+The core operation combines a reading intent, a source anchor and a change to the displayed document. The reader controls typography, column width and pagination. The rendering layer fits the change to those choices while keeping its author visible. Chat is available when the reader wants a discussion.
 
 Modifying the document is better than answering in chat when at least one of these holds:
 

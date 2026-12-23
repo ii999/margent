@@ -25,6 +25,7 @@ import type {
   Verification,
 } from "@margent/document";
 import { Type, type Static, type TSchema } from "typebox";
+import { ReadingViewBlockSchema } from "./reading-view.js";
 import { ConversationId, Id } from "./library.js";
 
 const STRICT = { additionalProperties: false } as const;
@@ -107,13 +108,16 @@ const modelDefinitions = {
     language: Type.Optional(Type.String()),
     code: Type.String(),
   }),
+  ReadingView: ReadingViewBlockSchema,
   InsertedBlock: Type.Union([
+    Type.Ref("ReadingView"),
     Type.Ref("Callout"),
     Type.Ref("Figure"),
     Type.Ref("Table"),
     Type.Ref("CodeListing"),
   ]),
   Block: Type.Union([
+    Type.Ref("ReadingView"),
     object({ type: Type.Literal("paragraph"), id: NodeId, content: inlineChildren }),
     object({
       type: Type.Literal("heading"),

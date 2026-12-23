@@ -31,7 +31,7 @@ import {
 import { TermMarkers, type TermMarker } from "./explained-terms.js";
 import { ScrollChapters } from "./scroll-chapters.js";
 import { HeightEstimator } from "./estimate.js";
-import { lineTopAt, rangeAt, selectionOffsets } from "./position.js";
+import { lineTopAt, rangeAt, rangeWithinLeaf, selectionOffsets } from "./position.js";
 import {
   readBlockedChip,
   renderChapter,
@@ -39,7 +39,6 @@ import {
   type BlockedChip,
   type RenderContext,
 } from "./render.js";
-import { PROVISIONAL_PREFIX } from "../reader/operations.js";
 import { decorateChapter, type PatchView } from "./patches.js";
 import { firstLeaf, itemKey, PageView, type PageStart, type PageState } from "./page-view.js";
 import { PageTransition, type PageSnapshot } from "./page-transition.js";
@@ -177,6 +176,7 @@ export class DocumentSurface {
   #pageEstimates = new WeakMap<Chapter, number>();
   #estimateKey = "";
   #pageFrame = 0;
+  #activeView: HTMLElement | undefined;
   #dragging = false;
   #capturingPreview = false;
   #edgeTimer = 0;
@@ -185,24 +185,29 @@ export class DocumentSurface {
   constructor(options: SurfaceOptions) {
     this.#options = options;
     this.#pageTransition = new PageTransition(options.container, options.host);
-    this.#resizeObserver = new ResizeObserver(() => {
+    this.#resizeObserver = new ResizeObserver((entries) => {
       if (this.#form === "pages") {
         this.#schedulePageLayout();
         return;
       }
-      this.#keepAnchor();
-      if (
-        this.#article &&
-        !this.#estimateFrame &&
-        (this.#article.clientWidth !== this.#width ||
-          options.container.clientWidth !== this.#containerWidth)
-      ) {
-        // Changing a margin disclosure resizes the observed chapter.
-        this.#estimateFrame = requestAnimationFrame(() => {
-          this.#estimateFrame = 0;
-          this.#estimate();
-        });
+      // Hold the passage before paint when a block above it changes height.
+      // Reading unrelated off-screen geometry during delivery can force WebKit
+      // to lay out skipped paragraphs and deliver another resize in the same frame.
+      const anchor = this.#anchor?.element;
+      if (anchor?.isConnected && entries.some(({ target }) => isAbove(target, anchor))) {
+        this.#keepAnchor();
       }
+      if (this.#estimateFrame) return;
+      this.#estimateFrame = requestAnimationFrame(() => {
+        this.#estimateFrame = 0;
+        if (
+          this.#article &&
+          (this.#article.clientWidth !== this.#width ||
+            options.container.clientWidth !== this.#containerWidth)
+        )
+          this.#estimate();
+        this.#keepAnchor();
+      });
     });
     this.#resizeObserver.observe(options.container);
     this.#mathObserver = new IntersectionObserver(
@@ -705,15 +710,27 @@ export class DocumentSurface {
   }
 
   /**
-   * Ensures a block in the active chapter is visible on screen in paginated mode. When the block
-   * already appears inside the current page band, the page stays untouched. When an inserted block
-   * landed off-page (typically pushed onto the next page because its anchor sits near the bottom),
-   * turns forward once if that brings it into view — keeping exact back-page history — or jumps to
-   * it directly.
+   * Show the opening of this window's insertion once. Never follow later tokens
+   * or pull a reader back after they moved to a different passage.
    */
-  revealBlock(blockId: string): boolean {
+  revealBlock(blockId: string, sourceId: string): boolean {
     const pages = this.#pages;
-    if (pages === undefined || this.#form !== "pages") return false;
+    const source = this.#element(sourceId);
+    if (!source || this.#focusedBlock !== sourceId || source.closest(".off-page")) return false;
+    const viewport = this.#options.container.getBoundingClientRect();
+    const passage = source.getBoundingClientRect();
+    if (passage.top >= viewport.bottom || passage.bottom <= viewport.top) return false;
+    if (pages === undefined) {
+      const target = this.#element(blockId)?.getBoundingClientRect();
+      if (!target) return false;
+      const inset = viewport.height - Math.min(viewport.height / 4, target.height);
+      if (target.top <= viewport.top + inset) return false;
+      return this.#scrollToDisplay({ blockId, offset: 0 }, {}, inset);
+    }
+    return this.#revealOnPage(pages, blockId);
+  }
+
+  #revealOnPage(pages: PageView, blockId: string): boolean {
     const isVisibleOnPage = (): boolean => {
       const element = this.#element(blockId);
       if (element === undefined) return false;
@@ -752,6 +769,7 @@ export class DocumentSurface {
     state: PageState,
     how: "forward" | "backward" | "jump" | "refill",
   ): void {
+    if (how !== "refill") this.#activeView = undefined;
     const previousSpan = this.#page?.span ?? 1;
     this.#page = state;
     this.#width = pages.columnWidth;
@@ -797,6 +815,8 @@ export class DocumentSurface {
     const source = this.#pageSource;
     const oldText = this.#leafText;
     const oldLeaf = previous && this.#startLeaf(previous.start);
+    const committed =
+      previous && this.#patchView?.streaming.get(previous.start.item)?.committedBlockId;
     const oldShown = new Map<string, { element: HTMLElement; height: number }>();
     for (const element of this.#pages?.shown ?? []) {
       const key = itemKey(element);
@@ -807,7 +827,7 @@ export class DocumentSurface {
     this.#renderChapter(chapter, context, this.#typography, patchView);
     const pages = this.#pages;
     if (pages === undefined) return;
-    let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText);
+    let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText, committed);
     if (start === undefined) {
       // The text before the start changed, as in a rewrite of its block: its source position
       // finds the line again.
@@ -854,17 +874,21 @@ export class DocumentSurface {
     start: PageStart,
     position: { leaf: string; offset: number } | undefined,
     oldText: ReadonlyMap<string, string>,
+    committed: string | undefined,
   ): PageStart | undefined {
+    // An empty placeholder has no first leaf. Match it by transaction instead of
+    // returning to the source page or picking an unrelated simultaneous insertion.
+    const saved = committed && pages.indexOf(committed) !== -1 ? { item: committed } : undefined;
     if (
       (start.leaf === undefined || start.offset === undefined) &&
       pages.indexOf(start.item) !== -1
     ) {
       return start;
     }
-    if (position === undefined) return undefined;
+    if (position === undefined) return saved;
     const { leaf, offset } = position;
     const text = oldText.get(leaf);
-    if (text === undefined) return undefined;
+    if (text === undefined) return saved;
     const at = (id: string): PageStart | undefined => {
       const item = pages.items[pages.itemOfBlock(id)];
       const key = item === undefined ? undefined : itemKey(item);
@@ -879,22 +903,12 @@ export class DocumentSurface {
     // took the leaf's place. A block new to this rendering is preferred; the committed answer
     // may also have been shown beside its provisional block before that block was removed.
     const identifying = text.slice(0, Math.max(offset, 40));
-    if (identifying.trim() === "") return undefined;
+    if (identifying.trim() === "") return saved;
     const matching = [...this.#leafText].filter(
       ([id, newText]) => id !== leaf && newText.startsWith(identifying),
     );
     const found = matching.find(([id]) => !oldText.has(id)) ?? matching[0];
-    if (found !== undefined) return at(found[0]);
-    if (start.item.startsWith(PROVISIONAL_PREFIX)) {
-      const replacement = pages.items.find((item) => {
-        if (!item.classList.contains("inserted-block")) return false;
-        const first = firstLeaf(item);
-        return first !== undefined && !oldText.has(first);
-      });
-      const key = replacement === undefined ? undefined : itemKey(replacement);
-      if (key !== undefined) return { item: key };
-    }
-    return undefined;
+    return found === undefined ? saved : at(found[0]);
   }
 
   #startFor(pages: PageView, position: ViewPosition): PageStart {
@@ -957,8 +971,11 @@ export class DocumentSurface {
     ) {
       this.#relayoutPages();
     } else if (pages.contentResized) {
-      // An image or a formula on the page took its size after the page was laid out, so the
-      // page's end and the start of the next page are found again from the same start.
+      // An explicit action can grow a view enough to move it off the page.
+      // Keep that control visible without following unrelated image or font loads.
+      const active = this.#activeView;
+      const id =
+        active?.isConnected && !active.closest(".off-page") ? active.dataset["block"] : undefined;
       this.#nextPages.clear();
       this.#previousPages.clear();
       this.#lastPages.clear();
@@ -967,6 +984,7 @@ export class DocumentSurface {
         pages.forward(this.#page?.start ?? this.#firstStart(pages)),
         "refill",
       );
+      if (id) this.#revealOnPage(pages, id);
     }
   }
 
@@ -2070,19 +2088,13 @@ export class DocumentSurface {
     const elementOf = (node: Node): Element | null =>
       node instanceof Element ? node : node.parentElement;
     const start = elementOf(range.startContainer)?.closest<HTMLElement>("[data-leaf]");
-    const end = elementOf(range.endContainer)?.closest<HTMLElement>("[data-leaf]");
     const blockId = start?.dataset["block"];
-    if (
-      start === undefined ||
-      start === null ||
-      start !== end ||
-      blockId === undefined ||
-      !this.#article?.contains(start)
-    ) {
+    const selected = start && rangeWithinLeaf(start, range);
+    if (!start || !selected || blockId === undefined || !this.#article?.contains(start)) {
       this.#options.onSelection?.(undefined);
       return;
     }
-    const offsets = selectionOffsets(start, range);
+    const offsets = selectionOffsets(start, selected);
     const marker = this.#markers.selected(start, offsets, this.#leafText.get(blockId));
     if (!this.#patchView?.composed.mappings.has(blockId)) {
       this.#options.onSelection?.(undefined, marker);
@@ -2280,6 +2292,10 @@ export class DocumentSurface {
   };
 
   readonly #onClick = (event: MouseEvent): void => {
+    this.#activeView =
+      this.#pages && event.target instanceof Element
+        ? (event.target.closest<HTMLElement>(".view-block[data-block]") ?? undefined)
+        : undefined;
     const blocked = event.target instanceof Element ? readBlockedChip(event.target) : undefined;
     if (blocked !== undefined) {
       event.preventDefault();
@@ -2435,7 +2451,7 @@ function blockIdOf(element: HTMLElement): string | undefined {
 }
 
 /** Whether `element` lies entirely above `focus` in document order. */
-function isAbove(element: HTMLElement, focus: HTMLElement): boolean {
+function isAbove(element: Element, focus: Element): boolean {
   return (
     !element.contains(focus) &&
     (element.compareDocumentPosition(focus) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0

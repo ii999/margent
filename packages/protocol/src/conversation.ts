@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { SourcePosition } from "./document.js";
 import { AnchorSchema, BlockSchema } from "./layer.js";
 import { ConversationId, Id, SessionId } from "./library.js";
+import { PreviewView } from "./reading-view.js";
 import { LanguageTag } from "./rules.js";
 
 function object<Properties extends Record<string, TSchema>>(properties: Properties) {
@@ -134,7 +135,13 @@ export type ConversationMessage = Static<typeof ConversationMessage>;
 export const ConversationResponse = object({
   ...conversationHeader,
   messages: Type.Array(ConversationMessage),
-  running: Type.Optional(object({ messageId: ConversationMessageId, text: Type.String() })),
+  running: Type.Optional(
+    object({
+      messageId: ConversationMessageId,
+      text: Type.String(),
+      views: Type.Optional(Type.Array(PreviewView)),
+    }),
+  ),
 });
 export type ConversationResponse = Static<typeof ConversationResponse>;
 
@@ -206,6 +213,7 @@ export const ConversationEvent = Type.Union([
     ...answer,
     offset: Type.Integer({ minimum: 0 }),
     text: Type.String(),
+    views: Type.Optional(Type.Array(PreviewView)),
   }),
   object({
     type: Type.Literal("conversationEnded"),

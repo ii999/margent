@@ -1318,6 +1318,8 @@ export function renderLeaf(
     }
     case "formula":
       return `${id} $$${text}$$`;
+    case "table":
+      return `${id} [table, ${String(block.headerRows)} header rows, tab-separated]\n${text}`;
     default:
       return `${id} ${text}`;
   }

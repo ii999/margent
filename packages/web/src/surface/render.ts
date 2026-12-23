@@ -10,6 +10,7 @@
 
 import {
   blockText,
+  chartFromTable,
   inlineText,
   isLeafBlock,
   type Block,
@@ -22,7 +23,12 @@ import {
   type ProtectedMaterial,
 } from "@margent/document";
 
+import { viewElement } from "../reader/views/ReadingView.js";
+import type { ViewSession } from "../reader/views/session.js";
+
 export interface RenderContext {
+  readonly views?: ViewSession;
+  readonly viewLinks?: boolean;
   /** The address of an asset of the source version. */
   readonly assetUrl: (name: string) => string;
   /** The address of an image that the service fetched for agent output. */
@@ -247,7 +253,50 @@ class Renderer {
           table.append(tr);
         });
         element.append(table);
+        const session = this.#context.views;
+        if (session && block.rows.length > block.headerRows) {
+          const title = session.t("view.explore");
+          const chart = chartFromTable(block, { title });
+          if (chart.ok && block.rows.every((row) => row.length === chart.value.columns.length + 1))
+            table.classList.add("numeric-table");
+          if (
+            chart.ok &&
+            "origin" in block &&
+            typeof block.origin === "object" &&
+            block.origin &&
+            "author" in block.origin &&
+            block.origin.author === "source"
+          ) {
+            const details = document.createElement("details");
+            details.className = "table-chart";
+            details.dataset["len"] = "0";
+            const summary = document.createElement("summary");
+            summary.textContent = title;
+            details.append(summary);
+            details.addEventListener("toggle", () => {
+              if (details.open && !summary.nextElementSibling)
+                details.append(
+                  viewElement(
+                    { type: "readingView", id: `table:${block.id}`, view: chart.value },
+                    session,
+                    true,
+                  ),
+                );
+            });
+            element.append(details);
+          }
+        }
         return element;
+      }
+      case "readingView": {
+        const wrapper = document.createElement("div");
+        wrapper.className = "view-block";
+        if (this.#context.views)
+          wrapper.append(
+            viewElement(block, this.#context.views, this.#context.viewLinks !== false),
+          );
+        else wrapper.textContent = block.view.title;
+        return wrapper;
       }
       case "formula": {
         const element = document.createElement("div");
@@ -396,7 +445,7 @@ function markOrigin(element: HTMLElement, node: object): void {
 }
 
 /** A formula, rendered by KaTeX when it first comes near the view. */
-function formula(tex: string, display: boolean): HTMLElement {
+export function formula(tex: string, display: boolean): HTMLElement {
   const element = document.createElement("span");
   element.className = "math";
   element.dataset["len"] = String(tex.length);

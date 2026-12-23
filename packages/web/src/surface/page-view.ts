@@ -74,6 +74,7 @@ const ATOMS = [
   ".rewrite-header",
   ".inserted-block-actions",
   ".patch-comparison",
+  "margent-reading-view",
   ".blocked-chip",
   "details[open]",
   "summary",
@@ -409,7 +410,12 @@ export class PageView {
   #measure(from: number, items: HTMLElement[]): Run {
     this.#shown = items;
     const origin = items[0]?.getBoundingClientRect().top ?? 0;
-    return { from, items, origin, geometry: items.map((item) => measureItem(item, origin)) };
+    return {
+      from,
+      items,
+      origin,
+      geometry: items.map((item) => measureItem(item, origin, this.#height)),
+    };
   }
 
   /**
@@ -481,7 +487,9 @@ export class PageView {
       if (item === undefined) continue;
       for (const control of item.querySelectorAll<HTMLElement>(FOCUSABLE)) {
         if (control.closest(OUTSIDE) !== null || control.inert) continue;
-        const boxes = [...control.getClientRects()].filter((rect) => rect.height > 0);
+        // Controls below a view's own scroll fold remain reachable as long as its host is on the page.
+        const target = control.closest("margent-reading-view") ?? control;
+        const boxes = [...target.getClientRects()].filter((rect) => rect.height > 0);
         if (boxes.length === 0) continue;
         const visible = boxes.some((rect) => {
           const band = this.band(rect.left);
@@ -611,15 +619,24 @@ export function firstLeaf(item: HTMLElement): string | undefined {
 }
 
 /** Reads the lines, rows, and atomic boxes of a displayed item, relative to `origin`. */
-export function measureItem(item: HTMLElement, origin: number): ItemGeometry {
+export function measureItem(item: HTMLElement, origin: number, pageHeight: number): ItemGeometry {
   const rect = item.getBoundingClientRect();
   const atoms = [...item.querySelectorAll<HTMLElement>(ATOMS)]
-    .filter((atom) => atom.closest(OUTSIDE) === null)
+    .filter(
+      (atom) =>
+        atom.closest(OUTSIDE) === null && !atom.parentElement?.closest("margent-reading-view"),
+    )
     .map((atom) => atom.getBoundingClientRect())
     .filter((box) => box.height > 0)
     .map((box) => ({ top: box.top - origin, bottom: box.bottom - origin }));
+  // Keep a compact note together and avoid stranding a couple of lines of a longer
+  // explanation below the selected passage. Larger notes still flow across pages.
+  if (item.classList.contains("inserted-block")) {
+    const top = rect.top - origin;
+    atoms.push({ top, bottom: top + Math.min(rect.height, pageHeight / 4) });
+  }
   const rows = [...item.querySelectorAll("table")]
-    .filter((table) => table.closest(OUTSIDE) === null)
+    .filter((table) => table.closest(OUTSIDE) === null && !table.closest("margent-reading-view"))
     .flatMap((table) =>
       [...table.rows].slice(1).map((row) => row.getBoundingClientRect().top - origin),
     );

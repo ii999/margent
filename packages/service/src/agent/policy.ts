@@ -605,6 +605,7 @@ function lineCount(text: string): number {
 // --- Selection Operations ---
 
 const ACTION_CONTEXT_PROFILES: Readonly<Record<Action, ContextProfile>> = {
+  explain: "section",
   paraphrase: "local",
   translation: "local",
   meaning: "section",
@@ -621,6 +622,7 @@ const ACTION_OUTPUT_FORMS: Readonly<Record<Action, OutputForm>> = {
   meaning: "popover",
   symbols: "popover",
   character: "popover",
+  explain: "inlineAnnotation",
   background: "inlineAnnotation",
   example: "inlineAnnotation",
   derivation: "inlineAnnotation",
@@ -664,6 +666,7 @@ export function actionMemoryPolicy(action: Action, fiction: boolean): MemoryPoli
         maxChapterPauses: 0,
         maxTokens: 4_000,
       };
+    case "explain":
     case "background":
       return {
         profileCategories: ["knowledge", "style"],
@@ -755,10 +758,12 @@ export function actionMaxAnswerTokens(action: Action, selection: string): number
       return 600;
     case "character":
       return 500;
+    // Count the view description and its evidence separately from the visible prose target.
+    case "explain":
+      return 2_000;
     case "background":
-      return 800;
     case "example":
-      return 700;
+      return 1_400;
     case "paraphrase":
       return Math.max(300, Math.ceil(tokens * 1.8));
     case "derivation":
@@ -776,6 +781,7 @@ const ACTION_LANGUAGE: Readonly<Record<Action, OutputSpec["language"]>> = {
   meaning: "reader",
   symbols: "reader",
   character: "reader",
+  explain: "reader",
   background: "reader",
   example: "reader",
   paraphrase: "document",
@@ -845,24 +851,28 @@ export function actionOutputSpec(
           : { minWords: 70, maxWords: 130, minCjk: 100, maxCjk: 200 },
       };
     }
+    case "explain": {
+      const compact = options.selectionKind === "word" || options.selectionKind === "character";
+      return { form, language, maxAnswerTokens, targetWords: compact ? 55 : 110 };
+    }
     case "background":
       return {
         form,
         language,
         maxAnswerTokens,
-        targetWords: 120,
+        targetWords: 75,
         lengthRange:
           options.selectionKind === "word"
-            ? { minWords: 70, maxWords: 120, minCjk: 100, maxCjk: 180 }
-            : { minWords: 90, maxWords: 160, minCjk: 140, maxCjk: 240 },
+            ? { minWords: 35, maxWords: 70, minCjk: 50, maxCjk: 100 }
+            : { minWords: 50, maxWords: 95, minCjk: 70, maxCjk: 145 },
       };
     case "example":
       return {
         form,
         language,
         maxAnswerTokens,
-        targetWords: 110,
-        lengthRange: { minWords: 70, maxWords: 130, minCjk: 100, maxCjk: 200 },
+        targetWords: 75,
+        lengthRange: { minWords: 45, maxWords: 90, minCjk: 70, maxCjk: 135 },
       };
     case "paraphrase":
     case "translation":

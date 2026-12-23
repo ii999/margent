@@ -10,14 +10,15 @@ A pattern is worth building when modifying the document is clearly better than a
 
 The reader selects content and expresses an intent with very little input. The result appears next to the selection. This is expected to be the most frequently used pattern, and it is the entry point to the others.
 
-Selecting a span of text opens a compact bar. The bar contains a default action chosen from the type of selection and two or three further actions matched to it. Selected code offers a line-by-line walkthrough, translation into another language, and failure analysis. A selected paragraph of dense prose offers a paraphrase, background, and a concrete example.
+Selecting a span of text opens a compact bar. **Explain** asks the agent to identify the part that needs clarification and present it below the source. **Background** supplies context, **Example** illustrates a point and **Paraphrase** replaces the selected wording with a reversible rewrite. The available actions depend on the selection.
 
 | Selection | Default action |
 | --- | --- |
 | A word | Its meaning in this context |
-| A sentence or paragraph | A paraphrase |
-| A formula | The derivation, step by step |
-| Code | A line-by-line walkthrough |
+| A sentence or paragraph | An explanation in context |
+| A table cell | An explanation using the labels and related values in the table |
+| A formula | An explanation using the author's notation |
+| Code | An explanation of the selected code in its listing |
 | A character's name in fiction | What is known about the character up to the current reading position |
 
 A selection inside a rewritten block works the same way. Its result anchors to the [transform patch](architecture.md#patch-kinds-and-stacking) that produced the rewritten text.
@@ -73,9 +74,21 @@ A global chat remains for questions that span chapters. Its answers contain [loc
 
 ### 6. Static content made interactive
 
-A table becomes sortable or turns into a chart, a formula becomes a plot with sliders, a code example becomes runnable, a process described in prose becomes a diagram, and installation steps become a checklist. The agent supplies a declarative specification for each, and a [fixed component](architecture.md#agent-tools) renders it.
+Select a passage, a table value, a formula or part of a code listing. Choose **Explain** to understand how it works, or **Background** where available to learn what it assumes. The model chooses whether an interaction helps and produces the explanation in place. A simple passage may need only a few sentences. See [interactive answers](architecture.md#interactive-answers) for how the application binds a view to the document.
 
-Interactive versions improve the understanding of technical content and demonstrate the product well, but the quality of generated specifications varies widely. The first interactive types to build are therefore a few controlled ones: charts, diagrams, and runnable code.
+| What you encounter | What a note can offer |
+| --- | --- |
+| A numerical comparison | A chart whose values lead back to the original table. **Explore chart** below a numeric table also works locally without calling a model. |
+| A claim and its limits | A side-by-side comparison with links to the relevant passages. |
+| A formula | A graph with parameters the reader can vary, or a derivation using the original notation. |
+| Two versions of a function | A line-by-line comparison showing the change that matters. |
+| A process with several decisions | A sequence of steps or a checklist. |
+
+When a note includes a JavaScript example, read or edit it and choose **Run code**. The example runs locally with the displayed numeric inputs. It can print values and calculate a result. It cannot use the network, file system or reader page. Imports, timers and asynchronous tasks are unavailable. You can stop a running example or restore its initial code. On a phone, run an example while connected to the computer before trying it offline. The phone may need to fetch the runtime again after an update or cache eviction.
+
+When an answer has an invalid quotation or interactive view, Margent first tries to resolve it locally. You may see a progress message while it checks the remaining problems with the selected model. These checks can add up to two model calls and count toward usage. If a check fails, the rest of the answer stays readable. To try again, select the relevant passage and ask for the affected part. An invalid annotation stays out of the document while the assistant corrects it.
+
+A completed view can be used while the answer continues. Changing a slider, answering a quiz and checking an item are local actions. Reopening the book restores the saved content with its initial control values.
 
 ### 7. Proactive intervention
 

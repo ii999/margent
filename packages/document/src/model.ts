@@ -1,3 +1,5 @@
+import type { ReadingViewBlock } from "./reading-view.js";
+
 /**
  * The block model of a source version.
  *
@@ -187,15 +189,25 @@ export interface Callout<X = unknown> {
 
 /** A block that holds text directly. Only leaf blocks have a plain-text projection. */
 export type LeafBlock<X = unknown> = X &
-  (Paragraph<X> | Heading<X> | CodeListing | Figure<X> | Table<X> | Formula | ThematicBreak);
+  (
+    | Paragraph<X>
+    | Heading<X>
+    | CodeListing
+    | Figure<X>
+    | Table<X>
+    | Formula
+    | ReadingViewBlock
+    | ThematicBreak
+  );
 
 /** A block that holds other blocks. */
 export type ContainerBlock<X = unknown> = X & (List<X> | BlockQuote<X> | Footnote<X> | Callout<X>);
 
 export type Block<X = unknown> = LeafBlock<X> | ContainerBlock<X>;
 
-/** The blocks a patch may insert into the document: the predefined components of stage 1. */
-export type InsertedBlock<X = unknown> = X & (Callout<X> | Figure<X> | Table<X> | CodeListing);
+/** The blocks a patch may insert into the document. */
+export type InsertedBlock<X = unknown> = X &
+  (Callout<X> | Figure<X> | Table<X> | CodeListing | ReadingViewBlock);
 
 export interface Chapter {
   readonly id: string;
@@ -290,6 +302,8 @@ export function blockText<X>(block: LeafBlock<X>): string {
         .join(TABLE_ROW_SEPARATOR);
     case "formula":
       return block.tex;
+    case "readingView":
+      return block.view.title;
     case "thematicBreak":
       return "";
   }

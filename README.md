@@ -1,6 +1,6 @@
 # Margent
 
-Margent is a reading application in which an AI agent talks with a reader about the e-book, web page, or document they are reading, and changes the displayed content directly. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, and applies reader-specified rules across the whole text. The source text is never modified: every change is a reversible patch on top of it, and the reader can always see who wrote each statement.
+Margent is a reading application that adapts an e-book, web page or document to what the reader wants to understand. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, and applies reader-specified rules across the whole text. The source text is never modified: every change is a reversible patch on top of it, and the reader can always see who wrote each statement.
 
 The product consists of a desktop application, which holds the library and runs the agent, and mobile applications that connect to it. macOS and iOS are the first platforms.
 
@@ -9,6 +9,12 @@ Pair a phone once and enable [automatic LAN discovery](docs/mobile-pairing-proto
 On iOS and Android, Margent automatically saves books you open and the five most recent additions to the library. You can reopen saved books, follow links inside them, search their text and change the appearance while the computer is unavailable. The phone syncs reading positions and restores the connected tools when the computer returns. [Offline reading](docs/mobile-pairing-protocol.md#offline-reading) describes what stays on the device.
 
 To use [live voice](docs/interaction-patterns.md#voice-interaction), set up an OpenAI or Google API key with voice access and select a reading model in **Model Providers** on the computer. In **Settings**, choose **GPT-Live 1.2** or **Gemini Live 1** and decide whether to hear replies. Open a book and choose **Live voice**. After the first microphone authorization, this action starts a call with your saved preferences. You can keep talking while the reading agent searches, explains or annotates the book. The selected provider processes the audio. Model charges may apply even during silence.
+
+## Interactive reading
+
+Select a passage and choose **Explain**, **Background** or **Example**. The agent reads the selection in context and adds a note directly below it. A sentence may be enough. When it helps to compare values, vary an input or trace a process, the note can include an [interactive view](docs/interaction-patterns.md#6-static-content-made-interactive). The reader can switch off the note or undo it. **Ask** is available for a separate discussion.
+
+Choose **Explore chart** below a table with numeric columns to inspect it locally. Click a value to check its source. For a rewritten code listing, choose **Original** to see the changes line by line.
 
 ## Repository contents
 

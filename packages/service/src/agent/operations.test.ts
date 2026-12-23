@@ -678,3 +678,180 @@ describe("operations on a selection", () => {
     expect(capital?.untrustedContext).toBe(true);
   });
 });
+
+it("keeps the view identity from a provisional explanation in the committed annotation", async () => {
+  const text =
+    'Try these checks.\n\n```margent\n{"type":"checklist","title":"Review","items":["Locate the term","Check the evidence"]}\n```\n\nRead on.';
+  agent.script([fauxAssistantMessage(fauxText(text))]);
+  const started = await parts.operations.start(sourceId, request());
+  expect(started.status).toBe(200);
+  await parts.operations.settled();
+  const preview = messages.flatMap((m) => (m.type === "operationOutput" ? (m.views ?? []) : []))[0];
+  expect(preview?.block.view.type).toBe("checklist");
+  const patch = (await library.loadLayer(sourceId, versionId)).patches[0];
+  if (patch?.operation !== "insertBlocks" || patch.blocks[0]?.type !== "callout")
+    throw new Error("No annotation");
+  expect(patch.blocks[0].blocks[1]).toEqual(preview?.block);
+});
+
+it("corrects a selection answer before committing and records both calls", async () => {
+  agent.script([
+    fauxAssistantMessage("Investors: [translated](#quote:" + String(blockIds[1]) + ")."),
+    fauxAssistantMessage('{"quote1":"in search of returns"}'),
+  ]);
+  await parts.operations.start(sourceId, request());
+  await parts.operations.settled();
+  expect(ended()).toMatchObject({ outcome: { kind: "committed" } });
+  const { patches } = await library.loadLayer(sourceId, versionId);
+  expect(patches).toHaveLength(1);
+  expect(JSON.stringify(patches)).toContain("in search of returns");
+  expect(JSON.stringify(patches)).not.toContain("translated");
+  expect(
+    messages.some(
+      (event) =>
+        event.type === "operationOutput" &&
+        event.offset === 0 &&
+        event.text.includes("Checking quotations"),
+    ),
+  ).toBe(true);
+  expect((await usageRecords()).map((record) => record["operation"])).toEqual([
+    "background",
+    "background",
+  ]);
+});
+
+it("aborts a correction without persisting a partial annotation", async () => {
+  const complete = agent.runtime.complete.bind(agent.runtime);
+  let entered = false;
+  const stub = vi.spyOn(agent.runtime, "complete").mockImplementation(async (request) => {
+    if (request.cacheKey !== "margent-quote-repair") return complete(request);
+    entered = true;
+    await new Promise<void>((resolve) => {
+      request.signal.addEventListener(
+        "abort",
+        () => {
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    return { kind: "cancelled" };
+  });
+  agent.script([fauxAssistantMessage("[translated](#quote:" + String(blockIds[1]) + ")")]);
+  const started = await parts.operations.start(sourceId, request());
+  if (started.status !== 200 || !started.body) throw new Error("Operation did not start");
+  try {
+    await vi.waitFor(() => {
+      expect(entered).toBe(true);
+    });
+  } finally {
+    parts.operations.cancel(started.body.operationId);
+    stub.mockRestore();
+  }
+  await parts.operations.settled();
+  expect(ended()).toMatchObject({ outcome: { kind: "cancelled" } });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+});
+
+it("lets the model explain a tabular selection in its source context and binds the result to that table", async () => {
+  const path = join(folder, "energy.md");
+  await writeFile(
+    path,
+    "# Energy\n\n| Time | Watts |\n| --- | ---: |\n| Dawn | 30 |\n| Noon | 120 |\n",
+  );
+  const imported = await library.import({ kind: "path", path });
+  if (!imported.ok) throw new Error("Could not import the source table");
+  const { id, versionId: version } = imported.source;
+  const source = await library.source(id, version);
+  const table = [...indexLeafBlocks(source).values()].find(
+    (leaf) => leaf.block.type === "table",
+  )?.block;
+  if (!table) throw new Error("No table in the test source");
+  const complete = vi.spyOn(agent.runtime, "complete");
+  const chart = {
+    type: "chart",
+    title: "Power through the day",
+    blockId: table.id,
+    valueColumns: [1],
+  };
+  agent.script([
+    fauxAssistantMessage(
+      "Power is four times higher at [Noon](#quote:" +
+        table.id +
+        ").\n\n```margent\n" +
+        JSON.stringify(chart) +
+        "\n```",
+    ),
+  ]);
+  const result = await parts.operations.start(
+    id,
+    request({
+      versionId: version,
+      action: "explain",
+      selection: { kind: "table", anchor: { blockId: table.id, quote: "120" }, text: "120" },
+    }),
+  );
+  expect(result.status).toBe(200);
+  await parts.operations.settled();
+  expect(complete).toHaveBeenCalledOnce();
+  const input = complete.mock.calls[0]?.[0];
+  expect(input?.reasoning).toBe("medium");
+  expect(input?.systemPrompt).toContain("Dawn\t30");
+  expect(input?.prompt).toContain("[" + table.id + "]");
+  expect(input?.prompt).toContain("<selection>\n120\n</selection>");
+  expect(ended()).toMatchObject({ outcome: { kind: "committed" } });
+  expect((await library.loadLayer(id, version)).patches).toMatchObject([
+    {
+      author: "agent",
+      trigger: { kind: "readerAction" },
+      operation: "insertBlocks",
+      anchor: { blockId: table.id, quote: "120" },
+      blocks: [
+        {
+          type: "callout",
+          blocks: [
+            { type: "paragraph" },
+            {
+              type: "readingView",
+              view: {
+                type: "chart",
+                blockId: table.id,
+                rows: [
+                  { label: "Dawn", cells: [{ value: 30 }] },
+                  { label: "Noon", cells: [{ value: 120 }] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect((await usageRecords()).map((r) => r["operation"])).toEqual(["explain"]);
+});
+
+it("keeps a short explanation as prose and recalls a term directly from the reading operation", async () => {
+  const blockId = blockIds[1] ?? "";
+  agent.script([
+    fauxAssistantMessage("Capital is the money investors placed [abroad](#quote:" + blockId + ")."),
+  ]);
+  await parts.operations.start(
+    sourceId,
+    request({
+      action: "explain",
+      selection: { kind: "word", anchor: { blockId, quote: "Capital" }, text: "Capital" },
+    }),
+  );
+  await parts.operations.settled();
+  expect(agent.calls()).toBe(1);
+  expect((await library.loadLayer(sourceId, versionId)).patches).toMatchObject([
+    {
+      operation: "insertBlocks",
+      trigger: { kind: "readerAction" },
+      blocks: [{ type: "callout", blocks: [{ type: "paragraph" }] }],
+    },
+  ]);
+  expect(await library.readerMemory.history()).toContainEqual(
+    expect.objectContaining({ kind: "explained", term: "Capital", action: "explain" }),
+  );
+});

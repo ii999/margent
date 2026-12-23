@@ -1,3 +1,32 @@
+export {
+  compilePlot,
+  plotFunction,
+  validParameters,
+  type PlotTerm,
+  type PlotView,
+  type Parameter,
+} from "./plot.js";
+export type {
+  ReadingViewBlock,
+  ReadingView,
+  SourceExcerpt,
+  ComparisonView,
+  DiffView,
+  Activity,
+  QuizView,
+  StudyReference,
+  ChecklistView,
+  ScriptView,
+  LayoutView,
+  Panel,
+  ChartView,
+  ChartRow,
+  ChartCell,
+  ChartRequest,
+  ChartError,
+} from "./reading-view.js";
+export { chartFromTable } from "./reading-view.js";
+
 export type {
   Block,
   Blocked,

@@ -853,6 +853,9 @@ export class PiRuntime implements AgentRuntime {
     let pendingSummary: string | undefined;
     session.subscribe((event) => {
       switch (event.type) {
+        case "message_start":
+          if (event.message.role === "assistant") emit({ type: "assistantStart" });
+          break;
         case "message_update":
           if (event.assistantMessageEvent.type === "text_delta") {
             emit({ type: "text", text: event.assistantMessageEvent.delta });

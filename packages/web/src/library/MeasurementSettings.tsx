@@ -1,4 +1,10 @@
-import type { MeasurementReport, Period, Share, UsageSummary } from "@margent/protocol";
+import {
+  LANDING_FORMS,
+  type MeasurementReport,
+  type Period,
+  type Share,
+  type UsageSummary,
+} from "@margent/protocol";
 import { DownloadIcon } from "lucide-react";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { call } from "../api.js";
@@ -488,18 +494,6 @@ function Usage({ summary }: { summary: UsageSummary }) {
   );
 }
 
-const ACTIONS = new Set([
-  "meaning",
-  "background",
-  "example",
-  "paraphrase",
-  "derivation",
-  "symbols",
-  "walkthrough",
-  "translation",
-  "failureAnalysis",
-  "character",
-]);
 const OPERATIONS = new Set([
   "conversation",
   "compaction",
@@ -511,7 +505,7 @@ const OPERATIONS = new Set([
 ]);
 
 function operationLabel(operation: string, t: Translator): string {
-  if (ACTIONS.has(operation)) return t(`agent.action.${operation}` as MessageKey);
+  if (Object.hasOwn(LANDING_FORMS, operation)) return t(`agent.action.${operation}` as MessageKey);
   if (OPERATIONS.has(operation)) return t(`settings.usage.operation.${operation}` as MessageKey);
   return t("settings.usage.operation.unknown");
 }

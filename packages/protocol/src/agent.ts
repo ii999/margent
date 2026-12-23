@@ -2,7 +2,7 @@
  * The agent: the model providers the reader has given a credential, the model the service uses,
  * and operations on a selection.
  *
- * An operation is a single model call on what the reader selected. The client starts it with an
+ * An operation expresses the reader’s intent at a source anchor. The client starts it with an
  * action, and the service streams the result to every client that subscribes to the source's
  * layer: `operationStarted` reserves a place for it, `operationOutput` carries each portion of the
  * text, and `operationEnded` reports the outcome. Streamed text is provisional. A completed result
@@ -16,6 +16,7 @@
 import { Type, type Static } from "typebox";
 import { Id, SessionId } from "./library.js";
 import { AnchorSchema, BlockSchema } from "./layer.js";
+import { PreviewView } from "./reading-view.js";
 import { SourcePosition } from "./document.js";
 
 /** The ID of a model provider in pi's catalog, such as `anthropic`. */
@@ -94,6 +95,7 @@ export type SetModelRequest = Static<typeof SetModelRequest>;
 export const SelectionKind = Type.Union([
   Type.Literal("word"),
   Type.Literal("prose"),
+  Type.Literal("table"),
   Type.Literal("formula"),
   Type.Literal("code"),
   Type.Literal("character"),
@@ -101,6 +103,7 @@ export const SelectionKind = Type.Union([
 export type SelectionKind = Static<typeof SelectionKind>;
 
 export const Action = Type.Union([
+  Type.Literal("explain"),
   Type.Literal("meaning"),
   Type.Literal("background"),
   Type.Literal("example"),
@@ -129,14 +132,16 @@ export type LandingForm = Static<typeof LandingForm>;
 export const SELECTION_ACTIONS: Readonly<
   Record<SelectionKind, { readonly default: Action; readonly further: readonly Action[] }>
 > = {
-  word: { default: "meaning", further: ["background", "example"] },
-  prose: { default: "paraphrase", further: ["background", "example"] },
-  formula: { default: "derivation", further: ["symbols", "example"] },
-  code: { default: "walkthrough", further: ["translation", "failureAnalysis"] },
-  character: { default: "character", further: ["meaning"] },
+  word: { default: "meaning", further: ["explain", "background", "example"] },
+  prose: { default: "explain", further: ["background", "example", "paraphrase"] },
+  table: { default: "explain", further: ["background", "example"] },
+  formula: { default: "explain", further: ["derivation", "symbols", "example"] },
+  code: { default: "explain", further: ["walkthrough", "translation", "failureAnalysis"] },
+  character: { default: "character", further: ["meaning", "explain"] },
 };
 
 export const LANDING_FORMS: Readonly<Record<Action, LandingForm>> = {
+  explain: "insertBlocks",
   meaning: "popover",
   background: "insertBlocks",
   example: "insertBlocks",
@@ -255,6 +260,7 @@ export const OperationMessage = Type.Union([
     sourceId: Id,
     offset: Type.Integer({ minimum: 0 }),
     text: Type.String(),
+    views: Type.Optional(Type.Array(PreviewView)),
   }),
   Type.Object({
     type: Type.Literal("operationEnded"),

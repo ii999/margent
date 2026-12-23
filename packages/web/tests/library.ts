@@ -57,6 +57,7 @@ import type {
   OperationMessage,
   OperationOutcome,
   OperationRequest,
+  PreviewView,
   OwnWritingRequest,
   ScanRejection,
   ScanStatus,
@@ -509,7 +510,10 @@ export async function library(
   let documentHold: { readonly routes: Route[]; readonly entered: () => void } | undefined;
   const popovers = new Map<string, readonly Block[]>();
   /** Running operations, which a window that subscribes receives from their beginning. */
-  const running = new Map<string, { started: OperationMessage; text: string }>();
+  const running = new Map<
+    string,
+    { started: OperationMessage; text: string; views?: PreviewView[] }
+  >();
   /** The outcomes of ended operations other than popovers, which a replay repeats. */
   const ended: Extract<ServerMessage, { type: "operationsReplayed" }>["ended"][number][] = [];
   const broadcast = (message: ServerMessage) => {
@@ -601,6 +605,7 @@ export async function library(
                   sourceId,
                   offset: 0,
                   text: operation.text,
+                  ...(operation.views && { views: operation.views }),
                 }),
               );
           }
@@ -1211,7 +1216,7 @@ export async function library(
       running.set(operationId, { started, text: "" });
       broadcast(started);
     },
-    output(text: string) {
+    output(text: string, views?: PreviewView[]) {
       const current = running.get(operationId);
       if (current === undefined) throw new Error("The operation is not running");
       broadcast({
@@ -1220,8 +1225,10 @@ export async function library(
         sourceId,
         offset: current.text.length,
         text,
+        ...(views && { views }),
       });
       current.text += text;
+      if (views) current.views = [...(current.views ?? []), ...views];
     },
     /**
      * Ends the operation. With `unseen`, no window receives the end, as when it ends while the
@@ -1279,7 +1286,7 @@ export async function library(
     chatRequests,
     conversations,
     changeChat,
-    chatOutput(id: string, text: string) {
+    chatOutput(id: string, text: string, views?: PreviewView[]) {
       const running = conversations.get(id)?.running;
       if (!running) throw new Error("No answer running");
       broadcast({
@@ -1288,7 +1295,9 @@ export async function library(
         messageId: running.messageId,
         offset: running.text.length,
         text,
+        ...(views && { views }),
       });
+      if (views) running.views = [...(running.views ?? []), ...views];
       running.text += text;
     },
     answerChat(id: string, body: Block[]) {

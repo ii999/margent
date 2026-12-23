@@ -15,6 +15,7 @@ import {
   type ConversationOutcome,
   type ConversationRecord,
   type ConversationSeed,
+  type PreviewView,
   type ProfileEntry,
   type SendConversationMessageRequest,
   type SourceSummary,
@@ -43,6 +44,8 @@ import {
 import type { Credentials } from "./credentials.js";
 import type { Listings } from "./listings.js";
 import type { Operations } from "./operations.js";
+import { createViewPreview } from "./reading-views.js";
+import { MAX_REPAIR_ATTEMPTS, repairReadingAnswer, showRepairProgress } from "./answer-repair.js";
 import { historyBody, answerBlocks } from "./output.js";
 import {
   conversationBaseReasoning,
@@ -134,6 +137,7 @@ interface Turn {
   readonly remembered: ProfileEntry[];
   memorySourceIds: ReadonlySet<string>;
   text: string;
+  views?: PreviewView[];
   acted: boolean;
   cancellable: boolean;
   finished: boolean;
@@ -252,6 +256,7 @@ export class Conversations {
         messageId: turn.id,
         offset: 0,
         text: turn.text,
+        ...(turn.views && { views: turn.views }),
       });
     }
   }
@@ -299,7 +304,15 @@ export class Conversations {
           ...(summary.patchId === undefined ? {} : { patchId: summary.patchId }),
           ...passageStatus(stored, current?.layer.patches),
           messages,
-          ...(turn === undefined ? {} : { running: { messageId: turn.id, text: turn.text } }),
+          ...(turn === undefined
+            ? {}
+            : {
+                running: {
+                  messageId: turn.id,
+                  text: turn.text,
+                  ...(turn.views && { views: turn.views }),
+                },
+              }),
         },
       };
     });
@@ -892,6 +905,7 @@ export class Conversations {
   > {
     const { sourceId, id, turn } = active;
     const signal = turn.controller.signal;
+    const annotationLimit = new AbortController();
     const compactions: CompactionRecord[] = [];
     try {
       signal.throwIfAborted();
@@ -947,11 +961,45 @@ export class Conversations {
       }
       await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
       signal.throwIfAborted();
+      const visible = (blockId: string) => prepared.visible.has(blockId);
+      const evidence = answerEvidence(
+        prepared.memoryLocation.leaves,
+        visible,
+        prepared.readerLanguage,
+        false,
+      );
+      const showProgress = (message: string, draft?: string, views?: PreviewView[]) => {
+        showRepairProgress(turn, message, draft, views);
+        this.#options.broadcast(
+          {
+            type: "conversationOutput",
+            conversationId: id,
+            messageId: turn.id,
+            offset: 0,
+            text: turn.text,
+            ...(turn.views && { views: turn.views }),
+          },
+          sourceId,
+        );
+      };
+      let annotationFailures = 0;
+      let response = 0;
+      let prefix = turn.id;
+      let preview = createViewPreview(prefix, evidence);
       const unsubscribe = live.session.subscribe((event) => {
         if (signal.aborted) return;
-        if (event.type === "text") {
+        if (event.type === "assistantStart" && turn.text.length > 0) {
+          // The session saves only the last assistant message. A new one after a tool or retry
+          // replaces the text at offset zero and must not inherit the earlier example's controls.
+          turn.text = "";
+          delete turn.views;
+          prefix = `${turn.id}.response-${String(++response)}`;
+          preview = createViewPreview(prefix, evidence);
+        } else if (event.type === "text") {
           const offset = turn.text.length;
           turn.text += event.text;
+          const views = preview(turn.text, event.text);
+          if (views) turn.views = [...(turn.views ?? []), ...views];
           this.#options.broadcast(
             {
               type: "conversationOutput",
@@ -959,11 +1007,28 @@ export class Conversations {
               messageId: turn.id,
               offset,
               text: event.text,
+              ...(views && { views }),
             },
             sourceId,
           );
         } else if (event.type === "toolCall") {
           turn.spoken?.onTool(event.name);
+        } else if (
+          event.type === "toolResult" &&
+          ["insert_after_block", "add_margin_note", "show_popover"].includes(event.name)
+        ) {
+          // These calls are retried by the agent's own tool loop. Stop a run of rejected
+          // annotations without charging for another prompt or treating it as reader cancellation.
+          if (!event.result.isError) annotationFailures = 0;
+          else if (++annotationFailures > MAX_REPAIR_ATTEMPTS) annotationLimit.abort();
+          else {
+            const step = String(annotationFailures) + "/" + String(MAX_REPAIR_ATTEMPTS);
+            showProgress(
+              /^zh(?:-|$)/iu.test(prepared.readerLanguage ?? "")
+                ? "批注未写入，正在核对原文和格式（" + step + "）…"
+                : "Annotation not applied. Checking the source and format (" + step + ")…",
+            );
+          }
         } else if (event.type === "compacted") {
           compactions.push({ kind: "compacted", summary: event.summary, keptFrom: event.keptFrom });
         }
@@ -1037,7 +1102,7 @@ export class Conversations {
           {
             readerId: turn.readerId,
             agentId: turn.id,
-            signal,
+            signal: AbortSignal.any([signal, annotationLimit.signal]),
             thinkingLevel: conversationTurnReasoning(
               prepared.scope,
               turn.request.message,
@@ -1057,21 +1122,29 @@ export class Conversations {
       }
       signal.throwIfAborted();
       await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
-      const text = live.session.lastAnswer();
-      if (text.trim() === "") throw new ProviderError("The model returned no text.");
+      const draft = live.session.lastAnswer();
+      const draftViews = turn.views;
+      if (draft.trim() === "") throw new ProviderError("The model returned no text.");
+      const text = await repairReadingAnswer(draft, {
+        evidence,
+        model: prepared.model,
+        signal,
+        anchorId: prepared.anchor?.blockId,
+        complete: (request) => live.session.complete(request),
+        recordUsage: (usage) => {
+          this.#recordUsage(sourceId, "conversation", usage);
+        },
+        log: this.#options.log,
+        progress: (message) => {
+          showProgress(message, draft, draftViews);
+        },
+      });
+      signal.throwIfAborted();
       const wasTainted = live.tainted || live.state.untrusted;
-      const visible = (blockId: string) => prepared.visible.has(blockId);
-      const answer = answerBlocks(
-        text,
-        turn.id,
-        visible,
-        answerEvidence(
-          prepared.memoryLocation.leaves,
-          visible,
-          prepared.readerLanguage,
-          !turn.acted && turn.remembered.length === 0,
-        ),
-      );
+      const answer = answerBlocks(text, prefix, visible, {
+        ...evidence,
+        requireQuote: !turn.acted && turn.remembered.length === 0,
+      });
       let body = await this.#options.gate.apply(answer, this.#gateRun(live.state, live.session));
       if (!wasTainted) {
         await this.#recheckProfileOrigins(id, live, memoryPrompt.profileOriginSourceIds);
@@ -1096,7 +1169,10 @@ export class Conversations {
           untrusted: turnTainted,
         })),
       ];
-      live.historyKey = historyKey(consumed);
+      // An isolated correction is absent from pi's in-memory transcript. Reopen from the
+      // corrected, committed history on the next turn instead of reusing a rejected draft.
+      if (text !== draft) this.#dispose(id);
+      else live.historyKey = historyKey(consumed);
       return {
         record: { kind: "message", id: turn.id, role: "agent", text, body },
         compactions: storedCompactions,
@@ -1104,6 +1180,13 @@ export class Conversations {
       };
     } catch (error) {
       if (signal.aborted) return { kind: "cancelled" };
+      if (annotationLimit.signal.aborted) {
+        const message = /^zh(?:-|$)/iu.test(prepared.readerLanguage ?? "")
+          ? "多次核对后仍无法写入这条批注。请重新选择原文，或让助手先在对话中展示内容。"
+          : "The annotation could not be applied after repeated checks. Select the passage again or ask to see the content in chat.";
+        this.#options.log("Stopped repeated invalid annotation requests.");
+        return { kind: "failed", reason: "provider", message };
+      }
       if (error instanceof MissingCredentialError)
         return { kind: "failed", reason: "noCredential" };
       if (error instanceof ProviderError) {

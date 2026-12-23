@@ -19,6 +19,7 @@ const interactiveSelector = [
   "[role='toolbar']",
   "[popover]",
   ".page-edge",
+  ".reading-view",
   ".page-foot",
   ".patch-mark",
   ".patch-margin",

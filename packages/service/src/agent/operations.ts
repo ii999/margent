@@ -28,6 +28,7 @@ import {
   type LandingForm,
   type OperationOutcome,
   type OperationRequest,
+  type PreviewView,
   type SharedMessage,
 } from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
@@ -48,6 +49,8 @@ import {
   resolveContextSelectionRange,
 } from "./context.js";
 import type { Listings } from "./listings.js";
+import { createViewPreview } from "./reading-views.js";
+import { repairReadingAnswer, showRepairProgress } from "./answer-repair.js";
 import { answerEvidence, type AnswerEvidence } from "./evidence.js";
 import { answerBlocks, historyBody, historyText, insertedAnswer, replacementOf } from "./output.js";
 import { actionInstruction, actionPrompt, readerMemoryPrompt, systemPrompt } from "./prompts.js";
@@ -98,6 +101,7 @@ interface RunningOperation {
   readonly controller: AbortController;
   cancellable: boolean;
   text: string;
+  views?: PreviewView[];
 }
 
 interface KeptPopover {
@@ -234,9 +238,8 @@ export class Operations {
     const displayedBlockText = activeView?.displayedText ?? blockText(target);
     const isWholeBlock = selectionText.trim() === displayedBlockText.trim();
     const isInlineCode = kind === "code" && target.type !== "codeListing";
-    const wantsLineage =
-      (action === "meaning" || action === "background") &&
-      (kind === "word" || kind === "character");
+    const explains = action === "meaning" || action === "background" || action === "explain";
+    const wantsLineage = explains && (kind === "word" || kind === "character");
     const tokenBudget = settings.tokenBudget();
     const context = assembleContext({
       sourceId,
@@ -269,9 +272,7 @@ export class Operations {
         ? request.language
         : undefined;
     const recordsExplanation =
-      (action === "meaning" || action === "background") &&
-      term !== undefined &&
-      Array.from(term).length <= TERM_LIMIT;
+      explains && term !== undefined && Array.from(term).length <= TERM_LIMIT;
     const memory = library.readerMemory;
     const snapshot = await memory.snapshot();
     const memoryPrompt = await readerMemoryPrompt(
@@ -332,7 +333,7 @@ export class Operations {
         leaves,
         (id) => visible.has(id),
         request.readerLanguage,
-        action === "meaning" || action === "background" || action === "character",
+        explains || action === "character",
       ),
       transactionId: request.transactionId,
       action,
@@ -372,6 +373,7 @@ export class Operations {
         selectionKind: kind,
         selection: selectionText,
         selectionBlockId: target.id,
+        blockType: target.type,
         isWholeBlock,
         isInlineCode,
         context,
@@ -595,18 +597,25 @@ export class Operations {
   ): Promise<void> {
     let outcome: OperationOutcome;
     try {
+      const preview =
+        operation.form === "insertBlocks"
+          ? createViewPreview(operation.id, operation.evidence)
+          : undefined;
       const completion = await this.#options.runtime.complete({
         ...call,
         signal: operation.controller.signal,
         onText: (text) => {
           const offset = operation.text.length;
           operation.text += text;
+          const views = preview?.(operation.text, text);
+          if (views) operation.views = [...(operation.views ?? []), ...views];
           this.#options.broadcast({
             type: "operationOutput",
             operationId: operation.id,
             sourceId: operation.sourceId,
             offset,
             text,
+            ...(views && { views }),
           });
         },
       });
@@ -628,8 +637,34 @@ export class Operations {
       } else if (completion.text.trim() === "") {
         outcome = { kind: "failed", reason: "provider", message: "The model returned no text." };
       } else {
+        const draftViews = operation.views;
+        const text =
+          operation.form === "rewrite"
+            ? completion.text
+            : await repairReadingAnswer(completion.text, {
+                evidence: operation.evidence,
+                anchorId: target.id,
+                model: call.model,
+                signal: operation.controller.signal,
+                complete: (request) => this.#options.runtime.complete(request),
+                recordUsage: (usage) =>
+                  this.#recordUsage(usage, operation.action, operation.sourceId),
+                log: this.#options.log,
+                progress: (message) => {
+                  showRepairProgress(operation, message, completion.text, draftViews);
+                  this.#options.broadcast({
+                    type: "operationOutput",
+                    operationId: operation.id,
+                    sourceId: operation.sourceId,
+                    offset: 0,
+                    text: operation.text,
+                    ...(operation.views && { views: operation.views }),
+                  });
+                },
+              });
+        operation.controller.signal.throwIfAborted();
         outcome = await this.holdingFetched(operation.sourceId, () =>
-          this.#land(operation, target, completion.text),
+          this.#land(operation, target, text),
         );
       }
     } catch (error) {
@@ -726,12 +761,12 @@ export class Operations {
       }
       case "insertBlocks": {
         let blocks = await gated(
-          insertedAnswer(text, header.id, operation.hasLocation, operation.evidence),
+          insertedAnswer(text, operation.id, operation.hasLocation, operation.evidence),
         );
         if (!untrusted && (await this.#hasUntrustedOrigin(operation.profileOriginSourceIds))) {
           untrusted = true;
           blocks = await gated(
-            insertedAnswer(text, header.id, operation.hasLocation, operation.evidence),
+            insertedAnswer(text, operation.id, operation.hasLocation, operation.evidence),
           );
         }
         patch = {
@@ -911,6 +946,7 @@ export class Operations {
           sourceId,
           offset: 0,
           text: operation.text,
+          ...(operation.views && { views: operation.views }),
         });
       }
     }

@@ -40,6 +40,7 @@ export function leafWithOrigin(block: LeafBlock, origin: Origin): LeafBlock<Comp
       };
     case "codeListing":
     case "formula":
+    case "readingView":
     case "thematicBreak":
       return { ...block, origin };
   }

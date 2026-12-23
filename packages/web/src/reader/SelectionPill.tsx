@@ -34,6 +34,11 @@ import {
 } from "./AgentControls.js";
 import { Composer } from "./Conversations.js";
 
+export interface QuestionDraft {
+  readonly anchor: Anchor;
+  readonly seed?: ConversationSeed;
+}
+
 export interface AnchorBox {
   readonly left: number;
   readonly right: number;
@@ -117,7 +122,7 @@ export function SelectionPill({
   readonly reanchoring: boolean;
   readonly selection: AgentSelection | undefined;
   readonly anchorBox: AnchorBox | undefined;
-  readonly draft: { readonly anchor: Anchor; readonly seed?: ConversationSeed } | undefined;
+  readonly draft: QuestionDraft | undefined;
   readonly hasRuleOption: boolean;
   readonly firstSelectionAction: ReactNode;
   readonly onAnchorHere: (anchor: Anchor) => void;
@@ -251,6 +256,9 @@ export function SelectionPill({
   }
 
   const selectionActions = selection === undefined ? undefined : SELECTION_ACTIONS[selection.kind];
+  const quickAction = selectionActions?.further.find(
+    (action) => action === "explain" || action === "background",
+  );
   const iconOnly = compact && !copyOnly;
   const copyButton = shell.usesAndroidChrome && selection && (
     <Button
@@ -385,18 +393,30 @@ export function SelectionPill({
                   </Button>
                 )}
 
+                {quickAction && (
+                  <Button
+                    variant="inset"
+                    size="sm"
+                    className="h-8 shrink-0 rounded-full px-2 text-[12px]"
+                    onClick={() => {
+                      onAgentAction(quickAction);
+                    }}
+                  >
+                    {actionLabel(t, quickAction)}
+                  </Button>
+                )}
+
                 <Button
-                  variant="inset"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1 rounded-full px-2 text-[12px] font-medium text-ink"
+                  aria-label={t("chat.ask")}
+                  title={t("chat.ask")}
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0 rounded-full text-ink2"
                   onClick={() => {
                     onOpenAsk(selection.anchor);
                   }}
                 >
-                  <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
-                  <span className={shell.usesAndroidChrome ? undefined : "sr-only"}>
-                    {t("chat.ask")}
-                  </span>
+                  <MessageSquarePlusIcon className="size-3.5" aria-hidden="true" />
                 </Button>
 
                 {copyButton}
@@ -422,33 +442,35 @@ export function SelectionPill({
                       <MicIcon />
                       {voiceLabel}
                     </DropdownMenuItem>
-                    {selectionActions.further.map((action) =>
-                      action === "translation" ? (
-                        <div key={action}>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuLabel>{t("agent.translateInto")}</DropdownMenuLabel>
-                          {CODE_LANGUAGES.map((language) => (
-                            <DropdownMenuItem
-                              key={language}
-                              onSelect={() => {
-                                onAgentAction(action, language);
-                              }}
-                            >
-                              {language}
-                            </DropdownMenuItem>
-                          ))}
-                        </div>
-                      ) : (
-                        <DropdownMenuItem
-                          key={action}
-                          onSelect={() => {
-                            onAgentAction(action);
-                          }}
-                        >
-                          {actionLabel(t, action)}
-                        </DropdownMenuItem>
-                      ),
-                    )}
+                    {selectionActions.further
+                      .filter((action) => action !== quickAction)
+                      .map((action) =>
+                        action === "translation" ? (
+                          <div key={action}>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuLabel>{t("agent.translateInto")}</DropdownMenuLabel>
+                            {CODE_LANGUAGES.map((language) => (
+                              <DropdownMenuItem
+                                key={language}
+                                onSelect={() => {
+                                  onAgentAction(action, language);
+                                }}
+                              >
+                                {language}
+                              </DropdownMenuItem>
+                            ))}
+                          </div>
+                        ) : (
+                          <DropdownMenuItem
+                            key={action}
+                            onSelect={() => {
+                              onAgentAction(action);
+                            }}
+                          >
+                            {actionLabel(t, action)}
+                          </DropdownMenuItem>
+                        ),
+                      )}
                     {hasRuleOption && (
                       <>
                         {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
@@ -470,15 +492,16 @@ export function SelectionPill({
                 <SelectionActions selection={selection} onAction={onAgentAction} />
 
                 <Button
-                  variant="inset"
-                  size="sm"
-                  className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-ink"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0 rounded-full text-ink2"
+                  title={t("chat.ask")}
+                  aria-label={t("chat.ask")}
                   onClick={() => {
                     onOpenAsk(selection.anchor);
                   }}
                 >
-                  <MessageSquarePlusIcon className="size-3.5 text-agent" aria-hidden="true" />
-                  {t("chat.ask")}
+                  <MessageSquarePlusIcon className="size-3.5" aria-hidden="true" />
                 </Button>
 
                 {hasRuleOption && (

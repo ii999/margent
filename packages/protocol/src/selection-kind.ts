@@ -1,6 +1,6 @@
 /**
  * The kind of a selection, which decides the actions offered for it: code inside a code listing
- * or inline code, a formula inside a formula block or an inline formula, a word, a character's
+ * or inline code, a table cell, a formula block or an inline formula, a word, a character's
  * name in a source marked as fiction, or prose. The web core offers actions with it and the
  * service checks a requested action with it, so both decide the same way.
  */
@@ -33,6 +33,7 @@ export function selectionKind(
   const block = indexLeafBlocks(source).get(anchor.blockId)?.block;
   if (block?.type === "codeListing") return "code";
   if (block?.type === "formula") return "formula";
+  if (block?.type === "table") return "table";
   // Inline code and formulas are found by the position of the selection in the block's source
   // text. A selection in the text of a transform is classified by its text alone.
   if (block !== undefined && "content" in block && anchor.transformId === undefined) {

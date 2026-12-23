@@ -1,3 +1,5 @@
+import { ReadingViewRequest } from "@margent/protocol";
+import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import type { AssembledContext } from "./context.js";
 import { actionOutputForm, readingUnits } from "./policy.js";
@@ -8,6 +10,7 @@ import {
   conversationSystemPrompt,
   formatLengthSpec,
   ruleSystemPrompt,
+  READING_VIEWS,
   systemPrompt,
   targetWords,
 } from "./prompts.js";
@@ -27,6 +30,12 @@ const SAMPLE_CONTEXT: AssembledContext = {
 };
 
 describe("three-layer output contracts", () => {
+  it("gives the model only examples that satisfy the live reading view schema", () => {
+    const request = Compile(ReadingViewRequest);
+    const examples = READING_VIEWS.split("\n").filter((line) => line.startsWith("{"));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const line of examples) expect(request.Check(JSON.parse(line)), line).toBe(true);
+  });
   it("isolates dropInRewrite and ruleJson from prose link and outside-knowledge rules", () => {
     const rewriteSys = systemPrompt("Guide", SAMPLE_CONTEXT, {
       form: actionOutputForm("paraphrase"),
