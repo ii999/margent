@@ -13,9 +13,7 @@ import {
   type RuleParameters,
   type RuleScope,
 } from "@margent/protocol";
-import { useEffect, useId, useState, type ReactNode } from "react";
-import { call } from "../api.js";
-import type { Connection } from "../connection.js";
+import { useId, useState, type ReactNode } from "react";
 import { useOffline } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
@@ -37,35 +35,6 @@ import {
   type KindOptions,
   type RuleSession,
 } from "./rules.js";
-
-/** Whether a model is available to apply rules, or undefined until the service answers. */
-export function useModelAvailable(connection: Connection): boolean | undefined {
-  const [available, setAvailable] = useState<boolean>();
-  useEffect(() => {
-    let current = true;
-    let loads = 0;
-    const load = (): void => {
-      const load = ++loads;
-      call("agent", {}, null).then(
-        (status) => {
-          if (current && load === loads) setAvailable(status?.model != null);
-        },
-        (error: unknown) => {
-          console.error("Could not read whether a model is available", error);
-        },
-      );
-    };
-    if (!connection.offline) load();
-    const unlisten = connection.onMessage((message) => {
-      if (message.type === "agentChanged" || message.type === "hello") load();
-    });
-    return () => {
-      current = false;
-      unlisten();
-    };
-  }, [connection]);
-  return available;
-}
 
 type Kind = RuleParameters["kind"];
 const KINDS: readonly Kind[] = ["codeTranslation", "substitution", "gloss", "alongside"];

@@ -6,12 +6,13 @@
  *
  * The shell answers messages on the `margent` script message handler. Outside the shell, as when
  * the web core is opened in a browser during development or in Playwright tests, file selection is
- * unavailable, preferences last until the page is reloaded, outside addresses open in a new tab,
+ * unavailable, only voice preferences persist across reloads, outside addresses open in a new tab,
  * no update is found, native chrome is off so the web core renders its own Liquid Glass chrome,
  * and an exported file is downloaded.
  */
 
-import { cacheWrite, savedPreferences } from "./mobile-cache.js";
+import { cacheWrite, mobileCache, savedPreferences } from "./mobile-cache.js";
+import { voicePreferences, type VoicePreferences } from "./voice-preferences.js";
 import type { MobileEndpoint, MobileHostStatus } from "@margent/protocol";
 
 export type Language = "en" | "zh-Hans";
@@ -50,7 +51,7 @@ export type TextAlignPreset = "start" | "justify";
 export type PageTurnAnimation = "none" | "fade" | "slide" | "cover";
 
 /** Preferences of this device. An absent value follows the default. */
-export interface Preferences {
+export interface Preferences extends VoicePreferences {
   readonly language?: LanguageChoice;
   readonly theme?: Theme;
   /** Interface accent color for prominent actions, switches, selection rings, and focus indicators. */
@@ -170,6 +171,7 @@ export interface WindowsLibraryState {
 }
 
 type WindowsReaderState = Extract<ChromeState, { screen: "reader" }> & {
+  readonly voiceActive: boolean;
   readonly ready: boolean;
   readonly overlayOpen?: boolean;
   readonly page?: {
@@ -228,6 +230,8 @@ export type ShellAction =
   | { readonly type: "goBack" }
   | { readonly type: "openFolio"; readonly tab: FolioTab }
   | { readonly type: "toggleChat" }
+  | { readonly type: "toggleVoice" }
+  | { readonly type: "stopVoice" }
   | { readonly type: "toggleReaderTools" }
   | { readonly type: "readerToolsVisibility"; readonly visible: boolean }
   | { readonly type: "toggleSpread" }
@@ -328,6 +332,15 @@ export interface MobileHost {
   copyText?(text: string): void;
 }
 
+export interface NativeVoiceBridge {
+  postMessage(
+    message:
+      | { id: string; command: "start" | "stop" | "cut" }
+      | { id: string; command: "mute"; muted: boolean }
+      | { id: string; command: "play"; data: string; sequence: number },
+  ): Promise<unknown>;
+}
+
 interface MobileChromeHandler {
   postMessage(message: IOSChromeMessage): unknown;
 }
@@ -339,8 +352,14 @@ declare global {
         margent?: MessageHandler;
         margentConnection?: MobileHost;
         margentIOS?: MobileChromeHandler;
+        margentVoice?: NativeVoiceBridge;
       };
     };
+    margentVoiceInput?: (
+      id: string,
+      kind: "audio" | "played" | "route" | "failed",
+      data: string | number,
+    ) => void;
     /** Installed at document start by the Android WebView host. */
     __margentMobile?: MobileHost;
     /** Installed at document start by mobile hosts with native floating chrome. */
@@ -436,6 +455,23 @@ function mobileChromeHandler(): MobileChromeHandler | undefined {
 
 function handler(): MessageHandler | undefined {
   return window.webkit?.messageHandlers?.margent ?? window.__margentWindows;
+}
+
+function restoredPreferences(preferences: Preferences): Preferences {
+  const { voiceModel, voiceSpeaker, voiceAuthorized, ...rest } = preferences;
+  return { ...rest, ...voicePreferences({ voiceModel, voiceSpeaker, voiceAuthorized }) };
+}
+
+// Native readers persist device preferences in the shell or the paired computer's local cache.
+const browserVoiceKey = "margent.voice";
+function browserVoicePreferences(): VoicePreferences {
+  try {
+    const value = window.localStorage.getItem(browserVoiceKey);
+    return value ? voicePreferences(JSON.parse(value)) : {};
+  } catch {
+    console.warn("Could not load voice preferences in this browser.");
+    return {};
+  }
 }
 
 let memoryPreferences: Preferences = {};
@@ -537,23 +573,45 @@ export const shell = {
       const seeded =
         typeof window === "undefined" ? {} : (window.__margentInitialPreferences ?? {});
       // Keep the first page turn in sync with Android's native Appearance default.
-      memoryPreferences = {
+      const saved = mobileCache
+        ? await savedPreferences()
+        : typeof window !== "undefined" && !shell.isMobileClient
+          ? browserVoicePreferences()
+          : {};
+      memoryPreferences = restoredPreferences({
         ...(shell.usesAndroidChrome ? { pageTurnAnimation: "slide" as const } : {}),
-        ...(await savedPreferences()),
+        ...saved,
         ...seeded,
         ...memoryPreferences,
-      };
+      });
       return memoryPreferences;
     }
     const value = await native.postMessage({ command: "getPreferences" });
-    return typeof value === "object" && value !== null ? value : {};
+    return typeof value === "object" && value !== null ? restoredPreferences(value) : {};
   },
 
   async setPreferences(preferences: Preferences): Promise<void> {
     const native = handler();
     if (native === undefined) {
       memoryPreferences = { ...memoryPreferences, ...preferences };
-      await cacheWrite("preferences", memoryPreferences);
+      if (mobileCache) await cacheWrite("preferences", memoryPreferences);
+      else if (
+        !shell.isMobileClient &&
+        ("voiceModel" in preferences ||
+          "voiceSpeaker" in preferences ||
+          "voiceAuthorized" in preferences)
+      ) {
+        try {
+          window.localStorage.setItem(
+            browserVoiceKey,
+            JSON.stringify(voicePreferences(memoryPreferences)),
+          );
+        } catch {
+          console.warn(
+            "This browser could not save voice preferences. Changes will last until this page closes.",
+          );
+        }
+      }
       return;
     }
     await native.postMessage({ command: "setPreferences", preferences });
@@ -768,6 +826,8 @@ function parseAction(value: unknown): ShellAction | null {
     case "refreshLibrary":
     case "goBack":
     case "toggleChat":
+    case "toggleVoice":
+    case "stopVoice":
     case "toggleReaderTools":
     case "toggleSpread":
     case "openCommandPalette":

@@ -18,6 +18,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		2E0A0000000000000000001A /* Shared audio */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ../apple; sourceTree = "<group>"; };
 		2E0A00000000000000000010 /* Margent */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Margent; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -36,6 +37,7 @@
 			isa = PBXGroup;
 			children = (
 				2E0A00000000000000000010 /* Margent */,
+				2E0A0000000000000000001A /* Shared audio */,
 				2E0A00000000000000000031 /* BuildSupport */,
 				2E0A00000000000000000005 /* AppIcon.icon */,
 				2E0A00000000000000000032 /* Products */,
@@ -76,6 +78,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				2E0A00000000000000000010 /* Margent */,
+				2E0A0000000000000000001A /* Shared audio */,
 			);
 			name = Margent;
 			packageProductDependencies = (

@@ -6,7 +6,7 @@
 // tools whose input is that part alone. The outcome is a scan record in this writer's log.
 
 import { blockText, indexLeafBlocks, type SourceVersion } from "@margent/document";
-import type { ServerMessage } from "@margent/protocol";
+import type { SharedMessage } from "@margent/protocol";
 import type { AgentSettings } from "../agent/agent.js";
 import { renderLeaf } from "../agent/context.js";
 import { scannerMaxAnswerTokens, scannerReasoning } from "../agent/policy.js";
@@ -37,7 +37,7 @@ export interface ScannerOptions {
   readonly installation: Installation;
   readonly runtime: AgentRuntime;
   readonly settings: AgentSettings;
-  readonly broadcast: (message: ServerMessage) => void;
+  readonly broadcast: (message: SharedMessage) => void;
   readonly log: (message: string) => void;
 }
 

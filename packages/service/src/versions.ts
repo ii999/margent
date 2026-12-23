@@ -7,7 +7,7 @@
 
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import type { ServerMessage, UpdateSourceResponse } from "@margent/protocol";
+import type { SharedMessage, UpdateSourceResponse } from "@margent/protocol";
 import { describeError } from "./diagnostics.js";
 import type { Documents } from "./documents.js";
 import type { Library } from "./library/library.js";
@@ -22,7 +22,7 @@ const CHECK_ATTEMPTS = 3;
 export interface VersionsOptions {
   readonly library: Library;
   readonly documents: Documents;
-  readonly broadcast: (message: ServerMessage) => void;
+  readonly broadcast: (message: SharedMessage) => void;
   readonly log: (message: string) => void;
   /**
    * Runs after the layer of a source moved to a new version, such as the import scan of that

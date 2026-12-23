@@ -22,6 +22,10 @@ You can restart the phone app offline. You can browse the shelf, open saved chap
 
 The app checks the computer in the background. After an authenticated heartbeat, it restores the connected controls, refreshes the library and annotations, and sends the latest unsynced position for each book. It keeps the current passage on screen during reconnection. Network loss alone cannot confirm revocation. If a computer removes a phone while it is offline, the cached books remain readable until the phone learns of the removal. Forgetting a computer on the phone clears its cache immediately, including unsynced positions.
 
+## Live voice
+
+[Live voice](architecture.md#voice) requires a connected desktop and the current version of the document. The reader sends voice messages over the paired WSS `/events` connection after it subscribes to the book. The desktop service holds the model credentials and forwards audio to the OpenAI or Google voice model selected in the reader. Audio and interim transcripts belong to the originating connection and stay out of the offline cache. The book's saved chat follows the usual conversation rules. Disconnecting ends the call. A later connection does not reopen the microphone.
+
 ## HTTPS domain setup
 
 For local access, you can connect directly to the desktop’s IP address over HTTPS. To use a domain instead, set up an HTTPS endpoint that supports WebSockets. A reverse proxy on the desktop works entirely within the LAN. You can also use a compatible tunnel or proxy for remote access.

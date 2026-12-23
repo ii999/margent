@@ -19,6 +19,7 @@ LOCALIZATION_PREFERS_STRING_CATALOGS = YES
 GENERATE_INFOPLIST_FILE = YES
 // Keys that Xcode's generated Info.plist has no setting for; merged into the generated file.
 INFOPLIST_FILE = BuildSupport/Info.plist
+INFOPLIST_KEY_NSMicrophoneUsageDescription = Margent uses the microphone to send your speech to the voice provider you choose when you start live voice.
 INFOPLIST_KEY_CFBundleDisplayName = Margent
 INFOPLIST_KEY_UILaunchScreen_Generation = YES
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

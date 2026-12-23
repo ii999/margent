@@ -56,7 +56,7 @@ import {
   TEXT_ALIGN_PRESETS,
   TEXT_SIZES,
 } from "../typography.js";
-import { AgentSettings, useAgentStatus } from "./AgentSettings.js";
+import { AgentSettings } from "./AgentSettings.js";
 import { MeasurementSettings, UpdateSettings, useMeasurementData } from "./MeasurementSettings.js";
 import { MemorySettings, useMemoryData } from "./MemorySettings.js";
 import { PhoneSettings } from "./PhoneSettings.js";
@@ -86,7 +86,7 @@ export function SettingsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useT();
-  const [selectedTab, setTab] = useState<SettingsTab>(() => initialTab ?? defaultTab());
+  const [selectedTab, setTab] = useState<SettingsTab>(() => section ?? initialTab ?? defaultTab());
   const iosSection =
     !app.offline && shell.usesIOSChrome && !shell.usesAndroidChrome ? section : undefined;
   const tab = app.offline ? "general" : (iosSection ?? selectedTab);
@@ -95,15 +95,14 @@ export function SettingsDialog({
   const shown = useRef<ClientSettings | undefined>(undefined);
   const saves = useRef({ pending: 0, queue: Promise.resolve() });
   const tabpanelRef = useRef<HTMLDivElement>(null);
-  const agent = useAgentStatus(app.connection, open && !app.offline);
   const memory = useMemoryData(app.connection, open && !app.offline);
   const measurement = useMeasurementData(open && !app.offline);
 
   useEffect(() => {
     if (open) {
-      setTab(initialTab ?? defaultTab());
+      setTab(section ?? initialTab ?? defaultTab());
     }
-  }, [open, initialTab]);
+  }, [open, section, initialTab]);
 
   useLayoutEffect(() => {
     if (tabpanelRef.current !== null) {
@@ -683,7 +682,7 @@ export function SettingsDialog({
             </>
           )}
 
-          {tab === "models" && <AgentSettings agent={agent} />}
+          {tab === "models" && <AgentSettings app={app} />}
 
           {tab === "memory" && open && <MemorySettings data={memory} />}
 

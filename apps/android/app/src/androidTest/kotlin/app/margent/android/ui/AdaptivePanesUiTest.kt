@@ -125,6 +125,24 @@ class AdaptivePanesUiTest {
     spread.assertIsNotEnabled().assertIsOff()
   }
 
+  @Test
+  fun readerKeepsItsMicrophoneLauncherWhenChangingLanguage() {
+    val language = mutableStateOf("system")
+    val session = readerSession()
+    compose.setContent {
+      DisposableEffect(session) {
+        onDispose { session.retire() }
+      }
+      ProvideMargentLocale(rememberLocalizedContext(language.value)) {
+        ReaderScreen(session, Panes(), onOpenSettings = {}, onShowComputers = {})
+      }
+    }
+    compose.runOnIdle { language.value = "zh-Hans" }
+    compose.onNodeWithText("正在连接“Laptop”").assertIsDisplayed()
+    compose.runOnIdle { language.value = "en" }
+    compose.onNodeWithText("Connecting to “Laptop”").assertIsDisplayed()
+  }
+
   private fun readerSession() = ReaderSession(
     appContext = compose.activity.applicationContext,
     desktop = PairedDesktop("a".repeat(64), "https://192.0.2.1:48620", "Laptop", "id", "test"),

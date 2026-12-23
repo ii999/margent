@@ -10,7 +10,8 @@ import { cachedLaunch, setOffline } from "./mobile-cache.js";
 import { readingLibrary } from "./reading-library.js";
 import { mobileHost } from "./shell.js";
 
-type EventSocket = Pick<WebSocket, "readyState" | "send" | "close" | "addEventListener">;
+type EventSocket = Pick<WebSocket, "readyState" | "send" | "close" | "addEventListener"> &
+  Partial<Pick<WebSocket, "bufferedAmount">>;
 
 declare global {
   interface Window {
@@ -58,8 +59,18 @@ export class Connection {
   }
 
   /** Sends a message if the connection is open; a closed connection drops it. */
-  send(message: ClientMessage): void {
-    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message));
+  send(message: ClientMessage): boolean {
+    const socket = this.#socket;
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    // Do not queue seconds of speech behind a stalled upload.
+    if (
+      message.type === "voice" &&
+      message.event.type === "audio" &&
+      (socket.bufferedAmount ?? 0) > 256_000
+    )
+      return false;
+    socket.send(JSON.stringify(message));
+    return true;
   }
   #state: ConnectionState = "connecting";
   #attempt = 0;

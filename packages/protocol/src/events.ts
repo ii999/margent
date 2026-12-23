@@ -9,6 +9,7 @@ import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 import { Id } from "./library.js";
 import { ReaderMemoryEvent } from "./memory.js";
 import { ReadingWindow, RuleMessage } from "./rules.js";
+import { VoiceClientMessage, VoiceServerMessage } from "./voice.js";
 
 export const EVENTS_PATH = "/events";
 
@@ -47,8 +48,11 @@ export const ServerMessage = Type.Union([
   /** The reader profile or the reading history changed. */
   ReaderMemoryEvent,
   ...RuleMessage.anyOf,
+  VoiceServerMessage,
 ]);
 export type ServerMessage = Static<typeof ServerMessage>;
+/** Audio and live transcripts must never enter a source-wide broadcast or replay. */
+export type SharedMessage = Exclude<ServerMessage, { type: "voice" }>;
 
 /** Messages a client sends. */
 export const ClientMessage = Type.Union([
@@ -56,5 +60,6 @@ export const ClientMessage = Type.Union([
   SubscribeLayer,
   UnsubscribeLayer,
   ReadingWindow,
+  VoiceClientMessage,
 ]);
 export type ClientMessage = Static<typeof ClientMessage>;

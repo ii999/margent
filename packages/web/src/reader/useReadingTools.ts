@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { hasActiveOverlayOrPopover } from "./reader-gestures.js";
 import { isEditing, shell } from "../shell.js";
 
-/** Measure the safe canvas so a banner cannot change its orientation. */
+/** Measure the safe canvas so a banner or the voice controls cannot change its orientation. */
 export function useSpreadAvailable(container: RefObject<HTMLElement | null>) {
   const [available, setAvailable] = useState({ canSpread: false, fitsSpread: false, hingeGap: 0 });
   useLayoutEffect(() => {

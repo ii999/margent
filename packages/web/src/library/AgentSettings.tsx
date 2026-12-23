@@ -8,54 +8,76 @@
  * the web core never receives a key and cannot change where one is sent.
  */
 
-import type { AgentStatus } from "@margent/protocol";
 import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { call } from "../api.js";
-import type { Connection } from "../connection.js";
+import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
+import { Switch } from "../components/ui/switch.js";
 import { actionLabel, useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
 import { shell } from "../shell.js";
+import { voiceChoice, voiceModelDescriptions, voiceModelOptions } from "../voice-preferences.js";
 
 /** The value of `openCredentials` that opens the shell's form for a new endpoint. */
 const NEW_ENDPOINT = "endpoint";
 
-export interface AgentStatusState {
-  readonly status: AgentStatus | undefined;
-  readonly setStatus: Dispatch<SetStateAction<AgentStatus | undefined>>;
+function VoiceSettings({ app }: { app: AppContext }) {
+  const t = useT();
+  const { status, failed, refresh } = app.agent;
+  const { model, providerName, speaker, hasCredential } = voiceChoice(app.preferences, status);
+  return (
+    <section className="voice-settings grid gap-2.5">
+      <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
+        {t("reader.voice")}
+      </h3>
+      <div className="settings-group">
+        <div className="settings-row model-select-row">
+          <span className="text-[13px] font-medium text-ink">{t("voice.model")}</span>
+          <PreferenceSelect
+            ariaLabel={t("voice.model")}
+            value={model}
+            onValueChange={(voiceModel) => {
+              app.setPreferences({ voiceModel });
+            }}
+            options={voiceModelOptions}
+          />
+        </div>
+        <div className="settings-row">
+          <span className="text-[13px] font-medium text-ink">{t("voice.speaker")}</span>
+          <Switch
+            aria-label={t("voice.speaker")}
+            checked={speaker}
+            onCheckedChange={(voiceSpeaker) => {
+              app.setPreferences({ voiceSpeaker });
+            }}
+          />
+        </div>
+      </div>
+      <p className="m-0 text-xs leading-relaxed text-ink2">{t(voiceModelDescriptions[model])}</p>
+      {hasCredential === false && (
+        <p className="m-0 text-xs leading-relaxed text-warn">
+          {t("voice.missingKey", { provider: providerName })}
+        </p>
+      )}
+      {failed && (
+        <div className="flex items-center gap-2 text-xs text-warn">
+          {t("voice.statusUnavailable")}
+          <Button size="sm" variant="outline" onClick={refresh}>
+            {t("voice.recheck")}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
 }
 
-/** Prefetches and keeps the agent provider/model status warm while Settings is open. */
-export function useAgentStatus(connection: Connection, open: boolean): AgentStatusState {
-  const [status, setStatus] = useState<AgentStatus | undefined>();
-  const load = useCallback(() => {
-    void call("agent", {}, null).then(
-      (value) => {
-        setStatus(value ?? undefined);
-      },
-      () => undefined,
-    );
-  }, []);
-  useEffect(() => {
-    if (open) load();
-  }, [open, load]);
-  useEffect(() => {
-    if (!open) return;
-    return connection.onMessage((message) => {
-      if (message.type === "agentChanged") load();
-    });
-  }, [connection, load, open]);
-  return { status, setStatus };
-}
-
-export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
+export function AgentSettings({ app }: { readonly app: AppContext }) {
   const t = useT();
   const windows = shell.usesWindowsChrome;
   const compact = useCompactLayout();
-  const { status, setStatus } = agent;
+  const { status, update } = app.agent;
 
   const setModel = (value: string): void => {
     const [provider, ...rest] = value.split("/");
@@ -63,7 +85,7 @@ export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
     const model = value === "" || provider === undefined ? null : { provider, id };
     void call("setModel", {}, { model }).then(
       (value) => {
-        setStatus(value ?? undefined);
+        update(value);
       },
       () => undefined,
     );
@@ -86,13 +108,20 @@ export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
 
   return (
     <>
+      <VoiceSettings app={app} />
       <section className="grid gap-2.5">
         <div className="grid gap-0.5">
           <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
             {t("settings.agent")}
           </h3>
           <p className="m-0 text-xs text-ink2">
-            {t(windows ? "settings.agent.windowsDescription" : "settings.agent.description")}
+            {t(
+              !shell.canOpenCredentials
+                ? "settings.agent.remoteDescription"
+                : windows
+                  ? "settings.agent.windowsDescription"
+                  : "settings.agent.description",
+            )}
           </p>
         </div>
 
@@ -217,7 +246,7 @@ export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
           </p>
         ))}
 
-        {shell.canOpenCredentials ? (
+        {shell.canOpenCredentials && (
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
@@ -242,8 +271,6 @@ export function AgentSettings({ agent }: { readonly agent: AgentStatusState }) {
               {actionLabel(t("settings.agent.addEndpoint"), windows)}
             </Button>
           </div>
-        ) : (
-          <p className="m-0 text-xs text-ink3">{t("settings.agent.unavailable")}</p>
         )}
 
         <div className="settings-group">

@@ -158,6 +158,11 @@ class MainActivity : ComponentActivity() {
     super.onPause()
   }
 
+  override fun onStop() {
+    viewModel.uiState.value.session?.stopVoice()
+    super.onStop()
+  }
+
   override fun onDestroy() {
     viewModel.onOpenExternal = null
     super.onDestroy()

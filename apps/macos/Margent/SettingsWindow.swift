@@ -206,6 +206,8 @@ final class SettingsStore {
     var libraryLayout: String = DevicePreferences.libraryLayout
     var librarySize: String = DevicePreferences.librarySize
     var librarySort: String = DevicePreferences.librarySort
+    var voiceModel: VoiceModelChoice? = DevicePreferences.voiceModel
+    var voiceSpeaker: Bool = DevicePreferences.voiceSpeaker
     var updateCheck: Bool = DevicePreferences.updateCheck
 
     var isDefaultTypography: Bool {
@@ -371,6 +373,8 @@ final class SettingsStore {
         libraryLayout = DevicePreferences.libraryLayout
         librarySize = DevicePreferences.librarySize
         librarySort = DevicePreferences.librarySort
+        voiceModel = DevicePreferences.voiceModel
+        voiceSpeaker = DevicePreferences.voiceSpeaker
         updateCheck = DevicePreferences.updateCheck
     }
 

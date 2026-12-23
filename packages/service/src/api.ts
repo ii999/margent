@@ -13,7 +13,9 @@ import {
   type RouteParams,
   type RouteResponse,
   type ServerMessage,
+  type SharedMessage,
 } from "@margent/protocol";
+import type { VoiceService } from "./voice/service.js";
 import type { AgentSettings } from "./agent/agent.js";
 import type { Conversations } from "./agent/conversations.js";
 import type { Operations } from "./agent/operations.js";
@@ -46,6 +48,7 @@ export interface EventsConnection {
 }
 
 export type Handlers = {
+  readonly voice?: VoiceService;
   readonly subscribeLayer: (
     request: SubscribeLayer,
     deliver: (message: ServerMessage) => void,
@@ -80,6 +83,7 @@ export async function afterVersion(
 }
 
 export interface Parts {
+  readonly voice?: VoiceService;
   readonly library: Library;
   readonly installation: Installation;
   readonly documents: Documents;
@@ -90,7 +94,7 @@ export interface Parts {
   readonly rules: Rules;
   /** Measurement of reading; created here, without an application version, when absent. */
   readonly measurement?: Measurement;
-  readonly broadcast: (message: ServerMessage) => void;
+  readonly broadcast: (message: SharedMessage) => void;
   /** New versions of sources; created here without observation when absent. */
   readonly versions?: Versions;
   readonly log?: (message: string) => void;
@@ -133,6 +137,7 @@ export function createHandlers(parts: Parts): Handlers {
     broadcast({ type: "libraryChanged" });
   });
   return answeringRemovedSources(library, {
+    ...(parts.voice && { voice: parts.voice }),
     subscribeLayer: async (request, deliver, connection) => {
       const found = await documents.subscribe(request, deliver, (versionId) => {
         conversations.replay(request.sourceId, deliver);

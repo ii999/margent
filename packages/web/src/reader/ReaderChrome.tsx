@@ -9,6 +9,7 @@ import {
   ListIcon,
   MaximizeIcon,
   MessageSquareIcon,
+  MicIcon,
   MinimizeIcon,
   MoreHorizontalIcon,
   SearchIcon,
@@ -47,6 +48,8 @@ export interface ReaderChromeProps {
   readonly chatOpen: boolean;
   readonly fullscreen: boolean;
   readonly onFullscreen: () => void;
+  readonly onVoice: () => void;
+  readonly voiceActive: boolean;
   readonly patchCount: number;
   readonly detachedCount: number;
   readonly ruleCount: number;
@@ -83,6 +86,8 @@ export function ReaderChrome({
   chatOpen,
   fullscreen,
   onFullscreen,
+  onVoice,
+  voiceActive,
   patchCount,
   detachedCount,
   ruleCount,
@@ -104,6 +109,7 @@ export function ReaderChrome({
     return <div className="top-edge-fade" aria-hidden="true" />;
   }
 
+  const voiceLabel = t(voiceActive ? "reader.endVoice" : "reader.voice");
   const FullscreenIcon = fullscreen ? MinimizeIcon : MaximizeIcon;
   const fullscreenLabel = t(fullscreen ? "reader.exitFullscreen" : "reader.fullscreen");
   const showFilePicker = isFileSet && chapterCount > 1;
@@ -311,6 +317,10 @@ export function ReaderChrome({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-52">
+                  <DropdownMenuItem onSelect={onVoice}>
+                    <MicIcon />
+                    {voiceLabel}
+                  </DropdownMenuItem>
                   {document.fullscreenEnabled && (
                     <DropdownMenuItem onSelect={onFullscreen}>
                       <FullscreenIcon />
@@ -599,6 +609,16 @@ export function ReaderChrome({
               </Button>
             )}
 
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 rounded-full text-ink"
+              aria-label={voiceLabel}
+              title={voiceLabel}
+              onClick={onVoice}
+            >
+              <MicIcon className="size-4" />
+            </Button>
             {document.fullscreenEnabled && (
               <Button
                 variant="ghost"

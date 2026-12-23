@@ -160,6 +160,8 @@ internal sealed class WindowsStrings
     public string AlignJustify => IsChinese ? "两端对齐" : "Justified";
     public string TwoPage => IsChinese ? "双页阅读" : "Two pages";
     public string NeedsLandscape => IsChinese ? "请加宽窗口以显示双页。" : "Widen the window to show two pages.";
+    public string LiveVoice => IsChinese ? "实时语音" : "Live voice";
+    public string EndVoice => IsChinese ? "结束语音" : "End voice";
     public string EnterFullScreen => IsChinese ? "进入全屏 (F11)" : "Enter full screen (F11)";
     public string ExitFullScreen => IsChinese ? "退出全屏 (F11)" : "Exit full screen (F11)";
     public string PageTurnHeader => IsChinese ? "翻页动画" : "Page turn";

@@ -167,6 +167,7 @@ export function conversationSystemPrompt(
 }
 
 export interface ConversationTurnContext {
+  readonly spoken?: boolean;
   readonly anchoredSelection?: {
     readonly blockId: string;
     readonly quote: string;
@@ -194,6 +195,11 @@ export function conversationPrompt(message: string, context: ConversationTurnCon
   if (context.currentView !== undefined && context.currentView !== "") {
     parts.push(
       `Blocks around the reader's current view:\n<current-view>\n${context.currentView}\n</current-view>`,
+    );
+  }
+  if (context.spoken) {
+    parts.push(
+      "The next message is a delegated voice request. It may be transcribed or phrased by the voice assistant. Check ambiguous names against the passage. Ask for clarification before acting on an unclear request. Lead with a short answer that is easy to hear. Report only changes the tools actually made.",
     );
   }
   parts.push(message);

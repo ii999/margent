@@ -39,6 +39,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     /// Live library or reader navigation state pushed by the web core for iOS 26+ native chrome.
     private(set) var chromeState: IOSChromeState?
     private(set) var readingDocument = false
+    @ObservationIgnored let voiceAudio = VoiceAudio()
     private(set) var supportsSettingsSections = false
     var returnToSettings = false
     /// Active reading and library display preferences synchronized with the web core.
@@ -224,6 +225,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentConnection")
+        content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentVoice")
         if #available(iOS 26.0, *) {
             content.addScriptMessageHandler(LeakFreeHandler(self), contentWorld: .page, name: "margentIOS")
             content.addUserScript(WKUserScript(
@@ -289,6 +291,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         guard !retired, let url, ReaderTransport.isLocal(url) else { return }
         let route = url.fragment(percentEncoded: false)
         readingDocument = route?.hasPrefix("/read/") == true
+        if !readingDocument { voiceAudio.stop() }
         ReaderPlace.setRoute(readingDocument ? route : nil, pin: desktop.pin)
     }
 
@@ -325,6 +328,7 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
     }
 
     private func tearDownWebView() {
+        voiceAudio.stop()
         readerReady = false
         startupTask?.cancel()
         chromeAutoHideTask?.cancel()
@@ -362,6 +366,21 @@ final class ReaderSession: NSObject, WKNavigationDelegate, WKScriptMessageHandle
               let frame = message.frameInfo.request.url, ReaderTransport.isLocal(frame)
         else {
             replyHandler(false, nil)
+            return
+        }
+        if message.name == "margentVoice" {
+            guard let body = message.body as? [String: Any] else {
+                replyHandler(nil, "Invalid voice request.")
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, !self.retired, self.webView === webView else {
+                    replyHandler(nil, "The reader closed.")
+                    return
+                }
+                let result = await self.voiceAudio.handle(body, in: webView)
+                replyHandler(result.0, result.1)
+            }
             return
         }
         if message.name == "margentIOS" {

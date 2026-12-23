@@ -23,6 +23,7 @@ import {
   type ConversationEvent,
   type RouteName,
   type ServerMessage,
+  type SharedMessage,
 } from "@margent/protocol";
 import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
@@ -41,7 +42,7 @@ export const CLIENT_ID_HEADER = "X-Margent-Client";
 export const CLIENT_ID_QUERY = "clientId";
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 
-export type Broadcast = (message: ServerMessage, sourceId?: string) => void;
+export type Broadcast = (message: SharedMessage, sourceId?: string) => void;
 export type WindowEvent = Extract<ConversationEvent, { type: "navigate" | "conversationPopover" }>;
 export type SendToWindow = (clientId: string, message: WindowEvent, deviceId?: string) => boolean;
 
@@ -144,6 +145,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
     handlers.releaseLayer(sourceId);
   };
   const broadcast: Broadcast = (message, source) => {
+    if (message.type === "sourceUpdated") handlers.voice?.invalidate(message.sourceId);
     const text = JSON.stringify(message);
     for (const client of events.clients) {
       // Every window hears of a removal and of a new version, also one whose subscription to the
@@ -422,7 +424,19 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       };
       acceptEventsConnection(connection, log, (message) => {
         if (deviceId !== DESKTOP_DEVICE && mobile?.device(request)?.id !== deviceId) return;
-        if (message.type === "unsubscribeLayer") {
+        if (message.type === "voice") {
+          if (handlers.voice && clientId && subscribed.has(message.sourceId)) {
+            handlers.voice.receive(message, window, clientId, deviceId);
+          } else if (message.event.type === "start") {
+            send(connection, {
+              type: "voice",
+              sourceId: message.sourceId,
+              sessionId: message.sessionId,
+              event: { type: "error", reason: "document" },
+            });
+          }
+        } else if (message.type === "unsubscribeLayer") {
+          handlers.voice?.close(window.id, message.sourceId);
           const waiting = pending.delete(message.sourceId);
           if (subscribed.delete(message.sourceId) || waiting)
             handlers.unsubscribeLayer(message.sourceId, window);
@@ -452,6 +466,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         }
       });
       connection.on("close", () => {
+        handlers.voice?.close(window.id);
         const sources = new Set([...subscribed, ...pending.keys()]);
         pending.clear();
         subscriptions.delete(connection);

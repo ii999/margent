@@ -35,7 +35,7 @@ internal sealed record ReadingChrome(
     bool CanGoBack, bool ChatOpen, string View, JsonElement Chapters, ReadingPage? Page,
     int PatchCount = 0, int RuleCount = 0, int DetachedCount = 0, bool IsBook = false,
     bool IsFileSet = false, bool OverlayOpen = false, bool ToolsVisible = false,
-    bool TwoPage = false, bool CanSpread = false);
+    bool TwoPage = false, bool CanSpread = false, bool VoiceActive = false);
 
 internal sealed record ReadingPage(string Label, bool CanTurnBack, bool CanTurnForward);
 internal sealed record ReadingChapter(string Id, string Title, string? Path, ReadingHeading[] Headings);

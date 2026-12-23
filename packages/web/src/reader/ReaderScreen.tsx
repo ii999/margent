@@ -92,6 +92,7 @@ import {
 import { AppearancePopover } from "./AppearancePopover.js";
 import { listenForReaderGestures } from "./reader-gestures.js";
 import { useReadingTools, useSpreadAvailable } from "./useReadingTools.js";
+import { LiveVoice, type VoiceMode } from "./voice/LiveVoice.js";
 import { ChapterWindow } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -120,7 +121,7 @@ import {
 import { usePauseReport } from "./pauses.js";
 import { ReaderChrome } from "./ReaderChrome.js";
 import { ReadingScrubber } from "./ReadingScrubber.js";
-import { MakeRulePanel, useModelAvailable, WordingDialog } from "./RuleControls.js";
+import { MakeRulePanel, WordingDialog } from "./RuleControls.js";
 import {
   describeRuleError,
   hasKind,
@@ -196,6 +197,13 @@ export function ReaderScreen({
   const [tocAnchor, setTocAnchor] = useState<"left" | "center">("left");
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [voice, setVoice] = useState<VoiceMode>("closed");
+  const voiceActive = voice === "active" || voice === "opening";
+  const [voiceAnchor, setVoiceAnchor] = useState<Anchor>();
+  const openVoice = useCallback(() => {
+    setVoiceAnchor(undefined);
+    setVoice((current) => (current === "active" || current === "opening" ? "closed" : "opening"));
+  }, []);
 
   const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
   const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
@@ -411,7 +419,7 @@ export function ReaderScreen({
     rules.readingSession = measurement?.id;
   }, [rules, measurement]);
   const [ruleRevision, setRuleRevision] = useState(0);
-  const modelAvailable = useModelAvailable(app.connection);
+  const modelAvailable = app.agent.status && app.agent.status.model !== null;
   const [ruleDraft, setRuleDraft] = useState<{ blockId: string; options: KindOptions }>();
   const [wordingRule, setWordingRule] = useState<string>();
   const [ruleNotice, setRuleNotice] = useState<string>();
@@ -1564,6 +1572,8 @@ export function ReaderScreen({
     };
     window.document.addEventListener("visibilitychange", onHidden);
     margent.prepareToClose = async () => {
+      setVoice("closed");
+      setVoiceAnchor(undefined);
       await Promise.all([flushPosition(), measurement?.close()]);
     };
     margent.undo = async () => (isEditing() || readOnly ? false : session.undo());
@@ -1630,6 +1640,7 @@ export function ReaderScreen({
     !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
   const hostOverlayOpen =
     app.findOpen ||
+    voice === "prompt" ||
     settingsOpen ||
     folioTab !== undefined ||
     commandsOpen ||
@@ -1707,6 +1718,7 @@ export function ReaderScreen({
       const current = chapters.findIndex((chapter) => chapter.id === chapterId);
       shell.updateWindowsChrome({
         ...chrome,
+        voiceActive,
         ready: hostReaderState === "ready",
         overlayOpen: hostOverlayOpen,
         ...(viewForm !== "pages" || hostPage === undefined || current < 0
@@ -1757,6 +1769,7 @@ export function ReaderScreen({
     canSpread,
     app.preferences.twoPage,
     toolsVisible,
+    voiceActive,
     fileSetSource,
     windowsChrome,
     iosChrome,
@@ -1780,6 +1793,13 @@ export function ReaderScreen({
         case "toggleSpread":
           if (canSpread && viewForm === "pages")
             app.setPreferences({ twoPage: !app.preferences.twoPage });
+          break;
+        case "toggleVoice":
+          openVoice();
+          break;
+        case "stopVoice":
+          setVoice("closed");
+          setVoiceAnchor(undefined);
           break;
         case "navigateLibrary":
           navigate({ screen: "library" });
@@ -2000,6 +2020,7 @@ export function ReaderScreen({
     canSpread,
     app.preferences.twoPage,
     tools.toggle,
+    openVoice,
     viewForm,
     turnPage,
     document_?.source,
@@ -2546,6 +2567,8 @@ export function ReaderScreen({
         chatOpen={chatOpen}
         fullscreen={tools.fullscreen}
         onFullscreen={tools.toggleFullscreen}
+        onVoice={openVoice}
+        voiceActive={voiceActive}
         patchCount={session.layer.patches.length}
         detachedCount={detached.size}
         ruleCount={ruleCount}
@@ -2774,6 +2797,58 @@ export function ReaderScreen({
         )}
       </div>
 
+      <LiveVoice
+        mode={voice}
+        app={app}
+        onSettings={() => {
+          if (!shell.openSettings("models")) {
+            setSettingsSection("models");
+            setSettingsOpen(true);
+          }
+        }}
+        reader={{
+          sourceId,
+          versionId: state === "ready" ? session.versionId : undefined,
+          connection: app.connection,
+          readerLanguage: t.language,
+          ...(measurement && { readingSession: measurement.id }),
+          context: () => {
+            const top = position();
+            return {
+              pages: viewForm === "pages",
+              ...(top && { position: top }),
+              ...(voiceAnchor && { anchor: voiceAnchor }),
+            };
+          },
+          turn: (direction, signal) =>
+            new Promise<boolean>((resolve) => {
+              if (signal.aborted || viewForm !== "pages" || navigation.current) {
+                resolve(false);
+                return;
+              }
+              const cancel = () => {
+                resolve(false);
+              };
+              signal.addEventListener("abort", cancel, { once: true });
+              turnPage(direction, {
+                moved: (success) => {
+                  signal.removeEventListener("abort", cancel);
+                  resolve(success);
+                },
+              });
+            }),
+        }}
+        readOnly={readOnly}
+        selection={voiceAnchor?.quote}
+        onClear={() => {
+          setVoiceAnchor(undefined);
+        }}
+        onMode={(next) => {
+          if (next === "active") tools.hide();
+          if (next === "closed") setVoiceAnchor(undefined);
+          setVoice(next);
+        }}
+      />
       <ReadingScrubber
         containerRef={containerRef}
         blockIds={scrubberBlockIds}
@@ -2820,6 +2895,12 @@ export function ReaderScreen({
         }}
         onAddNote={(anchor) => {
           setNoteEditor({ anchor, text: "" });
+        }}
+        voiceActive={voiceActive}
+        onVoice={(anchor) => {
+          setVoiceAnchor(anchor);
+          clearSelection();
+          if (!voiceActive) setVoice("opening");
         }}
         onAgentAction={startOperation}
         onOpenAsk={(anchor) => {
@@ -2994,6 +3075,8 @@ export function ReaderScreen({
 
       <CommandPalette
         open={commandsOpen}
+        onVoice={openVoice}
+        voiceActive={voiceActive}
         canSpread={canSpread}
         chapters={chapters}
         onOpenFind={() => {

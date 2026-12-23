@@ -9,6 +9,7 @@ CURRENT_PROJECT_VERSION = 1
 GENERATE_INFOPLIST_FILE = YES
 // Keys that Xcode's generated Info.plist has no setting for; merged into the generated file.
 INFOPLIST_FILE = BuildSupport/Info.plist
+INFOPLIST_KEY_NSMicrophoneUsageDescription = Margent uses the microphone to send your speech to the voice provider you choose when you start live voice.
 INFOPLIST_KEY_NSPrincipalClass = NSApplication
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
 
@@ -26,6 +27,7 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
 ENABLE_HARDENED_RUNTIME = YES
+CODE_SIGN_ENTITLEMENTS = BuildSupport/Margent.entitlements
 // Xcode omits the hardened runtime flag when it signs ad hoc ("Sign to Run Locally"),
 // so the flag is also passed to codesign directly.
 OTHER_CODE_SIGN_FLAGS = $(inherited) --options=runtime

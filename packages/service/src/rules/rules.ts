@@ -38,7 +38,7 @@ import {
   type RuleBlockOutcome,
   type RuleParameters,
   type RuleScope,
-  type ServerMessage,
+  type SharedMessage,
   type SourceSummary,
   type UpdateRuleRequest,
 } from "@margent/protocol";
@@ -124,7 +124,7 @@ export interface RulesOptions {
   readonly gate: Gate;
   readonly operations: Operations;
   readonly listings: Listings;
-  readonly broadcast: (message: ServerMessage) => void;
+  readonly broadcast: (message: SharedMessage) => void;
   readonly log: (message: string) => void;
   readonly now?: () => number;
   /** The delays of retries after provider failures; `RETRY_DELAYS` by default. */
@@ -567,7 +567,7 @@ export class Rules {
   }
 
   /** Gives a client that subscribes the calls in flight on the source. */
-  replay(sourceId: string, deliver: (message: ServerMessage) => void): void {
+  replay(sourceId: string, deliver: (message: SharedMessage) => void): void {
     for (const call of this.#calls.values()) {
       if (call.sourceId === sourceId) deliver(applyingMessage(call));
     }
@@ -2016,7 +2016,7 @@ function range(from: number, to: number): number[] {
   return Array.from({ length: Math.abs(to - from) + 1 }, (_, index) => from + index * step);
 }
 
-function applyingMessage(call: Call): ServerMessage {
+function applyingMessage(call: Call): SharedMessage {
   return {
     type: "ruleApplying",
     sourceId: call.sourceId,

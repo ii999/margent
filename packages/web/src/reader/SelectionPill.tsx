@@ -5,6 +5,7 @@ import {
   CopyIcon,
   HighlighterIcon,
   MessageSquarePlusIcon,
+  MicIcon,
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
   StickyNoteIcon,
@@ -105,6 +106,8 @@ export function SelectionPill({
   onAddNote,
   onAgentAction,
   onOpenAsk,
+  voiceActive,
+  onVoice,
   onOpenRule,
   onSendAsk,
   onCloseAsk,
@@ -122,6 +125,8 @@ export function SelectionPill({
   readonly onAddNote: (anchor: Anchor) => void;
   readonly onAgentAction: (action: Action, language?: string) => void;
   readonly onOpenAsk: (anchor: Anchor) => void;
+  readonly voiceActive: boolean;
+  readonly onVoice: (anchor: Anchor) => void;
   readonly onOpenRule: (blockId: string) => void;
   readonly onSendAsk: (message: string) => Promise<void>;
   readonly onCloseAsk: () => void;
@@ -268,10 +273,7 @@ export function SelectionPill({
       {!iconOnly && t("action.copy")}
     </Button>
   );
-  const hasCompactOverflow =
-    selection !== undefined &&
-    selectionActions !== undefined &&
-    (selectionActions.further.length > 0 || hasRuleOption);
+  const voiceLabel = t(voiceActive ? "voice.attach" : "voice.useSelection");
 
   return (
     <div
@@ -399,63 +401,69 @@ export function SelectionPill({
 
                 {copyButton}
 
-                {hasCompactOverflow && (
-                  <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="inset"
-                        size="icon"
-                        className="size-8 shrink-0 rounded-full text-ink"
-                        aria-label={t("patch.moreActions")}
-                        title={t("patch.moreActions")}
-                      >
-                        <MoreHorizontalIcon className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-48">
-                      {selectionActions.further.map((action) =>
-                        action === "translation" ? (
-                          <div key={action}>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel>{t("agent.translateInto")}</DropdownMenuLabel>
-                            {CODE_LANGUAGES.map((language) => (
-                              <DropdownMenuItem
-                                key={language}
-                                onSelect={() => {
-                                  onAgentAction(action, language);
-                                }}
-                              >
-                                {language}
-                              </DropdownMenuItem>
-                            ))}
-                          </div>
-                        ) : (
-                          <DropdownMenuItem
-                            key={action}
-                            onSelect={() => {
-                              onAgentAction(action);
-                            }}
-                          >
-                            {actionLabel(t, action)}
-                          </DropdownMenuItem>
-                        ),
-                      )}
-                      {hasRuleOption && (
-                        <>
-                          {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              onOpenRule(selection.anchor.blockId);
-                            }}
-                          >
-                            <SlidersHorizontalIcon className="text-agent" />
-                            {t("rules.make")}
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
+                <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="inset"
+                      size="icon"
+                      className="size-8 shrink-0 rounded-full text-ink"
+                      aria-label={t("patch.moreActions")}
+                      title={t("patch.moreActions")}
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-48">
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        onVoice(selection.anchor);
+                      }}
+                    >
+                      <MicIcon />
+                      {voiceLabel}
+                    </DropdownMenuItem>
+                    {selectionActions.further.map((action) =>
+                      action === "translation" ? (
+                        <div key={action}>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuLabel>{t("agent.translateInto")}</DropdownMenuLabel>
+                          {CODE_LANGUAGES.map((language) => (
+                            <DropdownMenuItem
+                              key={language}
+                              onSelect={() => {
+                                onAgentAction(action, language);
+                              }}
+                            >
+                              {language}
+                            </DropdownMenuItem>
+                          ))}
+                        </div>
+                      ) : (
+                        <DropdownMenuItem
+                          key={action}
+                          onSelect={() => {
+                            onAgentAction(action);
+                          }}
+                        >
+                          {actionLabel(t, action)}
+                        </DropdownMenuItem>
+                      ),
+                    )}
+                    {hasRuleOption && (
+                      <>
+                        {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            onOpenRule(selection.anchor.blockId);
+                          }}
+                        >
+                          <SlidersHorizontalIcon className="text-agent" />
+                          {t("rules.make")}
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             ) : (
               <>
@@ -487,6 +495,18 @@ export function SelectionPill({
                   </Button>
                 )}
 
+                <Button
+                  variant="inset"
+                  size="icon"
+                  className="size-8 shrink-0 rounded-full"
+                  title={voiceLabel}
+                  aria-label={voiceLabel}
+                  onClick={() => {
+                    onVoice(selection.anchor);
+                  }}
+                >
+                  <MicIcon className="size-3.5 text-agent" />
+                </Button>
                 {copyButton}
               </>
             )}

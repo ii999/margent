@@ -208,6 +208,52 @@ struct ModelsSettingsTab: View {
 
     private static let defaultModelTag = "__default__"
 
+    private func available(_ provider: String) -> Bool {
+        store.agent?.providers.contains { $0.id == provider && $0.hasCredential && $0.agreed } == true
+    }
+
+    private var voiceModel: VoiceModelChoice {
+        if let model = store.voiceModel { return model }
+        return !available("openai") && available("google") ? .geminiLive : .gptLive
+    }
+
+    private var voiceExplanation: String {
+        switch voiceModel {
+        case .gptLive: Localized.string("settings.voice.gptLive")
+        case .geminiLive: Localized.string("settings.voice.geminiLive")
+        case .geminiDuplex: Localized.string("settings.voice.geminiDuplex")
+        case .realtime: Localized.string("settings.voice.realtime")
+        }
+    }
+
+    private var voiceSettings: some View {
+        Section(Localized.string("settings.voice.title")) {
+            Picker(Localized.string("settings.voice.model"), selection: Binding(
+                get: { voiceModel },
+                set: { store.updateDevicePreferences(["voiceModel": $0.rawValue]) }
+            )) {
+                ForEach(VoiceModelChoice.selectable, id: \.self) { model in
+                    Text(verbatim: model.name).tag(model)
+                }
+            }
+            Toggle(Localized.string("settings.voice.speaker"), isOn: Binding(
+                get: { store.voiceSpeaker },
+                set: { store.updateDevicePreferences(["voiceSpeaker": $0]) }
+            ))
+            Text(verbatim: voiceExplanation)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if store.agent != nil && !available(voiceModel.provider) {
+                let name = voiceModel.provider == "openai" ? "OpenAI" : "Google"
+                Text(verbatim: Localized.string("settings.voice.missingKey", name))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var selectedModelTag: String {
         guard let chosen = store.agent?.chosen else { return Self.defaultModelTag }
         return "\(chosen.provider)/\(chosen.id)"
@@ -269,6 +315,8 @@ struct ModelsSettingsTab: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            voiceSettings
 
             Section {
                 Text(verbatim: Localized.string("credentials.intro"))

@@ -39,6 +39,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         cover = host.view
     }
 
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        model.session?.voiceAudio.interrupt()
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         cover?.removeFromSuperview()
         cover = nil
