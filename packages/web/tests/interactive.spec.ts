@@ -680,6 +680,8 @@ test("a long listing reveals its note once and preserves indentation in the sele
   );
   const note = page.locator('[data-block="listing-note-callout"]');
   await expect(note).toBeInViewport();
+  // Removing the provisional note renders the chapter again, which would drop an open preview.
+  await expect(page.locator(".inserted-block")).toHaveCount(1);
   await note.getByRole("link", { name: "View selection" }).click();
   const mark = page.locator(".passage-excerpt pre code mark");
   await expect(mark).toBeVisible();
