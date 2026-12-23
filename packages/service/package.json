@@ -11,8 +11,8 @@
     "attack-run": "esbuild attack/run.ts --bundle --platform=node --format=esm --target=node22.19 --outfile=dist/attack-run.mjs \"--banner:js=import { createRequire as __margentCreateRequire } from 'node:module'; const require = __margentCreateRequire(import.meta.url);\" && pnpm run build:sweep && node dist/attack-run.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "@margent/document": "workspace:*",
     "@margent/protocol": "workspace:*",
     "@mozilla/readability": "0.6.0",
