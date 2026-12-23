@@ -427,6 +427,9 @@ struct IOSReaderChromeState: Equatable, Sendable {
     let patchCount: Int
     let chatOpen: Bool
     let view: String
+    let toolsVisible: Bool
+    let canSpread: Bool
+    let twoPage: Bool
     let isBook: Bool
     let isFileSet: Bool
     let ready: Bool
@@ -519,6 +522,9 @@ enum IOSChromeState: Equatable, Sendable {
                 patchCount: max(0, message["patchCount"] as? Int ?? 0),
                 chatOpen: Self.boolValue(message["chatOpen"]),
                 view: view,
+                toolsVisible: Self.boolValue(message["toolsVisible"]),
+                canSpread: Self.boolValue(message["canSpread"]),
+                twoPage: Self.boolValue(message["twoPage"]),
                 isBook: Self.boolValue(message["isBook"]),
                 isFileSet: Self.boolValue(message["isFileSet"]),
                 ready: Self.boolValue(message["ready"]),

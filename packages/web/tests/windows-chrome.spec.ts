@@ -1,7 +1,7 @@
 import type { Chapter } from "@margent/document";
 import { expect, test } from "@playwright/test";
 import type { ChromeState, WindowsLibraryState } from "../src/shell.js";
-import { library, sourceId } from "./library.js";
+import { showReaderTools, library, sourceId } from "./library.js";
 
 type WindowsSnapshot =
   | WindowsLibraryState
@@ -337,6 +337,7 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
   await expect(page.locator('[data-block="p-0"]')).toBeVisible();
 
   // Main prose progress bar (ReadingScrubber) stays active and scrolling .reader-scroll never spawns an overlay scrollbar.
+  await showReaderTools(page);
   await expect(page.getByRole("slider", { name: "Reading progress" })).toBeVisible();
   await page.locator(".reader-scroll").evaluate((el) => {
     el.scrollTop = 180;

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ExplainedSummary, PauseRequest, ProfileEntry } from "@margent/protocol";
-import { chapter, library, rewritten, sourceId, versionId } from "./library.js";
+import { showReaderTools, chapter, library, rewritten, sourceId, versionId } from "./library.js";
 
 const deletionTiming =
   "Margent removes the text from this computer’s own files immediately. If a copy came from another computer, the deletion must sync there first. The next time Margent reads the affected profile or history on that computer, it removes the text from its files. The updated files then sync to your other computers.";
@@ -271,6 +271,7 @@ test("a pause requires a continuous focused, visible minute and is reported once
   await page.clock.fastForward(65_000);
   expect(peer.pauses).toHaveLength(1);
 
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Library", exact: true }).click();
   await page.getByRole("link", { name: "A fixed chapter" }).click();
   await expect(page.locator('[data-block="p0"]')).toBeVisible();

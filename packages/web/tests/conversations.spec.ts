@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { chapter, header, library, sourceId, blockedPatch } from "./library.js";
+import { showReaderTools, chapter, header, library, sourceId, blockedPatch } from "./library.js";
 
 test("a patch follow-up keeps its result and a reply can allow a blocked item", async ({
   page,
@@ -84,6 +84,7 @@ test("a cross-chapter location link previews its neighbours before a jump and re
   await link.click();
   await card.getByRole("button", { name: "Go to passage" }).click();
   await expect(page.locator('[data-block="definition"]')).toBeVisible();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(link).toBeInViewport();
 });
@@ -190,6 +191,7 @@ test("tool navigation goes to the sending window, with an inline preview and a p
 }) => {
   const peer = await library(context);
   await open(page);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
   await page.getByRole("textbox", { name: "Question" }).fill("Where was this defined?");
@@ -199,6 +201,7 @@ test("tool navigation goes to the sending window, with an inline preview and a p
   if (!id) throw new Error("Missing conversation");
   const other = await context.newPage();
   await open(other);
+  await showReaderTools(other);
   await other.getByRole("button", { name: "Chat", exact: true }).click();
   await other.getByRole("button", { name: "Where was this defined?" }).click();
   await expect(other.getByRole("textbox", { name: "Reply" })).toBeVisible();
@@ -219,6 +222,7 @@ test("tool navigation goes to the sending window, with an inline preview and a p
   expect(await scroll.evaluate((el) => el.scrollTop)).toEqual(top);
   await card.getByRole("button", { name: "Go to passage" }).click();
   await expect(page.locator('[data-block="p39"]')).toBeInViewport();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect
     .poll(async () => Math.abs((await scroll.evaluate((el) => el.scrollTop)) - top))
@@ -244,6 +248,7 @@ test("a reply sent during an answer preserves edits made while the send is pendi
 }) => {
   const peer = await library(context);
   await open(page);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
   const question = page.getByRole("textbox", { name: "Question" });
@@ -289,6 +294,7 @@ test("a second window preserves a chat on a failed refresh and closes it when it
 }) => {
   const peer = await library(context);
   await open(page);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   const newChat = async (question: string) => {
     await page.getByRole("button", { name: "New chat" }).click();
@@ -302,6 +308,7 @@ test("a second window preserves a chat on a failed refresh and closes it when it
   if (!id) throw new Error("Missing conversation");
   const other = await context.newPage();
   await open(other);
+  await showReaderTools(other);
   await other.getByRole("button", { name: "Chat", exact: true }).click();
   await other.getByRole("button", { name: "A conversation to remove.", exact: true }).click();
   peer.chatOutput(id, "A streamed answer.");
@@ -362,6 +369,7 @@ test("a missing passage conversation returns once its detail becomes available a
   await page.reload();
   await missing;
   await expect(thread).toHaveCount(0);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Chat" });
   await expect(panel.getByText(question)).toHaveCount(0);
@@ -392,6 +400,7 @@ test("an unavailable passage is described in the chat list and its margin thread
   if (!id) throw new Error("Missing conversation");
   peer.losePassage(id);
   await expect(thread).toHaveCount(0);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   const entry = page.getByRole("button", { name: /Passage unavailable/u });
   await expect(entry).toContainText("A question about the observation.");
@@ -407,6 +416,7 @@ test("a conversation popover appears in the sender's window and can be pinned", 
 }) => {
   const peer = await library(context);
   await open(page);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
   await page.getByRole("textbox", { name: "Question" }).fill("Show a note.");
@@ -435,6 +445,7 @@ test("a conversation popover appears in the sender's window and can be pinned", 
 });
 
 async function startChat(page: Page, peer: Awaited<ReturnType<typeof library>>) {
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat" }).click();
   await page.getByRole("textbox", { name: "Question" }).fill("First question.");

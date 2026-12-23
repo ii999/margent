@@ -7,6 +7,7 @@ import { BottomSheetGlass, GlassInset, GlassSurface } from "../components/ui/gla
 import { PopoverScrollArea } from "../components/ui/popover-scroll.js";
 import { PreferenceSelect } from "../components/ui/preference-select.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
+import { Switch } from "../components/ui/switch.js";
 import { useT } from "../i18n/i18n.js";
 import { useCompactLayout } from "../lib/compact.js";
 import { cn } from "../lib/utils.js";
@@ -36,6 +37,7 @@ export function AppearancePopover({
   open,
   textSize,
   view,
+  canSpread,
   preferences,
   onStepTextSize,
   onSetView,
@@ -45,6 +47,7 @@ export function AppearancePopover({
   readonly open: boolean;
   readonly textSize: number;
   readonly view: ViewForm;
+  readonly canSpread: boolean;
   readonly preferences: Preferences;
   readonly onStepTextSize: (direction: 1 | -1) => void;
   readonly onSetView: (view: ViewForm) => void;
@@ -91,6 +94,28 @@ export function AppearancePopover({
   const pageTurnAnimation = resolvePageTurnAnimation(preferences.pageTurnAnimation);
   const insertedStyle = preferences.insertedBlockStyle ?? "rule";
   const noteStyle = preferences.marginNoteStyle ?? "rule";
+
+  const spreadOption = view === "pages" && (
+    <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <span className="text-[13px] font-medium text-ink">{t("reader.twoPage")}</span>
+        {!canSpread && (
+          <p id="spread-hint" className="mt-1 text-xs text-ink2">
+            {t("reader.needsLandscape")}
+          </p>
+        )}
+      </div>
+      <Switch
+        aria-label={t("reader.twoPage")}
+        aria-describedby={canSpread ? undefined : "spread-hint"}
+        checked={canSpread && preferences.twoPage === true}
+        disabled={!canSpread}
+        onCheckedChange={(twoPage) => {
+          onSetPreferences({ twoPage });
+        }}
+      />
+    </div>
+  );
 
   if (compact) {
     return (
@@ -216,6 +241,7 @@ export function AppearancePopover({
                 ]}
               />
 
+              {spreadOption}
               <div className="settings-group">
                 <div className="settings-row">
                   <span className="text-[13px] font-medium text-ink">{t("appearance.font")}</span>
@@ -668,6 +694,7 @@ export function AppearancePopover({
                 />
               </div>
 
+              {spreadOption}
               {view === "pages" && (
                 <div className="grid gap-1.5">
                   <span className="text-[11px] font-medium text-ink2">

@@ -352,6 +352,7 @@ internal sealed class ReaderHost
                     "setPreferences" => SetPreferences(message),
                     "updateWindowsChrome" => UpdateWindowsChrome(message),
                     "toggleWindowsContents" => ToggleWindowsContents(),
+                    "windowsFullScreen" => ChangeFullScreen(message.TryGetProperty("exitOnly", out var exit) && exit.ValueKind == JsonValueKind.True),
                     "openCredentials" => OpenCredentials(StringProperty(message, "provider")),
                     "phoneSettings" when PhoneSettingsRequested is { } request => await request(message),
                     "chooseFiles" => await ChooseFilesAsync(),
@@ -414,6 +415,7 @@ internal sealed class ReaderHost
     public event Action? PreferencesChanged;
     public event Action<JsonElement>? ChromeChanged;
     public event Action? ContentsRequested;
+    public event Action<bool>? FullScreenRequested;
     public event Action<string?>? CredentialsRequested;
     public Func<JsonElement, Task<object?>>? PhoneSettingsRequested { get; set; }
 
@@ -430,6 +432,12 @@ internal sealed class ReaderHost
             return false;
         }
         ChromeChanged?.Invoke(state);
+        return true;
+    }
+
+    private bool ChangeFullScreen(bool exitOnly)
+    {
+        FullScreenRequested?.Invoke(exitOnly);
         return true;
     }
 

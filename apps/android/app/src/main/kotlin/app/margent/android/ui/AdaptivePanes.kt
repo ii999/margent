@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
@@ -46,6 +47,18 @@ internal data class Panes(
   val separated: Boolean = false,
 ) {
   val tabletop: Boolean get() = primary.calculateBottomPadding() > 0.dp
+
+  fun spansHinge(reader: MobileReaderChromeState?): Boolean =
+    separated && !tabletop && reader?.view == "pages" && reader.canSpread && reader.twoPage
+
+  /** Center the gutter on the usable page even when the fold or cutout is off-center. */
+  fun gutter(width: Dp, safeLeft: Dp, safeRight: Dp): Dp {
+    if (!separated || tabletop) return 0.dp
+    val center = (width + safeLeft - safeRight) / 2
+    val start = width - checkNotNull(tools).calculateRightPadding(LayoutDirection.Ltr)
+    val end = primary.calculateLeftPadding(LayoutDirection.Ltr)
+    return (maxOf(center - start, end - center) + 10.dp) * 2
+  }
 }
 
 // Match physical hinge coordinates even if the interface language uses RTL. Insets on an

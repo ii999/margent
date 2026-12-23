@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Patch } from "@margent/document";
-import { chapter, library, sourceId } from "./library.js";
+import { showReaderTools, chapter, library, sourceId } from "./library.js";
 
 async function open(page: Page) {
   await page.goto(`/#/read/${sourceId}`);
@@ -230,6 +230,7 @@ test("a popover follow-up seeds a passage thread and names its passage in the ch
   await expect(thread.getByText("A person who reads.")).toBeVisible();
   await thread.locator("..").locator("summary").click();
   await expect(thread).toBeHidden();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "reader In this chapter?" }).click();
   await expect(thread.getByText("In this chapter?")).toBeVisible();

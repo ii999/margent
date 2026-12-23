@@ -39,6 +39,20 @@ public sealed partial class ReaderToolbar : UserControl
     internal event Action<string, string>? PreferenceRequested;
     internal event Action? ResetTypographyRequested;
     internal event Action? ContentsRequested;
+    internal event Action? FullScreenRequested;
+    private bool _fullScreen;
+
+    private void ToggleFullScreen(object sender, RoutedEventArgs args) => FullScreenRequested?.Invoke();
+
+    internal void ShowFullScreenState(bool fullScreen)
+    {
+        _fullScreen = fullScreen;
+        var label = fullScreen ? _strings.ExitFullScreen : _strings.EnterFullScreen;
+        MoreFullScreen.Text = label;
+        FullScreenIcon.Glyph = fullScreen ? "\uE73F" : "\uE740";
+        AutomationProperties.SetName(FullScreenButton, label);
+        ToolTipService.SetToolTip(FullScreenButton, label);
+    }
 
     internal void SetTitleBarRightInset(double logicalRightInset) =>
         HeaderBar.Padding = new Thickness(10, 0, Math.Max(140, logicalRightInset + 10), 0);
@@ -90,6 +104,9 @@ public sealed partial class ReaderToolbar : UserControl
         MoreVersions.Text = strings.Versions;
         MoreCommands.Text = strings.CommandPalette;
         MoreSettings.Text = strings.Settings;
+        TwoPage.Content = strings.TwoPage;
+        SpreadHint.Text = strings.NeedsLandscape;
+        ShowFullScreenState(_fullScreen);
 
         // Appearance flyout
         AppearanceTitle.Text = strings.Appearance;
@@ -169,6 +186,10 @@ public sealed partial class ReaderToolbar : UserControl
 
         Mode.IsEnabled = state.Ready;
         PageTurnRow.Visibility = state.View == "pages" ? Visibility.Visible : Visibility.Collapsed;
+        SpreadRow.Visibility = PageTurnRow.Visibility;
+        TwoPage.IsEnabled = state.CanSpread;
+        TwoPage.IsChecked = state.CanSpread && state.TwoPage;
+        SpreadHint.Visibility = state.CanSpread ? Visibility.Collapsed : Visibility.Visible;
         ModeIcon.Glyph = state.View == "pages" ? "\uE736" : "\uE8A5";
         ModeText.Text = !state.Ready ? _strings.ReadingMode : state.View == "pages" ? _strings.ModePages : _strings.ModeScroll;
 
@@ -277,7 +298,7 @@ public sealed partial class ReaderToolbar : UserControl
 
     private void UpdateCompactLayout()
     {
-        var compact = _toolbarWidth > 0 && _toolbarWidth < 920;
+        var compact = _toolbarWidth > 0 && _toolbarWidth < 1000;
         var veryCompact = _toolbarWidth > 0 && _toolbarWidth < 770;
 
         FolioGroup.Visibility = ToolsGroup.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -291,7 +312,7 @@ public sealed partial class ReaderToolbar : UserControl
         RightZone.Spacing = veryCompact ? 1 : 3;
         if (_toolbarWidth > 0)
         {
-            CenterStack.MaxWidth = Math.Clamp(_toolbarWidth - (compact ? 470 : 620), 72, 420);
+            CenterStack.MaxWidth = Math.Clamp(_toolbarWidth - (compact ? 470 : 700), 72, 420);
         }
     }
 

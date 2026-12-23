@@ -680,6 +680,8 @@ final class AppearancePopoverModel {
     var contentWidth: String = DevicePreferences.contentWidth
     var textAlign: String = DevicePreferences.textAlign
     var view: String = DevicePreferences.view
+    var canSpread = false
+    var twoPage = false
     var pageTurnAnimation: String = DevicePreferences.pageTurnAnimation
     var insertedBlockStyle: String = DevicePreferences.insertedBlockStyle
     var marginNoteStyle: String = DevicePreferences.marginNoteStyle
@@ -943,6 +945,20 @@ struct AppearancePopoverView: View {
                 }
 
                 if model.view == "pages" {
+                    Toggle(Localized.string("appearance.twoPage"), isOn: Binding(
+                        get: { model.canSpread && model.twoPage },
+                        set: { value in
+                            model.twoPage = value
+                            model.onApply?(["twoPage": value])
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .disabled(!model.canSpread)
+                    if !model.canSpread {
+                        Text(verbatim: Localized.string("appearance.needsLandscape"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: Localized.string("appearance.pageTurnAnimation"))
                             .font(.caption.weight(.medium))

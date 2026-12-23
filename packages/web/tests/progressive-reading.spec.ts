@@ -1,6 +1,6 @@
 import type { Chapter } from "@margent/document";
 import { expect, test } from "@playwright/test";
-import { library, sourceId, rewritten, versionId } from "./library.js";
+import { showReaderTools, library, sourceId, rewritten, versionId } from "./library.js";
 
 const chapterAt = (index: number): Chapter => ({
   id: `ch${String(index)}`,
@@ -82,6 +82,7 @@ test("a failed distant jump keeps the book readable and retries just that chapte
   });
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="c0p0"]')).toBeInViewport();
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Contents", exact: true }).click();
   await page.getByRole("button", { name: "Chapter 39", exact: true }).click();
   const error = page.getByRole("alert").filter({ hasText: "Chapter 39" });
@@ -153,6 +154,7 @@ test("a search match hidden by a rewrite opens the matching original words", asy
   const original = page.locator(".location-preview");
   await expect(original.locator("mark")).toHaveText("The reader follows a passage");
   await expect(original).toContainText("Original text");
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.locator('[data-block="p0"]')).toBeInViewport();
   await expect(original).toHaveCount(0);
@@ -203,6 +205,7 @@ test("a removed note and a failed search jump leave the return history untouched
   deleted = false;
   await choose();
   await expect(page.getByRole("alert").filter({ hasText: "Chapter 36" })).toBeVisible();
+  await showReaderTools(page);
   await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
   await expect(page.locator('[data-block="c0p0"]')).toBeInViewport();
 });

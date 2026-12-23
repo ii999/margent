@@ -44,6 +44,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -70,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -542,6 +544,8 @@ fun AppearanceSheet(
   session: ReaderSession,
   preferences: MobilePreferences,
   activeView: String,
+  canSpread: Boolean,
+  twoPage: Boolean,
   accentColor: Color,
   systemAccents: Pair<Color, Color>?,
   panel: PaddingValues?,
@@ -617,7 +621,7 @@ fun AppearanceSheet(
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
           when (sections[index].first) {
-            "reading" -> ReadingOptions(session, preferences, accentColor, activeView)
+            "reading" -> ReadingOptions(session, preferences, accentColor, activeView, canSpread, twoPage)
             "type" -> TypographyOptions(session, preferences, accentColor)
             "style" -> AnnotationOptions(session, preferences, accentColor, systemAccents)
           }
@@ -633,6 +637,8 @@ private fun ReadingOptions(
   preferences: MobilePreferences,
   accentColor: Color,
   activeView: String,
+  canSpread: Boolean,
+  twoPage: Boolean,
 ) {
   val theme = preferences.theme
   val haptics = LocalHapticFeedback.current
@@ -762,6 +768,41 @@ private fun ReadingOptions(
         )
       },
     )
+
+    if (currentView == "pages") {
+      val checked = canSpread && twoPage
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .toggleable(
+            value = checked,
+            enabled = canSpread,
+            role = Role.Switch,
+            onValueChange = {
+              session.dispatchAction(buildJsonObject { put("type", "toggleSpread") })
+            },
+          ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Column(Modifier.weight(1f)) {
+          Text(
+            stringResource(R.string.appearance_two_page),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (canSpread) theme.inkColor else theme.secondaryInkColor,
+          )
+          if (!canSpread) {
+            Text(
+              stringResource(R.string.appearance_needs_landscape),
+              style = MaterialTheme.typography.bodySmall,
+              color = theme.secondaryInkColor,
+            )
+          }
+        }
+        Switch(checked = checked, enabled = canSpread, onCheckedChange = null)
+      }
+    }
 
     AnimatedVisibility(
       visible = currentView == "pages",

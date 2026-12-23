@@ -14,6 +14,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.android.reader.ReaderSession
 import app.margent.android.reader.ReaderTransport
@@ -101,6 +103,20 @@ class MainActivity : ComponentActivity() {
             ui.scanning ||
               ui.showingComputers ||
               (session != null && readerState.phase == ReaderSession.Phase.Live && hasReaderDestination)
+        }
+
+        val reading = readerState.phase == ReaderSession.Phase.Live &&
+          (readerState.chromeState as? MobileChromeState.Reader)?.state?.ready == true &&
+          !ui.scanning && !ui.showingComputers
+        LaunchedEffect(reading) {
+          val controller = WindowCompat.getInsetsController(window, window.decorView)
+          if (reading) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+          } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.show(WindowInsetsCompat.Type.systemBars())
+          }
         }
 
         // Sync status bar and navigation bar icon contrast to the reader's published paper color.

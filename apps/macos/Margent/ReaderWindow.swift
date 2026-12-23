@@ -277,6 +277,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
     private func syncChromeControls(for state: ChromeState) {
         switch state {
         case .library(let lib):
+            if !toolbar.isVisible { toolbar.isVisible = true }
             if let index = LibraryFilter.allCases.firstIndex(of: lib.filter) {
                 libraryFilterGroup?.selectedIndex = index
             }
@@ -294,6 +295,12 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             indexModel.currentChapterId = reader.chapterId
             indexModel.isFileSet = reader.isFileSet
             appearanceModel.view = reader.view
+            appearanceModel.canSpread = reader.canSpread
+            appearanceModel.twoPage = reader.twoPage
+            let showTools = reader.toolsVisible || NSWorkspace.shared.isVoiceOverEnabled
+            if toolbar.isVisible != showTools {
+                toolbar.isVisible = showTools
+            }
 
             let contentsSymbol = reader.isFileSet ? "folder" : "list.bullet"
             let contentsLabel = Localized.string(reader.isFileSet ? "index.files" : "toolbar.contents")
@@ -792,7 +799,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
         )
         indexModel.prepareToShow(availableListHeight: availableListHeight)
         indexPopover.contentViewController?.view.layoutSubtreeIfNeeded()
-        if let item, toolbar.visibleItems?.contains(item) == true {
+        if toolbar.isVisible, let item, toolbar.visibleItems?.contains(item) == true {
             indexPopover.show(relativeTo: item)
         } else if let view = window.contentView {
             indexPopover.show(
@@ -819,7 +826,7 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
             availablePopoverHeight: availablePopoverHeight
         )
         appearancePopover.contentViewController?.view.layoutSubtreeIfNeeded()
-        if let item = readerAppearanceItem, toolbar.visibleItems?.contains(item) == true {
+        if toolbar.isVisible, let item = readerAppearanceItem, toolbar.visibleItems?.contains(item) == true {
             appearancePopover.show(relativeTo: item)
         } else if let view = window.contentView {
             appearancePopover.show(
@@ -844,6 +851,14 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
 
     @objc private func openVersionsFolio(_ sender: Any?) {
         dispatch(["type": "openFolio", "tab": FolioTab.versions.rawValue])
+    }
+
+    @objc func toggleWindowFullScreen(_ sender: Any?) {
+        window.toggleFullScreen(sender)
+    }
+
+    @objc func toggleReaderTools(_ sender: Any?) {
+        dispatch(["type": "toggleReaderTools"])
     }
 
     @objc func toggleChat(_ sender: Any?) {
@@ -937,7 +952,13 @@ final class ReaderWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearc
              #selector(toggleLibraryDisplay(_:)):
             return toolbarMode == .library
 
+        case #selector(toggleWindowFullScreen(_:)):
+            menuItem.title = Localized.string(window.styleMask.contains(.fullScreen)
+                ? "menu.exitFullScreen" : "menu.enterFullScreen")
+            return true
+
         case #selector(toggleContents(_:)),
+             #selector(toggleReaderTools(_:)),
              #selector(showAppearance(_:)),
              #selector(openFolio(_:)),
              #selector(openCommandPalette(_:)),

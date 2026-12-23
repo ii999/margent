@@ -25,7 +25,8 @@
         </Grid.RowDefinitions>
 
         <!-- Reader 48px Integrated Titlebar & Toolbar (active on Reader screen) -->
-        <local:ReaderToolbar x:Name="Toolbar" Visibility="Collapsed" />
+        <Grid x:Name="ReaderDragRegion" Background="Transparent" Visibility="Collapsed" />
+        <local:ReaderToolbar x:Name="Toolbar" Canvas.ZIndex="2" Visibility="Collapsed" />
 
         <!-- Library Full-Window Experience (owns its own 48px HeaderBar + Bookshelf in Rows 0-1) -->
         <local:LibraryPane x:Name="Library" Grid.RowSpan="2" Visibility="Collapsed" />

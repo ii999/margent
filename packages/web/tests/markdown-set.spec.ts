@@ -1,6 +1,6 @@
 import type { Chapter } from "@margent/document";
 import { expect, test } from "@playwright/test";
-import { library, sourceId } from "./library.js";
+import { showReaderTools, library, sourceId } from "./library.js";
 
 const docChapter = (
   id: string,
@@ -86,6 +86,7 @@ test("multi-file Markdown folders render one file at a time with a folder-groupe
   await expect(page.locator('[data-block="md-readme-p1"]')).toHaveCount(0);
 
   // Header shows the active file switcher and opens the folder-grouped file tree.
+  await showReaderTools(page);
   const switcher = page.getByRole("button", { name: "Switch file" });
   await expect(switcher).toContainText("Installation");
   await expect(switcher).toContainText("guide/installation.md");

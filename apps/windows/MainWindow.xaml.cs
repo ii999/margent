@@ -47,6 +47,10 @@ public sealed partial class MainWindow : Window
     private bool _readOnly;
     private string _viewMode = "scroll";
     private bool _readerReady;
+    private bool _toolsVisible;
+    private bool _readerOverlayOpen;
+    private AppWindowPresenter? _windowedPresenter;
+    private bool FullScreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
     private bool _showPagination;
     private bool _readerRevealFallbackElapsed;
     private bool _sideSheetClosing;
@@ -107,6 +111,7 @@ public sealed partial class MainWindow : Window
         Library.ActionRequested += action => _host?.SendAction(action);
         Library.PreferenceRequested += ChangePreference;
         Toolbar.ActionRequested += SendReadingAction;
+        Toolbar.FullScreenRequested += () => SetFullScreen(!FullScreen);
         Toolbar.PreferenceRequested += ChangePreference;
         Toolbar.ResetTypographyRequested += ResetTypography;
         Toolbar.ContentsRequested += ToggleContents;
@@ -210,7 +215,7 @@ public sealed partial class MainWindow : Window
         var target = StatusPanel.Visibility == Visibility.Visible
             ? StatusDragRegion
             : _screen == "reader"
-                ? Toolbar.TitleBarDragElement
+                ? Toolbar.Visibility == Visibility.Visible ? Toolbar.TitleBarDragElement : ReaderDragRegion
                 : Library.TitleBarDragElement;
         if (!ReferenceEquals(_activeDragElement, target))
         {
@@ -261,6 +266,7 @@ public sealed partial class MainWindow : Window
                 host.PreferencesChanged += ApplyAppearance;
                 host.ChromeChanged += ApplyChrome;
                 host.ContentsRequested += ToggleContents;
+                host.FullScreenRequested += exitOnly => SetFullScreen(!exitOnly && !FullScreen);
                 host.CredentialsRequested += OpenCredentialsDialog;
                 host.PhoneSettingsRequested = HandlePhoneSettingsAsync;
                 preferences.SystemChanged += () => DispatcherQueue.TryEnqueue(() =>
@@ -530,6 +536,7 @@ public sealed partial class MainWindow : Window
         {
             case "library" when message.Deserialize<LibraryChrome>(ChromeJson) is { } library:
                 _readerRevealTimer.Stop();
+                SetFullScreen(false);
                 _readerReady = false;
                 _readerRevealFallbackElapsed = false;
                 var enteringLibrary = _screen != "library";
@@ -578,6 +585,8 @@ public sealed partial class MainWindow : Window
                     _readerRevealTimer.Stop();
                 }
                 _readerReady = reading.Ready;
+                _toolsVisible = reading.ToolsVisible;
+                _readerOverlayOpen = reading.OverlayOpen;
                 _canGoBack = reading.CanGoBack;
                 _readOnly = reading.ReadOnly;
                 _viewMode = reading.View;
@@ -595,10 +604,31 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetName(PageContents, $"{PageLabel.Text} · {ContentsPaneTitle.Text}");
                 PreviousPage.IsEnabled = page?.CanTurnBack == true;
                 NextPage.IsEnabled = page?.CanTurnForward == true;
-                SetPaginationVisible(reading.Ready && reading.View == "pages" && !reading.OverlayOpen);
+                SetPaginationVisible(_toolsVisible && reading.Ready && reading.View == "pages" && !reading.OverlayOpen);
                 RefreshChrome(openingSideSheet: false, closingSideSheet: false, enteringReader, enteringLibrary: false);
                 break;
         }
+    }
+
+    private void SetFullScreen(bool enabled)
+    {
+        if (_screen != "reader" || enabled == FullScreen) return;
+        if (enabled)
+        {
+            _windowedPresenter = AppWindow.Presenter;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            if (_toolsVisible) _host?.SendAction(new { type = "toggleReaderTools" });
+        }
+        else if (_windowedPresenter is { } presenter)
+        {
+            AppWindow.SetPresenter(presenter);
+            _windowedPresenter = null;
+        }
+        Grid.SetRow(ReadingArea, FullScreen ? 0 : 1);
+        Grid.SetRowSpan(ReadingArea, FullScreen ? 2 : 1);
+        Toolbar.ShowFullScreenState(FullScreen);
+        RefreshChrome();
+        Reader.Focus(FocusState.Programmatic);
     }
 
     private void SetPaginationVisible(bool visible)
@@ -735,7 +765,9 @@ public sealed partial class MainWindow : Window
             ReaderFrame.Opacity = (_connected && !waitingForReaderLoad) ? 1.0 : 0.0;
             SetFrameTransitions(animate);
 
-            Toolbar.Visibility = waitingForReaderLoad ? Visibility.Collapsed : Visibility.Visible;
+            Toolbar.Visibility = !waitingForReaderLoad && _toolsVisible ? Visibility.Visible : Visibility.Collapsed;
+            ReaderDragRegion.Visibility = !waitingForReaderLoad && !_toolsVisible && !FullScreen
+                ? Visibility.Visible : Visibility.Collapsed;
             var interactive = _connected && !waitingForReaderLoad;
             var focusOnReveal = interactive && (enteringReader || !Reader.IsTabStop);
             Reader.IsHitTestVisible = interactive;
@@ -749,6 +781,7 @@ public sealed partial class MainWindow : Window
         }
 
         Toolbar.Visibility = Visibility.Collapsed;
+        ReaderDragRegion.Visibility = Visibility.Collapsed;
 
         if (_showLibraryDialog)
         {
@@ -960,7 +993,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && !alt && !shift && args.Key == VirtualKey.K)
+        if (!ctrl && !alt && !shift && (args.Key == VirtualKey.F11 || (args.Key == VirtualKey.Escape && FullScreen && !_readerOverlayOpen)))
+        {
+            if (!args.KeyStatus.WasKeyDown) SetFullScreen(!FullScreen);
+            args.Handled = true;
+        }
+        else if (!ctrl && !alt && !shift && args.Key == VirtualKey.F6)
+        {
+            if (!args.KeyStatus.WasKeyDown) SendReadingAction(new { type = "toggleReaderTools" }, focusReader: true);
+            args.Handled = true;
+        }
+        else if (ctrl && !alt && !shift && args.Key == VirtualKey.K)
         {
             if (!args.KeyStatus.WasKeyDown) SendReadingAction(new { type = "openCommandPalette" }, focusReader: true);
             args.Handled = true;

@@ -1,7 +1,7 @@
 import type { Chapter } from "@margent/document";
 import type { MeasurementReport, SourceSummary, UsageSummary } from "@margent/protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { library, sourceId, versionId } from "./library.js";
+import { showReaderTools, library, sourceId, versionId } from "./library.js";
 
 async function stubMobileClient(page: Page) {
   await page.addInitScript(() => {
@@ -262,6 +262,7 @@ test("narrow iOS reader condenses toolbar and selection actions and clamps overl
   expect(rootBox.y).toBe(47);
 
   // Reader header stays strictly within 320px without horizontal clipping or overflow.
+  await showReaderTools(page);
   const headerMetrics = await page.locator("header").evaluate((el) => ({
     overflow: el.scrollWidth - el.clientWidth,
     right: el.getBoundingClientRect().right,
@@ -342,6 +343,7 @@ test("glisse Liquid Glass controls preserve sepia contrast under OS dark mode an
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
 
   // Floating reader chrome renders via glisse Glass primitives.
+  await showReaderTools(page);
   await expect(page.locator("header .lg-glass.margent-glass-pill").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Theme" }).click();
@@ -534,11 +536,12 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   await expect(page.locator("header")).toHaveCount(0);
   await expect(page.locator(".page-foot")).toHaveCount(0);
 
-  // Edge page-turn strips stay strictly inside the 44px horizontal margin so prose is unobstructed.
+  // The narrow edge targets leave the full paragraph selectable.
   const nextEdge = page.getByRole("button", { name: "Next page" });
   const edgeBox = await nextEdge.boundingBox();
   if (edgeBox === null) throw new Error("Missing next page edge");
-  expect(edgeBox.width).toBe(44);
+  expect(edgeBox.width).toBeGreaterThanOrEqual(18);
+  expect(edgeBox.width).toBeLessThanOrEqual(24);
   const textBox = await page.locator('[data-block="p0"]').boundingBox();
   if (!textBox) throw new Error("Missing first paragraph");
   expect(textBox.x + textBox.width).toBeLessThanOrEqual(edgeBox.x);
@@ -574,7 +577,7 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   await page.waitForTimeout(50);
   expect(await readEvents()).toEqual([]);
 
-  // Switching to scroll mode and scrolling past 12px hides the chrome immediately.
+  // Native tools own the visibility of the shared progress scrubber while scrolling.
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -583,6 +586,16 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
     ).margent?.dispatchAction?.({ type: "setView", view: "scroll" });
   });
   await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+  const scrubber = page.getByRole("slider", { name: "Reading progress" });
+  await expect(scrubber).toBeHidden();
+  await page.evaluate(() =>
+    window.margent?.dispatchAction({ type: "readerToolsVisibility", visible: true }),
+  );
+  await expect(scrubber).toBeVisible();
+  await page.evaluate(() =>
+    window.margent?.dispatchAction({ type: "readerToolsVisibility", visible: false }),
+  );
+  await expect(scrubber).toBeHidden();
   await clearEvents();
   await page.locator(".reader-scroll").evaluate((el) => {
     el.scrollTop = 80;
@@ -591,7 +604,7 @@ test("native iOS reader chrome hides web bars, toggles on neutral prose taps, an
   await expect.poll(readEvents).toEqual(["hideReaderChrome"]);
 });
 
-test("iOS bars in reserved space return the toolbar margin to the page and keep the passage", async ({
+test("iOS bars can move to reserved space without changing page geometry or the passage", async ({
   page,
   context,
 }) => {
@@ -616,14 +629,54 @@ test("iOS bars in reserved space return the toolbar margin to the page and keep 
   const floating = await metrics();
 
   await page.evaluate(() => window.margent?.setBarsReserved(true));
-  // The page is laid out again although the window kept its size.
-  await expect.poll(async () => (await metrics()).height).toBeGreaterThan(floating.height);
-  expect((await metrics()).top).toBeLessThan(floating.top);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await metrics()).toEqual(floating);
   expect(await firstBlock()).toBe(passage);
 
   await page.evaluate(() => window.margent?.setBarsReserved(false));
   await expect.poll(metrics).toEqual(floating);
   expect(await firstBlock()).toBe(passage);
+});
+
+test("an iOS fold can move without a resize and keeps the spread clear of an off-center crease", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 678, height: 466 });
+  await stubIOSChrome(page, { top: 0, right: 0, bottom: 34, left: 84 });
+  await library(context, [], { kind: "epub" });
+  await page.goto(`/#/read/${sourceId}`);
+  const article = page.locator(".reader-page .doc");
+  await expect(article).toBeVisible();
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleSpread" }));
+  await expect(article).toHaveAttribute("data-spread", "");
+  const edges = () =>
+    article.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const bounds = element.getBoundingClientRect();
+      const middle = bounds.left + bounds.width / 2;
+      const lines = [...range.getClientRects()].filter(
+        (r) =>
+          r.width > 1 &&
+          r.width < bounds.width / 2 &&
+          r.top < bounds.bottom &&
+          r.bottom > bounds.top,
+      );
+      return [
+        Math.round(Math.max(...lines.filter((r) => r.left < middle).map((r) => r.right))),
+        Math.round(Math.min(...lines.filter((r) => r.left > middle).map((r) => r.left))),
+      ];
+    });
+  const flat = await edges();
+  // The safe area starts at 84, but the physical fold is at 339.
+  await page.evaluate(() => window.margent?.setBarsReserved(true, 104));
+  await expect.poll(edges).toEqual([329, 433]);
+  await page.evaluate(() => window.margent?.setBarsReserved(true, 150));
+  await expect(article).not.toHaveAttribute("data-spread");
+  await page.evaluate(() => window.margent?.setBarsReserved(true, 0));
+  await expect(article).toHaveAttribute("data-spread", "");
+  await expect.poll(edges).toEqual(flat);
 });
 
 test("moving the iOS toolbar keeps the start of a scrolling document and the passage farther down", async ({
@@ -870,6 +923,7 @@ test("Android library recovers from empty filters and carries the query into ful
     const box = el.getBoundingClientRect();
     return { top: page.top - box.top, bottom: box.bottom - page.bottom };
   });
-  expect(margins.top).toBeGreaterThanOrEqual(64);
-  expect(margins.bottom).toBeGreaterThanOrEqual(64);
+  expect(margins.top).toBeLessThanOrEqual(32);
+  expect(margins.bottom).toBeGreaterThanOrEqual(12);
+  expect(margins.bottom).toBeLessThan(64);
 });

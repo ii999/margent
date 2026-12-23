@@ -57,6 +57,7 @@ export function CommandPalette({
   onOpenFolio,
   onOpenFind,
   onToggleChat,
+  canSpread,
   onToggleContents,
   onBackToLibrary,
 }: {
@@ -72,6 +73,7 @@ export function CommandPalette({
   readonly onOpenFolio: (tab: FolioTab) => void;
   readonly onOpenFind: () => void;
   readonly onToggleChat: () => void;
+  readonly canSpread: boolean;
   readonly onToggleContents: () => void;
   readonly onBackToLibrary: () => void;
 }) {
@@ -167,6 +169,21 @@ export function CommandPalette({
     const currentFont = resolveFontFamily(preferences.fontFamily);
     const currentPageTurnAnimation = resolvePageTurnAnimation(preferences.pageTurnAnimation);
     const appearance: PaletteItem[] = [
+      ...(canSpread
+        ? [
+            {
+              id: "two-page",
+              section: "appearance" as const,
+              label: t("reader.twoPage"),
+              ...(view === "pages" && preferences.twoPage ? { detail: "●" } : {}),
+              icon: <BookOpenIcon className="size-4 text-ink2" />,
+              run: () => {
+                if (view !== "pages") onSetView("pages");
+                onSetPreferences({ twoPage: view !== "pages" || !preferences.twoPage });
+              },
+            },
+          ]
+        : []),
       ...FONT_FAMILIES.map((fontFamily) => ({
         id: `font-${fontFamily}`,
         section: "appearance" as const,
@@ -275,6 +292,8 @@ export function CommandPalette({
     preferences.agentColor,
     preferences.fontFamily,
     preferences.pageTurnAnimation,
+    preferences.twoPage,
+    canSpread,
     view,
     chapters,
     onToggleContents,

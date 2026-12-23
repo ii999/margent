@@ -59,15 +59,26 @@ private final class RootHostingController: UIHostingController<RootView> {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("RootHostingController is created in code") }
 
+    private var reading: Bool {
+        guard let session = model.session, session.phase == .live,
+              !model.showingComputers, !model.scanning else { return false }
+        if case .reader(let reader) = session.chromeState { return reader.ready }
+        return session.readingDocument
+    }
+
+    override var prefersStatusBarHidden: Bool { reading }
+    override var prefersHomeIndicatorAutoHidden: Bool { reading }
     override var preferredStatusBarStyle: UIStatusBarStyle { model.statusBarStyle }
 
     private func followModel() {
         withObservationTracking {
             _ = model.statusBarStyle
+            _ = reading
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.setNeedsStatusBarAppearanceUpdate()
+                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 self.followModel()
             }
         }

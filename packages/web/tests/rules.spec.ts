@@ -8,7 +8,7 @@ import type {
   Verification,
 } from "@margent/document";
 import type { AgentStatus, GlossReport, Rule, RuleParameters, RuleScope } from "@margent/protocol";
-import { library, passage, sourceId, versionId } from "./library.js";
+import { showReaderTools, library, passage, sourceId, versionId } from "./library.js";
 
 /** The ID of a window's reading session, which rule requests name. */
 const SESSION = expect.stringMatching(
@@ -182,6 +182,7 @@ function previewOf(page: Page, ruleId: string) {
 }
 
 async function openRules(page: Page) {
+  await showReaderTools(page);
   await page.getByRole("button", { name: /^Rules \(/u }).click();
   const list = page.getByRole("dialog", { name: "Rules of this document" });
   await expect(list).toBeVisible();
@@ -243,6 +244,7 @@ test("the rule list counts the blocks a rule's enabled patches modify in the cur
     { chapter: examples, otherChapters: [later], rules: [rustRule, glossRule], agent: withModel },
   );
   await open(page);
+  await showReaderTools(page);
   await expect(page.getByRole("button", { name: "Rules (2)" })).toBeVisible();
   const list = await openRules(page);
   const rust = list.getByRole("region", { name: "Code in Rust · “Keep the comments in English”" });
@@ -666,6 +668,7 @@ test("a rule's result can be pinned and unpinned from its patch details", async 
     agent: withModel,
   });
   await open(page);
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Patches", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Inspect patch" }).click();
   const details = page.getByRole("dialog");

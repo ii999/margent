@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Chapter } from "@margent/document";
 import type { InputKind } from "@margent/protocol";
-import { header, library, sourceId } from "./library.js";
+import { showReaderTools, header, library, sourceId } from "./library.js";
 
 function sampleChapter(): Chapter {
   return {
@@ -85,6 +85,7 @@ for (const kind of ["epub", "markdown", "webPage"] as const satisfies readonly I
     await expect(page.locator('[data-block="p0"]')).toBeVisible();
 
     // Open the Aa appearance popover.
+    await showReaderTools(page);
     await page.getByRole("button", { name: "Theme" }).click();
     const popover = page.getByRole("dialog", { name: "Theme" });
     await expect(popover).toBeVisible();
@@ -208,6 +209,7 @@ test("appearance popover scrollbar hides at rest, reveals on scroll, and drags i
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
 
+  await showReaderTools(page);
   await page.getByRole("button", { name: "Theme" }).click();
   const popover = page.getByRole("dialog", { name: "Theme" });
   await expect(popover).toBeVisible();

@@ -1093,9 +1093,43 @@ body {
   scrollbar-width: none;
 }
 .reader-page {
-  --reader-pad: 44px;
+  --reader-pad: clamp(20px, 4.5cqi, 44px);
+  padding-block: clamp(14px, 3dvh, 34px) clamp(12px, 2.4dvh, 28px);
   --margin-track: 240px;
   padding-inline: var(--reader-pad);
+}
+.reader-scroll[data-view="scroll"] .reader-page {
+  padding-bottom: clamp(32px, 8dvh, 88px);
+}
+[data-native-titlebar] .reader-page {
+  padding-top: max(36px, 3dvh);
+}
+
+.reader-tools-toggle {
+  position: fixed;
+  z-index: 40;
+  top: 68px;
+  left: 50%;
+  translate: -50% 0;
+  border-radius: 24px;
+  padding: 10px 16px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.reader-tools-toggle:not(:focus-visible) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.paper-canvas[data-tools="hidden"] > :is(header, .top-edge-fade),
+.paper-canvas[data-tools="hidden"] .page-foot {
+  visibility: hidden;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paper-canvas[data-tools] > :is(header, .top-edge-fade),
+  .page-foot {
+    transition: opacity 150ms var(--ease-out);
+  }
 }
 .scrollbar-hidden {
   scrollbar-width: none;
@@ -1188,10 +1222,63 @@ body {
 .page-turn-edge-right::after {
   right: 0;
 }
+/* Long lines stay bounded on large monitors. Leave room for a separate notes column. */
+:root[data-content-width="standard"] .doc:not([data-spread], :has(.patch-margin)) {
+  max-width: clamp(var(--doc-width), 55cqi, min(46em, 840px));
+}
+:root[data-content-width="wide"] .doc:not([data-spread], :has(.patch-margin)) {
+  max-width: clamp(var(--doc-width), 62cqi, min(54em, 1000px));
+}
 .doc[data-view="pages"] {
   display: flow-root;
   overflow-x: visible;
   overflow-y: clip;
+}
+/* Measure a single column. Only the paragraph that crosses the gutter needs
+ * fragmentation. All other blocks keep their native layout and identity. */
+.doc[data-spread] {
+  --spread-gap: max(clamp(32px, 5cqi, 80px), var(--hinge-gap, 0px));
+  --column-width: calc((100% - var(--spread-gap)) / 2);
+  position: relative;
+  max-width: calc(2 * var(--doc-width) + var(--spread-gap));
+  column-gap: var(--spread-gap);
+  clip-path: polygon(
+    -40px 0,
+    calc(100% + 40px) 0,
+    calc(100% + 40px) var(--right-bottom, 100%),
+    50% var(--right-bottom, 100%),
+    50% 100%,
+    -40px 100%
+  );
+}
+.doc[data-spread] > :not([popover]) {
+  width: var(--column-width);
+}
+.doc[data-spread] > .on-right-page {
+  position: relative;
+  left: calc(50% + var(--spread-gap) / 2);
+  top: var(--right-shift);
+}
+/* Inline code keeps its own font without increasing the surrounding line box. */
+.doc[data-spread] > p code {
+  line-height: 1;
+}
+.doc[data-spread] > p.across-gutter {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: var(--flow-height);
+  column-count: 2;
+  column-fill: auto;
+  column-gap: inherit;
+  orphans: 1;
+  widows: 1;
+  overflow: clip;
+}
+.across-gutter::before {
+  content: "";
+  display: block;
+  margin-bottom: var(--flow-start);
 }
 .doc[data-view="pages"] > .off-page {
   display: none !important;
@@ -1213,9 +1300,9 @@ body {
 .page-edge {
   position: absolute;
   top: 0;
-  bottom: 56px;
+  bottom: 0;
   z-index: 3;
-  width: 40px;
+  width: clamp(20px, 4.5cqi, 40px);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -1229,27 +1316,13 @@ body {
   cursor: default;
   pointer-events: none;
 }
-/* Page-turn targets must end before the selectable text begins. */
-:root[data-ios-chrome]:not([data-android-client]) .reader-scroll[data-view="pages"] .reader-page {
-  padding-inline: 44px;
-}
-
-@media (min-height: 540px) {
-  :root[data-ios-chrome]:not([data-android-client], [data-ios-bars-reserved]) .reader-page {
-    padding-top: 64px;
-  }
-}
-
 /* The shell's bars sit in space the system reserves outside the page, so nothing covers its top. */
 :root[data-ios-bars-reserved] main:has(ul[data-layout]) {
   padding-top: 20px;
 }
 
-:root[data-ios-chrome] .page-edge {
-  bottom: 0;
-  width: 44px;
-}
 .page-foot {
+  pointer-events: none;
   position: absolute;
   inset: auto 0 0;
   z-index: 3;
@@ -1262,26 +1335,7 @@ body {
   -webkit-user-select: none;
 }
 .page-foot-pill {
-  opacity: 0;
-  transition: opacity 180ms var(--ease-out);
-
-  @media (prefers-reduced-motion: no-preference) {
-    translate: 0 6px;
-    transition:
-      opacity 180ms var(--ease-out),
-      translate 200ms var(--ease-out);
-  }
-
-  .page-foot:hover &,
-  .page-foot:focus-within & {
-    opacity: 1;
-    translate: 0 0;
-  }
-
-  @media (hover: none) {
-    opacity: 1;
-    translate: 0 0;
-  }
+  pointer-events: auto;
 }
 .doc .patch-row,
 .doc .rewrite-block {
@@ -1788,6 +1842,37 @@ body {
   padding: 0.85rem;
   width: min(100%, 34rem);
 }
+.page-link-preview {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 40;
+  width: min(34rem, calc(100% - 24px));
+}
+.paper-canvas:has(.doc[data-spread]) .page-link-preview:not([data-side="center"]) {
+  width: min(34rem, calc((100% - var(--hinge-gap)) / 2 - 32px));
+  left: calc((100% - var(--hinge-gap)) / 4);
+}
+.paper-canvas:has(.doc[data-spread]) .page-link-preview[data-side="right"] {
+  left: calc((300% + var(--hinge-gap)) / 4);
+}
+.page-link-preview .location-preview {
+  display: flex;
+  flex-direction: column;
+  max-height: min(65dvh, 32rem);
+  margin: 0;
+}
+.page-link-preview .location-preview > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-link-preview .location-preview > :is(.patch-content, .passage-excerpt) {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
 .location-preview .patch-content {
   font-size: 0.9em;
 }
@@ -1905,7 +1990,7 @@ body {
  * keep the margin column clear of the viewport edge and right-edge controls.
  */
 @container reader (min-width: 980px) {
-  .reader-page:has(.patch-row:not(.patch-ghost) > .patch-margin) {
+  .reader-page:not(:has(.doc[data-spread])):has(.patch-row:not(.patch-ghost) > .patch-margin) {
     --margin-right: calc(var(--reader-pad) + var(--margin-track));
     padding-inline-end: clamp(
       var(--reader-pad),
@@ -1913,16 +1998,19 @@ body {
       var(--margin-right)
     );
   }
-  .patch-row {
+  .doc:not([data-spread]) .patch-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 220px;
     gap: 20px;
     width: calc(100% + var(--margin-track));
     align-items: start;
   }
-  .patch-row > .patch-margin {
+  .doc:not([data-spread]) .patch-row > .patch-margin {
     grid-column: 2;
   }
+}
+.doc[data-spread] .patch-row > .patch-margin {
+  margin-top: 8px;
 }
 @container reader (max-width: 979px) {
   .patch-row > .patch-margin {
@@ -1931,7 +2019,7 @@ body {
 }
 @container reader (max-width: 600px) {
   .reader-page {
-    padding-inline: 32px 20px;
+    padding-inline: 20px;
   }
   .page-edge {
     width: 20px;
@@ -1944,9 +2032,6 @@ body {
   }
 }
 @container reader (max-width: 440px) {
-  .reader-page {
-    padding-inline: 20px;
-  }
   .doc [data-leaf].rule-applying::before,
   .doc [data-leaf].rule-preview-applying::before {
     left: -12px;
@@ -2489,19 +2574,6 @@ body {
   touch-action: pan-y pinch-zoom;
 }
 
-@container reader (max-width: 600px) {
-  :root[data-android-client] .page-edge {
-    width: 20px;
-  }
-}
-
-/* Keep the first line clear of the toolbar without reflowing when the controls disappear. */
-@media (min-height: 540px) {
-  :root[data-android-client] .reader-page {
-    padding-top: 68px;
-  }
-}
-
 /* The native Android search bar floats over the bottom edge of the shelf. */
 .shelf-refresh {
   position: fixed;
@@ -2706,6 +2778,20 @@ body {
   background: var(--edge-fade);
   pointer-events: none;
   z-index: 20;
+}
+
+.paper-canvas[data-tools] .lg-glass:is(.margent-glass-pill, .margent-glass-surface) {
+  --lg-glass: color-mix(in srgb, var(--surface) 96%, transparent);
+  background-color: color-mix(in srgb, var(--surface) 91%, transparent);
+}
+.paper-canvas[data-tools] > .top-edge-fade {
+  height: 80px;
+  background: linear-gradient(
+    to bottom,
+    var(--paper) 0%,
+    color-mix(in srgb, var(--paper) 94%, transparent) 55%,
+    transparent
+  );
 }
 
 /* Origin-aware Radix dropdown menu and Liquid Glass popover materialize animations. */

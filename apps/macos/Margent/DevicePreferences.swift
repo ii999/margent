@@ -58,6 +58,7 @@ nonisolated enum DevicePreferences {
     private static let librarySortKey = "librarySort"
     private static let updateCheckKey = "updateCheck"
     private static let welcomeClosedKey = "welcomeClosed"
+    private static let twoPageKey = "twoPage"
 
     /// Whether the application asks GitHub for a newer release; on unless the reader switched it off.
     static var updateCheck: Bool {
@@ -267,6 +268,7 @@ nonisolated enum DevicePreferences {
         }
         values[updateCheckKey] = updateCheck
         values[welcomeClosedKey] = defaults.bool(forKey: welcomeClosedKey)
+        values[twoPageKey] = defaults.bool(forKey: twoPageKey)
         return values
     }
 
@@ -351,8 +353,10 @@ nonisolated enum DevicePreferences {
         if let value = changes[updateCheckKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
             defaults.set(value.boolValue, forKey: updateCheckKey)
         }
-        if let value = changes[welcomeClosedKey] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
-            defaults.set(value.boolValue, forKey: welcomeClosedKey)
+        for key in [twoPageKey, welcomeClosedKey] {
+            if let value = changes[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
+                defaults.set(value.boolValue, forKey: key)
+            }
         }
         return Change(
             language: language != previousLanguage,

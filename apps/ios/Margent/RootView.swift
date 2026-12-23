@@ -468,9 +468,9 @@ private struct ReaderScreen: View {
             status
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: session.phase == .live)
-        .onChange(of: placement.bar.isReserved) { _, reserved in session.barsReserved = reserved }
+        .onChange(of: placement) { _, next in session.chromePlacement = next }
         .onChange(of: ObjectIdentifier(session), initial: true) {
-            session.barsReserved = placement.bar.isReserved
+            session.chromePlacement = placement
         }
     }
 

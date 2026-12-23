@@ -1361,6 +1361,40 @@
         }
       }
     },
+    "appearance.twoPage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two pages"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双页阅读"
+          }
+        }
+      }
+    },
+    "appearance.needsLandscape" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widen the window or rotate to landscape to show two pages."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请加宽窗口或横屏阅读，以显示双页。"
+          }
+        }
+      }
+    },
     "appearance.view.pages" : {
       "extractionState" : "manual",
       "localizations" : {

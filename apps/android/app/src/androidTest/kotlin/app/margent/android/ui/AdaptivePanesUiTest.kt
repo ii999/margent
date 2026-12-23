@@ -5,12 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -19,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -96,35 +102,57 @@ class AdaptivePanesUiTest {
 
   @Test
   fun appearanceCanBeSwipedAndAlsoOperatedByTappingTheTabs() {
-    val session = ReaderSession(
-      appContext = compose.activity.applicationContext,
-      desktop = PairedDesktop("a".repeat(64), "https://192.0.2.1:48620", "Laptop", "id", "test"),
-      placeStore = InMemoryReaderPlaceStore(),
-      isInForeground = { true },
-      onRevoked = {},
-      onShowComputers = {},
-      onOpenExternal = {},
-      onVerified = { it },
-    )
-    try {
-      compose.setContent {
-        AppearanceSheet(
-          session = session,
-          preferences = MobilePreferences(),
-          activeView = "pages",
-          accentColor = Color.Blue,
-          systemAccents = null,
-          panel = PaddingValues(0.dp),
-          onDismiss = {},
-        )
+    showAppearance()
+    compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeLeft() }
+    compose.onNodeWithText(compose.activity.getString(R.string.appearance_typography)).assertIsSelected()
+    val reading = compose.onNodeWithText(compose.activity.getString(R.string.appearance_reading))
+    reading.performClick()
+    reading.assertIsSelected()
+  }
+
+  @Test
+  fun twoPagesFollowsAvailableSpaceWithoutLosingTheSavedChoice() {
+    val wide = mutableStateOf(false)
+    showAppearance(canSpread = { wide.value }, twoPage = true)
+    val spread = compose.onNodeWithText(compose.activity.getString(R.string.appearance_two_page))
+    val hint = compose.onNodeWithText(compose.activity.getString(R.string.appearance_needs_landscape))
+    spread.performScrollTo().assertIsNotEnabled().assertIsOff()
+    hint.assertIsDisplayed()
+    compose.runOnIdle { wide.value = true }
+    spread.assertIsEnabled().assertIsOn()
+    hint.assertDoesNotExist()
+    compose.runOnIdle { wide.value = false }
+    spread.assertIsNotEnabled().assertIsOff()
+  }
+
+  private fun readerSession() = ReaderSession(
+    appContext = compose.activity.applicationContext,
+    desktop = PairedDesktop("a".repeat(64), "https://192.0.2.1:48620", "Laptop", "id", "test"),
+    placeStore = InMemoryReaderPlaceStore(),
+    isInForeground = { true },
+    onRevoked = {},
+    onShowComputers = {},
+    onOpenExternal = {},
+    onVerified = { it },
+  )
+
+  private fun showAppearance(canSpread: () -> Boolean = { false }, twoPage: Boolean = false) {
+    val session = readerSession()
+    compose.setContent {
+      DisposableEffect(session) {
+        onDispose { session.retire() }
       }
-      compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeLeft() }
-      compose.onNodeWithText(compose.activity.getString(R.string.appearance_typography)).assertIsSelected()
-      val reading = compose.onNodeWithText(compose.activity.getString(R.string.appearance_reading))
-      reading.performClick()
-      reading.assertIsSelected()
-    } finally {
-      compose.runOnIdle { session.retire() }
+      AppearanceSheet(
+        session = session,
+        preferences = MobilePreferences(),
+        activeView = "pages",
+        canSpread = canSpread(),
+        twoPage = twoPage,
+        accentColor = Color.Blue,
+        systemAccents = null,
+        panel = PaddingValues(0.dp),
+        onDismiss = {},
+      )
     }
   }
 }

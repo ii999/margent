@@ -1,5 +1,6 @@
 package app.margent.android.ui
 
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -56,6 +57,8 @@ class MobileChromeModelsTest {
         "patchCount": 5,
         "chatOpen": false,
         "view": "pages",
+        "canSpread": true,
+        "twoPage": true,
         "isBook": false,
         "isFileSet": true,
         "ready": true,
@@ -84,6 +87,11 @@ class MobileChromeModelsTest {
     assertEquals(3, reader.ruleCount)
     assertEquals(5, reader.patchCount)
     assertEquals("pages", reader.view)
+    val openBook = windowPanes(900.dp, 720.dp, Fold(true, 448.dp, 452.dp), false)
+    assertTrue(openBook.spansHinge(reader))
+    assertFalse(openBook.spansHinge(reader.copy(view = "scroll")))
+    assertFalse(openBook.spansHinge(reader.copy(twoPage = false)))
+    assertFalse(openBook.spansHinge(reader.copy(canSpread = false)))
     assertTrue(reader.isFileSet)
     assertNotNull(reader.page)
     assertEquals("Page 3 of 12", reader.page!!.label)

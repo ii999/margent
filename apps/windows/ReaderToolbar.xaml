@@ -343,6 +343,11 @@
                                 </ComboBox>
                             </Grid>
 
+                            <StackPanel x:Name="SpreadRow" Spacing="4">
+                                <CheckBox x:Name="TwoPage" Tag="toggleSpread" Click="RunAction" />
+                                <TextBlock x:Name="SpreadHint" TextWrapping="Wrap" FontSize="12"
+                                           Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                            </StackPanel>
                             <Grid x:Name="PageTurnRow" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -500,6 +505,10 @@
             </Button>
 
             <StackPanel x:Name="ToolsGroup" Orientation="Horizontal" Spacing="3">
+                <Button x:Name="FullScreenButton" Click="ToggleFullScreen"
+                        Style="{StaticResource MargentToolbarIconButtonStyle}">
+                    <FontIcon x:Name="FullScreenIcon" Glyph="&#xE740;" FontSize="14" />
+                </Button>
                 <Button x:Name="CommandsButton" Tag="openCommandPalette" Click="RunAction"
                         Style="{StaticResource MargentToolbarIconButtonStyle}"
                         AutomationProperties.Name="Command palette">
@@ -522,6 +531,7 @@
                         <MenuFlyoutItem x:Name="MoreRules" Tag="rules" Click="OpenFolio" />
                         <MenuFlyoutItem x:Name="MoreVersions" Tag="versions" Click="OpenFolio" />
                         <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MoreFullScreen" Click="ToggleFullScreen" />
                         <MenuFlyoutItem x:Name="MoreCommands" Tag="openCommandPalette" Click="RunAction" />
                         <MenuFlyoutItem x:Name="MoreSettings" Tag="openLibrarySettings" Click="RunAction" />
                     </MenuFlyout>

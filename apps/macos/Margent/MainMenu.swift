@@ -129,6 +129,11 @@ enum MainMenu {
             keyEquivalent: ""
         )
         menu.addItem(.separator())
+        menu.addItem(
+            withTitle: Localized.string("menu.toggleTools"),
+            action: #selector(ReaderWindow.toggleReaderTools(_:)),
+            keyEquivalent: ""
+        )
         let contents = menu.addItem(
             withTitle: Localized.string("menu.contents"),
             action: #selector(ReaderWindow.toggleContents(_:)),
@@ -178,6 +183,13 @@ enum MainMenu {
             action: #selector(ReaderWindow.usePagesView(_:)),
             keyEquivalent: ""
         )
+        menu.addItem(.separator())
+        let fullScreen = menu.addItem(
+            withTitle: Localized.string("menu.enterFullScreen"),
+            action: #selector(ReaderWindow.toggleWindowFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
         return menu
     }
 

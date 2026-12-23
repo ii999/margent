@@ -70,6 +70,8 @@
     <string name="appearance_theme_sepia">Sepia</string>
     <string name="appearance_typography">Text</string>
     <string name="appearance_view">Reading View</string>
+    <string name="appearance_two_page">Two pages</string>
+    <string name="appearance_needs_landscape">Unfold the screen or rotate to landscape to show two pages.</string>
     <string name="appearance_view_pages">Pages</string>
     <string name="appearance_view_scroll">Scrolling</string>
 

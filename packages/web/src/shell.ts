@@ -75,8 +75,10 @@ export interface Preferences {
   readonly textAlign?: TextAlignPreset;
   readonly insertedBlockStyle?: "rule" | "sheet" | "indented";
   readonly marginNoteStyle?: "rule" | "card" | "plain";
-  /** The form in which documents are read: scrolling, or one page at a time. */
+  /** The form in which books are read. */
   readonly view?: "scroll" | "pages";
+  /** Use a pair of pages when the reading area has room for both. */
+  readonly twoPage?: boolean;
   /** Transition style when turning pages in paginated view. */
   readonly pageTurnAnimation?: PageTurnAnimation;
   /** How items in the library are arranged: cover grid or list rows. */
@@ -133,6 +135,9 @@ export type ChromeState =
       readonly patchCount: number;
       readonly chatOpen: boolean;
       readonly view: "scroll" | "pages";
+      readonly toolsVisible: boolean;
+      readonly canSpread: boolean;
+      readonly twoPage: boolean;
       readonly isBook: boolean;
       readonly isFileSet: boolean;
     };
@@ -223,6 +228,9 @@ export type ShellAction =
   | { readonly type: "goBack" }
   | { readonly type: "openFolio"; readonly tab: FolioTab }
   | { readonly type: "toggleChat" }
+  | { readonly type: "toggleReaderTools" }
+  | { readonly type: "readerToolsVisibility"; readonly visible: boolean }
+  | { readonly type: "toggleSpread" }
   | { readonly type: "openCommandPalette" }
   | { readonly type: "openFind"; readonly query?: string }
   | { readonly type: "stepTextSize"; readonly direction: 1 | -1 }
@@ -289,6 +297,7 @@ type Command =
       readonly state: WindowsLibraryState | WindowsReaderState;
     }
   | { readonly command: "toggleWindowsContents" }
+  | { readonly command: "windowsFullScreen"; readonly exitOnly: boolean }
   | {
       readonly command: "showContextMenu";
       readonly items: readonly NativeMenuItem[];
@@ -346,6 +355,9 @@ declare global {
     __margentIOSChrome?: boolean;
     /** Injected at document start by the Android shell when native Compose chrome is active. */
     __margentAndroidChrome?: boolean;
+    /** Mobile hinge clearance. Android also reports the area with temporary sheets dismissed. */
+    __margentReadingArea?:
+      { width: number; height: number; hingeGap: number } | { hingeGap: number };
     /** Injected at document start by the macOS shell when native trackpad/wheel paging is active. */
     __margentNativeWheel?: boolean;
     /** Called by the shell before the application quits or the service stops. */
@@ -378,10 +390,13 @@ export const margent = {
   },
   /**
    * Called by the iOS shell when its floating bars move into space the system reserves beside or
-   * above the page, as on iPhone Duo, or back over the page. Reserved bars cover no content, so
-   * the library and the reader leave no room for a toolbar above their text.
+   * above the page, or when folding the display changes the gap between pages.
    */
-  setBarsReserved: (reserved: boolean): void => {
+  setBarsReserved: (reserved: boolean, hingeGap = 0): void => {
+    if ((window.__margentReadingArea?.hingeGap ?? 0) !== hingeGap) {
+      window.__margentReadingArea = { hingeGap };
+      window.dispatchEvent(new Event("margent-reading-area"));
+    }
     if (shell.barsReserved === reserved) return;
     document.documentElement.toggleAttribute("data-ios-bars-reserved", reserved);
     for (const listener of barsReservedListeners) listener();
@@ -601,6 +616,10 @@ export const shell = {
     void mobileChromeHandler()?.postMessage({ event: "hideReaderChrome" });
   },
 
+  windowsFullScreen(exitOnly: boolean): void {
+    void window.__margentWindows?.postMessage({ command: "windowsFullScreen", exitOnly });
+  },
+
   toggleWindowsContents(): void {
     void window.__margentWindows?.postMessage({ command: "toggleWindowsContents" });
   },
@@ -731,6 +750,10 @@ function parseAction(value: unknown): ShellAction | null {
   const record = value as Record<string, unknown>;
   const type = record["type"];
   switch (type) {
+    case "readerToolsVisibility": {
+      const visible = record["visible"];
+      return typeof visible === "boolean" ? { type, visible } : null;
+    }
     case "openLibrarySettings": {
       const section = record["section"];
       return section === "models" ||
@@ -745,6 +768,8 @@ function parseAction(value: unknown): ShellAction | null {
     case "refreshLibrary":
     case "goBack":
     case "toggleChat":
+    case "toggleReaderTools":
+    case "toggleSpread":
     case "openCommandPalette":
     case "checkForUpdates":
       return { type };

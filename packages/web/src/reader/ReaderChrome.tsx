@@ -7,7 +7,9 @@ import {
   HistoryIcon,
   LayersIcon,
   ListIcon,
+  MaximizeIcon,
   MessageSquareIcon,
+  MinimizeIcon,
   MoreHorizontalIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -43,7 +45,8 @@ export interface ReaderChromeProps {
   readonly tocOpen: boolean;
   readonly appearanceOpen: boolean;
   readonly chatOpen: boolean;
-  readonly quiet: boolean;
+  readonly fullscreen: boolean;
+  readonly onFullscreen: () => void;
   readonly patchCount: number;
   readonly detachedCount: number;
   readonly ruleCount: number;
@@ -78,7 +81,8 @@ export function ReaderChrome({
   tocOpen,
   appearanceOpen,
   chatOpen,
-  quiet,
+  fullscreen,
+  onFullscreen,
   patchCount,
   detachedCount,
   ruleCount,
@@ -100,6 +104,8 @@ export function ReaderChrome({
     return <div className="top-edge-fade" aria-hidden="true" />;
   }
 
+  const FullscreenIcon = fullscreen ? MinimizeIcon : MaximizeIcon;
+  const fullscreenLabel = t(fullscreen ? "reader.exitFullscreen" : "reader.fullscreen");
   const showFilePicker = isFileSet && chapterCount > 1;
   const filePrimaryTitle = chapterTitle !== undefined && chapterTitle !== "" ? chapterTitle : title;
   const fileSecondaryParts = [
@@ -209,7 +215,7 @@ export function ReaderChrome({
                 className={cn(
                   "group flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-center text-[12px] leading-tight font-medium text-ink transition-colors active:bg-ink/8",
                   tocOpen && "bg-ink/8",
-                  quiet && !tocOpen ? "opacity-60" : "opacity-95",
+                  "opacity-95",
                 )}
                 onClick={() => {
                   onToggleToc("center");
@@ -305,6 +311,12 @@ export function ReaderChrome({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-52">
+                  {document.fullscreenEnabled && (
+                    <DropdownMenuItem onSelect={onFullscreen}>
+                      <FullscreenIcon />
+                      {fullscreenLabel}
+                    </DropdownMenuItem>
+                  )}
                   {onOpenFind !== undefined && (
                     <>
                       <DropdownMenuItem onSelect={onOpenFind}>
@@ -455,7 +467,7 @@ export function ReaderChrome({
               className={cn(
                 "group flex max-w-[min(42vw,420px)] cursor-pointer flex-col items-center rounded-[14px] px-3 py-1 text-center transition-colors hover:bg-ink/6",
                 tocOpen && "bg-ink/8",
-                quiet && !tocOpen ? "opacity-55 hover:opacity-100" : "opacity-95",
+                "opacity-95",
               )}
               onClick={() => {
                 onToggleToc("center");
@@ -479,12 +491,7 @@ export function ReaderChrome({
             </button>
           </div>
         ) : (
-          <div
-            className={cn(
-              "pointer-events-none hidden min-w-0 flex-1 flex-col items-center text-center sm:flex",
-              quiet ? "opacity-35" : "opacity-90",
-            )}
-          >
+          <div className="pointer-events-none hidden min-w-0 flex-1 flex-col items-center text-center sm:flex opacity-90">
             <p className="m-0 max-w-[36vw] truncate text-[12.5px] leading-tight font-medium text-ink">
               {title}
             </p>
@@ -592,6 +599,18 @@ export function ReaderChrome({
               </Button>
             )}
 
+            {document.fullscreenEnabled && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 rounded-full text-ink"
+                aria-label={fullscreenLabel}
+                title={fullscreenLabel}
+                onClick={onFullscreen}
+              >
+                <FullscreenIcon className="size-4" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"

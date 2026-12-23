@@ -4,6 +4,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.exclude
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.android.reader.ReaderSession
@@ -40,14 +42,26 @@ internal fun ReaderScreen(
   val activityContext = LocalContext.current
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
-  val primary = panes.primary
+  val reader = (state.chromeState as? MobileChromeState.Reader)?.state
+  val acrossHinge = panes.spansHinge(reader) && reader?.overlayOpen == false && state.activeSheet == null
+  val primary = if (acrossHinge) PaddingValues.Absolute() else panes.primary
+  val bounds = LocalWindowInfo.current.containerSize
+  val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  val fullLeft = safe.getLeft(density, layoutDirection)
+  val fullRight = safe.getRight(density, layoutDirection)
+  // The appearance sheet can shrink the WebView. Evaluate the space available after dismissal.
+  val fullWidth = bounds.width - fullLeft - fullRight
+  val fullHeight = bounds.height - safe.getTop(density) - safe.getBottom(density)
+  val hingeGap = with(density) {
+    panes.gutter(bounds.width.toDp(), fullLeft.toDp(), fullRight.toDp()).roundToPx()
+  }
   val paneInsets = WindowInsets(
     left = primary.calculateLeftPadding(layoutDirection),
     top = primary.calculateTopPadding(),
     right = primary.calculateRightPadding(layoutDirection),
     bottom = primary.calculateBottomPadding(),
   )
-  val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).exclude(paneInsets)
+  val insets = safe.exclude(paneInsets)
   val imeInsets = WindowInsets.ime
   val topPx = insets.getTop(density)
   val bottomPx = insets.getBottom(density)
@@ -65,14 +79,21 @@ internal fun ReaderScreen(
     }
   }
 
-  LaunchedEffect(session, density, topPx, rightPx, effectiveBottomPx, leftPx, state.phase) {
-    val scale = density.density.coerceAtLeast(1f)
-    session.updateSafeAreaInsets(
-      topPx = ceil(topPx / scale).toInt(),
-      rightPx = ceil(rightPx / scale).toInt(),
-      bottomPx = ceil(effectiveBottomPx / scale).toInt(),
-      leftPx = ceil(leftPx / scale).toInt(),
-    )
+  val scale = density.density.coerceAtLeast(1f)
+  fun css(pixels: Int) = ceil(pixels / scale).toInt()
+  val layout = ReaderSession.InsetsPx(
+    top = css(topPx),
+    right = css(rightPx),
+    bottom = css(effectiveBottomPx),
+    left = css(leftPx),
+    readingWidth = css(fullWidth),
+    readingHeight = css(
+      if (panes.tabletop) bounds.height - paneInsets.getBottom(density) - topPx else fullHeight,
+    ),
+    hingeGap = css(hingeGap),
+  )
+  LaunchedEffect(session, layout, state.phase) {
+    session.updateSafeAreaInsets(layout)
   }
 
   val paperColor = if (state.phase == ReaderSession.Phase.Live && state.pageColor != null) {

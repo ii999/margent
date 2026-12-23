@@ -157,6 +157,11 @@
         break;
       }
       case "safeAreaInsets": {
+        const { readingWidth, readingHeight, hingeGap } = msg;
+        if (readingWidth > 0 && readingHeight > 0 && hingeGap >= 0) {
+          window.__margentReadingArea = { width: readingWidth, height: readingHeight, hingeGap };
+          window.dispatchEvent(new Event("margent-reading-area"));
+        }
         applySafeAreaFallback(
           Number(msg.top) || 0,
           Number(msg.right) || 0,
