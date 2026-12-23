@@ -18,7 +18,7 @@ nonisolated enum ServiceStreamEvent: Sendable {
 ///   ensuring `LaunchSecret` can never be forwarded to another host or port.
 /// - `invalidate()` cancels every in-flight HTTP request and WebSocket immediately when the child
 ///   service exits, preventing any request from hitting a freed port during restart.
-/// - Neither `LaunchSecret` nor any API key is ever logged, and Keychain credentials are never
+/// - Neither `LaunchSecret` nor any API key is ever logged, and model credentials are never
 ///   transmitted over HTTP (they travel solely over `ServiceProcess` stdin).
 nonisolated final class ServiceClient: Sendable {
     private let endpoint: ServiceEndpoint
@@ -49,7 +49,7 @@ nonisolated final class ServiceClient: Sendable {
     }
 
     /// Subscribes to the local service's `/events` WebSocket stream for real-time updates such as
-    /// `agentChanged` (after async Keychain handover), `settingsChanged`, and `readerMemoryChanged`.
+    /// `agentChanged` (after credential handover), `settingsChanged`, and `readerMemoryChanged`.
     func eventStream() -> AsyncStream<ServiceStreamEvent> {
         AsyncStream { continuation in
             guard let url = try? loopbackEventsURL() else {

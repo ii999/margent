@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Native macOS Settings window (`Cmd+,`) with zero sidebar and six tabs in the system's settings
 /// toolbar: General, Models & Credentials, Memory, Budget & Safety, Insights & Usage, and Mobile.
 ///
-/// Absorbs `CredentialsWindow` directly into the Models & Credentials tab so Keychain API keys
+/// Absorbs `CredentialsWindow` directly into the Models & Credentials tab so API keys
 /// remain isolated in the native shell while local-service settings communicate directly over
 /// loopback via `ServiceClient`.
 final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
@@ -62,7 +62,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         Task { await store.reloadCurrentTab() }
         if let provider {
             store.selectedTab = .models
-            store.credentials.openForm(for: provider)
+            Task {
+                await store.credentials.access.unlock()
+                guard window.isVisible, store.selectedTab == .models else { return }
+                store.credentials.openForm(for: provider)
+            }
         }
         syncSelectedTab()
     }
@@ -265,7 +269,7 @@ final class SettingsStore {
             && textAlign == "start"
     }
 
-    // Native Keychain credentials & endpoints
+    // Native credentials and endpoints
     let credentials = CredentialsModel()
 
     // Phone access, administered over loopback
@@ -310,12 +314,12 @@ final class SettingsStore {
 
     init() {
         let token = NotificationCenter.default.addObserver(
-            forName: ModelCredentials.didChange,
+            forName: DesktopCredentials.didChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                // Immediately update local Keychain badges; the active model picker refreshes when
+                // Immediately update local settings. The active model picker refreshes when
                 // the service broadcasts `agentChanged` over `/events` after accepting the stdin handover.
                 self?.credentials.refresh()
             }
@@ -828,9 +832,12 @@ private struct SettingsRootView: View {
             AddCredentialView(
                 provider: provider,
                 needsAgreement: !store.credentials.agreed.contains(provider.id),
+                error: store.credentials.error,
                 onAdd: { key in store.credentials.add(key, for: provider) },
                 onCancel: { store.credentials.adding = nil }
             )
+            .disabled(store.credentials.access.busy)
+            .interactiveDismissDisabled(store.credentials.access.busy)
         }
         .sheet(item: Bindable(store.credentials).editing) { draft in
             EndpointForm(
@@ -838,11 +845,14 @@ private struct SettingsRootView: View {
                 hasStoredKey: draft.endpoint.map {
                     store.credentials.withCredential.contains(ModelEndpoints.keyAccount(for: $0.id))
                 } ?? false,
+                error: store.credentials.error,
                 onSave: { endpoint, key, agreeing in
                     store.credentials.save(endpoint, key: key, agreeing: agreeing)
                 },
                 onCancel: { store.credentials.editing = nil }
             )
+            .disabled(store.credentials.access.busy)
+            .interactiveDismissDisabled(store.credentials.access.busy)
         }
         .sheet(item: $store.editingProfileEntry) { entry in
             EditProfileEntrySheet(

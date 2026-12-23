@@ -7,7 +7,7 @@ import os
 /// The shell owns endpoint definitions because the base URL decides where the reader's key and
 /// text are sent; nothing the web core or the service's HTTP interface receives can change one.
 /// The definition holds nothing secret and lives in the user defaults; the endpoint's key is a
-/// model credential in the Keychain under the endpoint's ID.
+/// separate entry in the credential vault.
 struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
     /// `endpoint-` and 12 lowercase hexadecimal digits, made when the endpoint is added.
     let id: String
@@ -153,17 +153,16 @@ private extension Character {
 }
 
 /// The endpoints the reader added, the origin of each endpoint's base URL that the reader agreed
-/// to, the Keychain account of each endpoint's key, and the accounts of replaced keys.
+/// to, the account of each endpoint's key, and the accounts of replaced keys.
 ///
 /// They are one value in the user defaults, so that a save that the system interrupts leaves
 /// either the earlier or the new revision of an endpoint, and never a key paired with an origin
 /// it was not entered for. Only a key that a saved revision lists as replaced is ever removed from
-/// the Keychain apart from removing its endpoint, so a key that another running copy of the app
-/// has just stored is never taken for an unused one.
+/// the vault apart from removing its endpoint.
 enum ModelEndpoints {
     /// The most endpoints the service takes.
     static let limit = 50
-    /// How long a replaced key stays in the Keychain: long enough for the system to have written
+    /// A replaced key stays in the vault long enough for the system to have written
     /// the revision that replaced it to disk, so that no surviving revision can still name it.
     static let retirementDelay: TimeInterval = 10 * 60
     private static let settingsKey = "modelEndpointSettings"
@@ -178,7 +177,7 @@ enum ModelEndpoints {
         var endpoints: [ModelEndpoint] = []
         /// The agreed origin, by endpoint ID.
         var agreements: [String: String] = [:]
-        /// The Keychain account of the key, by endpoint ID, for endpoints whose key was replaced
+        /// The account of the key, by endpoint ID, for endpoints whose key was replaced
         /// together with their origin; any other endpoint's key is stored under its ID.
         var keyAccounts: [String: String] = [:]
         /// The accounts of keys that were replaced together with their origin, which no endpoint
@@ -220,12 +219,12 @@ enum ModelEndpoints {
         return agreed == nil || agreed != endpoint.origin
     }
 
-    /// The Keychain account that holds the key of the endpoint with `id`.
+    /// The vault account that holds the key of the endpoint with `id`.
     static func keyAccount(for id: String) -> String {
         (try? load())?.keyAccount(for: id) ?? id
     }
 
-    /// The stored endpoints, the agreed ones among them, and the Keychain account of each
+    /// The stored endpoints, the agreed ones among them, and the account of each
     /// endpoint's key, read together so that the three belong to the same revision.
     static func snapshot() -> (endpoints: [ModelEndpoint], agreed: Set<String>, keyAccounts: [String: String]) {
         guard let settings = try? load() else { return ([], [], [:]) }
@@ -239,19 +238,19 @@ enum ModelEndpoints {
     /// Stores the endpoint and, when given, its key. A changed origin without agreement removes
     /// the earlier agreement, and the key is not used until the reader agrees.
     ///
-    /// A key given together with a changed origin is stored in a new Keychain item before the
+    /// A key given together with a changed origin is stored in a new vault entry before the
     /// endpoint's revision, which names that item and lists the earlier one as replaced, is
     /// written. A refused key changes nothing, and an interrupted save leaves the earlier revision
     /// with its key. A key for an unchanged origin replaces the stored one in place after the
     /// revision is written, so that a stored key always has its agreement.
-    static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) throws(CredentialError) {
+    static func save(_ endpoint: ModelEndpoint, key: String?, agreeing: Bool) async throws(CredentialError) {
         var settings = try load()
         let previous = settings.endpoints.first { $0.id == endpoint.id }
         let previousAccount = settings.keyAccount(for: endpoint.id)
         var account = previousAccount
         if let key, let previous, previous.origin != endpoint.origin {
             account = "\(endpoint.id).\(UUID().uuidString.lowercased())"
-            try ModelCredentials.store(key, for: account)
+            try await DesktopCredentials.shared.store(key, for: account)
             settings.replaced = (settings.replaced ?? []) + [ReplacedKey(account: previousAccount, at: Date())]
         }
 
@@ -271,29 +270,24 @@ enum ModelEndpoints {
         try write(settings)
 
         if let key, account == previousAccount {
-            try ModelCredentials.store(key, for: account)
-        } else {
-            NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
+            try await DesktopCredentials.shared.store(key, for: account)
         }
     }
 
     /// Removes the endpoint with its key, and the keys it replaced earlier once their delay has
     /// passed; the others are removed by a later launch.
-    static func remove(_ endpoint: ModelEndpoint) throws(CredentialError) {
+    static func remove(_ endpoint: ModelEndpoint) async throws(CredentialError) {
         var settings = try load()
-        try ModelCredentials.remove(for: settings.keyAccount(for: endpoint.id))
+        try await DesktopCredentials.shared.store(nil, for: settings.keyAccount(for: endpoint.id))
         settings.endpoints.removeAll { $0.id == endpoint.id }
         settings.agreements[endpoint.id] = nil
         settings.keyAccounts[endpoint.id] = nil
         try write(settings)
-        removeReplacedKeys()
-        NotificationCenter.default.post(name: ModelCredentials.didChange, object: nil)
+        await removeReplacedKeys()
     }
 
-    /// Removes the Keychain items of keys that the saved revision lists as replaced at least
-    /// `retirementDelay` ago, and keeps the others listed, together with those whose removal the
-    /// Keychain refused. Called at launch, before the service receives any key.
-    static func removeReplacedKeys() {
+    /// Retire replaced keys after the delay. Keep failed removals for the next launch.
+    static func removeReplacedKeys(using credentials: DesktopCredentials = .shared) async {
         guard var settings = try? load(), let replaced = settings.replaced, !replaced.isEmpty else { return }
         let used = Set(settings.endpoints.map { settings.keyAccount(for: $0.id) })
         let now = Date()
@@ -308,8 +302,9 @@ enum ModelEndpoints {
                 continue
             }
             do {
-                try ModelCredentials.remove(for: key.account)
+                try await credentials.store(nil, for: key.account)
             } catch {
+                logger.error("A replaced endpoint key could not be removed and will be retried")
                 kept.append(key)
             }
         }
@@ -339,8 +334,8 @@ enum ModelEndpoints {
             settings.agreements = defaults.dictionary(forKey: earlierKeys.agreements) as? [String: String] ?? [:]
             // The earlier values were written one at a time, so an interrupted replacement of a key
             // together with its origin can have left the new key's account beside the earlier
-            // definition. Such an endpoint gets an account without a key, and both items stay in the
-            // Keychain, so that the reader enters the key again for the origin the window shows.
+            // definition. Such an endpoint gets an account without a key. Both items are kept
+            // so the reader can enter a key for the origin the window shows.
             let earlierAccounts = defaults.dictionary(forKey: earlierKeys.keyAccounts) as? [String: String] ?? [:]
             for id in earlierAccounts.keys {
                 settings.keyAccounts[id] = "\(id).unbound"
@@ -356,7 +351,7 @@ enum ModelEndpoints {
     /// one that `ModelEndpoint.newID` makes. Only an outside change of the user defaults can store
     /// such an ID, and an endpoint's key account derives from it, so an ID such as a built-in
     /// provider's would let removing the endpoint remove that provider's key. Dropping the entry
-    /// removes it with the next save and touches no Keychain item.
+    /// removes it with the next save and touches no credential.
     private static func withValidIDs(_ settings: Settings) -> Settings {
         var valid = settings
         valid.endpoints.removeAll { !ModelEndpoint.isValidID($0.id) }

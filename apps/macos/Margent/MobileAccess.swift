@@ -179,6 +179,10 @@ final class MobileAccessModel {
         hideCode()
         defer { if current == generation { busy = false } }
         do {
+            if endpoint != nil {
+                await DesktopCredentials.shared.retryPairingIfNeeded()
+                guard current == generation, !Task.isCancelled else { return }
+            }
             try await client.setMobileEndpoint(endpoint)
         } catch ServiceClientError.httpStatus(409, let problem) {
             guard current == generation else { return }

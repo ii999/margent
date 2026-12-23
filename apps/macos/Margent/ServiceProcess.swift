@@ -82,7 +82,6 @@ final class ServiceProcess {
     private let process = Process()
     private let publication = MobilePublication()
     private let input = Pipe()
-    private var installationFolder: URL?
     private let output = Pipe()
     private let errors = Pipe()
     private let logger = Logger(subsystem: Logging.subsystem, category: "service")
@@ -102,7 +101,6 @@ final class ServiceProcess {
     /// Starts the child and returns once it reports the port it listens on. `dataFolder`
     /// holds the installation's settings and writer ID, and by default the library.
     func start(secret: LaunchSecret, dataFolder: URL) async throws -> ServiceEndpoint {
-        installationFolder = dataFolder
         process.executableURL = bundle.node
         process.arguments = [bundle.program.path(percentEncoded: false)]
         process.environment = Self.childEnvironment()
@@ -226,14 +224,15 @@ final class ServiceProcess {
             return
         }
         if let event = try? JSONDecoder().decode(ServiceEvent.self, from: Data(line.utf8)),
-           event.event == "mobileIdentityRequested", let id = event.id, let folder = installationFolder {
+           event.event == "mobileIdentityRequested", let id = event.id, !isStopping, !hasExited {
             Task {
                 let identity: MobileTLSIdentity?
-                do { identity = try await MobileTLSIdentity.load(for: folder) }
+                do { identity = try await DesktopCredentials.shared.mobileIdentity() }
                 catch {
                     logger.error("The desktop pairing identity is unavailable.")
                     identity = nil
                 }
+                guard !isStopping, !hasExited else { return }
                 do {
                     var line = try JSONEncoder().encode(IdentityReply(id: id, identity: identity))
                     line.append(0x0a)

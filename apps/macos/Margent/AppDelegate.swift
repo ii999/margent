@@ -44,7 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         openWindow()
-        ModelEndpoints.removeReplacedKeys()
         supervisor.start()
     }
 

@@ -3,8 +3,8 @@ import os
 
 /// The lock that lets one copy of the app run per user. A second copy could not use the library,
 /// whose lock the running service holds, and its start would race the running copy over the
-/// model endpoints and keys, which both copies read and write in the same user defaults and
-/// Keychain. The lock is taken before anything reads those settings.
+/// model endpoints and keys in the user defaults and encrypted vault. The lock is taken before
+/// anything reads those settings.
 enum SingleInstance {
     enum Outcome {
         /// This copy holds the lock for the rest of its run.
