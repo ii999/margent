@@ -187,7 +187,11 @@ final class ServiceProcess {
     func stop() async {
         isStopping = true
         publication.stop()
-        if isReady, !hasExited { await drainSubscriptions() }
+        // Without an account or a sign-in no token can be lost, so an unresponsive service
+        // goes straight to the shutdown grace period.
+        if isReady, !hasExited, DesktopCredentials.shared.hasSubscription || SubscriptionLogin.shared.inProgress {
+            await drainSubscriptions()
+        }
         SubscriptionLogin.shared.disconnect(self)
         guard !hasExited else { return }
         do {

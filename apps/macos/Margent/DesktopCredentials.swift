@@ -43,6 +43,7 @@ final class DesktopCredentials {
     var ready: Bool { vault != nil }
     var busy: Bool { operation != nil }
     var accounts: Set<String> { vault?.accounts ?? [] }
+    var hasSubscription: Bool { accounts.contains { $0.hasPrefix("plan-") } }
     var migrationPending: Bool { vault?.migrationPending == true }
 
     static var agreed: Set<String> {

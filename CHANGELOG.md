@@ -56,6 +56,10 @@ All notable changes to this project are documented in this file. The format foll
 - On iOS 26 and later, Settings groups paired computers, language, library display and reading appearance in a native panel. The panels follow the selected paper theme even when the system uses a different appearance.
 - The macOS reader and Settings share paper and text size controls. Press Option–Command–F to search the library.
 
+### Removed
+
+- Z.AI is no longer offered, because its API key access in the embedded pi uses endpoints meant for coding tools. A saved Z.AI key stays on your computer until you remove it in the model provider settings.
+
 ### Fixed
 
 - A reading note stays in view when its first text arrives at the same time as the saved note. Expanding an example near a page break keeps its controls visible.

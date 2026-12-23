@@ -216,6 +216,14 @@ internal sealed class ModelCredentialsStore
         }
     }
 
+    /// <summary>Saved keys of providers that this version no longer offers.</summary>
+    public IReadOnlyList<OfferedProvider> GetRetiredProviders(IReadOnlyList<OfferedProvider> offered) =>
+        GetAgreedBuiltInProviders()
+            .Where(id => offered.All(provider => provider.Id != id) && HasBuiltInCredential(id))
+            .Order(StringComparer.Ordinal)
+            .Select(id => new OfferedProvider(id, id == "zai" ? "Z.AI" : id))
+            .ToArray();
+
     public bool HasBuiltInCredential(string providerId)
     {
         if (!ProviderIdRegex.IsMatch(providerId))

@@ -372,6 +372,23 @@ struct ModelsSettingsTab: View {
                             }
                         }
                     }
+                    ForEach(credentials.retired) { provider in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: provider.name)
+                                    .font(.body.weight(.medium))
+                                Text(verbatim: Localized.string("credentials.retired"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            Button(Localized.string("credentials.remove")) {
+                                credentials.remove(provider)
+                            }
+                            .liquidGlassButton()
+                        }
+                    }
                 }
 
                 if let credError = credentials.error {

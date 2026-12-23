@@ -13,6 +13,15 @@ final class CredentialsModel {
     let access = DesktopCredentials.shared
     let login = SubscriptionLogin.shared
     var withCredential: Set<String> { access.accounts }
+    /// Saved keys of providers that this version no longer offers. The reader can only remove them.
+    var retired: [ModelProvider] {
+        guard !providers.isEmpty else { return [] }
+        let offered = Set(providers.map(\.id))
+        return withCredential
+            .filter { !offered.contains($0) && !$0.hasPrefix("endpoint-") }
+            .sorted()
+            .map { ModelProvider(id: $0, name: $0 == "zai" ? "Z.AI" : $0, subscription: nil) }
+    }
     var agreed: Set<String> = DesktopCredentials.agreed
     var endpoints: [ModelEndpoint] = ModelEndpoints.all()
     var agreedEndpoints: Set<String> = ModelEndpoints.agreed()

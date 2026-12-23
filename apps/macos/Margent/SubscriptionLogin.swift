@@ -49,6 +49,7 @@ final class SubscriptionLogin {
     private(set) var message: String?
     private(set) var needsSignIn = Set<String>()
     private(set) var savingAccount = false
+    var inProgress: Bool { attempt != nil || savingAccount }
     var input = ""
     private var attempt: String?
     private weak var process: ServiceProcess?
@@ -177,6 +178,8 @@ final class SubscriptionLogin {
                     needsSignIn.remove(event.provider)
                     if attempt == event.id { cancel() }
                 } catch {
+                    // Closing Settings ends the attempt, which leaves the log as the only trace.
+                    Self.logger.error("A new subscription could not be saved")
                     if attempt == event.id { fail("subscription.saveFailed") }
                 }
             }

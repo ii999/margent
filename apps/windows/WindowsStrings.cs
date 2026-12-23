@@ -183,6 +183,9 @@ internal sealed class WindowsStrings
         ? "尚未添加自定义端点。可接入 DeepSeek、OpenRouter、硅基流动，或本机运行的 Ollama / LM Studio。"
         : "No custom endpoints added yet. Connect DeepSeek, OpenRouter, or local Ollama / LM Studio.";
     public string HasApiKey => IsChinese ? "已添加 API 密钥" : "API key saved";
+    public string RetiredProvider => IsChinese
+        ? "Margent 已不再支持此提供商，你可以移除已保存的密钥。"
+        : "Margent no longer offers this provider. You can remove its saved key.";
     public string NoApiKey => IsChinese ? "未配置密钥" : "No API key";
     public string EndpointNeedsConsent => IsChinese ? "需确认发送地址授权" : "Address consent required";
     public string AddKeyButton => IsChinese ? "添加密钥" : "Add key";

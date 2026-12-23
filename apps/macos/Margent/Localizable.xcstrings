@@ -2671,6 +2671,23 @@
         }
       }
     },
+    "credentials.retired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Margent no longer offers this provider. You can remove its saved key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Margent 已不再支持此提供商，你可以移除已保存的密钥。"
+          }
+        }
+      }
+    },
     "credentials.serviceStarting": {
       "extractionState": "manual",
       "localizations": {
