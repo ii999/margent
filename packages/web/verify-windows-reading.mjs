@@ -95,7 +95,13 @@ const server = createServer(async (request, response) => {
 async function selectPassage(page) {
     const paragraph = page.locator("article p").filter({ hasText: passage }).first();
     await expect(paragraph).toBeVisible();
-    await paragraph.scrollIntoViewIfNeeded();
+    // After undo, minimal scrolling can put the first line against the viewport edge.
+    // A slow selection there triggers Chromium's drag autoscroll under the pointer.
+    await paragraph.evaluate(async (element) => {
+        await element.ownerDocument.fonts.ready;
+        element.scrollIntoView({ block: "center", behavior: "instant" });
+        await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    });
     // Measure the real glyphs, then use a mouse drag so selection, popup positioning and
     // selectionchange all take the same path as in the WebView.
     const [start, end] = await paragraph.evaluate((element, text) => {
@@ -119,7 +125,7 @@ async function selectPassage(page) {
     }, passage);
     await page.mouse.move(...start);
     await page.mouse.down();
-    await page.mouse.move(...end, { steps: 20 });
+    await page.mouse.move(...end, { steps: 52 });
     await page.mouse.up();
     await expect
         .poll(() => page.evaluate(() => globalThis.getSelection().toString()))
