@@ -9,6 +9,7 @@
 // service log says why.
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -37,7 +38,12 @@ import {
 } from "./runner.js";
 import { newSweepMarker, type SandboxSweep } from "./sweep.js";
 import { PathScrubber, trimText } from "./text.js";
-import { IsolationUnavailable, ownsWindowsWorkspace, WindowsSandbox } from "./windows.js";
+import {
+  createWindowsWorkspace,
+  IsolationUnavailable,
+  ownsWindowsWorkspace,
+  WindowsSandbox,
+} from "./windows.js";
 import {
   defaultSearchPath,
   ToolchainCatalog,
@@ -184,8 +190,9 @@ export class Verifier {
       return unverified("noToolchain");
     }
 
-    const workspace = await createWorkspace(this.#windowsHelper !== undefined);
+    let workspace: Workspace | undefined;
     try {
+      workspace = await createWorkspace(this.#windowsHelper);
       const { temporaryDirectory, profile, marker } = workspace;
       const windows = this.#windowsHelper
         ? new WindowsSandbox(this.#windowsHelper, workspace.root, request.signal)
@@ -265,7 +272,7 @@ export class Verifier {
       this.#log(`Windows verification unavailable for ${language.toolchain}: ${error.message}`);
       return unverified("noToolchain");
     } finally {
-      if (!(await this.#removeWorkspace(workspace.root))) {
+      if (workspace && !(await this.#removeWorkspace(workspace.root))) {
         this.#keptWorkspaces.set(workspace.root, request.onKeptWorkspaceRemoved);
         request.onWorkspaceKept?.();
       }
@@ -320,7 +327,7 @@ export class Verifier {
     } catch {
       return unavailable(`${this.#sandboxSweep} is missing or not executable`);
     }
-    const workspace = await createWorkspace(false);
+    const workspace = await createWorkspace();
     try {
       const { temporaryDirectory, profile, marker } = workspace;
       await writeFile(profile, buildProfile({ temporaryDirectory, roots: [], links: [], marker }));
@@ -503,12 +510,23 @@ interface Workspace {
   readonly marker: string;
 }
 
-async function createWorkspace(windows: boolean): Promise<Workspace> {
-  const folder = await workspaceFolder({ create: true });
-  if (folder === undefined) throw new Error("The verification workspace folder was not created.");
-  const root = await mkdtemp(join(folder, `${String(process.pid)}-`));
+async function createWorkspace(windowsHelper?: string): Promise<Workspace> {
+  const prefix = `${String(process.pid)}-`;
+  let root: string;
+  if (windowsHelper) {
+    root = join(
+      await realpath(tmpdir()),
+      WORKSPACE_FOLDER,
+      prefix + randomBytes(3).toString("hex"),
+    );
+    await createWindowsWorkspace(windowsHelper, root);
+  } else {
+    const folder = await workspaceFolder({ create: true });
+    if (folder === undefined) throw new Error("The verification workspace folder was not created.");
+    root = await mkdtemp(join(folder, prefix));
+  }
   const temporaryDirectory = join(root, "work");
-  if (!windows) await mkdir(temporaryDirectory);
+  if (!windowsHelper) await mkdir(temporaryDirectory);
   return { root, temporaryDirectory, profile: join(root, "profile.sb"), marker: newSweepMarker() };
 }
 

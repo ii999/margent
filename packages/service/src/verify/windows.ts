@@ -15,15 +15,29 @@ export { IsolationUnavailable };
 
 const preservePaths = ["--preserve-symlinks", "--preserve-symlinks-main"];
 
+function workspaceCommand(helper: string, root: string, command: "--create" | "--owns") {
+  return promisify(execFile)(helper, [root, command], {
+    cwd: dirname(helper),
+    windowsHide: true,
+    timeout: 5000,
+  });
+}
+
+// Only a successful, exclusive creation gives the caller a workspace it may later remove.
+export async function createWindowsWorkspace(helper: string, root: string): Promise<void> {
+  try {
+    await workspaceCommand(helper, root, "--create");
+  } catch (error) {
+    const reason = (error as { stderr?: string }).stderr?.trim() ?? "";
+    throw new IsolationUnavailable(reason || "the private workspace could not be created");
+  }
+}
+
 // Abandoned workspaces have no live supervisor. Recheck the parent and workspace
 // ownership and reparse attributes before service-start cleanup touches them.
 export async function ownsWindowsWorkspace(helper: string, root: string): Promise<boolean> {
   try {
-    await promisify(execFile)(helper, [root, "--owns"], {
-      cwd: dirname(helper),
-      windowsHide: true,
-      timeout: 5000,
-    });
+    await workspaceCommand(helper, root, "--owns");
     return true;
   } catch {
     return false;

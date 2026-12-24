@@ -2,7 +2,7 @@
 // listener and the only private data is a sentinel in our own temporary test directory.
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Verifier, WORKSPACE_FOLDER, type VerifierOptions } from "./verifier.js";
 import { RUN_LIMITS } from "./runner.js";
 import { PathScrubber } from "./text.js";
-import { ownsWindowsWorkspace, WindowsSandbox } from "./windows.js";
+import {
+  createWindowsWorkspace,
+  IsolationUnavailable,
+  ownsWindowsWorkspace,
+  WindowsSandbox,
+} from "./windows.js";
 
 const directory = fileURLToPath(new URL("../../../../apps/windows/Verifier/bin", import.meta.url));
 const runtime = resolve(process.env["MARGENT_TEST_RUNTIME"] ?? directory);
@@ -209,12 +214,34 @@ describe.runIf(run)("isolated Windows code listings", () => {
     timeout,
   );
 
+  it("creates private workspaces exclusively and refuses junctions during setup and cleanup", async () => {
+    const parent = join(privateFolder, WORKSPACE_FOLDER);
+    const root = join(parent, "123-abcdef");
+    await createWindowsWorkspace(supervisor, root);
+    await writeFile(join(root, "existing.txt"), "keep");
+    expect(await ownsWindowsWorkspace(supervisor, root)).toBe(true);
+    await expect(createWindowsWorkspace(supervisor, root)).rejects.toThrow(IsolationUnavailable);
+    expect(await readFile(join(root, "existing.txt"), "utf8")).toBe("keep");
+
+    const alias = join(parent, "123-ab1234");
+    await symlink(root, alias, "junction");
+    expect(await ownsWindowsWorkspace(supervisor, alias)).toBe(false);
+    const other = join(privateFolder, "other");
+    await mkdir(other);
+    const redirected = join(other, WORKSPACE_FOLDER);
+    await symlink(parent, redirected, "junction");
+    expect(await ownsWindowsWorkspace(supervisor, join(redirected, "123-abcdef"))).toBe(false);
+    await expect(
+      createWindowsWorkspace(supervisor, join(redirected, "123-123abc")),
+    ).rejects.toThrow(IsolationUnavailable);
+    expect(existsSync(join(parent, "123-123abc"))).toBe(false);
+  });
+
   it(
     "ends descendants even on normal exit and distinguishes writes from stdout",
     async () => {
-      const directory = join(tmpdir(), WORKSPACE_FOLDER);
-      await mkdir(directory, { recursive: true });
-      const root = await mkdtemp(join(directory, String(process.pid) + "-"));
+      const root = join(privateFolder, WORKSPACE_FOLDER, "123-100001");
+      await createWindowsWorkspace(supervisor, root);
       try {
         expect(await ownsWindowsWorkspace(supervisor, root)).toBe(true);
         expect(await ownsWindowsWorkspace(supervisor, privateFolder)).toBe(false);

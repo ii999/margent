@@ -53,24 +53,32 @@ void checkDirectory(const path& folder, const wstring& user) {
                                        &owner, nullptr, nullptr, nullptr, &descriptor);
     Local memory(descriptor, LocalFree);
     if (error != ERROR_SUCCESS) throw Failure{"owner", error};
-    require(owner && asString(owner) == user, "directory owner");
+    if (!owner || asString(owner) != user) throw Failure{"directory owner", ERROR_INVALID_OWNER};
 }
 
-// Only new children of an empty workspace receive these descriptors. In particular no
-// permission on the installed toolchain, user profile or parent temp directory is changed.
-void createFolder(const path& folder, const wstring& user, PSID sid, bool writable) {
-    wstring acl = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user + L")(A;OICI;";
-    acl += writable ? L"0x1201ff" : L"GRGX";
-    acl += L";;;" + asString(sid) + L")";
-    if (writable) {
-        acl += L"(A;OICIIO;SD;;;" + asString(sid) + L")S:(ML;OICI;NW;;;LW)";
-    }
+// An elevated token's default owner can be a group. Set the individual owner at
+// creation so that all later checks, including abandoned-workspace cleanup, stay strict.
+// Never take ownership of, or change permissions on, an existing directory.
+void createFolder(const path& folder, const wstring& user, const wstring& extra, bool sharedParent = false) {
+    wstring acl = L"O:" + user + L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user + L")" + extra;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         acl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "descriptor");
     Local memory(descriptor, LocalFree);
     SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
-    require(CreateDirectoryW(folder.c_str(), &security), "create");
+    if (!CreateDirectoryW(folder.c_str(), &security)) {
+        auto error = GetLastError();
+        if (!sharedParent || error != ERROR_ALREADY_EXISTS) throw Failure{"create", error};
+    }
+}
+
+void createWorkspaceFolder(const path& folder, const wstring& user, PSID sid, bool writable) {
+    wstring acl = writable ? L"(A;OICI;0x1201ff" : L"(A;OICI;GRGX";
+    acl += L";;;" + asString(sid) + L")";
+    if (writable) {
+        acl += L"(A;OICIIO;SD;;;" + asString(sid) + L")S:(ML;OICI;NW;;;LW)";
+    }
+    createFolder(folder, user, acl);
 }
 
 struct Profile {
@@ -380,18 +388,28 @@ int wmain(int argc, wchar_t** argv) {
         require(root.is_absolute() && root.lexically_normal() == root &&
                 root.parent_path().filename() == L"margent-verify", "workspace");
         auto user = userSid();
-        checkDirectory(root.parent_path(), user);
-        checkDirectory(root, user);
         wstring id = argv[2];
-        if (argc == 3 && id == L"--owns") return 0;
+        const bool create = argc == 3 && id == L"--create";
+        if (create) {
+            auto name = root.filename().wstring();
+            auto dash = name.find_first_not_of(L"0123456789");
+            require(dash >= 1 && dash <= 10 && name.size() == dash + 7 && name[0] != L'0'
+                && name[dash] == L'-' && name.find_first_not_of(L"0123456789abcdef", dash + 1)
+                == wstring::npos, "workspace name");
+            createFolder(root.parent_path(), user, L"", true);
+        }
+        checkDirectory(root.parent_path(), user);
+        if (create) createFolder(root, user, L"");
+        checkDirectory(root, user);
+        if (create || (argc == 3 && id == L"--owns")) return 0;
         require(id.size() == 36 && id.find_first_not_of(L"0123456789abcdef-") == wstring::npos, "id");
         PSID raw = nullptr;
         auto hr = DeriveAppContainerSidFromAppContainerName((L"Margent.Verify." + id).c_str(), &raw);
         if (FAILED(hr)) throw Failure{"identity", static_cast<DWORD>(hr)};
         Sid sid(raw, FreeSid);
         if (argc == 3) {
-            createFolder(root / L"tools", user, sid.get(), false);
-            createFolder(root / L"work", user, sid.get(), true);
+            createWorkspaceFolder(root / L"tools", user, sid.get(), false);
+            createWorkspaceFolder(root / L"work", user, sid.get(), true);
             return 0;
         }
         checkDirectory(root / L"tools", user);
