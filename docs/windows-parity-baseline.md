@@ -1,6 +1,6 @@
 ---
-sync_commit: 0b8305f65a290300f7d58d5e54318dc41ecd60ae
-comparison_commit: 61d9726ce710f851e44b35c4af84ad1153a2704c
+sync_commit: a65bff7b83aec3c7b1b71edc1bd6e75705274f9b
+comparison_commit: 0304805439e86716e8a93cbf2ce872797a4cd2bb
 covered_paths:
   - apps/macos/
   - apps/windows/
@@ -18,7 +18,7 @@ state_stores:
 
 # Windows desktop parity baseline
 
-The Windows working tree targets the macOS source at `61d9726ce710f851e44b35c4af84ad1153a2704c`. The previous committed baseline remains the sync anchor until the Windows changes are committed. Compare the [macOS menus](../apps/macos/Margent/MainMenu.swift), [settings](../apps/macos/Margent/SettingsTabs.swift), [feature history](../CHANGELOG.md), [import corpus](../packages/service/corpus/README.md) and [reader scenarios](../packages/web/tests/). The matrix defines expected behavior. The evidence section distinguishes observed results from remaining release checks.
+Compare the Windows build at `a65bff7` with the macOS source at `0304805`. Use the [macOS menus](../apps/macos/Margent/MainMenu.swift), [settings](../apps/macos/Margent/SettingsTabs.swift), [feature history](../CHANGELOG.md), [import corpus](../packages/service/corpus/README.md) and [reader scenarios](../packages/web/tests/). The matrix defines expected behavior. The evidence section distinguishes observed results from remaining release checks.
 
 ## Launch
 
@@ -73,6 +73,16 @@ Use a new fixture or a copy of a corpus file for each run that changes source da
 4. Separately open a conversation with Ctrl+J and follow a citation back to the source. Dismiss overlays with Escape and return to the native toolbar. Verify focus remains visible.
 
 ## Evidence
+
+### After integrating paginated notes
+
+On December 24, 2026, a clean checkout of `a65bff7` produced an unsigned Windows x64 installer with a matching SHA-256 checksum. The packaged service and all 65 reader files matched the independent workspace build.
+
+- All 232 Chromium cases passed, including the 17 new pagination cases from `0304805`. Both English and Simplified Chinese selection checks passed against the packaged runtime with loopback responses.
+- The native Windows checks, service smoke test, type checking and lint passed. The workspace suite passed 787 tests and skipped 72. This run had no usable Go, Swift or POSIX shell tool in the sandbox.
+- On Windows WebKit, 33 of 34 targeted cases passed, including all 12 Windows-specific cases. The page-turn test for the continuation mark on a divided note failed. A clean checkout of `0304805` reproduced the same failure in three out of three runs.
+
+### Before integrating paginated notes
 
 The December 23–24, 2026 development runs used the Windows working tree based on `61d9726c`, Windows 11 x64 build 26300, WebView2 159.0.4402.78 and a disposable profile. Margent reported version 0.1.0.
 
