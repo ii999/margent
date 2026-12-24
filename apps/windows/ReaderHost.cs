@@ -15,7 +15,7 @@ internal sealed class ReaderHost
     private static readonly Regex CoverAssetPath = new(
         @"\A/api/sources/[a-z0-9]{10}/versions/[a-z0-9]{10}/assets/[a-f0-9]{32}\.(png|jpg|gif|webp|avif|svg)\z");
     private static readonly TimeSpan RasterizeTimeout = TimeSpan.FromSeconds(8);
-    private static readonly HttpClient Covers = new(new HttpClientHandler
+    private static readonly HttpClient LocalService = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
         UseCookies = false,
@@ -70,6 +70,19 @@ internal sealed class ReaderHost
               window.margent?.dispatchAction(data.action);
               return;
             }
+            if (data.type === "changeHistory") {
+              if (data.redo) void window.margent?.redo();
+              else void window.margent?.undo();
+              return;
+            }
+            if (data.type === "updateChanged") {
+              window.margent?.updateChanged(data.update);
+              return;
+            }
+            if (data.type === "subscriptionWarnings") {
+              window.margent?.subscriptionWarningsChanged(data.providers);
+              return;
+            }
             if (data.type === "rasterizeCover") {
               rasterizeCover(data.path, data.width, data.height)
                 .then((pngBase64) =>
@@ -100,6 +113,7 @@ internal sealed class ReaderHost
     private readonly ReaderMicrophone _microphone = new(TimeProvider.System);
     private readonly WebView2 _view;
     private readonly AppWindow _window;
+    private readonly DesktopSession _session;
     private readonly ReaderPreferences _preferences;
     private readonly Dictionary<int, TaskCompletionSource<byte[]?>> _pendingRasterizations = new();
     private CoreWebView2 _core = null!;
@@ -108,13 +122,15 @@ internal sealed class ReaderHost
     private TaskCompletionSource? _ready;
     private int _nextRasterizeId;
     private string _route = "";
+    private string? _measurements;
     private bool _closing;
 
-    public ReaderHost(WebView2 view, AppWindow window, ReaderPreferences preferences)
+    public ReaderHost(WebView2 view, AppWindow window, DesktopSession session)
     {
         _view = view;
         _window = window;
-        _preferences = preferences;
+        _session = session;
+        _preferences = session.Preferences;
     }
 
     public async Task InitializeAsync(string dataFolder)
@@ -128,6 +144,7 @@ internal sealed class ReaderHost
         _core.Settings.AreDefaultContextMenusEnabled = false;
         _core.Settings.IsStatusBarEnabled = false;
         _core.Settings.IsZoomControlEnabled = false;
+        _core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         _core.FrameNavigationStarting += (_, args) => args.Cancel = true;
         _core.DownloadStarting += (_, args) => args.Cancel = true;
         _core.SourceChanged += (_, _) => _microphone.Cancel();
@@ -184,29 +201,40 @@ internal sealed class ReaderHost
 
     public async Task ConnectAsync(ServiceProcess service, CancellationToken stopping)
     {
+        if (Login is { } previous) previous.WarningsChanged -= SendSubscriptionWarnings;
         _service = service;
         _origin = service.Origin;
         _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cookies = _core.CookieManager;
-        cookies.DeleteCookiesWithDomainAndPath("margent_secret", "127.0.0.1", "/");
+        // WebView2 shares its cookie store across windows. Adding a window must not interrupt
+        // an authenticated request in a sibling. Only service shutdown clears the cookie.
         var cookie = cookies.CreateCookie("margent_secret", service.Secret, "127.0.0.1", "/");
         cookie.IsHttpOnly = true;
         cookie.SameSite = CoreWebView2CookieSameSiteKind.Strict;
         cookies.AddOrUpdateCookie(cookie);
         _core.Navigate(new Uri(_origin, _route).AbsoluteUri);
         await _ready.Task.WaitAsync(TimeSpan.FromSeconds(15), stopping);
+        if (!_closing && _service == service)
+        {
+            service.Login.WarningsChanged += SendSubscriptionWarnings;
+            SendSubscriptionWarnings();
+        }
     }
 
-    public void Disconnect()
+    public async Task DisconnectAsync(bool restarting)
     {
+        var retire = false;
         if (_origin is not null && Uri.TryCreate(_core.Source, UriKind.Absolute, out var previous)
             && MatchesOrigin(previous.AbsoluteUri))
         {
             _route = previous.Fragment;
+            retire = restarting && !_closing;
         }
         _microphone.Cancel();
         _origin = null;
+        if (Login is { } login) login.WarningsChanged -= SendSubscriptionWarnings;
         _service = null;
+        _ready?.TrySetCanceled();
         _ready = null;
         foreach (var pending in _pendingRasterizations.Values)
         {
@@ -214,9 +242,30 @@ internal sealed class ReaderHost
         }
         _pendingRasterizations.Clear();
         _core.CookieManager.DeleteCookiesWithDomainAndPath("margent_secret", "127.0.0.1", "/");
+        if (retire)
+        {
+            try
+            {
+                var result = await _core.ExecuteScriptAsync("window.margent?.unsentMeasurements?.() ?? null")
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+                _measurements = JsonSerializer.Deserialize<string>(result) ?? _measurements;
+            }
+            catch (Exception error)
+            {
+                Trace.WriteLine(error.GetType().Name, "Margent measurement recovery");
+            }
+        }
     }
 
     public IReadOnlyList<OfferedProvider> OfferedProviders => _service?.OfferedProviders ?? [];
+    public SubscriptionLogin? Login => _service?.Login;
+
+    private void SendSubscriptionWarnings()
+    {
+        // A warning only identifies an offered provider. No login steps or account data cross the bridge.
+        if (!_closing && Login is { } login && _ready?.Task.IsCompletedSuccessfully == true)
+            Send(new { type = "subscriptionWarnings", providers = login.SignInRequired });
+    }
 
     public Task PushCredentialsAsync(object handover) =>
         _service?.SendCredentialsAsync(handover) ?? Task.CompletedTask;
@@ -229,6 +278,21 @@ internal sealed class ReaderHost
         }
     }
 
+    public void SendUpdate()
+    {
+        if (_origin is not null && _ready?.Task.IsCompletedSuccessfully == true)
+            Send(new { type = "updateChanged", update = UpdateMessage() });
+    }
+
+    private object? UpdateMessage() => _session.Update is { } update
+        ? new { version = update.Version, current = update.Current, url = update.Url } : null;
+
+    private object? DismissUpdate(JsonElement message)
+    {
+        if (StringProperty(message, "version") is { } version) _session.DismissUpdate(version);
+        return null;
+    }
+
     public void ToggleVoice(bool active)
     {
         _microphone.Cancel();
@@ -239,6 +303,12 @@ internal sealed class ReaderHost
         SendAction(new { type = active ? "stopVoice" : "toggleVoice" });
     }
 
+    public void ChangeHistory(bool redo)
+    {
+        if (!_closing && _origin is not null && _ready?.Task.IsCompletedSuccessfully == true)
+            Send(new { type = "changeHistory", redo });
+    }
+
     public void SendAction(object action)
     {
         if (!_closing && _origin is not null && _ready?.Task.IsCompletedSuccessfully == true)
@@ -247,21 +317,41 @@ internal sealed class ReaderHost
         }
     }
 
-    public async Task<byte[]?> GetCoverAsync(string path)
+    public Task<byte[]?> GetCoverAsync(string path) =>
+        RasterCoverPath.IsMatch(path) ? GetLocalAsync(path) : Task.FromResult<byte[]?>(null);
+
+    private async Task<byte[]?> GetLocalAsync(string path)
     {
         var service = _service;
-        if (service is null || !RasterCoverPath.IsMatch(path))
+        if (_closing || service is null)
         {
             return null;
         }
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(service.Origin, path));
         request.Headers.Add("Cookie", $"margent_secret={service.Secret}");
-        using var response = await Covers.SendAsync(request);
+        using var response = await LocalService.SendAsync(request);
         if (!response.IsSuccessStatusCode || !ReferenceEquals(service, _service))
         {
             return null;
         }
         return await response.Content.ReadAsByteArrayAsync();
+    }
+
+    private async Task<bool> RevealLibraryAsync()
+    {
+        // Only the active service supplies the path. The page cannot choose a launch target.
+        var service = _service;
+        if (service is null || await GetLocalAsync("/api/settings") is not { } bytes) return false;
+        using var settings = JsonDocument.Parse(bytes);
+        if (StringProperty(settings.RootElement, "library") is not { } path || !Path.IsPathFullyQualified(path))
+            return false;
+        var library = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(path);
+        var parent = await library.GetParentAsync();
+        if (_closing || service != _service) return false;
+        if (parent is null) return await Windows.System.Launcher.LaunchFolderAsync(library);
+        var options = new Windows.System.FolderLauncherOptions();
+        options.ItemsToSelect.Add(library);
+        return await Windows.System.Launcher.LaunchFolderAsync(parent, options);
     }
 
     public async Task<byte[]?> RasterizeCoverAsync(string path, int width, int height)
@@ -319,6 +409,7 @@ internal sealed class ReaderHost
     public async Task SavePositionAsync()
     {
         _closing = true;
+        if (Login is { } login) login.WarningsChanged -= SendSubscriptionWarnings;
         if (_origin is not null && _ready?.Task.IsCompletedSuccessfully == true)
         {
             await _core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
@@ -372,6 +463,10 @@ internal sealed class ReaderHost
                     "readerReady" => navigation?.TrySetResult(),
                     "getPreferences" => _preferences.Snapshot(),
                     "setPreferences" => SetPreferences(message),
+                    "takeMeasurements" => Interlocked.Exchange(ref _measurements, null),
+                    "getUpdate" => UpdateMessage(),
+                    "dismissUpdate" => DismissUpdate(message),
+                    "windowCommand" => RequestWindowCommand(message),
                     "updateWindowsChrome" => UpdateWindowsChrome(message),
                     "toggleWindowsContents" => ToggleWindowsContents(),
                     "windowsFullScreen" => ChangeFullScreen(message.TryGetProperty("exitOnly", out var exit) && exit.ValueKind == JsonValueKind.True),
@@ -379,6 +474,7 @@ internal sealed class ReaderHost
                     "phoneSettings" when PhoneSettingsRequested is { } request => await request(message),
                     "chooseFiles" => await ChooseFilesAsync(),
                     "chooseFolder" => await ChooseFolderAsync(),
+                    "revealLibrary" => await RevealLibraryAsync(),
                     "openExternal" => OpenExternal(StringProperty(message, "url")),
                     "saveFile" => await SaveFileAsync(message),
                     _ => null,
@@ -439,7 +535,15 @@ internal sealed class ReaderHost
     public event Action? ContentsRequested;
     public event Action<bool>? FullScreenRequested;
     public event Action<string?>? CredentialsRequested;
+    public event Action<string>? WindowCommandRequested;
     public Func<JsonElement, Task<object?>>? PhoneSettingsRequested { get; set; }
+
+    private bool RequestWindowCommand(JsonElement message)
+    {
+        if (StringProperty(message, "action") is not ("newWindow" or "closeWindow" or "quit")) return false;
+        WindowCommandRequested?.Invoke(message.GetProperty("action").GetString()!);
+        return true;
+    }
 
     private bool OpenCredentials(string? provider)
     {
@@ -487,8 +591,8 @@ internal sealed class ReaderHost
     private async Task<string[]> ChooseFolderAsync()
     {
         var picker = new FolderPicker(_window.Id);
-        var folder = await picker.PickSingleFolderAsync();
-        return folder is null ? [] : [folder.Path];
+        var folders = await picker.PickMultipleFoldersAsync();
+        return folders.Select(folder => folder.Path).ToArray();
     }
 
     private async Task<bool> SaveFileAsync(JsonElement message)
@@ -516,7 +620,7 @@ internal sealed class ReaderHost
         element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
 
-    private static bool OpenExternal(string? address)
+    internal static bool OpenExternal(string? address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "mailto"))
         {

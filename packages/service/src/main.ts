@@ -112,6 +112,10 @@ async function run(): Promise<void> {
     log,
     protectedFolders: [libraryFolder, config.dataFolder],
     sandboxSweep: locateSandboxSweep(import.meta.url),
+    windowsSandbox:
+      process.platform === "win32"
+        ? join(dirname(fileURLToPath(import.meta.url)), "margent-verify.exe")
+        : undefined,
     ...(compiler === undefined ? {} : { typeScriptCompiler: compiler }),
   });
   await verifier.removeAbandonedWorkspaces().catch((error: unknown) => {

@@ -1599,14 +1599,53 @@ export function ReaderScreen({
     };
     margent.undo = async () => (isEditing() || readOnly ? false : session.undo());
     margent.redo = async () => (isEditing() || readOnly ? false : session.redo());
+    return () => {
+      window.document.removeEventListener("visibilitychange", onHidden);
+      margent.prepareToClose = () => measurements.flush();
+      margent.undo = () => Promise.resolve(false);
+      margent.redo = () => Promise.resolve(false);
+      void flushPosition();
+    };
+  }, [flushPosition, session, readOnly, measurement]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (
+        shell.usesWindowsChrome &&
+        !isEditing() &&
+        !document.querySelector('[aria-modal="true"], dialog:modal')
+      ) {
+        const key = event.key.toLowerCase();
+        if (event.altKey && !event.ctrlKey && !event.shiftKey && key === "arrowleft") {
+          event.preventDefault();
+          if (!event.repeat) {
+            if (history.length > 0) goBackHistory();
+            else navigate({ screen: "library" });
+          }
+          return;
+        }
+        if (event.ctrlKey && !event.altKey) {
+          if (key === "+" || key === "=" || key === "-") {
+            event.preventDefault();
+            stepTextSize(key === "-" ? -1 : 1);
+            return;
+          }
+          if (!event.shiftKey && (key === "/" || key === "y")) {
+            event.preventDefault();
+            if (key === "y") void margent.redo();
+            else if (!event.repeat) openFolio("patches");
+            return;
+          }
+        }
+      }
       const mod = event.metaKey || event.ctrlKey;
-      if (!mod || event.defaultPrevented) return;
+      if (!mod || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !isEditing()) {
         event.preventDefault();
         void (event.shiftKey ? margent.redo() : margent.undo());
-      } else if (key === "k" && !event.shiftKey && !event.altKey) {
+      } else if (key === "k" && !event.shiftKey) {
         event.preventDefault();
         if (event.repeat) return;
         setTocOpen(false);
@@ -1630,14 +1669,9 @@ export function ReaderScreen({
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      window.document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("keydown", onKey);
-      margent.prepareToClose = () => measurements.flush();
-      margent.undo = () => Promise.resolve(false);
-      margent.redo = () => Promise.resolve(false);
-      void flushPosition();
     };
-  }, [flushPosition, session, readOnly, measurement]);
+  }, [readOnly, history.length, goBackHistory, stepTextSize, openFolio]);
 
   const windowsChrome = shell.usesWindowsChrome;
   const iosChrome = shell.usesIOSChrome;
@@ -1665,6 +1699,11 @@ export function ReaderScreen({
     settingsOpen ||
     folioTab !== undefined ||
     commandsOpen ||
+    (windowsChrome &&
+      (selectionOverlayOpen ||
+        draft !== undefined ||
+        openMarker !== undefined ||
+        answerPopoverOpen)) ||
     (iosChrome &&
       ((chatOpen && !earlier) ||
         draft !== undefined ||

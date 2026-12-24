@@ -9,7 +9,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace Margent;
 
-internal sealed class CredentialsDialog
+internal sealed partial class CredentialsDialog
 {
     private const string NewEndpointToken = "endpoint";
 
@@ -37,6 +37,7 @@ internal sealed class CredentialsDialog
     private readonly Func<WindowsStrings> _strings;
     private readonly ModelCredentialsStore _store;
     private readonly Func<IReadOnlyList<OfferedProvider>> _providers;
+    private readonly Func<SubscriptionLogin?> _login;
     private readonly Func<Task> _onChanged;
     private bool _isOpen;
 
@@ -47,6 +48,7 @@ internal sealed class CredentialsDialog
         Func<WindowsStrings> strings,
         ModelCredentialsStore store,
         Func<IReadOnlyList<OfferedProvider>> providers,
+        Func<SubscriptionLogin?> login,
         Func<Task> onChanged)
     {
         _xamlRoot = xamlRoot;
@@ -55,6 +57,7 @@ internal sealed class CredentialsDialog
         _strings = strings;
         _store = store;
         _providers = providers;
+        _login = login;
         _onChanged = onChanged;
     }
 
@@ -88,7 +91,8 @@ internal sealed class CredentialsDialog
             }
             else if (offered.FirstOrDefault(p => p.Id == target) is { } builtIn)
             {
-                await ShowBuiltInKeyDialogAsync(builtIn);
+                if (builtIn.Subscription) await ShowSubscriptionAsync(builtIn);
+                else await ShowBuiltInKeyDialogAsync(builtIn);
             }
             else
             {
@@ -125,92 +129,24 @@ internal sealed class CredentialsDialog
                 Opacity = 0.78,
             });
 
-            // Built-in providers section
-            root.Children.Add(SectionHeader(s.BuiltInProvidersHeader));
-            var builtInCard = CardContainer();
-            var builtInStack = new StackPanel();
-            var providers = offered.Concat(_store.GetRetiredProviders(offered)).ToArray();
-            for (var i = 0; i < providers.Length; i++)
+            var retiredProviders = _store.GetRetiredProviders(offered);
+            foreach (var group in offered.Concat(retiredProviders).GroupBy(p => p.Subscription).OrderByDescending(g => g.Key))
             {
-                var provider = providers[i];
-                var retired = i >= offered.Count;
-                if (i > 0)
+                root.Children.Add(SectionHeader(group.Key ? s.Subscriptions : s.BuiltInProvidersHeader));
+                var card = CardContainer();
+                var stack = new StackPanel();
+                foreach (var provider in group)
                 {
-                    builtInStack.Children.Add(RowDivider());
-                }
-                var hasKey = retired || _store.HasBuiltInCredential(provider.Id);
-                var row = new Grid { Padding = new Thickness(14, 10, 14, 10), ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                titleLine.Children.Add(StatusDot(hasKey));
-                titleLine.Children.Add(new TextBlock
-                {
-                    Text = provider.Name,
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                info.Children.Add(titleLine);
-                info.Children.Add(new TextBlock
-                {
-                    Text = retired ? s.RetiredProvider : hasKey ? s.HasApiKey : s.NoApiKey,
-                    TextWrapping = TextWrapping.Wrap,
-                    FontSize = 12,
-                    Opacity = hasKey ? 0.9 : 0.65,
-                    Margin = new Thickness(16, 0, 0, 0),
-                });
-                row.Children.Add(info);
-
-                var actions = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 6,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                var configureBtn = new Button
-                {
-                    Content = hasKey ? s.UpdateKeyButton : s.AddKeyButton,
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(10, 4, 10, 4),
-                    FontSize = 12.5,
-                };
-                configureBtn.Click += (_, _) =>
-                {
-                    nextModalAction = () => ShowBuiltInKeyDialogAsync(provider);
-                    dialog?.Hide();
-                };
-                if (!retired)
-                {
-                    actions.Children.Add(configureBtn);
-                }
-
-                if (hasKey)
-                {
-                    var removeBtn = new Button
+                    if (stack.Children.Count > 0) stack.Children.Add(RowDivider());
+                    stack.Children.Add(ProviderRow(provider, retiredProviders.Contains(provider), action =>
                     {
-                        Content = s.RemoveButton,
-                        CornerRadius = new CornerRadius(6),
-                        Padding = new Thickness(10, 4, 10, 4),
-                        FontSize = 12.5,
-                        Background = new SolidColorBrush(Colors.Transparent),
-                    };
-                    removeBtn.Click += (_, _) =>
-                    {
-                        nextModalAction = () => ApplyAsync(() => _store.RemoveBuiltInKey(provider.Id));
+                        nextModalAction = action;
                         dialog?.Hide();
-                    };
-                    actions.Children.Add(removeBtn);
+                    }));
                 }
-
-                Grid.SetColumn(actions, 1);
-                row.Children.Add(actions);
-                builtInStack.Children.Add(row);
+                card.Child = stack;
+                root.Children.Add(card);
             }
-            builtInCard.Child = builtInStack;
-            root.Children.Add(builtInCard);
 
             // Custom OpenAI-compatible endpoints section
             var endpointsHeaderGrid = new Grid();
@@ -411,7 +347,7 @@ internal sealed class CredentialsDialog
         {
             XamlRoot = _xamlRoot,
             Title = s.AddKeyForTitle(provider.Name),
-            Content = body,
+            Content = ScrollForm(body),
             PrimaryButtonText = needsAgreement ? s.AgreeAndSaveKeyButton : s.SaveKeyButton,
             SecondaryButtonText = hasExisting ? s.RemoveKeyButton : "",
             CloseButtonText = s.Cancel,
@@ -823,6 +759,13 @@ internal sealed class CredentialsDialog
         FontWeight = FontWeights.SemiBold,
         VerticalAlignment = VerticalAlignment.Center,
     };
+
+    private static FrameworkElement ScrollForm(FrameworkElement content) => SlimScrollBar.Wrap(new ScrollViewer
+    {
+        Content = content,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        MaxHeight = 440,
+    });
 
     private Border CardContainer() => new()
     {

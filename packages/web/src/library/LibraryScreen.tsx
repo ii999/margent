@@ -397,6 +397,11 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
     if (!windows) return;
     shell.updateWindowsChrome({
       screen: "library",
+      showSetup:
+        !loadFailed &&
+        sources !== undefined &&
+        app.agent.status?.model === null &&
+        !app.preferences.welcomeClosed,
       showWebDialog: webDialogOpen,
       settingsOpen: dialog === "settings",
       filter,
@@ -449,6 +454,8 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
     sources?.length,
     outcomes,
     app.notice,
+    app.agent.status?.model,
+    app.preferences.welcomeClosed,
     t,
   ]);
   const findPassages = (
@@ -750,7 +757,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           }
         >
           {!app.connection.mobileHost && <ConnectionNotice state={app.connectionState} />}
-          <ReleaseNotice app={app} />
+          {!windows && <ReleaseNotice app={app} />}
           {app.notice !== undefined && (
             <GlassPill className="mx-auto max-w-[min(780px,100%)] px-4 py-1.5">
               <div role="status" className="flex w-full items-center gap-2.5 text-[13px] text-ink">
@@ -802,7 +809,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           </div>
         )}
 
-        {loaded && !loadFailed && !app.offline && (
+        {!windows && loaded && !loadFailed && !app.offline && (
           <LibraryIntroduction
             app={app}
             empty={sources.length === 0}

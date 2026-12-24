@@ -9,6 +9,7 @@
  */
 
 import { KeyRoundIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { call } from "../api.js";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
@@ -78,6 +79,10 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
   const windows = shell.usesWindowsChrome;
   const compact = useCompactLayout();
   const { status, update } = app.agent;
+  const signInRequired = useSyncExternalStore(
+    shell.onSubscriptionWarnings,
+    shell.subscriptionWarnings,
+  );
 
   const setModel = (value: string): void => {
     const [provider, ...rest] = value.split("/");
@@ -121,9 +126,66 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
       ? t("settings.agent.defaultModel", { model: effectiveName })
       : t("settings.agent.automatic");
 
+  const activeModel = (
+    <>
+      <div className="settings-group">
+        <div className="settings-row model-select-row text-xs">
+          <span className="text-[13px] font-medium text-ink">{t("settings.agent.model")}</span>
+          {status === undefined || status.models.length === 0 ? (
+            <span className="text-ink3">{t("settings.agent.noModel")}</span>
+          ) : windows || compact ? (
+            <PreferenceSelect
+              ariaLabel={t("settings.agent.model")}
+              fullWidth
+              value={chosen}
+              onValueChange={setModel}
+              options={[
+                {
+                  value: "",
+                  label: automatic,
+                },
+                ...status.models.map((model) => ({
+                  value: `${model.provider}/${model.id}`,
+                  label: modelLabel(model),
+                })),
+              ]}
+            />
+          ) : (
+            <select
+              aria-label={t("settings.agent.model")}
+              className="preference-select h-8 max-w-[320px] rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
+              value={chosen}
+              onChange={(event) => {
+                setModel(event.target.value);
+              }}
+            >
+              <option value="">{automatic}</option>
+              {status.models.map((model) => (
+                <option
+                  key={`${model.provider}/${model.id}`}
+                  value={`${model.provider}/${model.id}`}
+                >
+                  {modelLabel(model)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+      {saved && chosen === "" && (
+        <p role="status" className="m-0 text-xs leading-relaxed text-warn">
+          {t("settings.agent.chosenUnavailable", { model: modelLabel(saved) })}
+        </p>
+      )}
+    </>
+  );
+  const providers = status?.providers ?? [];
+  const displayed = windows
+    ? [...providers.filter((p) => p.subscription), ...providers.filter((p) => !p.subscription)]
+    : providers;
   return (
     <>
-      <VoiceSettings app={app} />
+      {windows ? activeModel : <VoiceSettings app={app} />}
       <section className="grid gap-2.5">
         <div className="grid gap-0.5">
           <h3 className="m-0 text-[12px] font-semibold tracking-wide text-ink2 uppercase">
@@ -142,8 +204,10 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
 
         {status !== undefined && status.providers.length > 0 && (
           <ul className="settings-group m-0 list-none p-0">
-            {status.providers.map((provider) => {
+            {displayed.map((provider) => {
               const needsConsent = provider.endpoint !== undefined && !provider.agreed;
+              const reconnect = provider.subscription && signInRequired.has(provider.id);
+              const hasAccount = provider.hasCredential || reconnect;
               return (
                 <li key={provider.id} className="settings-row">
                   <span className="min-w-0 flex-1 text-xs">
@@ -152,11 +216,13 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                         aria-hidden="true"
                         className={cn(
                           "size-2 shrink-0 rounded-full",
-                          needsConsent
-                            ? "bg-reader-line"
-                            : provider.hasCredential
-                              ? "bg-accent"
-                              : "bg-ink3/40",
+                          reconnect
+                            ? "bg-warn"
+                            : needsConsent
+                              ? "bg-reader-line"
+                              : provider.hasCredential
+                                ? "bg-accent"
+                                : "bg-ink3/40",
                         )}
                       />
                       <span className="text-[13px] font-medium text-ink">{provider.name}</span>
@@ -166,7 +232,7 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                       <span
                         className={cn(
                           "text-[12px]",
-                          needsConsent
+                          needsConsent || reconnect
                             ? "text-warn"
                             : provider.hasCredential
                               ? "font-medium text-accent"
@@ -175,9 +241,11 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                       >
                         {t(
                           provider.subscription
-                            ? provider.hasCredential
-                              ? "settings.agent.signedIn"
-                              : "settings.agent.signedOut"
+                            ? reconnect
+                              ? "settings.agent.signInRequired"
+                              : provider.hasCredential
+                                ? "settings.agent.signedIn"
+                                : "settings.agent.signedOut"
                             : provider.hasCredential
                               ? "settings.agent.hasKey"
                               : needsConsent
@@ -204,44 +272,40 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
                       {actionLabel(t("settings.agent.editEndpoint"), windows)}
                     </Button>
                   )}
-                  {shell.canOpenCredentials &&
-                    provider.endpoint === undefined &&
-                    provider.hasCredential && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="rounded-full"
-                        onClick={() => {
-                          shell.openCredentials(provider.id);
-                        }}
-                      >
-                        {actionLabel(
-                          t(
-                            provider.subscription
-                              ? "settings.agent.reconnect"
-                              : "settings.agent.editEndpoint",
-                          ),
-                          windows,
-                        )}
-                      </Button>
-                    )}
-                  {shell.canOpenCredentials &&
-                    provider.endpoint === undefined &&
-                    !provider.hasCredential && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-full"
-                        onClick={() => {
-                          shell.openCredentials(provider.id);
-                        }}
-                      >
-                        {actionLabel(
-                          t(provider.subscription ? "settings.agent.signIn" : "settings.agent.add"),
-                          windows,
-                        )}
-                      </Button>
-                    )}
+                  {shell.canOpenCredentials && provider.endpoint === undefined && hasAccount && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => {
+                        shell.openCredentials(provider.id);
+                      }}
+                    >
+                      {actionLabel(
+                        t(
+                          provider.subscription
+                            ? "settings.agent.reconnect"
+                            : "settings.agent.editEndpoint",
+                        ),
+                        windows,
+                      )}
+                    </Button>
+                  )}
+                  {shell.canOpenCredentials && provider.endpoint === undefined && !hasAccount && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => {
+                        shell.openCredentials(provider.id);
+                      }}
+                    >
+                      {actionLabel(
+                        t(provider.subscription ? "settings.agent.signIn" : "settings.agent.add"),
+                        windows,
+                      )}
+                    </Button>
+                  )}
                 </li>
               );
             })}
@@ -302,51 +366,9 @@ export function AgentSettings({ app }: { readonly app: AppContext }) {
           </div>
         )}
 
-        <div className="settings-group">
-          <div className="settings-row model-select-row text-xs">
-            <span className="text-[13px] font-medium text-ink">{t("settings.agent.model")}</span>
-            {status === undefined || status.models.length === 0 ? (
-              <span className="text-ink3">{t("settings.agent.noModel")}</span>
-            ) : windows || compact ? (
-              <PreferenceSelect
-                ariaLabel={t("settings.agent.model")}
-                fullWidth
-                value={chosen}
-                onValueChange={setModel}
-                options={[
-                  {
-                    value: "",
-                    label: automatic,
-                  },
-                  ...status.models.map((model) => ({
-                    value: `${model.provider}/${model.id}`,
-                    label: modelLabel(model),
-                  })),
-                ]}
-              />
-            ) : (
-              <select
-                aria-label={t("settings.agent.model")}
-                className="preference-select h-8 max-w-[320px] rounded-[9px] border border-line bg-surface px-2.5 text-[13px] text-ink"
-                value={chosen}
-                onChange={(event) => {
-                  setModel(event.target.value);
-                }}
-              >
-                <option value="">{automatic}</option>
-                {status.models.map((model) => (
-                  <option
-                    key={`${model.provider}/${model.id}`}
-                    value={`${model.provider}/${model.id}`}
-                  >
-                    {modelLabel(model)}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        </div>
+        {!windows && activeModel}
       </section>
+      {windows && <VoiceSettings app={app} />}
 
       <section className="grid gap-2.5">
         <div className="grid gap-0.5">
