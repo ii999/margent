@@ -1552,6 +1552,64 @@ body {
   max-height: var(--page-height);
   overflow: auto;
 }
+/* Where a page divides a note or a rewritten block, the frame of the block runs on into the space
+ * around the page and fades, with a small chevron towards the rest of the block. */
+.page-cue {
+  /* Less than the padding of .reader-page on either side. */
+  --cue-height: clamp(12px, 2.2dvh, 22px);
+  position: absolute;
+  box-sizing: border-box;
+  height: var(--cue-height);
+  color: var(--ink3);
+  pointer-events: none;
+}
+.page-cue[hidden] {
+  display: none;
+}
+.page-cue[data-edge="start"] {
+  margin-top: calc(-1 * var(--cue-height));
+}
+.page-cue::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 0 solid transparent;
+  mask-image: linear-gradient(to bottom, black, transparent);
+}
+.page-cue[data-edge="start"]::before {
+  mask-image: linear-gradient(to top, black, transparent);
+}
+.page-cue[data-around="note"]::before {
+  border-inline-start: 1px solid var(--line-strong);
+}
+[data-inserted-block-style="sheet"] .page-cue[data-around="note"]::before {
+  border-inline: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 72%, var(--paper));
+}
+[data-inserted-block-style="indented"] .page-cue[data-around="note"]::before {
+  border: 0;
+}
+.page-cue[data-around="rewrite"]::before {
+  border-inline: 1px solid color-mix(in oklab, var(--author-line) 22%, transparent);
+  background: color-mix(in oklab, var(--author-tint) 22%, transparent);
+}
+.page-cue::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.25px 1.25px 0;
+  transform: rotate(45deg);
+}
+.page-cue[data-edge="end"]::after {
+  top: calc(var(--cue-height) * 0.45 - 3px);
+}
+.page-cue[data-edge="start"]::after {
+  bottom: calc(var(--cue-height) * 0.45 - 3px);
+  transform: rotate(225deg);
+}
 .page-edge {
   position: absolute;
   top: 0;

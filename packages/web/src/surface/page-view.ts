@@ -15,14 +15,17 @@ import {
   pageEnd,
   pageStart,
   validStartAt,
+  type ComparisonGeometry,
   type Cut,
+  type Extent,
   type ItemGeometry,
   type LineGeometry,
 } from "./pagination.js";
 
 /**
  * Where a page begins: the top of an item, a line of a leaf in it, a row of its table, or, after
- * a forced break where no line or row begins, a distance below the item's top.
+ * a forced break where no line or row begins, a distance below the item's top. A page can also
+ * begin at a generated view in an item.
  */
 export interface PageStart {
   /** The key of the top-level element, see `itemKey`. */
@@ -30,6 +33,8 @@ export interface PageStart {
   /** The leaf and the text offset of the first line of the page, for a page that divides a leaf. */
   readonly leaf?: string;
   readonly offset?: number;
+  /** The block of the view at whose top the page begins. */
+  readonly view?: string;
   /** The index of the first row of the page, for a page that divides a table. */
   readonly row?: number;
   /**
@@ -73,7 +78,6 @@ const ATOMS = [
   ".code-language",
   ".rewrite-header",
   ".inserted-block-actions",
-  ".patch-comparison",
   "margent-reading-view",
   ".blocked-chip",
   "details[open]",
@@ -85,7 +89,21 @@ const ATOMS = [
 /** Content that lies beside the text column, or is not displayed in place. */
 const OUTSIDE = ".patch-margin, .patch-ghost, [popover]";
 
+/** The part of a page that the opening of a note takes at most, which is kept together. */
+const OPENING = 1 / 4;
+
+/** The part of a page that a view taller than a page needs at least to begin on that page. */
+const VIEW_ROOM = 2 / 5;
+
 const FOCUSABLE = "a[href], button, summary, input, textarea, select, [tabindex]";
+
+const COMPARISON = ".patch-comparison";
+
+/** The block of a generated view. */
+const VIEW = ".view-block[data-block]";
+
+/** Notes and rewritten blocks, which a cue marks where a page divides them. */
+const ADDED = ".inserted-block, .rewrite-block";
 
 const OFF_PAGE = "off-page";
 
@@ -111,10 +129,13 @@ export class PageView {
   #heights: number[] = [];
   #inert: HTMLElement[] = [];
   #margins: HTMLElement[] = [];
+  readonly #startCue: HTMLElement;
+  readonly #endCue: HTMLElement;
 
   /**
    * Prepares `article` for pages of `height` pixels. Every item is hidden until a page is laid
-   * out, so that no layout of the whole chapter takes place.
+   * out, so that no layout of the whole chapter takes place. The page clips the article, so the
+   * cues that mark a divided note are placed after it, in the space around the page.
    */
   constructor(
     article: HTMLElement,
@@ -137,6 +158,9 @@ export class PageView {
     article.dataset["view"] = "pages";
     this.setSpread(spread);
     article.style.setProperty("--page-height", `${String(this.#height)}px`);
+    this.#startCue = pageCue("start");
+    this.#endCue = pageCue("end");
+    article.after(this.#startCue, this.#endCue);
   }
 
   setSpread(spread: boolean): void {
@@ -181,6 +205,11 @@ export class PageView {
     return this.#shown;
   }
 
+  /** The cues beside the current page: at its start, its end, both, or neither. */
+  get cues(): readonly HTMLElement[] {
+    return [this.#startCue, this.#endCue].filter((cue) => !cue.hidden);
+  }
+
   /**
    * Whether an item of the page changed its height since the page was laid out, as when an image
    * or a formula on it finished loading. The page's own styles change no item's height.
@@ -216,9 +245,9 @@ export class PageView {
       to += 1;
       run = this.#displayRange(from, to);
     }
-    const candidates = cuts(run.geometry);
+    let candidates = cuts(run.geometry);
     const height = this.#height - this.#headroom(run, begin);
-    const bottom = run.geometry.at(-1)?.bottom ?? 0;
+    let bottom = run.geometry.at(-1)?.bottom ?? 0;
     // The rest of the chapter fits on the page, or no cut is left before its end.
     const middle =
       this.#spread && bottom > begin + height + 0.5
@@ -226,7 +255,19 @@ export class PageView {
         : undefined;
     const lastStart = middle ?? begin;
     const lastHeight = middle === undefined ? height : this.#height - this.#headroom(run, middle);
-    const end = pageEnd(candidates, lastStart, lastHeight);
+    let end = pageEnd(candidates, lastStart, lastHeight);
+    if (
+      bottom > lastStart + lastHeight + 0.5 &&
+      this.#fitTallView(run, end.y, lastStart + lastHeight)
+    ) {
+      // The item after the view's is measured too, so that the page can end between them.
+      to = Math.min(to + 1, this.#items.length - 1);
+      this.#items[to]?.classList.remove(OFF_PAGE);
+      run = this.#measure(from, this.#items.slice(from, to + 1));
+      candidates = cuts(run.geometry);
+      bottom = run.geometry.at(-1)?.bottom ?? 0;
+      end = pageEnd(candidates, lastStart, lastHeight);
+    }
     const atEnd =
       to >= this.#items.length - 1 &&
       (bottom <= lastStart + lastHeight + 0.5 || end.y >= bottom - 0.5);
@@ -238,6 +279,7 @@ export class PageView {
       span: middle === undefined ? 1 : 2,
     };
     this.#apply(run, begin, atEnd ? bottom : end.y, middle);
+    this.#placeCues();
     return state;
   }
 
@@ -287,6 +329,7 @@ export class PageView {
       span: middle === undefined ? 1 : 2,
     };
     this.#apply(run, begin.y, endY, middle);
+    this.#placeCues();
     return state;
   }
 
@@ -298,6 +341,8 @@ export class PageView {
     this.setSpread(false);
     this.#article.style.removeProperty("--page-height");
     this.#article.style.height = "";
+    this.#startCue.remove();
+    this.#endCue.remove();
   }
 
   /** The vertical extent of the page on screen. */
@@ -318,6 +363,10 @@ export class PageView {
     const geometry = run.geometry[index];
     if (item === undefined || geometry === undefined) return 0;
     if (start.shift !== undefined) return Math.min(geometry.top + start.shift, geometry.bottom);
+    if (start.view !== undefined) {
+      const view = blockIn(item, start.view);
+      if (view !== undefined) return view.getBoundingClientRect().top - run.origin;
+    }
     if (start.row !== undefined) {
       const row = item.querySelectorAll("tr")[start.row];
       if (row !== undefined) return row.getBoundingClientRect().top - run.origin;
@@ -351,6 +400,9 @@ export class PageView {
       return { item: key };
     const rows = geometry.rows.findIndex((row) => Math.abs(row - y) <= 0.5);
     if (rows !== -1) return { item: key, row: rows + 1 };
+    const view = geometry.views.findIndex((box) => Math.abs(box.top - y) <= 0.5);
+    const viewId = view === -1 ? undefined : viewBlocks(item)[view]?.dataset["block"];
+    if (viewId !== undefined) return { item: key, view: viewId };
     const forced = { item: key, shift: y - geometry.top };
     // A cut between lines begins the page at the line below it. A forced break may lie inside a
     // line, a table row, or an atomic box, and the page then begins at the break itself.
@@ -361,6 +413,9 @@ export class PageView {
       return { top: rect.top - run.origin, bottom: rect.bottom - run.origin };
     });
     if ([...geometry.lines, ...geometry.atoms, ...tables].some(spans)) return forced;
+    // The texts of a comparison are copies without positions of their own.
+    if (geometry.comparisons.some((box) => box.top <= y + 0.5 && box.bottom > y + 0.5))
+      return forced;
     const line = geometry.lines.find((entry) => entry.top >= y - 0.5);
     if (line === undefined) return forced;
     const leaf = blockIn(item, line.leaf);
@@ -404,7 +459,55 @@ export class PageView {
     this.#reset();
     const items = this.#items.slice(from, to + 1);
     for (const item of items) item.classList.remove(OFF_PAGE);
+    for (const item of items) this.#fitViews(item);
     return this.#measure(from, items);
+  }
+
+  /**
+   * Limits the height of the views in a displayed item to what the page has left beside the
+   * content that stays with them: a short opening above a view, and controls below the last one.
+   * A taller view scrolls.
+   */
+  #fitViews(item: HTMLElement): void {
+    for (const block of item.matches(VIEW) ? [item] : viewBlocks(item)) {
+      const view = block.querySelector<HTMLElement>(".reading-view");
+      if (view === null) continue;
+      const top = view.getBoundingClientRect().top;
+      const opening = top - item.getBoundingClientRect().top;
+      const above =
+        opening <= this.#height * OPENING ? opening : top - block.getBoundingClientRect().top;
+      const room = this.#height - this.#headroomHeight() - above - spaceBelow(item, block, view);
+      setRoom(block, room);
+    }
+  }
+
+  /**
+   * Lets the view that would begin the next page use the rest of this one, up to `limit`, when it
+   * scrolls on a page of its own as well. Moving it would leave a blank and still not show it
+   * whole. Reports whether the view's height changed.
+   */
+  #fitTallView(run: Run, end: number, limit: number): boolean {
+    const index = run.geometry.findIndex((item) => item.bottom > end + 0.5);
+    const item = run.items[index];
+    const geometry = run.geometry[index];
+    if (item === undefined || geometry === undefined) return false;
+    const blocks = item.matches(VIEW) ? [item] : viewBlocks(item);
+    for (const block of blocks) {
+      const view = block.querySelector<HTMLElement>(".reading-view");
+      if (view === null) continue;
+      const blockTop = block.getBoundingClientRect().top - run.origin;
+      if (blockTop < end - 0.5) continue;
+      const opens =
+        blockTop <= end + 0.5 ||
+        (geometry.top >= end - 0.5 && blockTop - geometry.top <= this.#height * OPENING);
+      if (!opens || view.scrollHeight <= view.clientHeight + 1) return false;
+      const top = view.getBoundingClientRect().top - run.origin;
+      const room = limit - top - spaceBelow(item, block, view);
+      if (room < this.#height * VIEW_ROOM) return false;
+      setRoom(block, room);
+      return true;
+    }
+    return false;
   }
 
   #measure(from: number, items: HTMLElement[]): Run {
@@ -508,6 +611,30 @@ export class PageView {
     this.#heights = shown.map((item) => item.getBoundingClientRect().height);
   }
 
+  /** Shows a cue at each outer edge of the page that divides a note or a rewritten block. */
+  #placeCues(): void {
+    const article = this.#article.getBoundingClientRect();
+    const end = article.top + (this.#rightHeight ?? article.height);
+    this.#placeCue(this.#startCue, this.#shown[0], article.top);
+    this.#placeCue(this.#endCue, this.#shown.at(-1), end);
+  }
+
+  #placeCue(cue: HTMLElement, item: HTMLElement | undefined, edge: number): void {
+    const divided = item && addedBlocks(item).find((block) => crosses(block, edge));
+    cue.hidden = divided === undefined;
+    if (divided === undefined) return;
+    cue.dataset["around"] = divided.matches(".rewrite-block") ? "rewrite" : "note";
+    const author = divided.dataset["author"];
+    if (author === undefined) delete cue.dataset["author"];
+    else cue.dataset["author"] = author;
+    const origin = cue.offsetParent?.getBoundingClientRect();
+    if (origin === undefined) return;
+    const box = divided.getBoundingClientRect();
+    cue.style.left = `${String(box.left - origin.left)}px`;
+    cue.style.top = `${String(edge - origin.top)}px`;
+    cue.style.width = `${String(box.width)}px`;
+  }
+
   #placeSpread(run: Run, top: number, middle: number, end: number): void {
     const index = run.geometry.findIndex((g) => g.bottom > middle + 0.5);
     const split = run.items[index];
@@ -564,7 +691,10 @@ export class PageView {
    */
   #headroom(run: Run, start: number): number {
     const atTop = run.geometry.some((item) => Math.abs(item.top - start) <= 0.5);
-    if (!atTop) return 0;
+    return atTop ? this.#headroomHeight() : 0;
+  }
+
+  #headroomHeight(): number {
     return Math.round(Number.parseFloat(getComputedStyle(this.#article).fontSize) * 0.3);
   }
 
@@ -603,6 +733,52 @@ interface Run {
   readonly geometry: readonly ItemGeometry[];
 }
 
+function pageCue(edge: "start" | "end"): HTMLElement {
+  const cue = document.createElement("div");
+  cue.className = "page-cue";
+  cue.dataset["edge"] = edge;
+  // Assistive technology reads a divided block whole.
+  cue.setAttribute("aria-hidden", "true");
+  cue.hidden = true;
+  return cue;
+}
+
+function addedBlocks(item: HTMLElement): HTMLElement[] {
+  return item.matches(ADDED) ? [item] : [...item.querySelectorAll<HTMLElement>(ADDED)];
+}
+
+/** Whether `element` lies on both sides of the viewport position `y`. */
+function crosses(element: HTMLElement, y: number): boolean {
+  const box = element.getBoundingClientRect();
+  return box.top < y - 1 && box.bottom > y + 1;
+}
+
+/** The space that stays with a view below it: its block's edge, or all that ends its note. */
+function spaceBelow(item: HTMLElement, block: HTMLElement, view: HTMLElement): number {
+  const bottom = view.getBoundingClientRect().bottom;
+  const next = block.nextElementSibling;
+  const goesOn = block !== item && next !== null && !next.matches(".inserted-block-actions");
+  if (goesOn) return block.getBoundingClientRect().bottom - bottom;
+  // The page ends at the top of the next item, so the gap before it counts.
+  const after = item.nextElementSibling;
+  const gap = Math.max(
+    Number.parseFloat(getComputedStyle(item).marginBottom) || 0,
+    after === null ? 0 : Number.parseFloat(getComputedStyle(after).marginTop) || 0,
+  );
+  return item.getBoundingClientRect().bottom - bottom + gap;
+}
+
+function setRoom(block: HTMLElement, room: number): void {
+  block.style.setProperty("--view-room", `${String(Math.floor(room))}px`);
+}
+
+/** The blocks of the views that lie in the flow of `item`, top to bottom. */
+function viewBlocks(item: HTMLElement): HTMLElement[] {
+  return [...item.querySelectorAll<HTMLElement>(VIEW)].filter(
+    (block) => block.closest(`${OUTSIDE}, ${COMPARISON}`) === null && isDisplayed(block),
+  );
+}
+
 /** The element of the block `id` in `item`, which may be the item itself. */
 function blockIn(item: HTMLElement, id: string): HTMLElement | undefined {
   if (item.dataset["block"] === id) return item;
@@ -633,10 +809,10 @@ export function measureItem(item: HTMLElement, origin: number, pageHeight: numbe
   // explanation below the selected passage. Larger notes still flow across pages.
   if (item.classList.contains("inserted-block")) {
     const top = rect.top - origin;
-    atoms.push({ top, bottom: top + Math.min(rect.height, pageHeight / 4) });
+    atoms.push({ top, bottom: top + Math.min(rect.height, pageHeight * OPENING) });
   }
   const rows = [...item.querySelectorAll("table")]
-    .filter((table) => table.closest(OUTSIDE) === null && !table.closest("margent-reading-view"))
+    .filter((table) => table.closest(`${OUTSIDE}, ${COMPARISON}, margent-reading-view`) === null)
     .flatMap((table) =>
       [...table.rows].slice(1).map((row) => row.getBoundingClientRect().top - origin),
     );
@@ -646,52 +822,101 @@ export function measureItem(item: HTMLElement, origin: number, pageHeight: numbe
     lines: readLines(item, origin),
     rows,
     atoms,
+    comparisons: [...item.querySelectorAll<HTMLElement>(COMPARISON)]
+      .filter((comparison) => comparison.closest(OUTSIDE) === null && isDisplayed(comparison))
+      .map((comparison) => measureComparison(comparison, origin)),
+    views: viewBlocks(item).map((block) => {
+      const box = block.getBoundingClientRect();
+      return { top: box.top - origin, bottom: box.bottom - origin };
+    }),
   };
+}
+
+function isDisplayed(element: Element): boolean {
+  return element.getClientRects().length > 0;
+}
+
+function measureComparison(comparison: HTMLElement, origin: number): ComparisonGeometry {
+  const extent = (box: Extent): Extent => ({ top: box.top - origin, bottom: box.bottom - origin });
+  const { top, bottom } = extent(comparison.getBoundingClientRect());
+  const texts = [
+    ...comparison.querySelectorAll<HTMLElement>(
+      ":scope > .comparison-source, :scope > .comparison-rewrite",
+    ),
+  ].map((text) => readTextLines(text).map(extent));
+  // A narrow window stacks the texts, and the second begins with its label. A view is followed
+  // by the comparison's controls.
+  const above = texts.length === 0 ? "margent-reading-view" : ".comparison-source";
+  const end = comparison.querySelector(`:scope > ${above}`)?.getBoundingClientRect().bottom;
+  const below = [...comparison.children]
+    .map((child) => child.getBoundingClientRect().top)
+    .filter((y) => end !== undefined && y >= end - 0.5)
+    .sort((a, b) => a - b)[0];
+  const stacked =
+    texts.length === 0 || (texts[1]?.[0]?.top ?? 0) >= (texts[0]?.at(-1)?.bottom ?? 0);
+  return {
+    top,
+    bottom,
+    texts,
+    parts: stacked && end !== undefined && below !== undefined ? [(end + below) / 2 - origin] : [],
+  };
+}
+
+/** The lines of a comparison's text, and the rows of its tables, from top to bottom. */
+function readTextLines(text: HTMLElement): Extent[] {
+  const rows = [...text.querySelectorAll("tr")].map((row) => row.getBoundingClientRect());
+  const lines: { top: number; bottom: number }[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (node.parentElement?.closest(`${ATOMS}, table`) !== null) continue;
+    range.selectNodeContents(node);
+    for (const box of range.getClientRects()) addToLine(lines, box);
+  }
+  return [...rows, ...lines].sort((a, b) => a.top - b.top);
+}
+
+/** Adds the box of a run of text to the line it lies on, or begins a line with it. */
+function addToLine(lines: { top: number; bottom: number }[], box: DOMRect): void {
+  if (box.width === 0 || box.height === 0) return;
+  const center = (box.top + box.bottom) / 2;
+  const line = lines.find((entry) => center >= entry.top && center <= entry.bottom);
+  if (line === undefined) {
+    lines.push({ top: box.top, bottom: box.bottom });
+  } else {
+    line.top = Math.min(line.top, box.top);
+    line.bottom = Math.max(line.bottom, box.bottom);
+  }
 }
 
 /** The lines of running text of `item`, grouped by leaf and by vertical position. */
 function readLines(item: HTMLElement, origin: number): LineGeometry[] {
-  const byLeaf = new Map<
-    HTMLElement,
-    { top: number; bottom: number; heading: boolean; id: string }[]
-  >();
+  const byLeaf = new Map<HTMLElement, { top: number; bottom: number }[]>();
   const range = document.createRange();
   const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const parent = node.parentElement;
     if (parent === null) continue;
-    if (parent.closest(`${ATOMS}, ${OUTSIDE}, table`) !== null) continue;
+    if (parent.closest(`${ATOMS}, ${OUTSIDE}, ${COMPARISON}, table`) !== null) continue;
     const leaf =
       parent.closest<HTMLElement>("[data-leaf]") ?? parent.closest<HTMLElement>(".chapter-title");
     if (leaf === null || !item.contains(leaf)) continue;
-    const id = leaf.dataset["block"] ?? "title";
-    const heading = /^H[1-6]$/.test(leaf.tagName);
     range.selectNodeContents(node);
     const lines = byLeaf.get(leaf) ?? [];
     byLeaf.set(leaf, lines);
-    for (const box of range.getClientRects()) {
-      if (box.width === 0 || box.height === 0) continue;
-      const top = box.top - origin;
-      const bottom = box.bottom - origin;
-      const center = (top + bottom) / 2;
-      const line = lines.find((entry) => center >= entry.top && center <= entry.bottom);
-      if (line === undefined) {
-        lines.push({ top, bottom, heading, id });
-      } else {
-        line.top = Math.min(line.top, top);
-        line.bottom = Math.max(line.bottom, bottom);
-      }
-    }
+    for (const box of range.getClientRects()) addToLine(lines, box);
   }
   const result: LineGeometry[] = [];
-  for (const lines of byLeaf.values()) {
+  for (const [leaf, lines] of byLeaf) {
+    const id = leaf.dataset["block"] ?? "title";
+    const heading = /^H[1-6]$/.test(leaf.tagName);
     lines.sort((a, b) => a.top - b.top);
     for (const [index, line] of lines.entries()) {
       result.push({
-        top: line.top,
-        bottom: line.bottom,
-        leaf: line.id,
-        heading: line.heading,
+        top: line.top - origin,
+        bottom: line.bottom - origin,
+        leaf: id,
+        heading,
         index,
         count: lines.length,
       });

@@ -18,6 +18,8 @@ function paragraph(leaf: string, top: number, count: number, heading = false): I
     })),
     rows: [],
     atoms: [],
+    comparisons: [],
+    views: [],
   };
 }
 
@@ -69,6 +71,8 @@ describe("page ends", () => {
       lines: [],
       rows: [50, 100, 150, 200, 250],
       atoms: [],
+      comparisons: [],
+      views: [],
     };
     expect(pageEnd(cuts([table]), 0, 175)).toEqual({ y: 150, forced: false });
   });
@@ -88,6 +92,50 @@ describe("page ends", () => {
     expect(pageEnd(cuts(items), 0, 50)).toEqual({ y: 40, forced: true });
     // A page smaller than one line takes its full height.
     expect(pageEnd(cuts(items), 0, 10)).toEqual({ y: 10, forced: true });
+  });
+});
+
+describe("comparisons", () => {
+  /** `count` line boxes `pitch` apart from `top` on, each `height` tall. */
+  const text = (top: number, count: number, height = 16, pitch = LINE) =>
+    Array.from({ length: count }, (_, index) => ({
+      top: top + index * pitch,
+      bottom: top + index * pitch + height,
+    }));
+
+  /** A paragraph of three lines, which end at 60, above a comparison that begins at 70. */
+  function compared(texts: ReturnType<typeof text>[], bottom: number, parts: number[] = []) {
+    const item: ItemGeometry = {
+      ...paragraph("a", 0, 3),
+      bottom: bottom + 10,
+      comparisons: [{ top: 70, bottom, texts, parts }],
+    };
+    return cuts([item]);
+  }
+
+  it("ends a page in a gap that both texts share and keeps two lines of each", () => {
+    // The typefaces place the second text's boxes two pixels lower.
+    const candidates = compared([text(90, 20), text(92, 17)], 500);
+    // Lines begin 20 apart from 90 on; the gap above the sixth is 186 to 190, and 188 to 192.
+    expect(pageEnd(candidates, 0, 195)).toEqual({ y: 189, forced: false });
+    // One line of each text would be left on the page: it ends above the comparison.
+    expect(pageEnd(candidates, 0, 125)).toEqual({ y: 70, forced: false });
+    // The gap at 409 would leave the shorter text one line.
+    expect(pageEnd(candidates, 0, 415)).toEqual({ y: 389, forced: false });
+  });
+
+  it("does not cut a line of one text at a gap of the other", () => {
+    const candidates = compared([text(90, 10), text(90, 7, 26, 30)], 320);
+    const lines = [...text(90, 10), ...text(90, 7, 26, 30)];
+    const inside = candidates.filter((cut) => cut.y > 90 && cut.y < 290);
+    expect(inside.length).toBeGreaterThan(0);
+    for (const { y } of inside)
+      expect(lines.some((line) => line.top + 5 < y && line.bottom - 5 > y)).toBe(false);
+  });
+
+  it("divides stacked texts at the start of the second one", () => {
+    const candidates = compared([text(90, 5), text(220, 5)], 330, [198]);
+    expect(pageEnd(candidates, 0, 250)).toEqual({ y: 198, forced: false });
   });
 });
 
@@ -128,5 +176,33 @@ describe("page starts", () => {
     expect(validStartAt(candidates, 160, 0)).toBe(130);
     // A valid cut is kept.
     expect(validStartAt(candidates, 40, 0)).toBe(40);
+  });
+});
+
+describe("generated views", () => {
+  /** A note with lines of text from 0 to 100, a view from 110 to 400, and text from 410 on. */
+  function note(after: number, heading = false): ItemGeometry {
+    const view = { top: 110, bottom: 400 };
+    const above = paragraph("above", 0, 5, heading);
+    const below = paragraph("below", 410, after);
+    return {
+      ...above,
+      bottom: after === 0 ? 430 : below.bottom,
+      lines: [...above.lines, ...(after === 0 ? [] : below.lines)],
+      atoms: [view],
+      views: [view],
+    };
+  }
+
+  it("ends a page above a view that does not fit, and below one that the note goes on after", () => {
+    const candidates = cuts([note(4)]);
+    expect(pageEnd(candidates, 0, 300)).toEqual({ y: 110, forced: false });
+    expect(pageEnd(candidates, 0, 405)).toEqual({ y: 400, forced: false });
+    expect(pageStart(candidates, 450, 300, 0)).toEqual({ y: 400, forced: false });
+  });
+
+  it("keeps a heading with its view, and the controls below the last view with it", () => {
+    expect(cuts([note(4, true)]).find((cut) => cut.y === 110)?.valid).toBe(false);
+    expect(cuts([note(0)]).some((cut) => cut.y >= 400)).toBe(false);
   });
 });

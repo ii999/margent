@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Block, Chapter, Patch } from "@margent/document";
-import { showReaderTools, inserted, library, passage, rewritten, sourceId } from "./library.js";
+import type { Block, Chapter, Patch, ReadingViewBlock } from "@margent/document";
+import {
+  header,
+  showReaderTools,
+  inserted,
+  library,
+  passage,
+  rewritten,
+  sourceId,
+} from "./library.js";
 
 const words = (count: number, seed: number): string =>
   Array.from({ length: count }, (_, index) => `word${String((index * 7 + seed) % 97)}`).join(" ");
@@ -165,6 +173,22 @@ function readPage(page: Page): Promise<PageLines> {
       displayedOffPage,
     };
   });
+}
+
+async function openSpread(page: Page) {
+  await showReaderTools(page);
+  await page.getByRole("button", { name: "Theme", exact: true }).click();
+  await page.getByRole("switch", { name: "Two pages" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".reader-page .doc")).toHaveAttribute("data-spread", "");
+}
+
+/** Waits until the page is laid out again after the browser reports the new height of a block. */
+function settled(page: Page): Promise<unknown> {
+  return page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
 }
 
 async function turn(page: Page) {
@@ -1026,6 +1050,409 @@ test("a heading followed by a figure taller than the rest of its page does not r
   expect(new Set(starts).size).toBe(starts.length);
 });
 
+/**
+ * How many times each line of the open comparison's two texts was shown whole on the pages from
+ * the current one to the chapter's last, how often an edge cut a line, and how full each page
+ * before the last was.
+ */
+async function readComparison(page: Page) {
+  const fills: number[] = [];
+  const shown = new Map<string, number[]>();
+  let cut = 0;
+  for (let index = 0; index < 40; index += 1) {
+    const state = await page.evaluate(() => {
+      const article = document.querySelector<HTMLElement>(".doc");
+      if (article === null) throw new Error("No chapter");
+      const band = article.getBoundingClientRect();
+      const height = Number.parseFloat(article.style.getPropertyValue("--page-height"));
+      const texts = [".comparison-source", ".comparison-rewrite"].map((name) => {
+        const element = article.querySelector(name);
+        const tops = new Map<number, DOMRect>();
+        if (element !== null) {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          for (const box of range.getClientRects())
+            if (box.width > 0 && box.height > 0) tops.set(Math.round(box.top), box);
+        }
+        const lines = [...tops.values()].sort((a, b) => a.top - b.top);
+        // Half of the leading may differ between the two typefaces, so an edge can graze the
+        // empty part of a line box without touching its glyphs.
+        const slack = (box: DOMRect) => box.height * 0.15 + 0.5;
+        return {
+          name,
+          lines: lines.map(
+            (box) => box.top >= band.top - slack(box) && box.bottom <= band.bottom + slack(box),
+          ),
+          cut: lines.filter(
+            (box) =>
+              (box.top < band.top - slack(box) && box.bottom > band.top + slack(box)) ||
+              (box.top < band.bottom - slack(box) && box.bottom > band.bottom + slack(box)),
+          ).length,
+        };
+      });
+      return { fill: band.height / height, texts };
+    });
+    for (const text of state.texts) {
+      cut += text.cut;
+      if (text.lines.length === 0) continue;
+      const counts = shown.get(text.name) ?? new Array<number>(text.lines.length).fill(0);
+      shown.set(
+        text.name,
+        counts.map((count, line) => count + (text.lines[line] === true ? 1 : 0)),
+      );
+    }
+    if (await lastPage(page)) break;
+    fills.push(state.fill);
+    await turn(page);
+  }
+  return { fills, shown, cut };
+}
+
+for (const { name, count, width, nested } of [
+  { name: "shorter than a page", count: 90, width: 1120, nested: false },
+  { name: "taller than a page", count: 120, width: 1120, nested: false },
+  { name: "of a paragraph that crosses a page", count: 360, width: 1120, nested: false },
+  { name: "in a narrow window", count: 250, width: 560, nested: false },
+  { name: "inside a list", count: 200, width: 1120, nested: true },
+]) {
+  test(`an open comparison ${name} continues across pages between its lines`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const paragraph = (id: string, length: number, seed: number) => ({
+      type: "paragraph" as const,
+      id,
+      content: [{ type: "text" as const, text: words(length, seed) }],
+    });
+    const long = paragraph("long", count, 3);
+    const chapter: Chapter = {
+      id: "chapter",
+      title: "A long comparison",
+      blocks: [
+        nested
+          ? {
+              type: "list",
+              id: "list",
+              ordered: false,
+              items: [
+                { blocks: [paragraph("before", 30, 1)] },
+                { blocks: [long] },
+                { blocks: [paragraph("behind", 60, 2)] },
+              ],
+            }
+          : long,
+        ...Array.from({ length: 4 }, (_, index) => paragraph(`q${String(index)}`, 60, index)),
+      ],
+    };
+    await library(
+      context,
+      [
+        {
+          ...rewritten("compared", "long"),
+          anchor: { blockId: "long", quote: words(count, 3) },
+          replacement: [{ type: "text", text: words(count - 6, 11) }],
+        },
+      ],
+      { kind: "epub", chapter },
+    );
+    await openPages(page, 18, nested ? "before" : "long");
+    await page.locator(".origin-badge").click();
+    await expect(page.locator(".patch-comparison")).toBeVisible();
+    await settled(page);
+    const { fills, shown, cut } = await readComparison(page);
+    expect(cut).toBe(0);
+    expect([...shown.keys()].sort()).toEqual([".comparison-rewrite", ".comparison-source"]);
+    for (const [text, counts] of shown)
+      expect(
+        counts.every((times) => times === 1),
+        `${text}: ${JSON.stringify(counts)}`,
+      ).toBe(true);
+    // Every page before the last one is filled, so none holds a stray line above a blank.
+    expect(Math.min(...fills), JSON.stringify(fills)).toBeGreaterThan(0.8);
+    // Each following paragraph is still reached.
+    expect((await readPage(page)).visible.some((line) => line.leaf === "q3")).toBe(true);
+  });
+}
+
+for (const { name, width, size, intro, spread } of [
+  { name: "a long introduction", width: 1120, size: 18, intro: 120, spread: false },
+  { name: "a short introduction", width: 1120, size: 18, intro: 18, spread: false },
+  { name: "an introduction in a narrow window", width: 560, size: 18, intro: 60, spread: false },
+  { name: "an introduction in large type", width: 1120, size: 26, intro: 40, spread: false },
+  { name: "an introduction in a spread", width: 1440, size: 18, intro: 60, spread: true },
+]) {
+  test(`a tall generated view after ${name} is whole on a page and leaves no near-empty page`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const paragraph = (id: string, length: number, seed: number) => ({
+      type: "paragraph" as const,
+      id,
+      content: [{ type: "text" as const, text: words(length, seed) }],
+    });
+    const view = (id: string, title: string, length: number): ReadingViewBlock => ({
+      type: "readingView",
+      id,
+      view: {
+        type: "stack",
+        title,
+        panels: Array.from({ length: 4 }, (_, panel) => ({
+          label: `Stage ${String(panel)}`,
+          text: words(length, panel),
+        })),
+      },
+    });
+    await library(
+      context,
+      [
+        {
+          ...header("example", "q1"),
+          anchor: { blockId: "q1", quote: words(60, 1) },
+          kind: "annotation",
+          operation: "insertBlocks",
+          blocks: [
+            {
+              type: "callout",
+              id: "example-callout",
+              blocks: [
+                paragraph("intro", intro, 5),
+                view("first-view", "The first stages", 70),
+                paragraph("between", 40, 6),
+                view("last-view", "The last stages", 50),
+              ],
+            },
+          ],
+        },
+      ],
+      {
+        kind: "epub",
+        chapter: {
+          id: "chapter",
+          title: "Generated views",
+          blocks: Array.from({ length: 5 }, (_, index) =>
+            paragraph(`q${String(index)}`, 60, index),
+          ),
+        },
+      },
+    );
+    await openPages(page, size, "q0");
+    if (spread) await openSpread(page);
+    const fills: number[] = [];
+    const whole = new Map<string, number>();
+    const clipped: string[] = [];
+    for (let index = 0; index < 20; index += 1) {
+      // A view draws its content once it is displayed.
+      await settled(page);
+      const state = await page.evaluate(() => {
+        const article = document.querySelector<HTMLElement>(".doc");
+        if (article === null) throw new Error("No chapter");
+        const band = article.getBoundingClientRect();
+        const views = [...article.querySelectorAll<HTMLElement>(".view-block")].flatMap((block) => {
+          const box = block.querySelector(".reading-view")?.getBoundingClientRect();
+          if (box === undefined || box.height === 0) return [];
+          if (box.bottom <= band.top + 1 || box.top >= band.bottom - 1) return [];
+          return [
+            {
+              id: block.dataset["block"] ?? "",
+              whole: box.top >= band.top - 0.5 && box.bottom <= band.bottom + 0.5,
+            },
+          ];
+        });
+        const height = Number.parseFloat(article.style.getPropertyValue("--page-height"));
+        return { fill: band.height / height, views };
+      });
+      for (const { id, whole: shown } of state.views) {
+        if (shown) whole.set(id, (whole.get(id) ?? 0) + 1);
+        else clipped.push(`${id} on page ${String(index + 1)}`);
+      }
+      if (await lastPage(page)) break;
+      fills.push(state.fill);
+      await turn(page);
+    }
+    expect(clipped).toEqual([]);
+    expect(Object.fromEntries(whole)).toEqual({ "first-view": 1, "last-view": 1 });
+    expect(Math.min(...fills), JSON.stringify(fills)).toBeGreaterThan(0.15);
+    // A view can scroll, and then divides its own lines.
+    const partial = (await readPage(page)).partial.filter((line) => !line.includes("-view:"));
+    expect(partial).toEqual([]);
+  });
+}
+
+for (const length of [150, 230, 310]) {
+  test(`a generated view taller than the page fills the page it begins on, below ${String(length)} words`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 1120, height: 720 });
+    const paragraph = (id: string, count: number, seed: number) => ({
+      type: "paragraph" as const,
+      id,
+      content: [{ type: "text" as const, text: words(count, seed) }],
+    });
+    await library(
+      context,
+      [
+        {
+          ...header("example", "q0"),
+          anchor: { blockId: "q0", quote: words(length, 0) },
+          kind: "annotation",
+          operation: "insertBlocks",
+          blocks: [
+            {
+              type: "callout",
+              id: "example-callout",
+              blocks: [
+                paragraph("intro", 30, 5),
+                {
+                  type: "readingView",
+                  id: "tall-view",
+                  view: {
+                    type: "stack",
+                    title: "The stages",
+                    panels: Array.from({ length: 4 }, (_, panel) => ({
+                      label: `Stage ${String(panel)}`,
+                      text: words(110, panel),
+                    })),
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      {
+        kind: "epub",
+        chapter: {
+          id: "chapter",
+          title: "Generated views",
+          blocks: [paragraph("q0", length, 0), paragraph("q1", 150, 1), paragraph("q2", 150, 2)],
+        },
+      },
+    );
+    await openPages(page, 18, "q0");
+    const fills: number[] = [];
+    let whole = 0;
+    for (let index = 0; index < 10; index += 1) {
+      await settled(page);
+      const state = await page.evaluate(() => {
+        const article = document.querySelector<HTMLElement>(".doc");
+        if (article === null) throw new Error("No chapter");
+        const band = article.getBoundingClientRect();
+        const view = article.querySelector(".reading-view")?.getBoundingClientRect();
+        const controls = article.querySelector(".inserted-block-actions")?.getBoundingClientRect();
+        return {
+          fill: band.height / Number.parseFloat(article.style.getPropertyValue("--page-height")),
+          whole:
+            view !== undefined &&
+            controls !== undefined &&
+            view.height > 0 &&
+            view.top >= band.top - 0.5 &&
+            controls.bottom <= band.bottom + 0.5,
+        };
+      });
+      if (state.whole) whole += 1;
+      if (await lastPage(page)) break;
+      fills.push(state.fill);
+      await turn(page);
+    }
+    expect(whole).toBe(1);
+    expect(Math.min(...fills), JSON.stringify(fills)).toBeGreaterThan(0.4);
+  });
+}
+
+for (const { name, width, spread } of [
+  { name: "one page", width: 1120, spread: false },
+  { name: "a narrow window", width: 560, spread: false },
+  { name: "a spread", width: 1440, spread: true },
+]) {
+  test(`a page marks where it divides a note, and not where it divides the source, in ${name}`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await library(
+      context,
+      [
+        {
+          ...inserted("note", "p4", words(700, 3)),
+          anchor: { blockId: "p4", quote: "4. The reader follows a passage." },
+        },
+      ],
+      { kind: "epub", chapter: bookChapter() },
+    );
+    await openPages(page, 18);
+    if (spread) await openSpread(page);
+    const read = () =>
+      page.evaluate(() => {
+        const article = document.querySelector<HTMLElement>(".doc");
+        const container = document.querySelector<HTMLElement>(".reader-scroll");
+        if (article === null || container === null) throw new Error("No chapter");
+        const band = article.getBoundingClientRect();
+        const frame = container.getBoundingClientRect();
+        const cue = (edge: string) => {
+          const element = document.querySelector<HTMLElement>(`.page-cue[data-edge="${edge}"]`);
+          const box = element?.getBoundingClientRect();
+          if (box === undefined || box.height === 0) return undefined;
+          return {
+            /** Whether the cue is beside the text, and not cut by the window. */
+            clear:
+              (edge === "start" ? box.bottom <= band.top + 0.5 : box.top >= band.top + 100) &&
+              box.top >= frame.top &&
+              box.bottom <= frame.bottom,
+          };
+        };
+        const crosses = (elements: Iterable<Element>, y: number) =>
+          [...elements].some((element) => {
+            const box = element.getBoundingClientRect();
+            return box.height > 0 && box.top < y - 2 && box.bottom > y + 2;
+          });
+        const notes = article.querySelectorAll(".inserted-block");
+        return {
+          start: cue("start"),
+          end: cue("end"),
+          startsInside: crosses(notes, band.top),
+          endsInside: crosses(notes, band.bottom),
+          dividesSource: crosses(article.querySelectorAll(":scope > p"), band.bottom),
+          text: document.querySelector(".page-cue")?.textContent,
+          height: band.height,
+          pageHeight: Number.parseFloat(article.style.getPropertyValue("--page-height")),
+        };
+      });
+    let before = await read();
+    expect(before.start).toBeUndefined();
+    let divided = 0;
+    let source = 0;
+    for (let index = 0; index < 30; index += 1) {
+      const state = await read();
+      if (!spread) {
+        expect(state.start !== undefined, `start of page ${String(index + 1)}`).toBe(
+          state.startsInside,
+        );
+        expect(state.end !== undefined, `end of page ${String(index + 1)}`).toBe(state.endsInside);
+      }
+      if (index > 0) expect(state.start !== undefined).toBe(before.end !== undefined);
+      expect(state.start?.clear ?? true).toBe(true);
+      expect(state.end?.clear ?? true).toBe(true);
+      expect(state.height).toBeLessThanOrEqual(state.pageHeight + 0.5);
+      expect(state.text).toBe("");
+      if (state.end !== undefined) divided += 1;
+      else if (state.dividesSource) source += 1;
+      before = state;
+      if (await lastPage(page)) break;
+      await turn(page);
+    }
+    expect(before.end).toBeUndefined();
+    expect(divided).toBeGreaterThan(0);
+    expect(source).toBeGreaterThan(0);
+    // The scrolling view has no pages to continue.
+    await page.evaluate(() => window.margent?.preferencesChanged({ view: "scroll" }));
+    await expect(page.locator(".reader-scroll")).toHaveAttribute("data-view", "scroll");
+    await expect(page.locator(".page-cue:visible")).toHaveCount(0);
+  });
+}
+
 test("scrolling mode flows continuously across chapters without chapter-turn buttons", async ({
   page,
   context,
@@ -1665,6 +2092,34 @@ test("optional page-turn animations are configurable in Appearance and clean up 
   await expect(page.locator(".page-turn-sheet")).toHaveCount(0);
   const chapter = bookChapter();
   expect((await readPage(page)).visible.at(-1)?.leaf).toBe(chapter.blocks.at(-1)?.id);
+});
+
+test("a turning page carries the mark of a divided note along", async ({ page, context }) => {
+  await library(
+    context,
+    [
+      {
+        ...inserted("note", "p0", words(900, 3)),
+        anchor: { blockId: "p0", quote: "0. The reader follows a passage." },
+      },
+    ],
+    { kind: "epub", chapter: bookChapter() },
+  );
+  await openPages(page, 18);
+  await page.evaluate(() => window.margent?.preferencesChanged({ pageTurnAnimation: "slide" }));
+  const cue = page.locator('.reader-page > div > .page-cue[data-edge="end"]');
+  await expect(cue).toBeVisible();
+  const before = await cue.boundingBox();
+  // The sheet is read as the turn begins, before it moves.
+  const sheet = await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    const copy = document.querySelector('.page-turn-sheet .page-cue[data-edge="end"]');
+    const box = copy?.getBoundingClientRect();
+    return box === undefined ? undefined : { x: box.x, y: box.y };
+  });
+  if (before === null || sheet === undefined) throw new Error("The sheet has no mark");
+  expect(Math.abs(sheet.x - before.x)).toBeLessThan(1);
+  expect(Math.abs(sheet.y - before.y)).toBeLessThan(1);
 });
 
 test("reduced motion downgrades spatial page-turn animations to an opacity-only fade", async ({

@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file. The format foll
 - Select text and choose **Explain** to get a note in the document. The agent can choose prose or add a chart linked to original table cells, a passage comparison, a code comparison, an adjustable plot, steps, a quiz or a checklist. You can also explore numeric tables without a model.
 - Reading answers can automatically correct mismatched quotations and invalid interactive views. Margent shows progress, limits additional model calls and keeps usable content when a correction fails.
 - Edit and run JavaScript examples in an isolated local environment. Only **Run code** starts an example. Changes to its inputs and code stay on the device.
+- In paginated view, a note or a rewritten passage that continues on another page fades into the margin with a small chevron.
 - Documents open with reading tools hidden. Tap the text to show them, or press F6 on a desktop. In a wide landscape window, choose **Two pages** in the paginated view to read facing pages. Margent keeps your place when you rotate the screen or resize the window.
 - **Live voice** lets you choose GPT-Live 1.2 or Gemini Live 1 and set spoken replies in **Settings**. Earlier voice choices use the Live model from the same provider. After you grant microphone access, one tap starts the next call. Keep talking while the reading agent works. A small indicator in the page margin opens the voice controls. You can interrupt speech and cancel pending tasks independently. Set up your chosen provider on the computer. Connected time can incur charges even when muted.
 - iOS and Android save books automatically for offline reading, including after restarting the app. The phone syncs your place and restores computer tools when it reconnects. Update the desktop and phone together to enable offline storage.
@@ -64,6 +65,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- In paginated view, a tall chart, comparison or other generated view in a note is no longer cut at the page edge, and the page before it no longer holds a single line.
+- In paginated view, comparing a rewritten passage with the original continues across pages between lines. It no longer leaves a nearly empty page or cuts through a line at the page edge.
 - A reading note stays in view when its first text arrives at the same time as the saved note. Expanding an example near a page break keeps its controls visible.
 - If the model is unavailable when opening a book, **Try again** keeps the original selection and reading action.
 - New imports preserve stacked numeric fractions in Wikipedia articles, so a value like 5/6 is displayed as a fraction instead of 56.
