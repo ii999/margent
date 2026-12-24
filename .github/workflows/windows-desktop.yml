@@ -40,3 +40,5 @@ jobs:
             apps/windows/build/installer/Margent-*-windows-x64.exe
             apps/windows/build/installer/Margent-*-windows-x64.exe.sha256
           if-no-files-found: error
+          # Each installer is about 90 MB and counts against the account's Actions storage.
+          retention-days: 3
