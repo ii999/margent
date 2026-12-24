@@ -10,8 +10,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Verifier, WORKSPACE_FOLDER, type VerifierOptions } from "./verifier.js";
-import { RUN_LIMITS } from "./runner.js";
+import { COMPILE_LIMITS, RUN_LIMITS, type StepResult } from "./runner.js";
 import { PathScrubber } from "./text.js";
+import { buildWindowsGo } from "./windows-tools.js";
 import {
   createWindowsWorkspace,
   IsolationUnavailable,
@@ -55,6 +56,38 @@ it("scrubs Windows diagnostics with compiler casing, slash and JSON escaping con
       "C:\\Users\\LiZtest",
     ].join("\n"),
   );
+});
+
+it("confirms a Go device failure independently before reporting an unavailable compiler", async () => {
+  const step = {
+    level: "compile",
+    executable: "go.exe",
+    args: ["build", "-o", "main", "main.go"],
+  } as const;
+  const denied: StepResult = {
+    termination: { kind: "exited", code: 1 },
+    stdout: "",
+    stderr: "go: error obtaining buildID for go tool compile: open NUL: Access is denied.\r\n",
+    elapsedMs: 210,
+    sweptProcesses: 0,
+  };
+  const attempt = (control: StepResult) =>
+    buildWindowsGo(step, COMPILE_LIMITS, (command, limits) => {
+      if (command.args.includes("main.go")) {
+        expect(command.args).toEqual(["build", "-p", "2", "-o", "main", "main.go"]);
+        return Promise.resolve(denied);
+      }
+      expect(command.args).toEqual(["build", "-p", "2", "unicode/utf8"]);
+      expect(limits).toEqual({
+        ...COMPILE_LIMITS,
+        timeMs: COMPILE_LIMITS.timeMs - denied.elapsedMs,
+      });
+      return Promise.resolve(control);
+    });
+  await expect(attempt(denied)).rejects.toThrow(IsolationUnavailable);
+  await expect(
+    attempt({ ...denied, termination: { kind: "exited", code: 0 }, stderr: "" }),
+  ).resolves.toBe(denied);
 });
 
 describe.runIf(run)("isolated Windows code listings", () => {
@@ -264,11 +297,18 @@ describe.runIf(run)("isolated Windows code listings", () => {
         const child = await run(
           [
             'const {spawn} = require("node:child_process");',
-            'const p = spawn(process.execPath, ["-e","setTimeout(()=>{},30000)"], {stdio:"inherit"});',
-            'p.once("spawn",()=>{ console.log(p.pid);p.unref(); });',
+            'const {existsSync} = require("node:fs");',
+            // Wait for the actual child program, not just a successful CreateProcess.
+            `const script = 'require("node:fs").writeFileSync("ready","1");setTimeout(()=>{},30000)';`,
+            'const p = spawn(process.execPath, ["--preserve-symlinks", "--preserve-symlinks-main", "-e", script], {stdio:"inherit"});',
+            "const timer = setInterval(() => {",
+            '  if (!existsSync("ready")) return;',
+            "  clearInterval(timer); console.log(p.pid); p.unref();",
+            "}, 10);",
+            'p.once("exit", () => { clearInterval(timer); process.exitCode = 1; });',
           ].join("\n"),
         );
-        expect(child.termination).toEqual({ kind: "exited", code: 0 });
+        expect(child.termination, child.stderr).toEqual({ kind: "exited", code: 0 });
         expect(child.sweptProcesses).toBeGreaterThanOrEqual(1);
         expect(child.stdout.trim()).toMatch(/^[1-9]\d*$/u);
         expect(() => process.kill(Number(child.stdout), 0)).toThrow(/ESRCH/u);
@@ -290,11 +330,15 @@ describe.runIf(run)("isolated Windows code listings", () => {
     ["c", '#include <stdio.h>\nint main(void){ puts("ok"); return 0; }', "int main( {"],
     ["cpp", "#include <iostream>\nint main(){ std::cout << 3; }", "int main( {"],
     ["rust", 'fn main(){ println!("hello"); }', "fn bad( {"],
-    ["go", "package main\nfunc main(){ println(3) }", "package main\nfunc bad( {"],
+    [
+      "go",
+      'package main\nimport "fmt"\nfunc main(){ fmt.Println(3) }',
+      "package main\nfunc bad( {",
+    ],
     ["swift", "print(42)", "func bad( {"],
   ] as const) {
     it(
-      "checks a valid and invalid listing when available: " + language,
+      "checks valid listings when available: " + language,
       async (context) => {
         const valid = await verify(language, good);
         if (valid.state === "unverified" && valid.reason === "noToolchain")
@@ -303,7 +347,15 @@ describe.runIf(run)("isolated Windows code listings", () => {
           state: "verified",
           level: language === "sh" ? "syntax" : "run",
         });
+      },
+      timeout,
+    );
+    it(
+      "rejects invalid syntax when available: " + language,
+      async (context) => {
         const invalid = await verify(language, bad, false);
+        if (invalid.state === "unverified" && invalid.reason === "noToolchain")
+          context.skip(logs.at(-1) ?? "Not installed");
         expect(invalid).toMatchObject({ state: "failed", level: "syntax" });
         expect(JSON.stringify(invalid)).not.toContain(WORKSPACE_FOLDER);
       },

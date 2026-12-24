@@ -55,6 +55,8 @@ The build supplies JavaScript and TypeScript. Other listings use compatible loca
 
 The [Windows helper](../apps/windows/Verifier/Verifier.cpp) runs a check with a private working directory and read-only tool copies in a less privileged [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). A [job object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) groups its processes for resource limits and cancellation. If the helper or toolchain cannot start in isolation, the listing stays unverified. The integration checks use a temporary private file and a loopback listener to test isolation. They also exercise timeouts, cancellation and cleanup.
 
+Go starts each listing with an empty build cache. The verifier limits Go to two parallel build commands to keep standard library imports within the memory budget. Some Windows Server hosts deny the compiler driver access to `NUL`. When the same failure occurs while building `unicode/utf8` without the listing, compilation stays unverified. The separate `gofmt` check can still report syntax errors. Leave the device permissions unchanged.
+
 ### Checking mobile access
 
 For a local or public domain, follow the [HTTPS domain setup](mobile-pairing-protocol.md#https-domain-setup). To check direct IP access, use the steps below.

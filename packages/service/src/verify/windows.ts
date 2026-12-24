@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { PlannedStep } from "./languages.js";
 import type { StepLimits, StepResult, StepTermination } from "./runner.js";
 import type { Toolchain, ToolchainCatalogOptions, ToolchainKind } from "./toolchains.js";
-import { IsolationUnavailable, stageWindowsTool } from "./windows-tools.js";
+import { buildWindowsGo, IsolationUnavailable, stageWindowsTool } from "./windows-tools.js";
 export { IsolationUnavailable };
 
 const preservePaths = ["--preserve-symlinks", "--preserve-symlinks-main"];
@@ -136,6 +136,9 @@ export class WindowsSandbox {
   }
 
   async run(step: PlannedStep, limits: StepLimits): Promise<StepResult> {
+    if (step.level === "compile" && step.executable === join(this.#tools, "go/bin/go.exe")) {
+      return buildWindowsGo(step, limits, (command, bounds) => this.#step(command, bounds));
+    }
     const result = await this.#step(step, limits);
     if (
       step.level !== "compile" ||

@@ -14,6 +14,40 @@ export class IsolationUnavailable extends Error {}
 type ExternalKind = Exclude<ToolchainKind, "javascript" | "typescript">;
 type Run = (step: PlannedStep, limits: StepLimits) => Promise<StepResult>;
 
+// The Go driver opens NUL for the compiler's stdin when reading tool build IDs.
+// Some Windows Server installations deny that device to an AppContainer.
+function goDeviceDenied(result: StepResult): boolean {
+  return (
+    result.termination.kind === "exited" &&
+    result.termination.code !== 0 &&
+    /^go: error obtaining buildID for go tool \w+: open NUL:/imu.test(result.stderr)
+  );
+}
+
+export async function buildWindowsGo(
+  step: PlannedStep,
+  limits: StepLimits,
+  run: Run,
+): Promise<StepResult> {
+  // Each listing builds the standard library into a fresh cache. One compiler per
+  // host CPU can exhaust the job's memory even for a single import of fmt.
+  const build = ["build", "-p", "2"];
+  const result = await run({ ...step, args: [...build, ...step.args.slice(1)] }, limits);
+  const remainingMs = Math.floor(limits.timeMs - result.elapsedMs);
+  if (!goDeviceDenied(result) || remainingMs <= 0) return result;
+
+  // Confirm on a standard package, independently of the listing and its diagnostics.
+  // Keep gofmt usable and never change the system device permissions.
+  const control = await run(
+    { ...step, args: [...build, "unicode/utf8"] },
+    { ...limits, timeMs: remainingMs },
+  );
+  if (goDeviceDenied(control)) {
+    throw new IsolationUnavailable("Go cannot open NUL to start its compiler in isolation");
+  }
+  return result;
+}
+
 const local = (path: string) =>
   /^[a-z]:[\\/]/iu.test(path) && !/\\Microsoft\\WindowsApps(?:\\|$)/iu.test(path);
 
