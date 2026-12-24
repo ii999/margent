@@ -80,8 +80,9 @@ margent-reading-view {
   padding-top: var(--inserted-gap);
   border-top: 1px solid var(--line);
 }
+/* surface/page-view.ts sets the room a page leaves for a view in a note. */
 .doc[data-view="pages"] margent-reading-view > .reading-view {
-  max-height: max(140px, calc(var(--page-height) - 6em));
+  max-height: max(140px, var(--view-room, calc(var(--page-height) - 6em)));
   overflow: auto;
   break-inside: avoid;
   overscroll-behavior: contain;

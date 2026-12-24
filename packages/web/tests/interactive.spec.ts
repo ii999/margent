@@ -348,7 +348,15 @@ test("a paginated lesson scrolls within the page and keeps state across reading 
           {
             type: "paragraph",
             id: "p0",
-            content: [{ type: "text", text: "0. The reader follows a passage." }],
+            // The lesson begins on the next page: the first one has too little room left for it.
+            content: [
+              {
+                type: "text",
+                text:
+                  "0. The reader follows a passage. " +
+                  "A sample paragraph provides the surrounding context. ".repeat(5),
+              },
+            ],
           },
           ...chapter.blocks.slice(1),
         ],

@@ -357,11 +357,15 @@ export class PageTransition {
    * exact viewport offset of `article` inside the reader container. Cancels any in-flight
    * transition first so geometry is measured at rest.
    */
-  capture(article: HTMLElement, shown: readonly HTMLElement[]): PageSnapshot | undefined {
+  capture(
+    article: HTMLElement,
+    shown: readonly HTMLElement[],
+    cues: readonly HTMLElement[],
+  ): PageSnapshot | undefined {
     this.cancel();
     if (this.#style === "none" || shown.length === 0) return undefined;
     if (typeof article.animate !== "function") return undefined;
-    return this.captureDetached(article, shown);
+    return this.captureDetached(article, shown, cues);
   }
 
   /**
@@ -371,16 +375,16 @@ export class PageTransition {
   captureDetached(
     article: HTMLElement,
     shown: readonly HTMLElement[],
-    placement?: { readonly top: number; readonly left: number; readonly width: number },
+    cues: readonly HTMLElement[],
   ): PageSnapshot | undefined {
     if (shown.length === 0) return undefined;
     const containerRect = this.#container.getBoundingClientRect();
     if (containerRect.width <= 0 || containerRect.height <= 0) return undefined;
 
-    const articleRect = placement === undefined ? article.getBoundingClientRect() : undefined;
-    const top = placement?.top ?? (articleRect ? articleRect.top - containerRect.top : 0);
-    const left = placement?.left ?? (articleRect ? articleRect.left - containerRect.left : 0);
-    const width = placement?.width ?? articleRect?.width ?? 0;
+    const articleRect = article.getBoundingClientRect();
+    const top = articleRect.top - containerRect.top;
+    const left = articleRect.left - containerRect.left;
+    const width = articleRect.width;
     if (width <= 0) return undefined;
 
     const sheet = document.createElement("div");
@@ -408,6 +412,14 @@ export class PageTransition {
     }
 
     body.append(ghostArticle);
+    for (const cue of cues) {
+      const cloned = cue.cloneNode(true) as HTMLElement;
+      // A cue is placed relative to the page, and the sheet covers the container.
+      const parent = cue.offsetParent?.getBoundingClientRect() ?? containerRect;
+      cloned.style.top = `calc(${cue.style.top} + ${String(parent.top - containerRect.top)}px)`;
+      cloned.style.left = `calc(${cue.style.left} + ${String(parent.left - containerRect.left)}px)`;
+      body.append(cloned);
+    }
     sheet.append(body);
     return { sheet };
   }

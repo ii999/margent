@@ -446,7 +446,7 @@ export class DocumentSurface {
       !this.#dragging &&
       this.#article !== undefined &&
       this.#pages !== undefined
-        ? this.#pageTransition.capture(this.#article, this.#pages.shown)
+        ? this.#pageTransition.capture(this.#article, this.#pages.shown, this.#pages.cues)
         : undefined;
     apply();
     if (snapshot !== undefined && this.#form === "pages" && this.#article !== undefined) {
@@ -561,7 +561,7 @@ export class DocumentSurface {
       if (this.#renderPendingMath(pages.shown)) {
         layoutTarget();
       }
-      return this.#pageTransition.captureDetached(article, pages.shown);
+      return this.#pageTransition.captureDetached(article, pages.shown, pages.cues);
     } finally {
       this.#stateFrom(pages, page.start);
       if (savedSelection !== undefined) {
@@ -670,7 +670,7 @@ export class DocumentSurface {
       if (this.#renderPendingMath(tempPages.shown, false)) {
         layoutTarget();
       }
-      return this.#pageTransition.captureDetached(tempArticle, tempPages.shown);
+      return this.#pageTransition.captureDetached(tempArticle, tempPages.shown, tempPages.cues);
     } finally {
       tempPages?.destroy();
       cleanup?.();
@@ -855,7 +855,8 @@ export class DocumentSurface {
     if (start.leaf !== undefined && start.offset !== undefined) {
       return { leaf: start.leaf, offset: start.offset };
     }
-    if (start.row !== undefined || start.shift !== undefined) return undefined;
+    if (start.view !== undefined || start.row !== undefined || start.shift !== undefined)
+      return undefined;
     const pages = this.#pages;
     const item = pages?.items[pages.indexOf(start.item)];
     const leaf = item === undefined ? undefined : firstLeaf(item);
@@ -2477,6 +2478,7 @@ function startKey(start: PageStart): string {
     start.item,
     start.leaf ?? null,
     start.offset ?? null,
+    start.view ?? null,
     start.row ?? null,
     start.shift ?? null,
     start.exact ?? null,

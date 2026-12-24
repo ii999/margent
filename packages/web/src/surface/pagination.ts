@@ -8,12 +8,22 @@
  * when no atomic box, such as a control or an image, spans it, and valid when it is clean and
  * keeps the break rules: a divided leaf keeps at least two lines on each side, and the content
  * above a cut does not end with a heading.
+ *
+ * An open comparison shows the original and the rewrite of a block side by side. A cut through it
+ * lies in a gap that the lines of both texts share.
+ *
+ * A generated view is an atomic box that lies between the lines of a note as a block of its own,
+ * so a page can also end above it, and below it where the note goes on.
  */
 
-/** A line of text of one leaf block, in the coordinates of the measured run of items. */
-export interface LineGeometry {
+/** A vertical extent, in the coordinates of the measured run of items. */
+export interface Extent {
   readonly top: number;
   readonly bottom: number;
+}
+
+/** A line of text of one leaf block. */
+export interface LineGeometry extends Extent {
   /** The leaf block the line belongs to. */
   readonly leaf: string;
   readonly heading: boolean;
@@ -22,15 +32,24 @@ export interface LineGeometry {
   readonly count: number;
 }
 
-export interface ItemGeometry {
-  readonly top: number;
-  readonly bottom: number;
+/** An open comparison of a rewritten block with its original. */
+export interface ComparisonGeometry extends Extent {
+  /** The lines or table rows of each text, top to bottom. A comparison in a view has none. */
+  readonly texts: readonly (readonly Extent[])[];
+  /** The positions after the comparison's top at which its next part begins. */
+  readonly parts: readonly number[];
+}
+
+export interface ItemGeometry extends Extent {
   /** The lines of running text in the item, top to bottom. Lines inside tables are left out. */
   readonly lines: readonly LineGeometry[];
   /** The tops of the rows of the item's tables after their first row. */
   readonly rows: readonly number[];
   /** Boxes that no cut may cross. */
-  readonly atoms: readonly { readonly top: number; readonly bottom: number }[];
+  readonly atoms: readonly Extent[];
+  readonly comparisons: readonly ComparisonGeometry[];
+  /** The generated views in the item, top to bottom. Each one is also an atomic box. */
+  readonly views: readonly Extent[];
 }
 
 export interface Cut {
@@ -50,13 +69,88 @@ export interface PageEnd {
 const MIN_LINES = 2;
 /** Distances below this many pixels count as equal, for the rounding of layout units. */
 const EPSILON = 0.5;
+/**
+ * The part of a line's box that a cut beside it may cross. The box reaches past the glyphs, and
+ * the boxes of two typefaces on one line differ slightly.
+ */
+const LINE_SLACK = 0.15;
+
+/** The cuts through a comparison and at its edges. `clean` judges a cut against atomic boxes. */
+function comparisonCuts(
+  comparison: ComparisonGeometry,
+  item: ItemGeometry,
+  headingAbove: boolean,
+  clean: (y: number) => boolean,
+): Cut[] {
+  const { top, bottom, texts, parts } = comparison;
+  const result: Cut[] = [{ y: top, clean: clean(top), valid: clean(top) && !headingAbove }];
+  for (const y of parts) result.push({ y, clean: clean(y), valid: clean(y) });
+  for (const text of texts) {
+    for (let index = 1; index < text.length; index += 1) {
+      const above = text[index - 1];
+      const below = text[index];
+      if (above === undefined || below === undefined) continue;
+      const middle = (above.bottom + below.top) / 2;
+      const sides = texts.map((lines) => {
+        const split = lines.findIndex((line) => (line.top + line.bottom) / 2 > middle);
+        return split === -1 ? lines.length : split;
+      });
+      // The gap that every text has here.
+      const start = Math.max(...texts.map((lines, i) => lines[(sides[i] ?? 0) - 1]?.bottom ?? top));
+      const end = Math.min(...texts.map((lines, i) => lines[sides[i] ?? 0]?.top ?? bottom));
+      const y = (start + end) / 2;
+      const crossed = texts.some((lines) =>
+        lines.some((line) => {
+          const slack = (line.bottom - line.top) * LINE_SLACK + EPSILON;
+          return line.top + slack < y && line.bottom - slack > y;
+        }),
+      );
+      if (crossed) continue;
+      const free = clean(y);
+      const rules = texts.every((lines, i) => {
+        const split = sides[i] ?? 0;
+        const rest = lines.length - split;
+        return split === 0 || rest === 0 || (split >= MIN_LINES && rest >= MIN_LINES);
+      });
+      result.push({ y, clean: free, valid: free && rules });
+    }
+  }
+  // The end of a top-level block is the top of the next item.
+  if (item.lines.some((line) => line.top >= bottom - EPSILON))
+    result.push({ y: bottom, clean: clean(bottom), valid: clean(bottom) });
+  return result;
+}
+
+/** The cuts above and below the views of an item, except at the item's own edges. */
+function viewCuts(item: ItemGeometry, clean: (y: number) => boolean): Cut[] {
+  const result: Cut[] = [];
+  for (const [index, view] of item.views.entries()) {
+    const start = item.views[index - 1]?.bottom ?? item.top;
+    const end = item.views[index + 1]?.top ?? item.bottom;
+    const above = item.lines.filter(
+      (line) => line.top >= start - EPSILON && line.bottom <= view.top + EPSILON,
+    );
+    if (index > 0 || above.length > 0) {
+      const free = clean(view.top);
+      result.push({ y: view.top, clean: free, valid: free && above.at(-1)?.heading !== true });
+    }
+    // The controls of a note that ends with a view stay with it.
+    if (item.lines.some((line) => line.top >= view.bottom - EPSILON && line.top < end)) {
+      const free = clean(view.bottom);
+      result.push({ y: view.bottom, clean: free, valid: free });
+    }
+  }
+  return result;
+}
 
 /** Every cut of a run of items, ordered by position. */
 export function cuts(items: readonly ItemGeometry[]): Cut[] {
   const result: Cut[] = [];
   const atoms = items.flatMap((item) => item.atoms);
-  const clean = (y: number): boolean =>
-    atoms.every((atom) => atom.bottom <= y + EPSILON || atom.top >= y - EPSILON);
+  const comparisons = items.flatMap((item) => item.comparisons);
+  const outside = (boxes: readonly Extent[], y: number): boolean =>
+    boxes.every((box) => box.bottom <= y + EPSILON || box.top >= y - EPSILON);
+  const clean = (y: number): boolean => outside(atoms, y) && outside(comparisons, y);
   let lastLine: LineGeometry | undefined;
   for (const [index, item] of items.entries()) {
     if (index > 0) {
@@ -81,6 +175,14 @@ export function cuts(items: readonly ItemGeometry[]): Cut[] {
       const free = clean(row);
       result.push({ y: row, clean: free, valid: free && above?.heading !== true });
     }
+    for (const comparison of item.comparisons) {
+      const above =
+        lines.filter((line) => line.bottom <= comparison.top + EPSILON).at(-1) ?? lastLine;
+      result.push(
+        ...comparisonCuts(comparison, item, above?.heading === true, (y) => outside(atoms, y)),
+      );
+    }
+    result.push(...viewCuts(item, clean));
     lastLine = lines.at(-1) ?? lastLine;
   }
   return result.sort((a, b) => a.y - b.y);
