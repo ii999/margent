@@ -110,6 +110,21 @@ export function App() {
 
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (shell.usesWindowsChrome && event.ctrlKey && !event.shiftKey && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === "n" || key === "w" || key === "q") {
+          event.preventDefault();
+          if (!event.repeat)
+            shell.windowsCommand(key === "n" ? "newWindow" : key === "w" ? "closeWindow" : "quit");
+          return;
+        }
+        if (key === "," && !document.querySelector('[aria-modal="true"], dialog:modal')) {
+          event.preventDefault();
+          if (!event.repeat) margent.dispatchAction({ type: "openLibrarySettings" });
+          return;
+        }
+      }
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&

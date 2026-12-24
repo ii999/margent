@@ -21,10 +21,11 @@ internal sealed class ServiceProcess : IAsyncDisposable
     private bool _watchingNetwork;
     private Timer? _networkPoll;
 
-    private ServiceProcess(Process process, string secret)
+    private ServiceProcess(Process process, string secret, ModelCredentialsStore credentials)
     {
         _process = process;
         Secret = secret;
+        Login = new SubscriptionLogin(credentials, message => SendAsync(message, CancellationToken.None));
         _stdout = ReadEventsAsync();
         _stderr = ReadDiagnosticsAsync();
     }
@@ -33,13 +34,14 @@ internal sealed class ServiceProcess : IAsyncDisposable
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string Secret { get; }
+    public SubscriptionLogin Login { get; }
     public Uri Origin { get; private set; } = null!;
     public IReadOnlyList<OfferedProvider> OfferedProviders { get; private set; } = [];
     public int Id => _process.Id;
 
     public static async Task<ServiceProcess> StartAsync(
         string dataFolder,
-        object initialCredentialsHandover,
+        ModelCredentialsStore credentials,
         CancellationToken stopping)
     {
         var runtime = Path.Combine(AppContext.BaseDirectory, "runtime");
@@ -74,11 +76,14 @@ internal sealed class ServiceProcess : IAsyncDisposable
             }
         }
         startInfo.Environment["PATH"] = string.Join(Path.PathSeparator, runtime, Environment.SystemDirectory);
+        // Used only to locate installed language tools. The service and supervisor retain
+        // their private search paths, and the listing never inherits either variable.
+        startInfo.Environment["MARGENT_TOOL_PATH"] = Environment.GetEnvironmentVariable("PATH") ?? "";
 
         stopping.ThrowIfCancellationRequested();
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Margent could not start its service.");
-        var child = new ServiceProcess(process, secret);
+        var child = new ServiceProcess(process, secret, credentials);
         try
         {
             var version = typeof(ServiceProcess).Assembly
@@ -86,11 +91,16 @@ internal sealed class ServiceProcess : IAsyncDisposable
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             deadline.CancelAfter(StartupTimeout);
             var token = deadline.Token;
-            await child.SendAsync(new { secret, webRoot, dataFolder, version, mobileKeychain = true, stableIPv6 = AvailableIPv6() }, token);
+            await child.SendAsync(new
+            {
+                secret, webRoot, dataFolder, version, mobileKeychain = true,
+                subscriptionDevice = credentials.SubscriptionDevice, stableIPv6 = AvailableIPv6(),
+            }, token);
             var (port, providers) = await child.Listening.Task.WaitAsync(token);
             child.Origin = new Uri($"http://127.0.0.1:{port}/");
             child.OfferedProviders = providers;
-            await child.SendCredentialsAsync(initialCredentialsHandover, token);
+            child.Login.Connect(providers);
+            await child.SendCredentialsAsync(credentials.BuildServiceHandover(), token);
             child.WatchNetwork();
             return child;
         }
@@ -117,6 +127,7 @@ internal sealed class ServiceProcess : IAsyncDisposable
         try
         {
             await SendAsync(handover, token);
+            Login.CredentialsChanged();
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
         {
@@ -203,6 +214,12 @@ internal sealed class ServiceProcess : IAsyncDisposable
             {
                 using var parsed = JsonDocument.Parse(line);
                 var message = parsed.RootElement;
+                if (message.GetProperty("event").GetString() == "subscription")
+                {
+                    if (message.Deserialize<SubscriptionEvent>(PipeJson) is { } subscription)
+                        await Login.ReceiveAsync(subscription);
+                    continue;
+                }
                 if (message.GetProperty("event").GetString() == "mobileIdentityRequested")
                 {
                     var id = message.GetProperty("id").GetString();
@@ -244,6 +261,7 @@ internal sealed class ServiceProcess : IAsyncDisposable
         }
         finally
         {
+            Login.Disconnect();
             await _publication.StopAsync();
         }
     }
@@ -269,6 +287,7 @@ internal sealed class ServiceProcess : IAsyncDisposable
         if (_networkPoll is not null) await _networkPoll.DisposeAsync();
         try
         {
+            if (!_process.HasExited) await Login.DrainAsync();
             try
             {
                 _process.StandardInput.Close();

@@ -2,6 +2,9 @@
 AppId={{5DC77662-184E-459C-B22D-9F17FF06D33C}
 AppName=Margent
 AppVersion={#AppVersion}
+SetupIconFile=..\Assets\Margent.ico
+VersionInfoVersion={#AppVersion}
+VersionInfoDescription=Margent for Windows
 DefaultDirName={localappdata}\Programs\Margent
 DefaultGroupName=Margent
 DisableProgramGroupPage=yes

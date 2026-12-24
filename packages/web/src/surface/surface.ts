@@ -834,7 +834,22 @@ export class DocumentSurface {
       const display = source && this.#displayPosition(source);
       start = display === undefined ? this.#firstStart(pages) : this.#startFor(pages, display);
     }
-    this.#layoutPage(pages, pages.forward(start), "refill");
+    const refilled = pages.forward(start);
+    // A streaming answer can start the next page under a temporary operation ID.
+    // Transfer the return position to its committed block. Back navigation still
+    // verifies that the saved page ends at the new start before using it.
+    if (previous && previous.start.item !== refilled.start.item) {
+      const oldKey = startKey(previous.start);
+      const back = this.#previousPages.get(oldKey);
+      if (back && committed !== undefined) {
+        this.#previousPages.delete(oldKey);
+        this.#previousPages.set(startKey(refilled.start), back);
+        const backKey = startKey(back);
+        const end = this.#nextPages.get(backKey);
+        if (end && startKey(end) === oldKey) this.#nextPages.set(backKey, refilled.start);
+      }
+    }
+    this.#layoutPage(pages, refilled, "refill");
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     for (const element of pages.shown) {
       const key = itemKey(element);
@@ -1778,9 +1793,15 @@ export class DocumentSurface {
     child.style.contentVisibility = "visible";
     if (resize) {
       const height = child.getBoundingClientRect().height;
+      // The activity may mount or expand while its height is still animating. Keep its
+      // controls inside the space already reserved above the next paragraph for these frames.
+      const clip = child.classList.contains("inserted-block") ? { overflow: "clip" } : {};
       this.#animations.push(
         child.animate(
-          [{ height: `${String(previous?.height ?? 0)}px` }, { height: `${String(height)}px` }],
+          [
+            { ...clip, height: `${String(previous?.height ?? 0)}px` },
+            { ...clip, height: `${String(height)}px` },
+          ],
           { duration, easing },
         ),
       );

@@ -2,13 +2,13 @@
 
 Margent is a reading application that adapts an e-book, web page or document to what the reader wants to understand. The agent inserts explanations next to difficult passages, rewrites paragraphs, collapses sections that do not matter to the reader, and applies reader-specified rules across the whole text. The source text is never modified: every change is a reversible patch on top of it, and the reader can always see who wrote each statement.
 
-The product consists of a desktop application, which holds the library and runs the agent, and mobile applications that connect to it. macOS and iOS are the first platforms.
+The [macOS](apps/macos/README.md) and [Windows](docs/windows-development.md) desktop applications hold the library and run the agent. The iOS and Android applications connect to the computer.
 
 Pair a phone once and enable [automatic LAN discovery](docs/mobile-pairing-protocol.md#automatic-lan-discovery) to reconnect after changing Wi-Fi. You can also use a fixed local IP or configure an [HTTPS domain](docs/mobile-pairing-protocol.md#https-domain-setup) for local or remote access.
 
 On iOS and Android, Margent automatically saves books you open and the five most recent additions to the library. You can reopen saved books, follow links inside them, search their text and change the appearance while the computer is unavailable. The phone syncs reading positions and restores the connected tools when the computer returns. [Offline reading](docs/mobile-pairing-protocol.md#offline-reading) describes what stays on the device.
 
-On macOS, open **Settings › Models & Credentials** and [sign in to a subscription](apps/macos/README.md#subscription-sign-in) or add an API key. Choose a provider and model together. The picker distinguishes ChatGPT from OpenAI Codex even when both offer the same model. Review any usage warning before connecting a provider.
+On the computer, open **Settings › Models & Credentials** and sign in to a subscription or add an API key. Choose a provider and model together. The picker distinguishes ChatGPT from OpenAI Codex even when both offer the same model. Review any usage warning before connecting a provider. See [macOS sign-in](apps/macos/README.md#subscription-sign-in) and [Windows accounts](docs/windows-development.md#models-and-accounts) for details.
 
 To use [live voice](docs/interaction-patterns.md#voice-interaction), set up an OpenAI or Google API key with voice access and select a reading model in **Model Providers** on the computer. In **Settings**, choose **GPT-Live 1.2** or **Gemini Live 1** and decide whether to hear replies. Open a book and choose **Live voice**. After the first microphone authorization, this action starts a call with your saved preferences. You can keep talking while the reading agent searches, explains or annotates the book. The selected provider processes the audio. Model charges may apply even during silence.
 
@@ -29,12 +29,12 @@ The repository is a pnpm workspace. [Implementation plan](docs/implementation-pl
 | [packages/protocol](packages/protocol) | The schemas of the service interface. It performs no I/O. |
 | [packages/service](packages/service) | The Node.js service that holds the library and runs the agent. |
 | [packages/web](packages/web) | The web core that every client hosts. |
-| [apps/](apps) | The native shells, built with Xcode. |
+| [apps/](apps) | The native shells for macOS, Windows, iOS and Android. |
 | [prototypes/](prototypes) | Programs that test technical questions the design depends on. Each one has a README that states the question and how to run it. |
 
 ## Requirements
 
-The service is a TypeScript program for Node.js 22.19 or newer, and the project uses pnpm as its package manager. `package.json` records both. The macOS shell needs Xcode.
+The service is a TypeScript program for Node.js 22.19 or newer, and the project uses pnpm as its package manager. `package.json` records both. The macOS shell needs Xcode. The [Windows build](docs/windows-development.md#building-the-desktop-preview) uses .NET 10, WinUI 3, WebView2 and the Visual Studio C++ tools.
 
 ## Commands
 

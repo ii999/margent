@@ -10,6 +10,8 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  FilePlusIcon,
+  FolderOpenIcon,
   FolderPlusIcon,
   MinusIcon,
   PlusIcon,
@@ -67,10 +69,48 @@ const LANGUAGE_NAMES: Readonly<Record<Language, string>> = {
 };
 
 function defaultTab(): SettingsTab {
+  if (shell.usesWindowsChrome) return "general";
   return window.location.hash.startsWith("#/read/") ? "safety" : "general";
 }
 
 type ClientSettings = Settings | MobileSettings;
+
+function WindowsLibraryLocation({ path }: { path: string }) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "opening" | "failed">("idle");
+  return (
+    <div className="settings-row flex-wrap">
+      <div className="grid min-w-40 flex-1 gap-1">
+        <span className="text-[13px] font-medium text-ink">{t("settings.library")}</span>
+        <p className="m-0 font-mono text-xs break-all text-ink2 select-text">{path}</p>
+        {state === "failed" && (
+          <p role="alert" className="m-0 text-xs text-warn">
+            {t("settings.revealLibraryFailed")}
+          </p>
+        )}
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={state === "opening"}
+        onClick={() => {
+          setState("opening");
+          void shell.revealLibrary().then(
+            (opened) => {
+              setState(opened ? "idle" : "failed");
+            },
+            () => {
+              setState("failed");
+            },
+          );
+        }}
+      >
+        <FolderOpenIcon aria-hidden="true" />
+        {t("settings.revealLibrary")}
+      </Button>
+    </div>
+  );
+}
 
 export function SettingsDialog({
   app,
@@ -199,10 +239,10 @@ export function SettingsDialog({
     const gate = change(current.gate);
     saveSetting({ ...current, gate }, () => call("setGate", {}, gate));
   };
-  const addFolders = async (): Promise<void> => {
-    const paths = await shell.chooseFolder();
+  const addWriting = async (kind: "files" | "folders"): Promise<void> => {
+    const paths = kind === "files" ? await shell.chooseFiles() : await shell.chooseFolder();
     if (paths.length > 0) {
-      changeOwnWriting((current) => [...current, ...paths]);
+      changeOwnWriting((current) => [...new Set([...current, ...paths])]);
     }
   };
   const addTyped = (event: SyntheticEvent): void => {
@@ -289,7 +329,10 @@ export function SettingsDialog({
                   value={tab}
                   onValueChange={setTab}
                   options={tabs.map((value) => {
-                    const label = t(`settings.tab.${value}`);
+                    const label =
+                      windows && value === "models"
+                        ? t("settings.tab.windowsModels")
+                        : t(`settings.tab.${value}`);
                     return { value, label, selectLabel: label };
                   })}
                 />
@@ -660,23 +703,17 @@ export function SettingsDialog({
                       ]}
                     />
                   </div>
-                  {settings && "library" in settings && (
-                    <div className="settings-row">
-                      {windows && (
-                        <span className="text-[13px] font-medium text-ink">
-                          {t("settings.library")}
-                        </span>
-                      )}
-                      <p
-                        className={cn(
-                          "m-0 font-mono text-xs break-all text-ink2",
-                          windows && "text-right",
-                        )}
-                      >
-                        {settings.library}
-                      </p>
-                    </div>
-                  )}
+                  {settings &&
+                    "library" in settings &&
+                    (windows ? (
+                      <WindowsLibraryLocation path={settings.library} />
+                    ) : (
+                      <div className="settings-row">
+                        <p className="m-0 font-mono text-xs break-all text-ink2">
+                          {settings.library}
+                        </p>
+                      </div>
+                    ))}
                 </div>
               </section>
             </>
@@ -885,12 +922,23 @@ export function SettingsDialog({
                       ))}
                     </div>
                     {shell.canChooseFiles ? (
-                      <div>
+                      <div className="flex flex-wrap gap-2">
+                        {windows && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="rounded-full"
+                            onClick={() => void addWriting("files")}
+                          >
+                            <FilePlusIcon className="size-3.5" />
+                            {actionLabel(t("settings.ownWriting.addFile"), windows)}
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
                           className="rounded-full"
-                          onClick={() => void addFolders()}
+                          onClick={() => void addWriting("folders")}
                         >
                           <FolderPlusIcon className="size-3.5" />
                           {actionLabel(t("settings.ownWriting.add"), windows)}

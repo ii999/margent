@@ -9,7 +9,7 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid x:Name="Root" Background="{StaticResource MargentPaperBrush}"
+    <Grid x:Name="Root" Background="{StaticResource MargentPaperBrush}" KeyboardAcceleratorPlacementMode="Hidden"
           SizeChanged="WindowSizeChanged" KeyDown="RootKeyDown">
         <Grid.Resources>
             <ResourceDictionary>
@@ -78,6 +78,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="ContentsPaneTitle" Text="Contents"
                                        FontSize="15" FontWeight="SemiBold"
@@ -87,7 +88,12 @@
                             <TextBlock x:Name="ChapterCountText" Grid.Column="1" FontSize="12"
                                        VerticalAlignment="Center" Visibility="Collapsed"
                                        Foreground="{StaticResource MargentSecondaryInkBrush}" />
-                            <Button x:Name="CloseContentsButton" Grid.Column="2"
+                            <Button x:Name="ToggleFoldersButton" Grid.Column="2" Click="ToggleFolders"
+                                    Style="{StaticResource MargentToolbarIconButtonStyle}"
+                                    Visibility="Collapsed">
+                                <FontIcon x:Name="ToggleFoldersIcon" FontSize="14" />
+                            </Button>
+                            <Button x:Name="CloseContentsButton" Grid.Column="3"
                                     Click="CloseContentsPane"
                                     Width="32" Height="32" Padding="0" CornerRadius="6"
                                     Background="Transparent" BorderThickness="0"
@@ -103,7 +109,7 @@
                                    Foreground="{StaticResource MargentSecondaryInkBrush}"
                                    AutomationProperties.LiveSetting="Polite" TextAlignment="Center" />
                         <ListView x:Name="Outline" Grid.Row="2" SelectionMode="Single"
-                                  IsItemClickEnabled="True" ItemClick="OpenOutlineEntry"
+                                  IsItemClickEnabled="True" ItemClick="OpenOutlineEntry" KeyDown="OutlineKeyDown"
                                   Padding="0,0,8,0"
                                   Foreground="{StaticResource MargentInkBrush}"
                                   ItemContainerStyle="{StaticResource MargentOutlineItemContainerStyle}"
@@ -113,19 +119,27 @@
                             </ListView.ItemContainerTransitions>
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="local:OutlineEntry">
-                                    <StackPanel Margin="{x:Bind Indent}" Padding="2,5" Spacing="1">
-                                        <TextBlock Text="{x:Bind Title}"
-                                                   FontSize="{x:Bind FontSize}"
-                                                   FontWeight="{x:Bind TitleWeight}"
-                                                   Opacity="{x:Bind TitleOpacity}"
-                                                   TextWrapping="Wrap" MaxLines="2"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind Detail}"
-                                                   Visibility="{x:Bind DetailVisibility}"
-                                                   FontSize="11.5"
+                                    <Grid Margin="{x:Bind Indent}" Padding="2,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Visibility="{x:Bind IconVisibility}" Glyph="{x:Bind Icon}"
+                                                  Width="16" Margin="0,0,7,0" FontSize="12" />
+                                        <StackPanel Grid.Column="1" Spacing="1">
+                                            <TextBlock Text="{x:Bind Title}" FontSize="{x:Bind FontSize}"
+                                                       FontWeight="{x:Bind TitleWeight}" Opacity="{x:Bind TitleOpacity}"
+                                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}"
+                                                       FontSize="11.5" Foreground="{StaticResource MargentSecondaryInkBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{x:Bind CountText}" Visibility="{x:Bind CountVisibility}"
+                                                   Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12"
                                                    Foreground="{StaticResource MargentSecondaryInkBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                    </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>

@@ -14,6 +14,8 @@ declare global {
   interface Window {
     testWindowsChrome?: WindowsSnapshot;
     testWindowsCredentialCalls?: (string | null)[];
+    testWindowCommands?: string[];
+    testReveals?: unknown[];
   }
 }
 
@@ -61,6 +63,7 @@ test("Windows native library and reader receive snapshots and drive the shared r
   await page.goto("/#/");
   await expect.poll(snapshot).toMatchObject({
     screen: "library",
+    showSetup: true,
     emptyLibrary: false,
     size: "medium",
     rows: [{ id: sourceId, coverColor: expect.stringMatching(/^#[\da-f]{6}$/iu) }],
@@ -256,6 +259,10 @@ test("Windows native library and reader receive snapshots and drive the shared r
   await expect.poll(snapshot).toMatchObject({ overlayOpen: true });
   const readerSettings = page.getByRole("dialog", { name: "Settings" });
   await expect(readerSettings).toBeVisible();
+  await expect(readerSettings.getByRole("tab", { name: "General" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   const geometryCheck = await readerSettings.evaluate((dialog) => {
     const panel = dialog.querySelector<HTMLElement>('[role="tabpanel"]');
     const title = dialog.querySelector<HTMLElement>(".margent-dialog-title");
@@ -433,4 +440,236 @@ test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while drag
   expect(selectBorders.bottomColor).toBe(selectBorders.topColor);
   await page.keyboard.press("Escape");
   await expect(firstSelect).toHaveAttribute("data-state", "closed");
+});
+
+test("the Windows pager leaves both columns readable when the tools come and go", async ({
+  context,
+  page,
+}) => {
+  await library(context, [], {
+    kind: "epub",
+    chapter: {
+      id: "one",
+      title: "First chapter",
+      blocks: Array.from({ length: 12 }, (_, n) => ({
+        type: "paragraph",
+        id: "text-" + String(n),
+        content: [
+          { type: "text", text: "The compiler infers a lifetime for the reference. ".repeat(10) },
+        ],
+      })),
+    },
+  });
+  await page.setViewportSize({ width: 710, height: 550 });
+  await page.addInitScript(() => {
+    window.__margentWindows = {
+      postMessage(message) {
+        if (message.command === "updateWindowsChrome") window.testWindowsChrome = message.state;
+        return Promise.resolve(
+          message.command === "getPreferences" ? { view: "pages", twoPage: false } : null,
+        );
+      },
+    };
+  });
+  await page.goto("/#/read/" + sourceId);
+  const snapshot = () => page.evaluate(() => window.testWindowsChrome);
+  const article = page.locator(".reader-page .doc").first();
+  const margin = () =>
+    article.evaluate((doc) => {
+      const height = parseFloat(getComputedStyle(doc).getPropertyValue("--page-height"));
+      return window.innerHeight - doc.getBoundingClientRect().top - height;
+    });
+  await expect
+    .poll(snapshot)
+    .toMatchObject({ ready: true, view: "pages", page: { canTurnForward: true } });
+  await expect.poll(margin).toBeGreaterThanOrEqual(52);
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleSpread" }));
+  await expect(article).toHaveAttribute("data-spread", "");
+  await expect.poll(margin).toBeGreaterThanOrEqual(52);
+  await showReaderTools(page);
+  await expect(page.locator(".paper-canvas")).toHaveAttribute("data-native-pagination", "true");
+  const before = await snapshot();
+  const reserved = await margin();
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleReaderTools" }));
+  await expect(page.locator(".paper-canvas")).not.toHaveAttribute("data-native-pagination", "true");
+  expect(await margin()).toBe(reserved);
+  if (before?.screen !== "reader") throw new Error("Missing Windows reader snapshot");
+  await expect.poll(snapshot).toMatchObject({ page: before.page });
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "turnPage", direction: 1 }));
+  await expect.poll(snapshot).toMatchObject({ page: { canTurnBack: true } });
+  await expect.poll(margin).toBeGreaterThanOrEqual(52);
+});
+
+test("Windows forwards window commands once and supports direct access to provider and phone settings", async ({
+  context,
+  page,
+}) => {
+  const id = "gemini-4-carbon";
+  const providers = [
+    { id: "google", name: "Google", agreed: true, hasCredential: true },
+    { id: "plan-google", name: "Google AI", subscription: true, agreed: true, hasCredential: true },
+    { id: "plan-openai", name: "ChatGPT", subscription: true, agreed: false, hasCredential: false },
+  ];
+  await library(context, [], {
+    agent: {
+      providers,
+      model: { provider: "plan-google", id },
+      chosen: { provider: "plan-openai", id: "gpt-6.2-sol" },
+      models: providers
+        .slice(0, 2)
+        .map((p) => ({ provider: p.id, id, name: "Gemini 4 Carbon", contextWindow: 128000 })),
+      refusedEndpoints: [],
+    },
+  });
+  await page.setViewportSize({ width: 680, height: 520 });
+  await page.addInitScript(() => {
+    window.testWindowCommands = [];
+    window.testReveals = [];
+    window.testWindowsCredentialCalls = [];
+    window.__margentWindows = {
+      postMessage(message) {
+        if (message.command === "updateWindowsChrome") window.testWindowsChrome = message.state;
+        if (message.command === "windowCommand") window.testWindowCommands?.push(message.action);
+        if (message.command === "revealLibrary")
+          return Promise.resolve(window.testReveals?.push(message) === 2);
+        if (message.command === "openCredentials")
+          window.testWindowsCredentialCalls?.push(message.provider ?? null);
+        return Promise.resolve(null);
+      },
+    };
+  });
+  await page.goto("/#/");
+  await expect
+    .poll(() => page.evaluate(() => window.testWindowsChrome))
+    .toMatchObject({ screen: "library", showSetup: false });
+  await page.keyboard.down("Control");
+  for (const key of ["n", "w", "q"]) {
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+  }
+  await page.keyboard.up("Control");
+  expect(await page.evaluate(() => window.testWindowCommands)).toEqual([
+    "newWindow",
+    "closeWindow",
+    "quit",
+  ]);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const reveal = settings.getByRole("button", { name: "Show in File Explorer" });
+  await reveal.click();
+  await expect(settings.getByRole("alert")).toContainText("library folder");
+  await reveal.click();
+  await expect(settings.getByRole("alert")).not.toBeVisible();
+  expect(await page.evaluate(() => window.testReveals)).toEqual([
+    { command: "revealLibrary" },
+    { command: "revealLibrary" },
+  ]);
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "dismissLibraryPane" }));
+  await expect(settings).not.toBeVisible();
+  await page.evaluate(() =>
+    window.margent?.dispatchAction({ type: "openLibrarySettings", section: "models" }),
+  );
+  await expect(settings.getByRole("tab", { name: "Models & Credentials" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const picker = settings.getByRole("combobox", { name: "Model", exact: true });
+  await expect(picker).toContainText("Google AI (subscription) · Gemini 4 Carbon");
+  await expect(settings.getByText(/chosen model .* is unavailable/u)).toBeVisible();
+  const cards = settings
+    .locator("li.settings-row")
+    .filter({ hasText: /Google AI|ChatGPT|Google/u });
+  await expect(cards).toHaveCount(3);
+  await expect(cards.first()).toContainText("Google AI");
+  await page.evaluate(() => window.margent?.subscriptionWarningsChanged(["plan-google", "google"]));
+  await expect(cards.first()).toContainText("Sign-in required");
+  await expect(cards.last()).toContainText("API key added");
+  await page.evaluate(() => window.margent?.subscriptionWarningsChanged([]));
+  await expect(cards.first()).toContainText("Signed in");
+  expect(
+    await cards.evaluateAll((elements) =>
+      elements.every(
+        (row) => row.scrollHeight <= row.clientHeight + 1 && row.scrollWidth <= row.clientWidth + 1,
+      ),
+    ),
+  ).toBe(true);
+  await settings.getByRole("button", { name: "Sign in again", exact: true }).click();
+  await settings.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(await page.evaluate(() => window.testWindowsCredentialCalls)).toEqual([
+    "plan-google",
+    "plan-openai",
+  ]);
+  await page.evaluate(() => window.margent?.dispatchAction({ type: "dismissLibraryPane" }));
+  await expect(settings).not.toBeVisible();
+  await page.evaluate(() =>
+    window.margent?.dispatchAction({ type: "openLibrarySettings", section: "phones" }),
+  );
+  await expect(settings.getByRole("tab", { name: "Mobile" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+test("Windows can mark individual writing files and multiple folders without duplicating paths", async ({
+  page,
+  context,
+}) => {
+  await library(context);
+  await page.addInitScript(() => {
+    let cancel = true;
+    window.__margentWindows = {
+      postMessage(message) {
+        if (message.command === "updateWindowsChrome") window.testWindowsChrome = message.state;
+        if (message.command === "chooseFiles") {
+          if (cancel) {
+            cancel = false;
+            return Promise.resolve([]);
+          }
+          return Promise.resolve(["C:\\Drafts\\我的文章.md", "C:\\Drafts\\two.txt"]);
+        }
+        if (message.command === "chooseFolder")
+          return Promise.resolve(["C:\\Books\\My writing", "C:\\Notes"]);
+        return Promise.resolve(null);
+      },
+    };
+  });
+  await page.goto("/#/");
+  await page.waitForFunction(() => window.testWindowsChrome?.screen === "library");
+  const open = () =>
+    page.evaluate(() =>
+      window.margent?.dispatchAction({ type: "openLibrarySettings", section: "safety" }),
+    );
+  await open();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const files = settings.getByRole("button", { name: "Add files" });
+  const folders = settings.getByRole("button", { name: "Add a folder" });
+  const remove = (path: string) =>
+    settings.getByRole("button", { name: "Remove " + path, exact: true });
+  await files.click();
+  await expect(settings.getByText("No files or folders are marked.")).toBeVisible();
+  await files.click();
+  await files.click();
+  await folders.click();
+  await expect(remove("C:\\Drafts\\我的文章.md")).toHaveCount(1);
+  await expect(remove("C:\\Books\\My writing")).toHaveCount(1);
+  await expect(remove("C:\\Notes")).toHaveCount(1);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/settings/own-writing") &&
+      response.request().method() === "PUT" &&
+      !(response.request().postData() ?? "").includes("two.txt"),
+  );
+  await remove("C:\\Drafts\\two.txt").click();
+  await saved;
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).not.toBeVisible();
+  await open();
+  await expect(remove("C:\\Drafts\\我的文章.md")).toBeVisible();
+  await expect(remove("C:\\Notes")).toBeVisible();
+  await expect(remove("C:\\Drafts\\two.txt")).toHaveCount(0);
 });

@@ -145,6 +145,7 @@ export type ChromeState =
 
 export interface WindowsLibraryState {
   readonly screen: "library";
+  readonly showSetup: boolean;
   readonly showWebDialog: boolean;
   readonly settingsOpen: boolean;
   readonly filter: LibraryFilter;
@@ -207,7 +208,7 @@ export type IOSChromeState = IOSLibraryState | IOSReaderState;
 
 export type ComputerSettingsSection = Extract<
   SettingsTab,
-  "models" | "memory" | "safety" | "insights"
+  "phones" | "models" | "memory" | "safety" | "insights"
 >;
 
 export type IOSChromeMessage =
@@ -288,6 +289,7 @@ export interface PhoneSettingsReply {
 type Command =
   | { readonly command: "chooseFiles" }
   | { readonly command: "chooseFolder" }
+  | { readonly command: "revealLibrary" }
   | { readonly command: "readerReady" }
   | { readonly command: "getPreferences" }
   | { readonly command: "setPreferences"; readonly preferences: Preferences }
@@ -301,6 +303,7 @@ type Command =
       readonly state: WindowsLibraryState | WindowsReaderState;
     }
   | { readonly command: "toggleWindowsContents" }
+  | { readonly command: "windowCommand"; readonly action: "newWindow" | "closeWindow" | "quit" }
   | { readonly command: "windowsFullScreen"; readonly exitOnly: boolean }
   | {
       readonly command: "showContextMenu";
@@ -401,6 +404,13 @@ export const margent = {
   updateChanged: (update: unknown): void => {
     for (const listener of updateListeners) listener(updateOf(update));
   },
+  subscriptionWarningsChanged: (providers: unknown): void => {
+    if (!shell.usesWindowsChrome || !Array.isArray(providers)) return;
+    subscriptionWarnings = new Set(
+      providers.filter((id): id is string => typeof id === "string" && id.startsWith("plan-")),
+    );
+    for (const listener of subscriptionWarningListeners) listener();
+  },
   /** Called by the shell when a native toolbar item, popover, or menu invokes a web action. */
   dispatchAction: (action: unknown): void => {
     const parsed = parseAction(action);
@@ -430,6 +440,8 @@ export const margent = {
 
 const barsReservedListeners = new Set<() => void>();
 const updateListeners = new Set<(update: Update | null) => void>();
+let subscriptionWarnings = new Set<string>();
+const subscriptionWarningListeners = new Set<() => void>();
 
 export function isEditing(): boolean {
   const active = document.activeElement;
@@ -567,6 +579,10 @@ export const shell = {
     return paths(await handler()?.postMessage({ command: "chooseFolder" }));
   },
 
+  async revealLibrary(): Promise<boolean> {
+    return (await window.__margentWindows?.postMessage({ command: "revealLibrary" })) === true;
+  },
+
   async preferences(): Promise<Preferences> {
     const native = handler();
     if (native === undefined) {
@@ -620,6 +636,15 @@ export const shell = {
   /** Whether the shell has a window for model credentials. */
   get canOpenCredentials(): boolean {
     return handler() !== undefined;
+  },
+
+  subscriptionWarnings: (): ReadonlySet<string> => subscriptionWarnings,
+
+  onSubscriptionWarnings: (listener: () => void): (() => void) => {
+    subscriptionWarningListeners.add(listener);
+    return () => {
+      subscriptionWarningListeners.delete(listener);
+    };
   },
 
   /** Opens the shell's window for model credentials, with the form for `provider` when given. */
@@ -676,6 +701,10 @@ export const shell = {
 
   windowsFullScreen(exitOnly: boolean): void {
     void window.__margentWindows?.postMessage({ command: "windowsFullScreen", exitOnly });
+  },
+
+  windowsCommand(action: "newWindow" | "closeWindow" | "quit"): void {
+    void window.__margentWindows?.postMessage({ command: "windowCommand", action });
   },
 
   toggleWindowsContents(): void {
@@ -764,7 +793,7 @@ export const shell = {
 
   /** Whether the shell carries unsent measurement events from one page of the web core to the next. */
   get carriesMeasurements(): boolean {
-    return window.webkit?.messageHandlers?.margent !== undefined;
+    return handler() !== undefined;
   },
 
   /** The measurement events, as JSON, that the page before this one left unsent, or null. */
@@ -814,7 +843,8 @@ function parseAction(value: unknown): ShellAction | null {
     }
     case "openLibrarySettings": {
       const section = record["section"];
-      return section === "models" ||
+      return (section === "phones" && shell.usesWindowsChrome) ||
+        section === "models" ||
         section === "memory" ||
         section === "safety" ||
         section === "insights"

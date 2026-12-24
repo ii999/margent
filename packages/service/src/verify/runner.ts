@@ -51,7 +51,7 @@ export const COMPILE_LIMITS: StepLimits = { ...COMMON_LIMITS, timeMs: 30_000 };
 /** The limits of a program's run. */
 export const RUN_LIMITS: StepLimits = { ...COMMON_LIMITS, timeMs: 10_000 };
 
-export type StepLimit = "time" | "output" | "memory";
+export type StepLimit = "time" | "output" | "memory" | "writes";
 
 export type StepTermination =
   | { readonly kind: "exited"; readonly code: number }

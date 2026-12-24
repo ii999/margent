@@ -489,8 +489,16 @@ describe("the scheduler", () => {
     expect(agent.calls()).toBe(0);
   });
 
-  it("tries an item again after a provider failure, after the backoff delay", async () => {
+  it("tries an item again after a provider failure, after the backoff delay", async ({
+    onTestFinished,
+  }) => {
     await setUp({ retryDelays: [50, 50, 50, 50] });
+    // Concurrent compiler checks can take longer than the retry interval to finish file I/O.
+    // Advance the scheduler clock explicitly and check both sides of the boundary.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const paragraph = blocks("paragraph")[0] ?? "";
     const answered = model(() => ({ text: "A paraphrase." }));
     agent.script([
@@ -510,8 +518,11 @@ describe("the scheduler", () => {
         results: [expect.objectContaining({ blockId: paragraph, outcome: "failed" })],
       }),
     );
+    await vi.advanceTimersByTimeAsync(49);
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([]);
     // Nothing was cached for the failed call, so the retry applies it once the delay passed.
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await vi.advanceTimersByTimeAsync(1);
     await settle();
     expect(await modifiedBlocks(rule.id)).toEqual([paragraph]);
   });

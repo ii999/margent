@@ -172,7 +172,8 @@ export function Composer({
           autoFocus={focus}
           rows={1}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || !event.metaKey || event.nativeEvent.isComposing) return;
+            const modifier = shell.usesWindowsChrome ? event.ctrlKey : event.metaKey;
+            if (event.key !== "Enter" || !modifier || event.nativeEvent.isComposing) return;
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }}
@@ -189,8 +190,11 @@ export function Composer({
           type="submit"
           className="chat-send-button"
           aria-label={t("chat.send")}
-          title={shell.usesNativeChrome ? t("chat.send") + " (⌘↩)" : t("chat.send")}
-          aria-keyshortcuts="Meta+Enter"
+          title={
+            t("chat.send") +
+            (shell.usesWindowsChrome ? " (Ctrl+Enter)" : shell.usesNativeChrome ? " (⌘↩)" : "")
+          }
+          aria-keyshortcuts={shell.usesWindowsChrome ? "Control+Enter" : "Meta+Enter"}
           aria-busy={busy}
           disabled={disabled || busy || !text.trim()}
         >
