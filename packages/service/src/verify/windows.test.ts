@@ -299,7 +299,7 @@ describe.runIf(run)("isolated Windows code listings", () => {
         const valid = await verify(language, good);
         if (valid.state === "unverified" && valid.reason === "noToolchain")
           context.skip(logs.at(-1) ?? "Not installed");
-        expect(valid).toMatchObject({
+        expect(valid, valid.state === "failed" ? valid.diagnostic : undefined).toMatchObject({
           state: "verified",
           level: language === "sh" ? "syntax" : "run",
         });
