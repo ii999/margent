@@ -215,9 +215,16 @@ export function LiveVoice({
             {t(title)}
           </DialogTitle>
           <DialogDescription role={issue ? "alert" : undefined}>
-            {issue
-              ? t(issue, { provider: providerName })
-              : t("voice.privacy", { provider: providerName, model: voiceModelNames[model] })}
+            {issue ? (
+              t(issue, { provider: providerName })
+            ) : (
+              <>
+                <span className="block text-warn">{t("voice.cost")}</span>
+                <span className="mt-2 block">
+                  {t("voice.privacy", { provider: providerName, model: voiceModelNames[model] })}
+                </span>
+              </>
+            )}
           </DialogDescription>
           {!issue && selection && <Selection text={selection} onClear={onClear} />}
           <div className="flex flex-wrap items-center justify-end gap-2">

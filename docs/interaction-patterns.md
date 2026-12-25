@@ -142,9 +142,11 @@ Typing an instruction interrupts reading. Frequent operations therefore use dire
 
 ### Voice interaction
 
+Live voice is a beta feature and may cost more than you expect. The first-use dialog and the voice settings both say so before a call starts. The provider can charge for connected time even while the microphone is muted, and the reading agent's model use can add to the bill.
+
 Choose your voice model and set **Speak replies** in **Settings** under **Models & Credentials** on macOS or **Models & Privacy** elsewhere. The initial choice is GPT-Live 1.2 when OpenAI is configured and Gemini Live 1 when only Google is configured. Margent remembers both preferences across books and restarts on this device. On a phone or tablet, each paired computer has its own preferences.
 
-Show the reading tools and choose **Live voice**, or select a passage and choose **Ask about selection by voice**. The first time, check the provider and model, then choose **Start voice** to request microphone access. Once you grant access, either action starts a call directly. A brief message near the bottom of the page shows the connection status. When it says **Live voice is on**, you can speak. The message shrinks into the voice indicator in the lower-right margin. Opening a book or changing a setting leaves the microphone off.
+Show the reading tools and choose **Live voice (Beta)**, or select a passage and choose **Ask about selection by voice**. The first time, check the provider and model, then choose **Start voice** to request microphone access. Once you grant access, either action starts a call directly. A brief message near the bottom of the page shows the connection status. When it says **Live voice is on**, you can speak. The message shrinks into the voice indicator in the lower-right margin. Opening a book or changing a setting leaves the microphone off.
 
 GPT-Live 1.2 lets you speak while listening. Gemini Live 1 uses pauses to take turns and supports interruptions. Both keep listening while the reading agent works. Ask about a passage, follow up on the explanation or ask the agent to mark a sentence. In paginated view you can also ask to turn a page. A small indicator in the lower-right margin shows the current voice state. Its waveform responds to microphone input. A book indicates agent work, a speaker indicates playback, and a crossed-out microphone means input is muted.
 
@@ -152,7 +154,7 @@ Tap the indicator to see the current status and available controls. Tap outside 
 
 Interrupt a reply to stop hearing it. Use **Cancel reading task** to stop outstanding requests. An explicit correction can replace unfinished work. Changes that have already reached the page remain available to undo.
 
-Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. Connected time can still incur charges, including when muted. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.
+Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.
 
 If a credential or reading model becomes unavailable, Margent keeps your choice and explains what needs attention. Choose **Voice settings** to switch models or configure **Model Providers** on your computer. Live voice requires a connected desktop and the current document version. See [Voice](architecture.md#voice) for the audio paths, storage and tool behavior.
 

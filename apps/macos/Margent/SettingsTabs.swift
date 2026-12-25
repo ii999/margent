@@ -241,6 +241,9 @@ struct ModelsSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: Localized.string("settings.voice.cost"))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             if store.agent != nil && !available(voiceModel.provider) {
                 let name = voiceModel.provider == "openai" ? "OpenAI" : "Google"
                 Text(verbatim: Localized.string("settings.voice.missingKey", name))

@@ -56,6 +56,7 @@ function VoiceSettings({ app }: { app: AppContext }) {
         </div>
       </div>
       <p className="m-0 text-xs leading-relaxed text-ink2">{t(voiceModelDescriptions[model])}</p>
+      <p className="m-0 text-xs leading-relaxed text-ink">{t("voice.cost")}</p>
       {hasCredential === false && (
         <p className="m-0 text-xs leading-relaxed text-warn">
           {t("voice.missingKey", { provider: providerName })}

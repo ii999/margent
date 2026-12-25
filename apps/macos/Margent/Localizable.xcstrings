@@ -1487,13 +1487,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live voice"
+            "value": "Live voice (Beta)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实时语音"
+            "value": "实时语音（Beta）"
           }
         }
       }
@@ -5884,19 +5884,36 @@
         }
       }
     },
+    "settings.voice.cost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live voice may cost more than you expect. Your provider can charge for the whole time you’re connected, even while muted, and the reading agent’s model use can add to the bill. End the call when you finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音产生的费用可能超出预期。连接期间即使静音也可能计费，阅读智能体调用模型还可能产生额外费用。用完后请及时结束语音。"
+          }
+        }
+      }
+    },
     "settings.voice.geminiDuplex": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Google receives your audio. You can talk over replies. Duplex works best in English. Connected time is billed even when muted."
+            "value": "Google receives your audio. You can talk over replies. Duplex works best in English."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音会发送给 Google。可以边听边说，当前英文体验更好。按连接时长计费，静音时也会收费。"
+            "value": "语音会发送给 Google。可以边听边说，当前英文体验更好。"
           }
         }
       }
@@ -5924,13 +5941,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenAI receives your audio. You can talk over replies. Connected time is billed even when muted."
+            "value": "OpenAI receives your audio. You can talk over replies."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音会发送给 OpenAI。可以边听边说。按连接时长计费，静音时也会收费。"
+            "value": "语音会发送给 OpenAI。可以边听边说。"
           }
         }
       }
@@ -6009,13 +6026,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live Voice"
+            "value": "Live Voice (Beta)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实时语音"
+            "value": "实时语音（Beta）"
           }
         }
       }

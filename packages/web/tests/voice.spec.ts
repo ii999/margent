@@ -129,7 +129,7 @@ async function voiceReader(
   await page.goto(`/#/read/${sourceId}`);
   await expect(page.locator('[data-block="p0"]')).toBeVisible();
   const root = page.locator("html");
-  const dialog = page.getByRole("dialog", { name: "Live voice" });
+  const dialog = page.getByRole("dialog", { name: "Live voice (Beta)" });
   const indicator = page.getByRole("button", { name: "Voice controls" });
   const control = async (name: string) => {
     await indicator.click();
@@ -286,15 +286,16 @@ test("voice needs consent, delivers only unmuted input and interrupts a live rep
     [...agent.providers, google],
   );
   await showReaderTools(page);
-  await page.getByRole("button", { name: "Live voice", exact: true }).click();
+  await page.getByRole("button", { name: "Live voice (Beta)", exact: true }).click();
   await expect(dialog).toContainText("GPT-Live 1.2");
+  await expect(dialog).toContainText("may cost more than you expect");
   await expect(dialog.getByRole("combobox")).toHaveCount(0);
   await expect(dialog.getByRole("switch")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Voice settings" }).click();
   await chooseVoice(page, "Gemini Live 1");
   await page.keyboard.press("Escape");
   await showReaderTools(page);
-  await page.getByRole("button", { name: "Live voice", exact: true }).click();
+  await page.getByRole("button", { name: "Live voice (Beta)", exact: true }).click();
   await expect(dialog).toContainText("Gemini Live 1 from Google");
   await expect(root).not.toHaveAttribute("data-voice-commands");
   expect(frames).toEqual([]);
@@ -669,7 +670,7 @@ test("voice preferences survive reloads and both reader actions start directly a
   await expect(speaker).not.toBeChecked();
   await page.keyboard.press("Escape");
   await showReaderTools(page);
-  await page.getByRole("button", { name: "Live voice", exact: true }).click();
+  await page.getByRole("button", { name: "Live voice (Beta)", exact: true }).click();
   await expect(indicator).toHaveAccessibleDescription("Listening");
   await expect(dialog).toHaveCount(0);
   const starts = () => frames.filter((e) => e.type === "start");
