@@ -12,6 +12,7 @@ export type {
   SourceExcerpt,
   ComparisonView,
   DiffView,
+  DiagramView,
   Activity,
   QuizView,
   StudyReference,
@@ -76,11 +77,21 @@ export {
 
 export type { Result } from "./result.js";
 export type { QuoteSelector, TextRange } from "./quote.js";
-export { CONTEXT_LENGTH, matchQuote } from "./quote.js";
+export { CONTEXT_LENGTH, matchQuote, selectorFor, trimRange } from "./quote.js";
 
+export { pointReferences } from "./patch.js";
 export type {
   Anchor,
   AnnotationPatch,
+  ArrangementPatch,
+  DetailPatch,
+  ExercisePatch,
+  DetailScope,
+  DetailLevel,
+  ReadingPoint,
+  GuidePatch,
+  OrderTarget,
+  ReorderPatch,
   Author,
   Composed,
   ConversationPatch,
@@ -124,6 +135,38 @@ export type {
   TextEdit,
 } from "./compose.js";
 export { compose } from "./compose.js";
+export {
+  rateExercise,
+  arrangementTime,
+  overlappingGoals,
+  guideProfile,
+  detailsFor,
+  chooseDetail,
+  switchPatches,
+  goalPatches,
+  toggleReadingPatch,
+  type DetailTarget,
+} from "./reading-changes.js";
+export {
+  arrangementBlock,
+  arrangementId,
+  isGuideFold,
+  visibleReadingOrder,
+  type Arrangement,
+} from "./arrangement.js";
+export {
+  blockAnchor,
+  chapterAnchor,
+  chapterOrderAnchor,
+  chapterTitleLength,
+  leavesOf,
+  sectionsOf,
+  unitBlocks,
+  permute,
+  reorderTargets,
+  type Section,
+  type ChapterStructure,
+} from "./structure.js";
 
 export type {
   DisplayPosition,

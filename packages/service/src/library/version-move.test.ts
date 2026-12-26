@@ -378,3 +378,77 @@ describe("planMove with results that cannot move", () => {
     expect(moved.records.filter((record) => record.kind === "ruleExcluded")).toEqual([]);
   });
 });
+
+it("keeps unchanged chapter details, retires stale summaries and goals, and resolves every order target on the new edition", () => {
+  const first = { blockId: keepBlock, quote: KEEP };
+  const second = { blockId: "aaaaaaaaaa.4", quote: OTHER };
+  const header = {
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    enabled: true,
+    pinned: true,
+    createdAt: 5,
+    kind: "arrangement",
+  } as const;
+  const detail = { ...header, operation: "detail", scope: "chapter", level: "summary" } as const;
+  const trigger = { kind: "goal", goalId: "purpose" } as const;
+  const entries: Patch[] = [
+    {
+      ...detail,
+      id: "changed",
+      anchor: first,
+      points: [{ text: "Earlier overview.", reference: first }],
+    },
+    {
+      ...detail,
+      id: "same",
+      anchor: second,
+      points: [{ text: "Second chapter.", reference: second }],
+    },
+    {
+      ...header,
+      id: "manual",
+      anchor: second,
+      following: [first],
+      operation: "reorder",
+      scope: "chapter",
+    },
+    {
+      ...header,
+      id: "guide",
+      anchor: first,
+      trigger,
+      operation: "guide",
+      scope: "document",
+      goal: "Follow the argument.",
+      points: [{ text: "Check chapter two.", reference: second }],
+    },
+    {
+      ...header,
+      kind: "annotation",
+      operation: "highlight",
+      id: "evidence",
+      anchor: first,
+      trigger,
+    },
+  ];
+  const moved = planMove({ previous, next, layer: { patches: entries }, ruleSet: ruleSetOf([]) });
+  expect(moved.detached).toBe(0);
+  const patch = (id: string) => moved.layer.patches.find((item) => item.id === id);
+  expect(patch("changed")).toMatchObject({ enabled: false, pinned: true, previousVersion: true });
+  expect(patch("same")).toMatchObject({
+    enabled: true,
+    points: [{ reference: { blockId: "bbbbbbbbbb.4" } }],
+  });
+  expect(patch("manual")).toMatchObject({
+    enabled: true,
+    anchor: { blockId: "bbbbbbbbbb.4" },
+    following: [{ blockId: "bbbbbbbbbb.1" }],
+  });
+  expect(patch("guide")).toMatchObject({ enabled: false, previousVersion: true });
+  expect(patch("evidence")?.enabled).toBe(false);
+  const view = compose(next, moved.layer);
+  expect(view.chapterOrder).toEqual(["bbbbbbbbbb.3", "bbbbbbbbbb.0"]);
+  expect(view.hiddenBy.has("bbbbbbbbbb.2")).toBe(false);
+  expect(view.hiddenBy.get("bbbbbbbbbb.4")).toBe("same");
+});

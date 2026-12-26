@@ -16,7 +16,7 @@ import {
 import { compose } from "./compose.js";
 import { deepEqual } from "./equal.js";
 import { indexLeafBlocks, type IndexedBlock, type SourceVersion } from "./model.js";
-import type { Anchor, Patch, PatchLayer } from "./patch.js";
+import type { Anchor, OrderTarget, Patch, PatchLayer } from "./patch.js";
 import { decide, findOccurrences, selectorFor, type TextRange } from "./quote.js";
 import { err, ok, type Result } from "./result.js";
 import { applyTransaction, type PatchOperation, type Transaction } from "./transaction.js";
@@ -45,8 +45,21 @@ interface FoundOccurrence {
 
 function relocateIn(
   blocks: ReadonlyMap<string, IndexedBlock>,
-  anchor: Anchor,
-): Result<Anchor, AnchorError> {
+  anchor: OrderTarget,
+): Result<OrderTarget, AnchorError> {
+  if (anchor.figureAsset !== undefined) {
+    const matches = [...blocks.values()].filter(
+      ({ block }) => block.type === "figure" && block.asset === anchor.figureAsset,
+    );
+    const found =
+      matches.length === 1 ? matches[0] : matches.find(({ block }) => block.id === anchor.blockId);
+    if (found) return ok({ ...anchor, blockId: found.block.id });
+    if (!matches.length) return err({ kind: "notFound" });
+    return err({
+      kind: "ambiguous",
+      candidates: matches.map(({ block, text }) => candidate(text, block.id, { start: 0, end: 0 })),
+    });
+  }
   const occurrences: FoundOccurrence[] = [];
   for (const block of blocks.values()) {
     const found = findOccurrences(block.text, anchor);
@@ -154,7 +167,29 @@ export function moveLayer(layer: PatchLayer, target: SourceVersion): MovedLayer 
       failures.set(patch.id, anchor.error);
       continue;
     }
-    updated.set(patch.id, { ...patch, anchor: anchor.value });
+    const relocateReference = (reference: Anchor): Anchor => {
+      const moved = relocateIn(blocks, reference);
+      return moved.ok ? moved.value : reference;
+    };
+    if (patch.kind !== "arrangement") {
+      updated.set(patch.id, { ...patch, anchor: anchor.value });
+    } else if (patch.operation === "reorder") {
+      updated.set(patch.id, {
+        ...patch,
+        anchor: anchor.value,
+        following: patch.following.map(relocateReference),
+      });
+    } else {
+      updated.set(patch.id, {
+        ...patch,
+        anchor: anchor.value,
+        points: patch.points.map((point) => ({
+          ...point,
+          reference: relocateReference(point.reference),
+          ...(point.continuation && { continuation: point.continuation.map(relocateReference) }),
+        })),
+      });
+    }
     relocated.add(patch.id);
   }
 

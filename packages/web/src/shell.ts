@@ -29,7 +29,7 @@ export interface SystemAccentColors {
   readonly light: string;
   readonly dark: string;
 }
-export type FolioTab = "patches" | "detached" | "rules" | "versions";
+export type FolioTab = "study" | "plan" | "patches" | "detached" | "rules" | "versions";
 export type SettingsTab = "general" | "phones" | "models" | "memory" | "safety" | "insights";
 export type LibraryFilter = "all" | "books" | "docs" | "own";
 export type LibraryLayout = "grid" | "list";
@@ -751,7 +751,11 @@ export const shell = {
   async saveFile(name: string, contents: string): Promise<boolean> {
     const native = handler();
     if (native === undefined) {
-      const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
+      const url = URL.createObjectURL(
+        new Blob([contents], {
+          type: name.endsWith(".md") ? "text/markdown;charset=utf-8" : "application/json",
+        }),
+      );
       const link = document.createElement("a");
       link.href = url;
       link.download = name;
@@ -860,7 +864,14 @@ function parseAction(value: unknown): ShellAction | null {
     }
     case "openFolio": {
       const tab = record["tab"];
-      if (tab === "patches" || tab === "detached" || tab === "rules" || tab === "versions") {
+      if (
+        tab === "study" ||
+        tab === "plan" ||
+        tab === "patches" ||
+        tab === "detached" ||
+        tab === "rules" ||
+        tab === "versions"
+      ) {
         return { type, tab };
       }
       return null;

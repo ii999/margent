@@ -855,3 +855,451 @@ it("keeps a short explanation as prose and recalls a term directly from the read
     expect.objectContaining({ kind: "explained", term: "Capital", action: "explain" }),
   );
 });
+
+describe("reading a paragraph, section or chapter", () => {
+  it("delivers a grounded guide with its evidence, summaries and sibling order in a single durable change", async () => {
+    const file = join(folder, "guide.md");
+    await writeFile(
+      file,
+      "# Installation\n\n## Windows\n\nDownload the installer.\n\n## macOS\n\nChoose the application bundle.\n\n## Linux\n\nBuild from source.",
+    );
+    const imported = await library.import({ kind: "path", path: file });
+    if (!imported.ok) throw new Error("Cannot import the guide.");
+    const { id, versionId: version } = imported.source;
+    const book = await library.source(id, version);
+    const leaves = [...indexLeafBlocks(book).values()];
+    const block = (text: string) => {
+      const found = leaves.find((row) => row.text === text);
+      if (!found) throw new Error("Missing test passage: " + text);
+      return found.block.id;
+    };
+    const chapterId = book.chapters[0]?.id ?? "";
+    const intent = {
+      kind: "guide",
+      scope: "chapter",
+      chapterId,
+      goal: "Set up on a Mac.",
+    } as const;
+    agent.script([
+      fauxAssistantMessage(
+        fauxText(
+          JSON.stringify({
+            points: [
+              {
+                text: "Use the macOS app.",
+                source: 5,
+              },
+            ],
+            fold: [
+              { unit: "S2", summary: "Windows installation." },
+              { unit: "S3", summary: "Mac setup." },
+            ],
+            first: ["S3"],
+          }),
+        ),
+      ),
+    ]);
+    const reply = await parts.operations.read(
+      id,
+      { versionId: version, transactionId: "organize", readerLanguage: "en", intent },
+      parts.rules,
+    );
+    expect(reply).toMatchObject({ status: 200, body: { kind: "applied" } });
+    const stored = await library.loadLayer(id, version);
+    expect(stored.patches.map(({ operation }) => operation).sort()).toEqual([
+      "detail",
+      "guide",
+      "highlight",
+      "reorder",
+    ]);
+    expect(stored.patches.find(({ operation }) => operation === "detail")?.anchor.blockId).toBe(
+      block("Windows"),
+    );
+    expect(stored.patches.find(({ operation }) => operation === "highlight")?.anchor.quote).toBe(
+      "Choose the application bundle.",
+    );
+    expect(messages.filter(({ type }) => type === "layerTransaction")).toHaveLength(1);
+    expect(
+      new Set(stored.patches.map(({ trigger }) => trigger.kind === "goal" && trigger.goalId)).size,
+    ).toBe(1);
+    expect(await usageRecords()).toContainEqual(
+      expect.objectContaining({ operation: "guide", sourceId: id }),
+    );
+  });
+
+  it("rejects an invented quote and cancellation without replacing a cached level", async () => {
+    const blockId = blockIds[0] ?? "";
+    const base = {
+      versionId,
+      transactionId: "short",
+      readerLanguage: "en",
+      intent: { kind: "detail", scope: "paragraph", level: "summary", blockId },
+    } as const;
+    const draft = (quote: string) =>
+      fauxAssistantMessage(
+        fauxText(JSON.stringify({ points: [{ text: "The books balanced.", blockId, quote }] })),
+      );
+    agent.script([draft("ledger was balanced"), draft("ledger ran a deficit")]);
+    expect(await parts.operations.read(sourceId, base, parts.rules)).toMatchObject({
+      status: 200,
+      body: { kind: "applied" },
+    });
+    const before = await library.loadLayer(sourceId, versionId);
+    const next = {
+      ...base,
+      transactionId: "expand",
+      intent: { ...base.intent, level: "expanded" as const },
+    };
+    expect(await parts.operations.read(sourceId, next, parts.rules)).toMatchObject({
+      body: { kind: "failed", reason: "invalidAnswer" },
+    });
+    expect(
+      await parts.operations.read(sourceId, next, parts.rules, AbortSignal.abort()),
+    ).toMatchObject({ body: { kind: "failed", reason: "cancelled" } });
+    expect(await library.loadLayer(sourceId, versionId)).toEqual(before);
+    expect(before.patches[0]).toMatchObject({
+      operation: "detail",
+      enabled: true,
+      level: "summary",
+    });
+  });
+});
+
+it("stores reusable instructions without copying profile text, publishes rules with a guide and avoids duplicate rules on reapplication", async () => {
+  const topic = await library.readerMemory.addEntry({
+    category: "knowledge",
+    text: "Understands ledgers.",
+  });
+  if (topic.kind === "profileFull") throw new Error("Cannot add test entry.");
+  await library.readerMemory.addEntry({ category: "style", text: "Use financial analogies." });
+  const lens = await library.saveLens({
+    name: "Study",
+    goal: "Follow the capital.",
+    profileIds: [topic.entry.id],
+    rules: [{ parameters: { kind: "alongside", mode: "paraphrase" }, wording: "Use plain prose." }],
+  });
+  expect(await library.lenses()).toEqual([lens]);
+  const text = await readFile(
+    join(installation.settings.library, "reader", "lenses", installation.writerId + ".jsonl"),
+    "utf8",
+  );
+  expect(text).not.toContain("Understands ledgers.");
+  const book = await library.source(sourceId, versionId);
+  const prompt: string[] = [];
+  for (const transactionId of ["first", "second"]) {
+    agent.script([
+      (request) => {
+        prompt.push(JSON.stringify(request));
+        return fauxAssistantMessage(
+          fauxText(
+            JSON.stringify({
+              points: [
+                {
+                  text: "Capital seeks returns.",
+                  source: 2,
+                },
+              ],
+            }),
+          ),
+        );
+      },
+    ]);
+    const result = await parts.operations.read(
+      sourceId,
+      {
+        versionId,
+        readerLanguage: "en",
+        transactionId,
+        intent: {
+          kind: "guide",
+          scope: "document",
+          chapterId: book.chapters[0]?.id ?? "",
+          goal: lens.goal,
+          lensId: lens.id,
+        },
+      },
+      parts.rules,
+    );
+    expect(result).toMatchObject({ status: 200, body: { kind: "applied" } });
+    await library.readerMemory.deleteEntry(topic.entry.id);
+  }
+  expect(prompt[0]).toContain("Understands ledgers.");
+  expect(prompt[0]).not.toContain("Use financial analogies.");
+  expect(prompt[1]).not.toContain("Understands ledgers.");
+  expect((await library.ruleSet(sourceId)).rules).toHaveLength(1);
+  expect(
+    (await library.loadLayer(sourceId, versionId)).patches.filter(
+      (patch) => patch.operation === "guide" && patch.enabled,
+    ),
+  ).toHaveLength(1);
+  await library.deleteLens(lens.id);
+  expect(await library.lenses()).toEqual([]);
+  expect(
+    await readFile(
+      join(installation.settings.library, "reader", "lenses", installation.writerId + ".jsonl"),
+      "utf8",
+    ),
+  ).not.toContain("Follow the capital.");
+  expect((await library.ruleSet(sourceId)).rules).toHaveLength(1);
+});
+
+it("checks a restatement beside the selection and limits chapter recall to material already read", async () => {
+  const book = await library.source(sourceId, versionId);
+  const chapterId = book.chapters[0]?.id ?? "";
+  const blockId = blockIds[0] ?? "";
+  const selection = { blockId, quote: "The ledger was balanced." };
+  const point = { blockId, quote: "ledger was balanced", text: "The accounts balanced." };
+  const calls: string[] = [];
+  agent.script([
+    (request) => {
+      calls.push(JSON.stringify(request));
+      return fauxAssistantMessage(
+        fauxText(JSON.stringify({ points: [{ ...point, question: "How did the ledger stand?" }] })),
+      );
+    },
+    fauxAssistantMessage(fauxText(JSON.stringify({ points: [point] }))),
+  ]);
+  const base = { versionId, position: { chapterId, blockId, offset: 0 }, readerLanguage: "en" };
+  const exercise = await parts.operations.read(
+    sourceId,
+    { ...base, transactionId: "quiz", intent: { kind: "practice", chapterId } },
+    parts.rules,
+  );
+  expect(exercise).toMatchObject({ body: { kind: "applied" } });
+  expect(calls[0]).not.toContain("Capital moved abroad");
+  const checked = await parts.operations.read(
+    sourceId,
+    {
+      ...base,
+      transactionId: "check",
+      intent: { kind: "restate", selection, chapterId, text: "The accounts were even." },
+    },
+    parts.rules,
+  );
+  expect(checked).toMatchObject({ body: { kind: "applied" } });
+  const result = await library.loadLayer(sourceId, versionId);
+  expect(result.patches).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: "exercise",
+        author: "agent",
+        attempts: 0,
+        answer: point.text,
+      }),
+      expect.objectContaining({ operation: "marginNote", author: "reader", anchor: selection }),
+      expect.objectContaining({ operation: "insertBlocks", author: "agent", anchor: selection }),
+    ]),
+  );
+});
+it("keeps offers out of the layer and honors persisted assistance settings without another model call when off", async () => {
+  const blockId = blockIds[0] ?? "";
+  const chapterId = (await library.source(sourceId, versionId)).chapters[0]?.id ?? "";
+  const ask = () =>
+    parts.operations.read(
+      sourceId,
+      {
+        versionId,
+        readerLanguage: "en",
+        transactionId: "offer",
+        position: { chapterId, blockId, offset: 0 },
+        intent: { kind: "assist", reason: "reread", blockId },
+      },
+      parts.rules,
+    );
+  const explanation = "Debits and credits matched.";
+  const anchor = { blockId, quote: "ledger was balanced" };
+  const prompts: string[] = [];
+  agent.script(
+    [1, 2, 3].map(() => (message) => {
+      prompts.push(JSON.stringify(message));
+      return fauxAssistantMessage(
+        fauxText(JSON.stringify({ offer: true, ...anchor, explanation })),
+      );
+    }),
+  );
+  expect(await ask()).toMatchObject({
+    body: { kind: "suggestion", offer: { anchor, explanation } },
+  });
+  const low = { mode: "low", lowBudget: { importScan: false, rulesAhead: false } } as const;
+  await installation.setBudget(low);
+  const marker = await ask();
+  expect(marker).toMatchObject({ body: { kind: "suggestion", offer: { anchor } } });
+  expect(marker).not.toHaveProperty("body.offer.explanation");
+  expect(prompts[1]).not.toContain("a short, precise clarification");
+  await installation.setBudget({ ...low, lowBudget: { ...low.lowBudget, prepared: true } });
+  expect(await ask()).toMatchObject({
+    body: { kind: "suggestion", offer: { anchor, explanation } },
+  });
+  await installation.setBudget({ ...low, proactive: false });
+  expect(await ask()).toEqual({ status: 200, body: { kind: "suggestion" } });
+  expect(agent.calls()).toBe(3);
+  expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
+  expect((await Installation.open(folder)).settings.budget).toMatchObject({
+    proactive: false,
+    lowBudget: { prepared: true },
+  });
+  expect((await usageRecords()).map((entry) => entry["operation"])).toEqual([
+    "assist",
+    "assist",
+    "assist",
+  ]);
+});
+
+it("synthesizes a long chapter from verified batches and commits nothing if the last step fails", async () => {
+  await setUp({ contextWindow: 4096, maxTokens: 768 });
+  const file = join(folder, "history.txt");
+  const phrases = ["The accounts opened.", "The partners invested.", "The accounts closed."];
+  const filler = 145;
+  await writeFile(
+    file,
+    phrases.map((phrase) => phrase + " " + "See the record. ".repeat(filler)).join("\n\n"),
+  );
+  const imported = await library.import({ kind: "path", path: file });
+  if (!imported.ok) throw new Error("Cannot import the source.");
+  const { id, versionId: version } = imported.source;
+  const source = await library.source(id, version);
+  const ids = [...indexLeafBlocks(source).keys()];
+  const calls: string[] = [];
+  const numbers = phrases.map((_, index) => 1 + index * (filler + 1));
+  const drafts = numbers.map((n) =>
+    fauxAssistantMessage(fauxText(JSON.stringify({ passages: [n] }))),
+  );
+  const make = (transactionId: string) =>
+    parts.operations.read(
+      id,
+      {
+        versionId: version,
+        transactionId,
+        readerLanguage: "en",
+        intent: {
+          kind: "detail",
+          scope: "chapter",
+          level: "summary",
+          blockId: ids[0] ?? "",
+        },
+      },
+      parts.rules,
+    );
+  const synthesis = (n: number) =>
+    fauxAssistantMessage(
+      fauxText(
+        JSON.stringify({
+          points: [
+            { source: 1, text: phrases[0] },
+            { source: n, text: phrases[2] },
+          ],
+        }),
+      ),
+    );
+  // Sentence 2 is real, but it was never selected for the final answer.
+  agent.script([...drafts, synthesis(2)]);
+  expect(await make("bad")).toMatchObject({ body: { kind: "failed", reason: "invalidAnswer" } });
+  expect((await library.loadLayer(id, version)).patches).toHaveLength(0);
+  agent.script([
+    ...drafts,
+    (context) => {
+      calls.push(JSON.stringify(context));
+      return synthesis(numbers[2] ?? 0);
+    },
+  ]);
+  expect(await make("good")).toMatchObject({ body: { kind: "applied" } });
+  expect(calls[0]).toContain("The partners invested.");
+  const patch = (await library.loadLayer(id, version)).patches[0];
+  if (patch?.operation !== "detail") throw new Error("The chapter summary is missing.");
+  expect(patch.points.map(({ reference }) => reference.quote)).toEqual([phrases[0], phrases[2]]);
+  expect(messages.filter(({ type }) => type === "layerTransaction")).toHaveLength(1);
+  expect(
+    messages.flatMap((message) =>
+      message.type === "readingProgress" && message.transactionId === "good"
+        ? [message.completed]
+        : [],
+    ),
+  ).toEqual([0, 1, 2, 3]);
+  expect(await usageRecords()).toHaveLength(8);
+});
+
+it("repairs malformed JSON once, never accepts a quote from a neighboring paragraph and records the actual usage", async () => {
+  const blockId = blockIds[0] ?? "";
+  const ask = (transactionId: string) =>
+    parts.operations.read(
+      sourceId,
+      {
+        versionId,
+        transactionId,
+        readerLanguage: "en",
+        intent: { kind: "detail", scope: "paragraph", level: "expanded", blockId },
+      },
+      parts.rules,
+    );
+  const invalid = fauxAssistantMessage("Invalid JSON");
+  const outOfScope = fauxAssistantMessage(
+    JSON.stringify({
+      points: [{ blockId: blockIds[1], quote: "Capital moved abroad", text: "Returns abroad." }],
+    }),
+  );
+  const good = fauxAssistantMessage(
+    JSON.stringify({
+      points: [{ blockId, quote: "The ledger was balanced.", text: "Credits and debits match." }],
+    }),
+  );
+  agent.script([invalid, outOfScope, invalid, good]);
+  expect(await ask("unrelated")).toMatchObject({
+    body: { kind: "failed", reason: "invalidAnswer" },
+  });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(0);
+  expect(await ask("repaired")).toMatchObject({ body: { kind: "applied" } });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+  expect(await usageRecords()).toHaveLength(4);
+});
+
+it("prevents a slow chapter answer from replacing a newer reading choice in another window", async () => {
+  const blockId = blockIds[0] ?? "";
+  const base = { versionId, readerLanguage: "en" };
+  const detail = { kind: "detail", scope: "paragraph", blockId } as const;
+  const gate = () => {
+    let resolve: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return {
+      promise,
+      resolve: () => {
+        resolve();
+      },
+    };
+  };
+  const entered = gate();
+  const release = gate();
+  const complete = agent.runtime.complete.bind(agent.runtime);
+  vi.spyOn(agent.runtime, "complete").mockImplementationOnce(async (request) => {
+    entered.resolve();
+    await release.promise;
+    return complete(request);
+  });
+  const draft = (text: string) =>
+    fauxAssistantMessage(
+      JSON.stringify({ points: [{ text, blockId, quote: "The ledger was balanced." }] }),
+    );
+  agent.script([draft("Credits matched debits."), draft("The ledger balanced.")]);
+  const slow = parts.operations.read(
+    sourceId,
+    { ...base, transactionId: "older", intent: { ...detail, level: "summary" } },
+    parts.rules,
+  );
+  await entered.promise;
+  try {
+    const latest = await parts.operations.read(
+      sourceId,
+      { ...base, transactionId: "newer", intent: { ...detail, level: "expanded" } },
+      parts.rules,
+    );
+    expect(latest).toMatchObject({ body: { kind: "applied" } });
+  } finally {
+    release.resolve();
+  }
+  expect(await slow).toMatchObject({ body: { kind: "failed", reason: "conflict" } });
+  expect((await library.loadLayer(sourceId, versionId)).patches).toMatchObject([
+    { operation: "detail", level: "expanded", enabled: true },
+  ]);
+  expect(messages.filter((message) => message.type === "layerTransaction")).toHaveLength(1);
+});

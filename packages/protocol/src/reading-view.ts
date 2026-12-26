@@ -127,6 +127,34 @@ function layout<Activity extends TSchema, Links extends Record<string, TSchema>>
   });
 }
 
+const diagram = {
+  type: Type.Literal("diagram"),
+  title,
+  edges: Type.Array(object({ from: id, to: id, label: Type.Optional(title) }), { minItems: 1 }),
+};
+const node = { id, label: title, note: Type.Optional(content) };
+const diagramRequest = object({
+  ...diagram,
+  nodes: Type.Array(
+    object({
+      ...node,
+      blockId: Type.Optional(id),
+      quote: Type.Optional(content),
+    }),
+    { minItems: 2 },
+  ),
+});
+const diagramView = object({
+  ...diagram,
+  nodes: Type.Array(
+    object({
+      ...node,
+      source: Type.Optional(object({ blockId: id, text: content, offset: index })),
+    }),
+    { minItems: 2 },
+  ),
+});
+
 const script = { type: Type.Literal("javascript"), title };
 const scriptRequest = Type.Union([
   object({ ...script, blockId: id, parameters: Type.Optional(parameters) }),
@@ -134,6 +162,7 @@ const scriptRequest = Type.Union([
 ]);
 const javascript = object({ ...script, code: content, blockId: Type.Optional(id), parameters });
 const activity = Type.Union([
+  diagramView,
   chart,
   comparison,
   difference,
@@ -161,6 +190,7 @@ const chartRequest = object({
   valueColumns: Type.Optional(Type.Array(index, { minItems: 1, uniqueItems: true })),
 });
 const activityRequest = Type.Union([
+  diagramRequest,
   chartRequest,
   comparisonRequest,
   differenceRequest,

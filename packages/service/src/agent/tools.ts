@@ -8,6 +8,13 @@
 import { randomUUID } from "node:crypto";
 import {
   anchorText,
+  blockAnchor,
+  arrangementTime,
+  chooseDetail,
+  compose,
+  leavesOf,
+  unitBlocks,
+  type Transaction,
   indexLeafBlocks,
   resolveAnchor,
   type Anchor,
@@ -55,8 +62,10 @@ export interface ToolContext {
     /** The anchor of the reader's selection, which may quote the text of a rewrite. */
     readonly selection?: Anchor;
   };
-  /** Commits a patch as one transaction, or returns why the layer rejected it. */
-  readonly commit: (patch: Patch) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Submits all changes for one reader action together. */
+  readonly commit: (
+    transaction: Transaction,
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
   /**
    * Applies the gate on untrusted content to content the model wrote, before it is committed or
    * shown. Every tool that writes the model's Markdown passes it through here.
@@ -239,11 +248,22 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
       createdAt: context.now(),
     }) as const;
 
-  const commit = async (patch: Patch, done: string): Promise<ToolResult> => {
-    const committed = await context.commit(patch);
+  const change = async (transaction: Transaction, done: string): Promise<ToolResult> => {
+    if (!transaction.operations.length) return { text: done };
+    const committed = await context.commit(transaction);
     return committed.ok
       ? { text: done }
       : { isError: true, text: `The change was not applied: ${committed.reason}` };
+  };
+
+  const commit = (patch: Patch, done: string) =>
+    change({ operations: [{ type: "add", patch }] }, done);
+  const unit = (id: string, scope: "paragraph" | "section" | "chapter") => {
+    const leaf = leaves.get(id);
+    const chapter = context.source.chapters.find((entry) => entry.id === leaf?.chapterId);
+    const blocks = chapter && unitBlocks(chapter, scope, id);
+    if (!leaf || !blocks || [...leavesOf(blocks)].some((block) => !hasLocation(block.id))) return;
+    return blockAnchor(leaf.block);
   };
 
   const limitOptions = {
@@ -343,6 +363,102 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         return Promise.resolve({
           text: `${lines.join("\n")}\n\nThe reader is about ${String(progress)} percent into the document.`,
         });
+      },
+    ),
+    tool(
+      "set_detail",
+      "Set reading detail",
+      "Only on an explicit request, collapse a paragraph, a heading section or a chapter to a cited summary, add a cited expansion, or restore the original. Use the heading ID for sections and the first text block ID for chapters. Supply plain text and one exact source quote within that unit for every point.",
+      Type.Object({
+        blockId: Type.String(),
+        scope: Type.Union([
+          Type.Literal("paragraph"),
+          Type.Literal("section"),
+          Type.Literal("chapter"),
+        ]),
+        level: Type.Union([
+          Type.Literal("summary"),
+          Type.Literal("expanded"),
+          Type.Literal("original"),
+        ]),
+        points: Type.Optional(
+          Type.Array(
+            Type.Object({
+              text: Type.String({ minLength: 1 }),
+              blockId: Type.String(),
+              quote: Type.String({ minLength: 1 }),
+            }),
+            { minItems: 1 },
+          ),
+        ),
+      }),
+      async ({ blockId, scope, level, points }) => {
+        const anchor = unit(blockId, scope);
+        const owner = leaves.get(blockId);
+        const chapter = context.source.chapters.find(({ id }) => id === owner?.chapterId);
+        if (!anchor || !chapter)
+          return { isError: true, text: "Choose the start of a fully readable unit." };
+        const target = { scope, blockId };
+        const layer = await context.layer();
+        if (level === "original")
+          return change(chooseDetail(layer, target, undefined, chapter), "Restored the original.");
+        const members = new Set(
+          [...leavesOf(unitBlocks(chapter, scope, blockId) ?? [])].map(({ id }) => id),
+        );
+        const supported = [];
+        for (const point of points ?? []) {
+          const located = await locate({ blockId: point.blockId, quote: point.quote });
+          if (!located.ok) return located.result;
+          if (!point.text.trim() || !members.has(point.blockId))
+            return { isError: true, text: "Use evidence in the target passage." };
+          supported.push({ text: point.text, reference: located.anchor });
+        }
+        if (!supported.length)
+          return { isError: true, text: "Each summary or expansion needs a cited point." };
+        return change(
+          chooseDetail(
+            layer,
+            target,
+            {
+              ...header(anchor),
+              createdAt: arrangementTime(layer, context.now()),
+              kind: "arrangement",
+              operation: "detail",
+              scope,
+              level,
+              points: supported,
+            },
+            chapter,
+          ),
+          "Updated reading detail.",
+        );
+      },
+    ),
+    tool(
+      "reorder_sections",
+      "Change reading order",
+      "Only when the reader requests a new order, list sibling headings or chapter starts in the desired order. Each moves with its descendants. Other sections retain their places.",
+      Type.Object({
+        scope: Type.Union([Type.Literal("section"), Type.Literal("chapter")]),
+        blockIds: Type.Array(Type.String(), { minItems: 2, uniqueItems: true }),
+      }),
+      async ({ scope, blockIds }) => {
+        const [anchor, ...following] = blockIds.flatMap((id) => unit(id, scope) ?? []);
+        if (!anchor || following.length + 1 !== blockIds.length)
+          return { isError: true, text: "Use readable heading or chapter start IDs." };
+        const patch = {
+          ...header(anchor),
+          createdAt: arrangementTime(await context.layer(), context.now()),
+          kind: "arrangement",
+          operation: "reorder",
+          scope,
+          following,
+        } as const;
+        if (
+          compose(context.source, { patches: [patch] }).patches.get(patch.id)?.status !== "arranged"
+        )
+          return { isError: true, text: "Only siblings can exchange places." };
+        return commit(patch, "Changed the reading order.");
       },
     ),
     tool(

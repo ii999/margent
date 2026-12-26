@@ -15,6 +15,8 @@ import {
   isLeafBlock,
   mapLeafBlocks,
   moveLayer,
+  unitBlocks,
+  leavesOf,
   type Block,
   type Patch,
   type PatchLayer,
@@ -240,9 +242,39 @@ export function planMove({
     if (!grew) break;
   }
 
+  // A surviving heading alone cannot establish that an old synopsis covers a revised section.
+  // Retain the old result for inspection but leave new text visible and generate a fresh view
+  // on request. A reading goal can depend on evidence anywhere in the source.
+  const oldPatches = new Map(base.patches.map((item) => [item.id, item]));
+  const unchangedUnit = (patch: Patch): boolean => {
+    if (patch.operation !== "detail") return true;
+    const old = oldPatches.get(patch.id);
+    if (!old) return false;
+    const from = previous.chapters.find(
+      ({ id }) => id === prevLeaves.get(old.anchor.blockId)?.chapterId,
+    );
+    const to = next.chapters.find(
+      ({ id }) => id === nextLeaves.get(patch.anchor.blockId)?.chapterId,
+    );
+    if (!from || !to) return false;
+    const a = unitBlocks(from, patch.scope, old.anchor.blockId);
+    const b = unitBlocks(to, patch.scope, patch.anchor.blockId);
+    if (!a || !b) return false;
+    const before = [...leavesOf(a)];
+    const after = [...leavesOf(b)];
+    return (
+      before.length === after.length &&
+      before.every((leaf, i) => blocks.get(leaf.id) === after[i]?.id)
+    );
+  };
   // The moved layer, with rule patches naming the copies of their rules.
   const finalLayer: PatchLayer = {
     patches: moved.layer.patches.map((patch) => {
+      if (patch.trigger.kind === "goal" || !unchangedUnit(patch)) {
+        return patch.operation === "detail" || patch.operation === "guide"
+          ? { ...patch, enabled: false, previousVersion: true }
+          : { ...patch, enabled: false };
+      }
       const ruleId = ruleOf(patch);
       const copy = ruleId === undefined ? undefined : rules.get(ruleId);
       return copy === undefined || patch.trigger.kind !== "rule"

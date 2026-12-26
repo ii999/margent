@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- When several EPUB chapters share a file, Margent can use the book’s linked contents to separate them. Each chapter can then move with its text, even when the text continues into the next file.
+- Use **Reading plan** to reorder chapters and sections, adjust detail or follow a reading goal with links to the source. Save a lens to reuse a goal, selected profile entries and rules across books.
+- Choose **Study selection** to check a restatement or practice recall. Rate an answer to schedule its next review. Export notes, highlights and pinned explanations as Markdown from **Patches**.
+- An explanation can include an interactive diagram. Select a step to inspect its connections and follow its evidence back to the text.
+- **Offer reading help** can show a margin hint or prepare an explanation when reading slows down. You can turn it off in Settings. Glosses can fade as terms become familiar, and alongside rules can limit help to difficult paragraphs.
 - Live voice shows the call duration and estimated cost every 15 minutes or each time the estimate reaches another whole US dollar. Tap the phone icon to hang up or keep talking. The reminder disappears after five seconds. Usage history flags calls with incomplete estimates.
 - On macOS, sign in to a subscription in **Settings › Models & Credentials**. The model picker shows the provider and marks subscription access so you can distinguish the same model offered through different accounts or API keys.
 - Select text and choose **Explain** to get a note in the document. The agent can choose prose or add a chart linked to original table cells, a passage comparison, a code comparison, an adjustable plot, steps, a quiz or a checklist. You can also explore numeric tables without a model.

@@ -21,6 +21,9 @@ import {
 import {
   FetchedName,
   type ChapterResponse,
+  type LensInput,
+  type ReadingLens,
+  type Rule,
   type ConversationRecord,
   type DocumentResponse,
   type FlaggedPassage,
@@ -698,12 +701,35 @@ export class Library {
     return deletion;
   }
 
+  async lenses(): Promise<ReadingLens[]> {
+    const records = [...(await this.#storage.readLensRecords())].sort(compareStamped);
+    const removed = new Set(records.filter(({ lens }) => !lens).map(({ id }) => id));
+    const current = new Map<string, ReadingLens>();
+    for (const { lens, id } of records)
+      if (lens && !removed.has(id)) current.set(id, { id, ...lens });
+    return [...current.values()].reverse();
+  }
+
+  async saveLens(input: LensInput): Promise<ReadingLens> {
+    const id = newId();
+    const lens = { ...input, name: input.name.trim(), goal: input.goal.trim() };
+    await this.#storage.writeLensRecord({ ...this.#stamp(), id, lens });
+    return { id, ...lens };
+  }
+
+  async deleteLens(id: string): Promise<boolean> {
+    if (!(await this.lenses()).some((lens) => lens.id === id)) return false;
+    await this.#storage.writeLensRecord({ ...this.#stamp(), id, lens: null });
+    return true;
+  }
+
   async persistTransaction(
     sourceId: string,
     versionId: string,
     transaction: Transaction,
     previous: PatchLayer,
     layer: PatchLayer,
+    newRules: readonly Rule[] = [],
   ): Promise<void> {
     this.#assertPresent(sourceId);
     const touched = new Map<string, boolean>();
@@ -740,7 +766,17 @@ export class Library {
         patch: layer.patches.find((patch) => patch.id === patchId) ?? null,
       })),
     };
-    await this.#storage.appendRecord(sourceId, record);
+    // New lens rules and the corresponding guide share one atomic log publication.
+    if (newRules.length) {
+      await this.#storage.appendRecords(sourceId, [
+        record,
+        ...newRules.map((rule) => ({
+          kind: "rule" as const,
+          rule,
+          ...this.#stamp(),
+        })),
+      ]);
+    } else await this.#storage.appendRecord(sourceId, record);
     this.#notePatchStamps(sourceId, record);
     if (removedReferences.length > 0) this.#rememberCommittedStages(sourceId, removedReferences);
   }
@@ -1042,7 +1078,12 @@ export class Library {
             ? indexLeafBlocks(document).get(relocated.value.blockId)?.chapterId
             : undefined;
       if (resolved?.ok === true && chapterId !== undefined) {
-        position = { chapterId, ...resolved.value };
+        position = {
+          chapterId,
+          ...resolved.value,
+          ...(stored.versionId === latest.id &&
+            stored.arrangement && { arrangement: stored.arrangement }),
+        };
       }
     }
     return {
@@ -1813,6 +1854,7 @@ export class Library {
       ...(anchor.prefix === undefined ? {} : { prefix: anchor.prefix }),
       ...(anchor.suffix === undefined ? {} : { suffix: anchor.suffix }),
       edge,
+      ...(position.arrangement && { arrangement: position.arrangement }),
       updatedAt: this.#now(),
     });
     return "stored";

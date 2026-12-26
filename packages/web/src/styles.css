@@ -2292,9 +2292,15 @@ body {
   margin: 0;
 }
 .page-link-preview .location-preview > strong {
+  flex: none;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.page-link-preview .location-preview > :last-child {
+  flex: none;
 }
 .page-link-preview .location-preview > :is(.patch-content, .passage-excerpt) {
   overflow: auto;
@@ -2713,6 +2719,14 @@ body {
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
+}
+.doc button.gloss-short.compact {
+  margin: 0;
+  padding: 0 0.15em;
+  font-size: 1em;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: 0.2em;
 }
 .doc button.gloss-short:hover {
   background: var(--agent-tint);

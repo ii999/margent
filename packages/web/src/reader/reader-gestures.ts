@@ -218,6 +218,14 @@ export function listenForReaderGestures(
           : event.clientY;
         if (edge > 14 && edge < 64) return;
         const next = edge <= 14;
+        // Keep a control under the pointer clickable when a scroll puts it at the edge.
+        if (
+          next &&
+          event.target instanceof Element &&
+          container.contains(event.target) &&
+          event.target.closest(interactiveSelector)
+        )
+          return;
         if (next === near || selected() || hasActiveOverlayOrPopover()) return;
         near = next;
         edgeHover(near);

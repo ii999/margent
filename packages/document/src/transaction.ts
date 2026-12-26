@@ -116,6 +116,17 @@ function insertSorted(patches: readonly Patch[], patch: Patch): Patch[] {
     : [...patches.slice(0, index), patch, ...patches.slice(index)];
 }
 
+function missingQuote(patch: Patch): boolean {
+  if (
+    patch.operation === "reorder" &&
+    patch.scope === "chapter" &&
+    patch.anchor.figureAsset &&
+    patch.anchor.quote === ""
+  )
+    return false;
+  return normalizedQuoteIsEmpty(patch.anchor.quote);
+}
+
 type Step = Result<{ patches: Patch[]; inverse: PatchOperation }, RejectReason>;
 
 function applyOperation(
@@ -145,7 +156,7 @@ function applyOperation(
   }
   if (operation.type === "add") {
     if (current !== undefined) return err({ kind: "duplicatePatch", patchId });
-    if (normalizedQuoteIsEmpty(operation.patch.anchor.quote)) {
+    if (missingQuote(operation.patch)) {
       return err({ kind: "emptyQuote", patchId });
     }
     return ok({
@@ -165,7 +176,7 @@ function applyOperation(
       if (operation.expected !== undefined && !deepEqual(operation.expected, current)) {
         return err({ kind: "conflict", patchId });
       }
-      if (normalizedQuoteIsEmpty(operation.patch.anchor.quote)) {
+      if (missingQuote(operation.patch)) {
         return err({ kind: "emptyQuote", patchId });
       }
       return ok({

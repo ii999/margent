@@ -19,6 +19,8 @@ import type { BrowserContext, Page, Route, WebSocketRoute } from "@playwright/te
 import { outlineOf, termKey } from "@margent/protocol";
 import type {
   UpdateSourceResponse,
+  ReadingLens,
+  LensInput,
   AgentStatus,
   VoiceClientMessage,
   VoiceEvent,
@@ -353,6 +355,10 @@ function unblockPatch(patch: Patch, itemId: string): Patch {
       return { ...patch, body: patch.body.map((block) => unblockBlock(block, itemId)) };
     case "highlight":
     case "conversation":
+    case "exercise":
+    case "guide":
+    case "detail":
+    case "reorder":
       return patch;
   }
 }
@@ -391,6 +397,7 @@ export async function library(
   const measurementEvents: MeasurementEvent[] = [];
   const measurementPeriods: Period[] = [];
   let rules: Rule[] = [...(options.rules ?? [])];
+  let lenses: ReadingLens[] = [];
   const ruleRequests = {
     created: [] as CreateRuleRequest[],
     updated: [] as { readonly ruleId: string; readonly body: UpdateRuleRequest }[],
@@ -757,6 +764,16 @@ export async function library(
       }
       removeSource();
       await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    } else if (path === "/api/lenses" && method === "GET") {
+      await route.fulfill({ json: { lenses } });
+    } else if (path === "/api/lenses" && method === "POST") {
+      const input = route.request().postDataJSON() as LensInput;
+      const lens = { ...input, id: crypto.randomUUID().replaceAll("-", "").slice(0, 10) };
+      lenses.unshift(lens);
+      await route.fulfill({ json: lens });
+    } else if (path.startsWith("/api/lenses/") && method === "DELETE") {
+      lenses = lenses.filter(({ id }) => !path.endsWith("/" + id));
+      await route.fulfill({ status: 204 });
     } else if (path === rulesPath && method === "GET") {
       await route.fulfill({ json: { versionId: current, rules, failures: [] } });
     } else if (path === rulesPath && method === "POST") {

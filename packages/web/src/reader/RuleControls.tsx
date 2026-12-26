@@ -83,6 +83,8 @@ function RuleForm({
   const kinds = KINDS.filter((kind) => offered(options, kind));
   const [kind, setKind] = useState<Kind | undefined>(kinds[0]);
   const [language, setLanguage] = useState<CodeLanguage | undefined>(options.codeTranslation[0]);
+  const [adaptive, setAdaptive] = useState(false);
+  const [fading, setFading] = useState(true);
   const [subjects, setSubjects] = useState<readonly GlossSubject[]>(["terms"]);
   const [mode, setMode] = useState<"paraphrase" | "translation">("translation");
   const [target, setTarget] = useState<string>(t.language);
@@ -100,9 +102,16 @@ function RuleForm({
       case "gloss":
         return subjects.length === 0
           ? undefined
-          : { kind, subjects: [...subjects], language: t.language };
+          : {
+              kind,
+              subjects: [...subjects],
+              language: t.language,
+              ...(!fading && { fading: false }),
+            };
       case "alongside":
-        return mode === "paraphrase" ? { kind, mode } : { kind, mode, language: target };
+        return mode === "paraphrase"
+          ? { kind, mode, ...(adaptive && { adaptive }) }
+          : { kind, mode, language: target, ...(adaptive && { adaptive }) };
       case undefined:
         return undefined;
     }
@@ -217,6 +226,17 @@ function RuleForm({
                       {t(`rules.subjectOption.${subject}`)}
                     </label>
                   ))}
+                  <label className="rule-option">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={fading}
+                      onChange={(event) => {
+                        setFading(event.target.checked);
+                      }}
+                    />
+                    {t("rules.fade")}
+                  </label>
                 </fieldset>
               )}
               {kind === option && option === "alongside" && (
@@ -289,6 +309,17 @@ function RuleForm({
                       )}
                     </div>
                   )}
+                  <label className="rule-option">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={adaptive}
+                      onChange={(event) => {
+                        setAdaptive(event.target.checked);
+                      }}
+                    />
+                    {t("rules.adapt")}
+                  </label>
                 </fieldset>
               )}
             </div>

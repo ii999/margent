@@ -2952,3 +2952,86 @@ it("keeps previews aligned while a trailing unclosed fence is being corrected", 
     { type: "readingView", view: { title: "Next" } },
   ]);
 });
+
+it("keeps explicit conversational structure changes on the same source units as the reading controls", async () => {
+  const responses: string[] = [];
+  const use = (tool: string, fields: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(tool, fields), { stopReason: "toolUse" });
+  const summarize = (blockId: string, quote: string) =>
+    use("set_detail", {
+      blockId: "heading",
+      scope: "section",
+      level: "summary",
+      points: [{ text: "Mercury is a liquid metal.", blockId, quote }],
+    });
+  agent.script([
+    summarize("present", "Mercury"),
+    (ctx) => {
+      responses.push(JSON.stringify(ctx.messages.at(-1)));
+      return summarize("definition", "liquid at room temperature");
+    },
+    use("reorder_sections", { scope: "chapter", blockIds: ["present", "heading"] }),
+    fauxAssistantMessage("I moved Applications first and summarized Substances."),
+  ]);
+  await start("Put Applications before the introduction and summarize the section on substances.");
+  await parts.conversations.settled();
+  expect(responses[0]).toContain("Use evidence in the target passage.");
+  const layer = await library.loadLayer(sourceId, versionId);
+  expect(layer.patches).toHaveLength(2);
+  expect(layer.patches.find((patch) => patch.operation === "detail")).toMatchObject({
+    scope: "section",
+    anchor: { blockId: "heading" },
+  });
+  expect(layer.patches.find((patch) => patch.operation === "reorder")).toMatchObject({
+    scope: "chapter",
+    anchor: { blockId: "present" },
+  });
+});
+
+it("keeps chapter actions and practice inside the fiction boundary", async () => {
+  await library.setFiction(sourceId, true);
+  const position = { chapterId: "earlier", blockId: "similar", offset: 0 };
+  const request = { versionId, position, readerLanguage: "en", transactionId: "fiction-scope" };
+  for (const intent of [
+    { kind: "detail", scope: "chapter", level: "summary", blockId: "heading" },
+    { kind: "assist", blockId: "spoiler", reason: "pause" },
+    { kind: "practice", chapterId: "later" },
+  ] as const) {
+    const reply = await parts.operations.read(sourceId, { ...request, intent }, parts.rules);
+    expect(reply).toMatchObject({ body: { kind: "failed", reason: "scope" } });
+  }
+  expect(agent.calls()).toBe(0);
+  const prompts: string[] = [];
+  agent.script([
+    (ctx) => {
+      prompts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage(
+        JSON.stringify({
+          points: [
+            {
+              text: "The author introduces technical terms.",
+              source: 2,
+            },
+          ],
+        }),
+      );
+    },
+  ]);
+  const answer = await parts.operations.read(
+    sourceId,
+    {
+      ...request,
+      intent: {
+        kind: "guide",
+        scope: "document",
+        chapterId: "earlier",
+        goal: "Explain the terms so far.",
+      },
+    },
+    parts.rules,
+  );
+  expect(answer).toMatchObject({ body: { kind: "applied" } });
+  expect(prompts[0]).not.toContain("room temperature");
+  expect(prompts[0]).not.toContain("Applications");
+  expect(prompts[0]).not.toContain("Mira leaves the city");
+});

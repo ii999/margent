@@ -14,6 +14,7 @@
  * merged into edits of the source text that do not overlap, and positions map through those.
  */
 
+import { arrangementId } from "./arrangement.js";
 import { createAnchorIn, type SelectionError } from "./anchor.js";
 import { analyzeLayer, resolveInStructure, type AnchorError } from "./chain.js";
 import type { BlockMapping, ComposedDocument, TextEdit } from "./compose.js";
@@ -113,6 +114,7 @@ export function toSourcePosition(
   if (position.kind === "patchContent") {
     const { patchId } = position;
     const state = composed.patches.get(patchId);
+    if (state?.status === "arranged") return ok({ blockId: state.blockId, offset: 0 });
     if (state?.status !== "attached") return err({ kind: "patchNotDisplayed", patchId });
     const isDecoration = composed.decorations.some((decoration) => decoration.patchId === patchId);
     if (isDecoration) {
@@ -156,6 +158,8 @@ export function toDisplayPosition(
   if (position.offset < 0 || position.offset > mapping.value.sourceLength) {
     return err({ kind: "offsetOutOfRange" });
   }
+  const summary = composed.hiddenBy.get(position.blockId);
+  if (summary) return ok({ kind: "text", blockId: arrangementId(summary), offset: 0 });
   let offset = position.offset;
   for (const edit of netEdits(mapping.value.edits)) {
     if (offset <= edit.start) continue;

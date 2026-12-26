@@ -1,0 +1,158 @@
+import { chapterAnchor, leavesOf, sectionsOf } from "./structure.js";
+import type { Chapter } from "./model.js";
+import type {
+  DetailPatch,
+  DetailScope,
+  ExercisePatch,
+  GuidePatch,
+  Patch,
+  PatchLayer,
+} from "./patch.js";
+import type { PatchOperation, Transaction } from "./transaction.js";
+
+export interface DetailTarget {
+  readonly blockId: string;
+  readonly scope: DetailScope;
+}
+
+/** A detail belongs to its entire source unit, even while a rewrite changes its wording. */
+export function detailsFor(layer: PatchLayer, target: DetailTarget): DetailPatch[] {
+  return layer.patches.filter(
+    (patch): patch is DetailPatch =>
+      patch.operation === "detail" &&
+      patch.scope === target.scope &&
+      patch.anchor.blockId === target.blockId,
+  );
+}
+
+export function switchPatches(patches: readonly Patch[], enabled: boolean): PatchOperation[] {
+  return patches
+    .filter((patch) => patch.enabled !== enabled)
+    .map((patch) => ({
+      type: "setEnabled",
+      patchId: patch.id,
+      enabled,
+    }));
+}
+
+/** Keep both generated levels cached but show only the selected level. */
+export function chooseDetail(
+  layer: PatchLayer,
+  target: DetailTarget,
+  chosen?: DetailPatch,
+  chapter?: Chapter,
+): Transaction {
+  const matches = detailsFor(layer, target);
+  const operations = switchPatches(
+    matches.filter((patch) => patch.id !== chosen?.id),
+    false,
+  );
+  // Selecting a nested level opens just its collapsed ancestors in the same undo step.
+  if (chapter && target.scope !== "chapter") {
+    const first = chapterAnchor(chapter)?.blockId;
+    const tree = sectionsOf(chapter);
+    const location = chapter.blocks.findIndex((block) => {
+      for (const leaf of leavesOf([block])) if (leaf.id === target.blockId) return true;
+      return false;
+    });
+    if (location >= 0) {
+      const covering = layer.patches.filter((patch) => {
+        if (patch.operation !== "detail" || !patch.enabled || patch.level !== "summary")
+          return false;
+        if (patch.scope === "chapter") return patch.anchor.blockId === first;
+        if (patch.scope !== "section" || target.blockId === patch.anchor.blockId) return false;
+        const section = tree.byHeading.get(patch.anchor.blockId);
+        return section !== undefined && section.start <= location && location < section.end;
+      });
+      operations.push(...switchPatches(covering, false));
+    }
+  }
+  if (chosen) {
+    if (matches.some((patch) => patch.id === chosen.id))
+      operations.push(...switchPatches([chosen], true));
+    else operations.push({ type: "add", patch: chosen });
+  }
+  return { operations };
+}
+
+export function goalPatches(layer: PatchLayer, id: string): Patch[] {
+  return layer.patches.filter(({ trigger }) => trigger.kind === "goal" && trigger.goalId === id);
+}
+
+/** A chapter goal only supersedes goals affecting the same chapter. */
+export function overlappingGoals(layer: PatchLayer, guide: GuidePatch): Patch[] {
+  const previous = new Set(
+    layer.patches.flatMap((entry) => {
+      if (entry.operation !== "guide" || entry.id === guide.id || entry.trigger.kind !== "goal")
+        return [];
+      return guide.scope === "document" ||
+        entry.scope === "document" ||
+        entry.anchor.blockId === guide.anchor.blockId
+        ? [entry.trigger.goalId]
+        : [];
+    }),
+  );
+  return layer.patches.filter(
+    (entry) => entry.enabled && entry.trigger.kind === "goal" && previous.has(entry.trigger.goalId),
+  );
+}
+
+/** Send new arrangements after existing ones even if two devices have different clocks. */
+export function arrangementTime(layer: PatchLayer, now: number): number {
+  const last = layer.patches.findLast((patch) => patch.kind === "arrangement");
+  return last ? Math.max(now, last.createdAt + 1) : now;
+}
+
+/** Undoing a guide includes its highlights, summaries and reading-order changes. */
+export function toggleReadingPatch(layer: PatchLayer, patch: Patch): Transaction {
+  if (patch.operation === "detail") {
+    return chooseDetail(
+      layer,
+      { scope: patch.scope, blockId: patch.anchor.blockId },
+      patch.enabled ? undefined : patch,
+    );
+  }
+  if (patch.operation === "guide" && patch.trigger.kind === "goal") {
+    const group = goalPatches(layer, patch.trigger.goalId);
+    const operations = patch.enabled ? [] : switchPatches(overlappingGoals(layer, patch), false);
+    operations.push(...switchPatches(group, !patch.enabled));
+    return { operations };
+  }
+  return { operations: [{ type: "setEnabled", patchId: patch.id, enabled: !patch.enabled }] };
+}
+
+/** Resolve the profile by reference so edits or removal take effect on the next reading request. */
+export function guideProfile(
+  layer: PatchLayer,
+  leaves: ReadonlyMap<string, { readonly chapterId: string }>,
+  chapterId: string | undefined,
+): readonly string[] | undefined {
+  const active = layer.patches.findLast(
+    (patch) =>
+      patch.operation === "guide" &&
+      patch.enabled &&
+      (patch.scope === "document" || leaves.get(patch.anchor.blockId)?.chapterId === chapterId),
+  );
+  return active?.operation === "guide" ? active.profileIds : undefined;
+}
+
+/** A missed answer returns in ten minutes. Successful recalls graduate from one day to longer intervals. */
+export function rateExercise(patch: ExercisePatch, remembered: boolean, now: number): Transaction {
+  const intervalDays = !remembered
+    ? 0
+    : patch.intervalDays === 0
+      ? 1
+      : patch.intervalDays === 1
+        ? 3
+        : Math.min(365, patch.intervalDays * 2);
+  const dueAt = now + (intervalDays ? intervalDays * 86400000 : 600000);
+  return {
+    operations: [
+      {
+        type: "replace",
+        expected: patch,
+        patch: { ...patch, attempts: patch.attempts + 1, intervalDays, dueAt },
+      },
+    ],
+  };
+}

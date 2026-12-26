@@ -1,11 +1,18 @@
+import { arrange, arrangementBlock, type Arrangement, type ChapterOutline } from "./arrangement.js";
 import { analyzeLayer, resolveInStructure, type DetachReason } from "./chain.js";
-import { isLeafBlock, type Block, type LeafBlock, type SourceVersion } from "./model.js";
+import {
+  isLeafBlock,
+  type InsertedBlock,
+  type Block,
+  type LeafBlock,
+  type SourceVersion,
+} from "./model.js";
 import { blocksWithOrigin } from "./origin.js";
 import {
   patchOrigin,
   SOURCE_ORIGIN,
   type Composed,
-  type InsertBlocksPatch,
+  type DetailPatch,
   type Origin,
   type Patch,
   type PatchLayer,
@@ -13,6 +20,10 @@ import {
 import type { TextRange } from "./quote.js";
 
 export interface ComposeOptions {
+  /** The full source outline when only some chapter bodies are available. */
+  readonly outline?: readonly ChapterOutline[];
+  /** Reveal the source behind covering summaries for a local navigation request. */
+  readonly reveal?: string;
   /**
    * Local overrides of whether patches are switched on, by patch ID. Peek and comparison use them
    * to show a view that differs from the shared layer without changing it.
@@ -22,6 +33,7 @@ export interface ComposeOptions {
 
 /** How a patch takes part in the composed document. */
 export type PatchState =
+  | { readonly status: "arranged"; readonly blockId: string }
   /** A transform whose result is displayed, alone or under later transforms of its chain. */
   | { readonly status: "active"; readonly blockId: string }
   /** An annotation displayed at `range` of the displayed text of its block. */
@@ -89,7 +101,7 @@ export interface ComposedChapter {
   readonly blocks: readonly Block<Composed>[];
 }
 
-export interface ComposedDocument {
+export interface ComposedDocument extends Arrangement {
   readonly sourceId: string;
   readonly chapters: readonly ComposedChapter[];
   /** Annotations displayed on their ranges, in layer order. */
@@ -147,7 +159,7 @@ export function compose(
     });
   }
 
-  const insertions = new Map<string, InsertBlocksPatch[]>();
+  const insertions = new Map<string, { blocks: readonly InsertedBlock[]; origin: Origin }[]>();
   const decorations: Decoration[] = [];
   for (const patch of layer.patches) {
     if (patch.kind !== "annotation") continue;
@@ -193,10 +205,27 @@ export function compose(
     const origin = patchOrigin(patch);
     const placement = { patchId: patch.id, origin, blockId, range };
     switch (patch.operation) {
+      case "exercise":
       case "insertBlocks": {
-        const list = insertions.get(blockId);
-        if (list === undefined) insertions.set(blockId, [patch]);
-        else list.push(patch);
+        const blocks: readonly InsertedBlock[] =
+          patch.operation === "insertBlocks"
+            ? patch.blocks
+            : [
+                {
+                  type: "callout",
+                  id: "exercise:" + patch.id,
+                  blocks: [
+                    {
+                      type: "paragraph",
+                      id: "question:" + patch.id,
+                      content: [{ type: "text", text: patch.question }],
+                    },
+                  ],
+                },
+              ];
+        const list = insertions.get(blockId) ?? [];
+        list.push({ blocks, origin });
+        insertions.set(blockId, list);
         break;
       }
       case "highlight":
@@ -236,13 +265,19 @@ export function compose(
     }
   }
 
-  const composeBlocks = (blocks: readonly Block[]): Block<Composed>[] =>
+  const composeBlocks = (
+    blocks: readonly Block[],
+    paragraph?: (id: string) => DetailPatch | undefined,
+  ): Block<Composed>[] =>
     blocks.flatMap((block): Block<Composed>[] => {
       if (isLeafBlock(block)) {
+        const detail = paragraph?.(block.id);
+        if (detail?.level === "summary") return [arrangementBlock(detail)];
         const displayed = displayedBlocks.get(block.id);
         const inserted = (insertions.get(block.id) ?? []).flatMap((patch) =>
-          blocksWithOrigin(patch.blocks, patchOrigin(patch)),
+          blocksWithOrigin(patch.blocks, patch.origin),
         );
+        if (detail) inserted.unshift(arrangementBlock(detail));
         return displayed === undefined ? inserted : [displayed, ...inserted];
       }
       if (block.type === "list") {
@@ -253,26 +288,54 @@ export function compose(
             items: block.items.map((item) => ({
               ...item,
               origin: SOURCE_ORIGIN,
-              blocks: composeBlocks(item.blocks),
+              blocks: composeBlocks(item.blocks, paragraph),
             })),
           },
         ];
       }
-      return [{ ...block, origin: SOURCE_ORIGIN, blocks: composeBlocks(block.blocks) }];
+      return [{ ...block, origin: SOURCE_ORIGIN, blocks: composeBlocks(block.blocks, paragraph) }];
     });
 
+  const arrangements = layer.patches.filter((patch) => patch.kind === "arrangement");
+  const projection = arrangements.length
+    ? arrange({
+        source,
+        outline: options.outline,
+        reveal: options.reveal,
+        index: structure.blocks,
+        states,
+        patches: arrangements,
+        isOn,
+      })
+    : undefined;
+  const chapters: ComposedChapter[] = projection
+    ? projection.chapters.map(({ chapter, segments }) => ({
+        ...chapter,
+        origin: SOURCE_ORIGIN,
+        blocks: segments.flatMap((segment) =>
+          "blocks" in segment
+            ? composeBlocks(segment.blocks, (id) => projection.paragraphs.get(id))
+            : [arrangementBlock(segment.patch)],
+        ),
+      }))
+    : source.chapters.map((chapter) => ({
+        ...chapter,
+        origin: SOURCE_ORIGIN,
+        blocks: composeBlocks(chapter.blocks),
+      }));
+  const hiddenBy = projection?.hiddenBy ?? new Map<string, string>();
   return {
     sourceId: source.id,
-    chapters: source.chapters.map((chapter) => ({
-      ...chapter,
-      origin: SOURCE_ORIGIN,
-      blocks: composeBlocks(chapter.blocks),
-    })),
-    decorations,
+    chapterOrder:
+      projection?.chapterOrder ?? (options.outline ?? source.chapters).map(({ id }) => id),
+    headingOrder: projection?.headingOrder ?? new Map<string, string[]>(),
+    hiddenBy,
+    chapters,
+    decorations:
+      hiddenBy.size > 0 ? decorations.filter((entry) => !hiddenBy.has(entry.blockId)) : decorations,
     patches: new Map(
       layer.patches.map((patch): [string, PatchState] => {
         const state = states.get(patch.id);
-        // Every transform is a chain link or detached, and every annotation is classified above.
         if (state === undefined) throw new Error(`Patch ${patch.id} received no state.`);
         return [patch.id, state];
       }),

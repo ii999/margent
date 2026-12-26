@@ -2,15 +2,15 @@
  * Import of EPUB files.
  *
  * The reader opens the container, reads the package document for the metadata, the reading
- * order, and the table of contents, and converts each XHTML document of the reading order into
- * a chapter. A file whose content is encrypted is refused, because the product does not import
+ * order, and the table of contents. Authored chapter boundaries can fall inside XHTML files.
+ * A file whose content is encrypted is refused, because the product does not import
  * DRM-protected files. Font obfuscation, which EPUB defines to protect embedded fonts and which
  * leaves the text readable, does not count as encryption.
  */
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { Result } from "@margent/document";
+import type { Chapter, Result } from "@margent/document";
 import { characterEntities } from "character-entities";
 import { unzipSync } from "fflate";
 import { fromHtml } from "hast-util-from-html";
@@ -28,6 +28,7 @@ import {
 import {
   convertDocuments,
   imageSources,
+  type Conversion,
   type HtmlDocument,
   type LinkResolution,
 } from "./html/convert.js";
@@ -323,17 +324,32 @@ function collapse(text: string): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-/** Chapter titles by document path, from the EPUB 3 navigation document or the EPUB 2 NCX. */
+interface ContentsGroup {
+  readonly nested: boolean;
+  readonly entries: Map<string, { document: string; title: string }>;
+}
+interface Contents {
+  readonly titles: Map<string, string>;
+  readonly groups: ContentsGroup[];
+}
+
+/** Preserve sibling groups in the EPUB 3 navigation document or EPUB 2 NCX. */
 function tableOfContents(
   entries: Readonly<Record<string, Uint8Array>>,
   pkg: PackageDocument,
-): Map<string, string> {
+): Contents {
   const titles = new Map<string, string>();
-  const add = (href: string, from: string, title: string): void => {
-    const target = archivePath(splitFragment(href).path, from);
-    if (target !== undefined && title !== "" && !titles.has(target)) {
-      titles.set(target, title);
-    }
+  const groups = new Map<object, ContentsGroup>();
+  const result = () => ({ titles, groups: [...groups.values()] });
+  const add = (href: string, from: string, title: string, parent: object, nested: boolean) => {
+    const { path, fragment } = splitFragment(href);
+    const document = archivePath(path, from);
+    if (!document || !title) return;
+    if (!titles.has(document)) titles.set(document, title);
+    const group = groups.get(parent) ?? { nested, entries: new Map() };
+    const key = fragment === undefined ? document : `${document}#${fragment}`;
+    if (!group.entries.has(key)) group.entries.set(key, { document, title });
+    groups.set(parent, group);
   };
   const navItem = [...pkg.manifest.values()].find((item) => item.properties.includes("nav"));
   const navBytes = navItem === undefined ? undefined : entries[navItem.href];
@@ -343,29 +359,120 @@ function tableOfContents(
       findElement(body, (node) => node.tag === "nav" && semanticTypes(node).includes("toc")) ??
       findElement(body, (node) => node.tag === "nav");
     if (nav !== undefined) {
-      walkElements(nav, (node) => {
+      walkElements(nav, (node, ancestors) => {
         const href = attr(node, "href");
-        if (node.tag === "a" && href !== undefined) {
-          add(href, navItem.href, collapse(textContent(node)));
-        }
+        if (node.tag !== "a" || href === undefined) return;
+        const lists = ancestors.filter((item) => item.tag === "ol" || item.tag === "ul");
+        add(href, navItem.href, collapse(textContent(node)), lists.at(-1) ?? nav, lists.length > 1);
       });
-      return titles;
+      return result();
     }
   }
   const ncx = pkg.ncxId === undefined ? undefined : pkg.manifest.get(pkg.ncxId);
   const ncxBytes = ncx === undefined ? undefined : entries[ncx.href];
   const tree = ncxBytes === undefined ? undefined : parseXml(ncxBytes);
   if (ncx !== undefined && tree !== undefined) {
-    for (const point of xmlElements(tree, "navpoint")) {
-      const label = xmlElements(point, "text")[0];
-      const content = xmlElements(point, "content")[0];
-      const src = content === undefined ? undefined : xmlAttribute(content, "src");
-      if (label !== undefined && src !== undefined) {
-        add(src, ncx.href, collapse(xmlText(label)));
+    function collect(parent: XastElement, from: string, nested: boolean) {
+      for (const point of parent.children) {
+        if (point.type !== "element" || localName(point.name) !== "navpoint") continue;
+        const label = xmlElements(point, "text")[0];
+        const content = point.children.find(
+          (child) => child.type === "element" && localName(child.name) === "content",
+        );
+        const src = content?.type === "element" ? xmlAttribute(content, "src") : undefined;
+        if (label && src) add(src, from, collapse(xmlText(label)), parent, nested);
+        collect(point, from, true);
       }
     }
+    const navMap = xmlElements(tree, "navmap")[0];
+    if (navMap) collect(navMap, ncx.href, false);
   }
-  return titles;
+  return result();
+}
+
+/**
+ * A spine item is a file boundary. A publisher may put several chapters in one file
+ * and continue the last chapter at the start of the next file. Use explicit sibling
+ * links to top-level blocks, without changing any text, IDs or link destinations.
+ */
+function chaptersFromContents(
+  conversion: Conversion,
+  contents: Contents,
+  documents: readonly HtmlDocument[],
+  ids: IdAllocator,
+): readonly Chapter[] {
+  // A heading inside a standalone header, footer or navigation page does not mark a continuation.
+  const independent = new Set(
+    documents.flatMap(({ key, body }) => {
+      const first = body.children.find((node) => node.type === "element");
+      const isolated = first?.type === "element" && ["header", "footer", "nav"].includes(first.tag);
+      const roles = semanticTypes(body);
+      return isolated ||
+        roles.some((role) =>
+          ["cover", "titlepage", "frontmatter", "backmatter", "chapter"].includes(role),
+        )
+        ? [conversion.anchors.get(key)]
+        : [];
+    }),
+  );
+  const choices = new Map<string, { group: ContentsGroup; documents: number; title: string }>();
+  const headings = new Set(
+    conversion.chapters.flatMap((chapter) =>
+      chapter.blocks.filter((b) => b.type === "heading").map((b) => b.id),
+    ),
+  );
+  for (const group of contents.groups) {
+    const targets = new Map<string, { document: string; title: string }>();
+    for (const [key, item] of group.entries) {
+      const id = conversion.anchors.get(key);
+      if (id && headings.has(id) && !targets.has(id)) targets.set(id, item);
+    }
+    const documents = new Set([...targets.values()].map((item) => item.document)).size;
+    // Preserve ordinary subsections. A nested series spanning multiple files can
+    // describe the chapters of a volume whose top-level entries are title pages.
+    if (targets.size <= documents || (group.nested && documents < 2)) continue;
+    for (const [id, { title }] of targets) choices.set(id, { group, documents, title });
+  }
+  if (!choices.size) return conversion.chapters;
+  const result: Chapter[] = [];
+  let previous: ContentsGroup | undefined;
+  for (const chapter of conversion.chapters) {
+    const entries = chapter.blocks.flatMap((block, index) => {
+      const choice = choices.get(block.id);
+      return choice ? [{ ...choice, index }] : [];
+    });
+    const group = entries.reduce<(typeof entries)[number] | undefined>(
+      (best, item) => (!best || item.documents > best.documents ? item : best),
+      undefined,
+    )?.group;
+    const starts = entries.filter((entry) => entry.group === group);
+    const first = starts[0];
+    if (!first) {
+      result.push(chapter);
+      previous = undefined;
+      continue;
+    }
+    const prior = result.at(-1);
+    const prefix = chapter.blocks.slice(0, first.index);
+    const continuation =
+      prior &&
+      group === previous &&
+      prefix.length &&
+      !independent.has(prefix[0]?.id) &&
+      !prefix.some((block) => block.type === "heading");
+    if (continuation)
+      result[result.length - 1] = { ...prior, blocks: [...prior.blocks, ...prefix] };
+    for (const [i, start] of starts.entries()) {
+      const initial = i === 0 && !continuation;
+      result.push({
+        id: i === 0 ? chapter.id : ids.allocate(),
+        title: initial ? chapter.title : start.title,
+        blocks: chapter.blocks.slice(initial ? 0 : start.index, starts[i + 1]?.index),
+      });
+    }
+    previous = group;
+  }
+  return result;
 }
 
 const XML_ENTITIES = new Set(["amp", "lt", "gt", "quot", "apos"]);
@@ -766,7 +873,7 @@ export async function importEpub(
   if (!pkg.ok) {
     return { ok: false, error: { kind: "malformedEpub", path: file, reason: pkg.error } };
   }
-  const titles = tableOfContents(entries, pkg.value);
+  const contents = tableOfContents(entries, pkg.value);
   const warnings: ImportWarning[] = [];
   const spinePaths: string[] = [];
   for (const idref of pkg.value.spine) {
@@ -836,7 +943,7 @@ export async function importEpub(
         ...(fragment === undefined ? {} : { fragment }),
       };
     };
-    const title = titles.get(documentPath);
+    const title = contents.titles.get(documentPath);
     documents.push({
       key: documentPath,
       ...(title === undefined ? {} : { title }),
@@ -851,7 +958,7 @@ export async function importEpub(
     ok: true,
     value: {
       kind: "epub",
-      chapters: conversion.chapters,
+      chapters: chaptersFromContents(conversion, contents, documents, environment.ids),
       warnings: [...warnings, ...conversion.warnings],
       title: pkg.value.title ?? path.basename(file, path.extname(file)),
       authors: pkg.value.authors,

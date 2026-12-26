@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   indexLeafBlocks,
+  guideProfile,
   resolveAnchor,
   type Anchor,
   type Block,
@@ -736,6 +737,7 @@ export class Conversations {
       ...(positionBlockId === undefined ? {} : { positionBlockId }),
       ...(request.readerLanguage === undefined ? {} : { readerLanguage: request.readerLanguage }),
       memoryLocation: {
+        profileIds: guideProfile(current.layer, leaves, chapterId),
         sourceId,
         versionId: source.id,
         leaves,
@@ -1310,13 +1312,13 @@ export class Conversations {
           throw new Error("The source version changed. Reopen the conversation to continue.");
         return current.layer;
       },
-      commit: async (patch) => {
+      commit: async (transaction) => {
         const result = await documents.commit(
           sourceId,
           {
             versionId: source.id,
             transactionId: randomUUID(),
-            transaction: { operations: [{ type: "add", patch }] },
+            transaction,
           },
           {
             signal: state.active.turn.controller.signal,

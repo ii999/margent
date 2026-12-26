@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import {
   compose,
+  chapterAnchor,
   indexLeafBlocks,
   resolveAnchor,
   type IndexedBlock,
@@ -455,6 +456,71 @@ describe("the scheduler", () => {
     );
     await settle();
     expect(await modifiedBlocks(rule.id)).toEqual([...paragraphs].sort());
+  });
+
+  it("follows a reversed chapter boundary in low budget and skips paragraphs hidden by the reader", async () => {
+    await installation.setBudget({
+      mode: "low",
+      lowBudget: { importScan: false, rulesAhead: false },
+    });
+    const book = await library.source(sourceId, versionId);
+    const [first, second] = book.chapters.map(chapterAnchor);
+    const [setup, hidden, usage, last] = blocks("paragraph");
+    if (!first || !second || !setup || !hidden || !usage || !last)
+      throw new Error("Missing chapter fixture.");
+    const common = {
+      kind: "arrangement",
+      author: "reader",
+      enabled: true,
+      pinned: false,
+      trigger: { kind: "readerAction" },
+      createdAt: 1,
+    } as const;
+    const anchor = { blockId: hidden, quote: "borrow checker" };
+    const update = await parts.documents.commit(sourceId, {
+      versionId,
+      transactionId: "reorder",
+      transaction: {
+        operations: [
+          {
+            type: "add",
+            patch: {
+              ...common,
+              id: "reverse",
+              operation: "reorder",
+              scope: "chapter",
+              anchor: second,
+              following: [first],
+            },
+          },
+          {
+            type: "add",
+            patch: {
+              ...common,
+              id: "hidden",
+              operation: "detail",
+              level: "summary",
+              scope: "paragraph",
+              anchor,
+              points: [{ text: "A reference check.", reference: anchor }],
+            },
+          },
+        ],
+      },
+    });
+    expect(update.status).toBe(200);
+    agent.script(model(() => ({ text: "A paraphrase." })));
+    const rule = await create({ kind: "alongside", mode: "paraphrase" });
+    await subscribe();
+    handlers.readingWindow(view(last, setup), connection);
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([last, setup].sort());
+    await handlers.setBudget(
+      {},
+      { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
+    );
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([usage, last, setup].sort());
   });
 
   it("processes a preview without any window, in the low-budget mode", async () => {
@@ -934,6 +1000,68 @@ describe("consistency", () => {
     expect(logged.join("\n")).not.toContain('"x"');
   });
 
+  it("shrinks a familiar term without hiding its explanation and lets a rule opt out", async () => {
+    await library.readerMemory.record({
+      kind: "gloss",
+      sourceId,
+      versionId,
+      blockId: blocks("paragraph", "borrow checker")[0] ?? "",
+      term: "borrow checker",
+      outcome: "passed",
+    });
+    agent.script(
+      model((block) =>
+        block.text.includes("borrow checker")
+          ? {
+              glosses: [
+                {
+                  term: "borrow checker",
+                  subject: "terms",
+                  short: "A reference check",
+                  explanation: "Rust checks references.",
+                  outside: true,
+                },
+              ],
+            }
+          : null,
+      ),
+    );
+    const adaptive = await create({ kind: "gloss", subjects: ["terms"] });
+    const full = await create({ kind: "gloss", subjects: ["terms"], fading: false });
+    await readAll();
+    expect(await patchesOf(adaptive.id)).toMatchObject([
+      { operation: "gloss", compact: true, short: "A reference check" },
+    ]);
+    expect(await patchesOf(full.id)).toMatchObject([
+      { operation: "gloss", short: "A reference check" },
+    ]);
+    expect((await patchesOf(full.id))[0]).not.toHaveProperty("compact");
+  });
+
+  it("uses relevant reading history for selective translation and accepts passages left untouched", async () => {
+    await library.readerMemory.record({
+      kind: "gloss",
+      sourceId,
+      versionId,
+      blockId: blocks("paragraph", "borrow checker")[0] ?? "",
+      term: "borrow checker",
+      outcome: "opened",
+    });
+    agent.script(model(() => null));
+    const rule = await create({
+      kind: "alongside",
+      mode: "translation",
+      language: "zh-Hans",
+      adaptive: true,
+    });
+    await readAll();
+    expect(prompts.join(" ")).toContain(
+      "Terms whose gloss the reader opened before: borrow checker",
+    );
+    expect(prompts.join(" ")).toContain("Return null for paragraphs");
+    expect(await patchesOf(rule.id)).toEqual([]);
+  });
+
   it("glosses a term once, on its first occurrence, and stops after the reader passed it three times", async () => {
     const glosses = () =>
       model((block) =>
@@ -970,6 +1098,10 @@ describe("consistency", () => {
     expect(await report("c3f1a3d2-1b7a-4c6e-9f0d-000000000001", "opened")).toEqual({ status: 204 });
     for (const index of [2, 3, 4]) {
       await report(`c3f1a3d2-1b7a-4c6e-9f0d-00000000000${String(index)}`, "passed");
+      expect(await handlers.listRules({ sourceId }, null)).toMatchObject({
+        body: { glosses: [{ patchId: gloss?.id, display: index < 4 ? "compact" : "hidden" }] },
+      });
+      expect(await patchesOf(rule.id)).toEqual([gloss]);
     }
     const history = await library.readerMemory.history();
     expect(history.filter((event) => event.kind === "gloss")).toHaveLength(4);

@@ -10,6 +10,20 @@ export class ChapterWindow {
   readonly #requests = new Map<string, Promise<Chapter>>();
   #target: string | undefined;
   #center: string | undefined;
+  #order: readonly string[] | undefined;
+
+  arrange(order: readonly string[]): void {
+    if (
+      this.#order?.length === order.length &&
+      order.every((id, index) => id === this.#order?.[index])
+    )
+      return;
+    this.#order = order;
+    if (this.#center) {
+      this.#publish();
+      this.prefetch(this.#center);
+    }
+  }
   #last: readonly Chapter[] = [];
   #active = true;
 
@@ -84,11 +98,10 @@ export class ChapterWindow {
   }
 
   #neighbors(id: string | undefined): string[] {
-    const index = this.outline.chapters.findIndex((chapter) => chapter.id === id);
+    const order = this.#order ?? this.outline.chapters.map((chapter) => chapter.id);
+    const index = id === undefined ? -1 : order.indexOf(id);
     if (index < 0) return [];
-    return this.outline.chapters
-      .slice(Math.max(0, index - 1), index + 2)
-      .map((chapter) => chapter.id);
+    return order.slice(Math.max(0, index - 1), index + 2);
   }
 
   #publish(): void {

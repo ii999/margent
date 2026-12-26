@@ -1,5 +1,12 @@
-import type { Inline, LeafBlock, TextRange } from "@margent/document";
+import type { Anchor, Inline, LeafBlock, TextRange } from "@margent/document";
 import { formula } from "./render.js";
+
+/** Keep the selector with a link even when its chapter hasn't been loaded yet. */
+export function citeSource(link: HTMLAnchorElement, reference: Anchor) {
+  link.dataset["quote"] = reference.quote;
+  if (reference.prefix) link.dataset["prefix"] = reference.prefix;
+  if (reference.suffix) link.dataset["suffix"] = reference.suffix;
+}
 
 /** Quote the original inline runs, keeping the source offsets and formatting. Links
  * and footnotes must not become interactive inside a citation or a preview. */

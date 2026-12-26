@@ -66,6 +66,7 @@ export type Handlers = {
     body: RouteBody<Name>,
     clientId?: string,
     deviceId?: string,
+    signal?: AbortSignal,
   ) => Promise<HandlerResult<Name>>;
 };
 
@@ -210,6 +211,12 @@ export function createHandlers(parts: Parts): Handlers {
       return { status: 200, body: { source } };
     },
 
+    listLenses: async () => ({ status: 200, body: { lenses: await library.lenses() } }),
+    saveLens: async (_params, body) => ({ status: 200, body: await library.saveLens(body) }),
+    deleteLens: async ({ lensId }) =>
+      (await library.deleteLens(lensId)) ? { status: 204 } : NOT_FOUND,
+    readingTask: ({ sourceId }, body, _clientId, _deviceId, signal) =>
+      operations.read(sourceId, body, rules, signal),
     startOperation: (params, body) => operations.start(params.sourceId, body),
     cancelOperation: (params) => Promise.resolve(operations.cancel(params.operationId)),
     pinPopover: (params, body) => operations.pin(params.operationId, body.transactionId),
@@ -393,6 +400,7 @@ export function createHandlers(parts: Parts): Handlers {
           ? await installation.setBudget(body)
           : await installation.setMobileBudget(body);
       if (!settings) return { status: 403, body: { error: "forbidden" } };
+      operations.cancelSuggestions();
       broadcast({ type: "settingsChanged" });
       rules.wake();
       return { status: 200, body: settings };
@@ -428,12 +436,14 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       body: unknown,
       clientId?: string,
       deviceId?: string,
+      signal?: AbortSignal,
     ) => Promise<HandlerResult<RouteName>>;
     answering[name] = async (
       params: unknown,
       body: unknown,
       clientId?: string,
       deviceId?: string,
+      signal?: AbortSignal,
     ): Promise<HandlerResult<RouteName>> => {
       const sourceId =
         typeof params === "object" &&
@@ -443,12 +453,13 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
           ? params.sourceId
           : undefined;
       const operation = typeof params === "object" && params !== null && "operationId" in params;
-      if (sourceId === undefined && !operation) return handler(params, body, clientId, deviceId);
+      if (sourceId === undefined && !operation)
+        return handler(params, body, clientId, deviceId, signal);
       if (sourceId === undefined) {
         // A route that names an operation acts on that operation's one source, whose removal
         // storage may know before the library does.
         try {
-          return await handler(params, body, clientId, deviceId);
+          return await handler(params, body, clientId, deviceId, signal);
         } catch (error) {
           if (error instanceof SourceRemovedError) return SOURCE_REMOVED;
           throw error;
@@ -457,7 +468,7 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
       let result: HandlerResult<RouteName>;
       try {
-        result = await handler(params, body, clientId, deviceId);
+        result = await handler(params, body, clientId, deviceId, signal);
       } catch (error) {
         // A request whose reads failed because the source's files were erased meanwhile, or whose
         // write storage refused for the removal of this source, which it knows before the library

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { blockText } from "@margent/document";
 import { outlineOf } from "@margent/protocol";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
@@ -62,6 +63,67 @@ async function writeEpub(extra: Record<string, string>): Promise<string> {
   await writeFile(file, zipSync(entries));
   return file;
 }
+
+test.each(["navigation", "NCX"])(
+  "EPUB %s uses linked chapter headings across file boundaries and retains nested sections and internal links",
+  async (format) => {
+    const nav = format === "navigation";
+    const packageFile = PACKAGE.replace(
+      "</manifest>",
+      '<item id="next" href="next.xhtml" media-type="application/xhtml+xml"/>' +
+        (nav
+          ? '<item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+          : '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>') +
+        "</manifest>",
+    ).replace(
+      '<spine><itemref idref="c1"/>',
+      '<spine toc="toc"><itemref idref="c1"/><itemref idref="next"/>',
+    );
+    const entries = [
+      ["chapter.xhtml#one", "First"],
+      ["chapter.xhtml#two", "Second"],
+      ["next.xhtml#three", "Third"],
+    ] as const;
+    const sub = nav
+      ? '<ol><li><a href="chapter.xhtml#part">Part I</a></li></ol>'
+      : '<navPoint><navLabel><text>Part I</text></navLabel><content src="chapter.xhtml#part"/></navPoint>';
+    const links = entries
+      .map(([href, title], i) =>
+        nav
+          ? `<li><a href="${href}">${title}</a>${i === 0 ? sub : ""}</li>`
+          : `<navPoint><navLabel><text>${title}</text></navLabel><content src="${href}"/>${i === 0 ? sub : ""}</navPoint>`,
+      )
+      .join("");
+    const file = await writeEpub({
+      "OEBPS/content.opf": packageFile,
+      "OEBPS/chapter.xhtml":
+        '<html><body><h1 id="one">I</h1><h2 id="part">Part I</h2><p><a href="next.xhtml#three">Continue</a></p><h1 id="two">II</h1><p>Example.</p></body></html>',
+      "OEBPS/next.xhtml":
+        '<html><body><p>Conclusion.</p><h1 id="three">III</h1><p>Finale.</p></body></html>',
+      ...(nav
+        ? { "OEBPS/toc.xhtml": `<html><body><nav><ol>${links}</ol></nav></body></html>` }
+        : { "OEBPS/toc.ncx": `<ncx><navMap>${links}</navMap></ncx>` }),
+    });
+    const result = await importSource({ kind: "path", path: file }, options);
+    if (!result.ok) throw new Error("The EPUB did not import.");
+    const { chapters } = result.value.version;
+    expect(chapters.map((c) => c.title)).toEqual(["First", "Second", "Third"]);
+    expect(
+      chapters.map((c) =>
+        c.blocks.map((block) =>
+          block.type === "heading" || block.type === "paragraph" ? blockText(block) : block.type,
+        ),
+      ),
+    ).toEqual([
+      ["I", "Part I", "Continue"],
+      ["II", "Example.", "Conclusion."],
+      ["III", "Finale."],
+    ]);
+    expect(chapters[0]?.blocks.at(-1)).toMatchObject({
+      content: [{ type: "link", target: { blockId: chapters[2]?.blocks[0]?.id } }],
+    });
+  },
+);
 
 describe("EPUB protection", () => {
   test("a file whose content is encrypted is refused, naming the reason", async () => {

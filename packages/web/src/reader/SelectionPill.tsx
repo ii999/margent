@@ -4,6 +4,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   HighlighterIcon,
+  GraduationCapIcon,
   MessageSquarePlusIcon,
   MicIcon,
   MoreHorizontalIcon,
@@ -32,6 +33,7 @@ import {
   SelectionActions,
   type AgentSelection,
 } from "./AgentControls.js";
+import { DetailMenu, DetailOptions, type PassageControl } from "./DetailMenu.js";
 import { Composer } from "./Conversations.js";
 
 export interface QuestionDraft {
@@ -106,11 +108,13 @@ export function SelectionPill({
   draft,
   hasRuleOption,
   firstSelectionAction,
+  detail,
   onAnchorHere,
   onHighlight,
   onAddNote,
   onAgentAction,
   onOpenAsk,
+  onStudy,
   voiceActive,
   onVoice,
   onOpenRule,
@@ -125,11 +129,13 @@ export function SelectionPill({
   readonly draft: QuestionDraft | undefined;
   readonly hasRuleOption: boolean;
   readonly firstSelectionAction: ReactNode;
+  readonly detail: PassageControl | undefined;
   readonly onAnchorHere: (anchor: Anchor) => void;
   readonly onHighlight: (anchor: Anchor) => void;
   readonly onAddNote: (anchor: Anchor) => void;
   readonly onAgentAction: (action: Action, language?: string) => void;
   readonly onOpenAsk: (anchor: Anchor) => void;
+  readonly onStudy: (anchor: Anchor) => void;
   readonly voiceActive: boolean;
   readonly onVoice: (anchor: Anchor) => void;
   readonly onOpenRule: (blockId: string) => void;
@@ -471,6 +477,20 @@ export function SelectionPill({
                           </DropdownMenuItem>
                         ),
                       )}
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        onStudy(selection.anchor);
+                      }}
+                    >
+                      <GraduationCapIcon />
+                      {t("study.use")}
+                    </DropdownMenuItem>
+                    {detail && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DetailOptions control={detail} />
+                      </>
+                    )}
                     {hasRuleOption && (
                       <>
                         {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
@@ -490,6 +510,18 @@ export function SelectionPill({
             ) : (
               <>
                 <SelectionActions selection={selection} onAction={onAgentAction} />
+                {detail && <DetailMenu control={detail} onOpenChange={setMoreOpen} />}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title={t("study.use")}
+                  aria-label={t("study.use")}
+                  onClick={() => {
+                    onStudy(selection.anchor);
+                  }}
+                >
+                  <GraduationCapIcon aria-hidden="true" />
+                </Button>
 
                 <Button
                   variant="ghost"

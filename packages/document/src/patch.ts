@@ -9,6 +9,7 @@ export type Trigger =
   | { readonly kind: "conversation" }
   | { readonly kind: "rule"; readonly ruleId: string }
   | { readonly kind: "proactive" }
+  | { readonly kind: "goal"; readonly goalId: string }
   | { readonly kind: "readerAction" };
 
 /**
@@ -108,10 +109,22 @@ export interface PopoverPatch extends PatchHeader {
 export interface GlossPatch extends PatchHeader {
   readonly kind: "annotation";
   readonly operation: "gloss";
+  readonly compact?: true;
   readonly term: string;
   readonly short: string;
   readonly body: readonly Block[];
   readonly outside: boolean;
+}
+
+/** The answer stays hidden until the reader has attempted recall. */
+export interface ExercisePatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "exercise";
+  readonly question: string;
+  readonly answer: string;
+  readonly dueAt: number;
+  readonly intervalDays: number;
+  readonly attempts: number;
 }
 
 /** Anchors a conversation to a passage. Its messages are stored separately. */
@@ -130,8 +143,59 @@ export type AnnotationPatch =
   | InsertBlocksPatch
   | PopoverPatch
   | GlossPatch
+  | ExercisePatch
   | ConversationPatch;
-export type Patch = TransformPatch | AnnotationPatch;
+/** A claim and the exact passage that supports it in the immutable source. */
+export interface ReadingPoint {
+  readonly text: string;
+  readonly reference: Anchor;
+  /** Further source paragraphs when the same claim spans a paragraph break. */
+  readonly continuation?: readonly Anchor[];
+}
+
+export function pointReferences(point: ReadingPoint): readonly Anchor[] {
+  return [point.reference, ...(point.continuation ?? [])];
+}
+
+export type DetailScope = "paragraph" | "section" | "chapter";
+export type DetailLevel = "summary" | "expanded";
+
+/** A section includes its heading and descendants. A chapter starts at its first quotable leaf. */
+export interface DetailPatch extends PatchHeader {
+  readonly kind: "arrangement";
+  readonly operation: "detail";
+  readonly previousVersion?: true;
+  readonly scope: DetailScope;
+  readonly level: DetailLevel;
+  readonly points: readonly ReadingPoint[];
+}
+
+/** Only a chapter move can target an uncaptioned illustration. Its asset identifies it across versions. */
+export interface OrderTarget extends Anchor {
+  readonly figureAsset?: string;
+}
+
+/** The first anchor and its successors occupy their existing sibling slots in this order. */
+export interface ReorderPatch extends PatchHeader {
+  readonly kind: "arrangement";
+  readonly operation: "reorder";
+  readonly scope: "section" | "chapter";
+  readonly anchor: OrderTarget;
+  readonly following: readonly OrderTarget[];
+}
+
+export interface GuidePatch extends PatchHeader {
+  readonly kind: "arrangement";
+  readonly operation: "guide";
+  readonly previousVersion?: true;
+  readonly scope: "chapter" | "document";
+  readonly goal: string;
+  readonly profileIds?: readonly string[];
+  readonly points: readonly ReadingPoint[];
+}
+
+export type ArrangementPatch = DetailPatch | ReorderPatch | GuidePatch;
+export type Patch = TransformPatch | AnnotationPatch | ArrangementPatch;
 
 /**
  * The patches applied to one source version, ordered by creation time and then by ID. The order

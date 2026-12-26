@@ -1,0 +1,296 @@
+import {
+  arrangementId,
+  chapterAnchor,
+  chooseDetail,
+  detailsFor,
+  isGuideFold,
+  type DetailPatch,
+  type Chapter,
+  type ComposedDocument,
+  type DetailTarget,
+  type SourceVersion,
+} from "@margent/document";
+import type { DetailChoice, ReadingIntent, SourcePosition } from "@margent/protocol";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { call, ServiceError } from "../api.js";
+import { Button } from "../components/ui/button.js";
+import { GlassPill } from "../components/ui/glass.js";
+import { useT } from "../i18n/i18n.js";
+import type { Connection } from "../connection.js";
+import type { LayerSession } from "../layer-session.js";
+import type { ViewPosition } from "../surface/surface.js";
+
+export function useReadingPlan({
+  session,
+  connection,
+  sourceId,
+  source,
+  readingSession,
+  position,
+  openChapter,
+  chapterOf,
+  composed,
+  resetReveal,
+  close,
+  readOnly,
+}: {
+  session: LayerSession;
+  connection: Connection;
+  sourceId: string;
+  source: SourceVersion | undefined;
+  readingSession: string | undefined;
+  position: () => SourcePosition | undefined;
+  openChapter: (chapter: string, position?: ViewPosition) => void;
+  chapterOf: ReadonlyMap<string, string>;
+  composed: ComposedDocument | undefined;
+  resetReveal: () => void;
+  close: () => void;
+  readOnly: boolean;
+}) {
+  const t = useT();
+  const headings = useMemo(
+    () =>
+      new Set(
+        source?.chapters.flatMap(({ blocks }) =>
+          blocks.flatMap((block) => (block.type === "heading" ? [block.id] : [])),
+        ),
+      ),
+    [source],
+  );
+  const activeDetails = useMemo(() => {
+    const byTarget = new Map<string, DetailPatch>();
+    for (const patch of session.layer.patches) {
+      if (patch.operation === "detail" && composed?.patches.get(patch.id)?.status === "arranged")
+        byTarget.set(patch.scope + ":" + patch.anchor.blockId, patch);
+    }
+    return byTarget;
+  }, [composed, session.layer]);
+  const [progress, setProgress] = useState<{ completed: number; total: number }>();
+  const [pending, setPending] = useState<ReadingIntent>();
+  const current = useRef<AbortController | undefined>(undefined);
+  const [error, setError] = useState<{ message: string; retry?: ReadingIntent }>();
+  const [destination, setDestination] = useState<{ id: string; blockId: string }>();
+  const cancel = () => {
+    current.current?.abort();
+    current.current = undefined;
+    setPending(undefined);
+  };
+  useEffect(() => {
+    setDestination(undefined);
+    setError(undefined);
+    setPending(undefined);
+    return () => {
+      current.current?.abort();
+      current.current = undefined;
+    };
+  }, [source?.id, session, readOnly]);
+  useEffect(() => {
+    if (!destination) return;
+    const location = composed?.patches.get(destination.id);
+    const id = chapterOf.get(
+      location?.status === "arranged" ? location.blockId : destination.blockId,
+    );
+    const patch = session.layer.patches.find((entry) => entry.id === destination.id);
+    if (!id || !patch) return;
+    setDestination(undefined);
+    const blockId =
+      patch.operation === "insertBlocks"
+        ? (patch.blocks[0]?.id ?? destination.blockId)
+        : patch.operation === "exercise"
+          ? "exercise:" + patch.id
+          : arrangementId(destination.id);
+    // Keep the surrounding text still when the result is already visible.
+    const element = document.querySelector<HTMLElement>(
+      `.doc [data-block="${CSS.escape(blockId)}"]`,
+    );
+    const bounds = element?.getBoundingClientRect();
+    if (
+      !bounds?.height ||
+      bounds.top < 0 ||
+      bounds.top >= window.innerHeight - 50 ||
+      element?.closest("[hidden]")
+    ) {
+      openChapter(id, { blockId, offset: 0 });
+    }
+  }, [destination, session, session.layer, chapterOf, openChapter, source, composed]);
+  const run = async (intent: ReadingIntent): Promise<boolean> => {
+    if (readOnly || !source || !session.ready || current.current) return false;
+    const controller = new AbortController();
+    const transactionId = crypto.randomUUID();
+    current.current = controller;
+    setProgress(undefined);
+    const stop = connection.onMessage((event) => {
+      if (
+        event.type === "readingProgress" &&
+        event.sourceId === sourceId &&
+        event.transactionId === transactionId &&
+        current.current === controller
+      )
+        setProgress({ completed: event.completed, total: event.total });
+    });
+    setError(undefined);
+    setPending(intent);
+    close();
+    resetReveal();
+    const here = position();
+    session.expect(transactionId);
+    try {
+      const response = await call(
+        "readingTask",
+        { sourceId },
+        {
+          versionId: source.id,
+          transactionId,
+          intent,
+          readerLanguage: t.language,
+          ...(here && { position: here }),
+          ...(readingSession && { readingSession }),
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return false;
+      if (response?.kind === "suggestion") throw new Error("Expected a reading change.");
+      if (!response || response.kind === "failed") {
+        session.forget(transactionId);
+        const reason = response?.reason ?? "failed";
+        if (reason !== "cancelled")
+          setError({ message: t(`reading.error.${reason}`), retry: intent });
+        return false;
+      }
+      setDestination({ id: response.patchId, blockId: response.anchor.blockId });
+      return true;
+    } catch (cause) {
+      session.forget(transactionId);
+      if (!controller.signal.aborted)
+        setError({
+          message:
+            cause instanceof ServiceError && cause.code === "noCredential"
+              ? t("agent.report.noCredential", {
+                  action: t(
+                    intent.kind === "detail"
+                      ? "patch.detail"
+                      : intent.kind === "guide"
+                        ? "patch.guide"
+                        : "study.title",
+                  ),
+                })
+              : t("reading.error.failed"),
+          retry: intent,
+        });
+      return false;
+    } finally {
+      stop();
+      if (current.current === controller) {
+        current.current = undefined;
+        setPending(undefined);
+      }
+    }
+  };
+  const choose = (target: DetailTarget, level: DetailChoice) => {
+    if (readOnly || current.current) return;
+    const cached = detailsFor(session.layer, target).findLast(
+      (patch) =>
+        patch.level === level &&
+        !patch.previousVersion &&
+        patch.trigger.kind !== "goal" &&
+        composed?.patches.get(patch.id)?.status !== "detached",
+    );
+    if (level !== "original" && !cached) {
+      void run({ kind: "detail", ...target, level });
+      return;
+    }
+    resetReveal();
+    close();
+    const owner = source?.chapters.find((entry) => entry.id === chapterOf.get(target.blockId));
+    const transaction = chooseDetail(session.layer, target, cached, owner);
+    if (transaction.operations.length)
+      void session.change(transaction).then((ok) => {
+        if (ok && cached) setDestination({ id: cached.id, blockId: target.blockId });
+      });
+  };
+  const report = (pending ?? error) && (
+    <GlassPill
+      interactive
+      className="pointer-events-auto max-w-[min(480px,92vw)] gap-2 px-3 py-1.5 text-[13px]"
+    >
+      {pending ? (
+        <>
+          <span role="status" className="min-w-0 whitespace-normal">
+            {progress
+              ? progress.completed === progress.total
+                ? t(pending.kind === "guide" ? "reading.writingGuide" : "reading.combining")
+                : pending.kind === "guide" && progress.total === 1
+                  ? t("reading.findingEvidence")
+                  : t("reading.parts", { part: progress.completed + 1, total: progress.total })
+              : t(
+                  pending.kind === "guide"
+                    ? "reading.pendingGuide"
+                    : pending.kind === "detail"
+                      ? "reading.pendingDetail"
+                      : pending.kind === "practice"
+                        ? "study.creating"
+                        : "study.checking",
+                )}
+          </span>
+          <Button size="sm" variant="ghost" onClick={cancel}>
+            {t("reading.cancel")}
+          </Button>
+        </>
+      ) : (
+        error && (
+          <>
+            <span role="alert" className="min-w-0 whitespace-normal">
+              {error.message}
+            </span>
+            {error.retry && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  if (error.retry) void run(error.retry);
+                }}
+              >
+                {t("reading.retry")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setError(undefined);
+              }}
+            >
+              {t("action.close")}
+            </Button>
+          </>
+        )
+      )}
+    </GlassPill>
+  );
+  return {
+    headings,
+    currentLevel: (target: DetailTarget): DetailChoice | undefined => {
+      const detail = activeDetails.get(target.scope + ":" + target.blockId);
+      if (!detail) return "original";
+      return isGuideFold(detail) ? undefined : detail.level;
+    },
+    run,
+    choose,
+    pending,
+    report,
+    session,
+    show: (id: string, blockId: string) => {
+      close();
+      setDestination({ id, blockId });
+    },
+    failed: () => {
+      setError({ message: t("reading.error.failed") });
+    },
+  };
+}
+
+export type ReadingPlan = ReturnType<typeof useReadingPlan>;
+export function chapterTarget(chapter: Chapter): DetailTarget | undefined {
+  const anchor = chapterAnchor(chapter);
+  return anchor && { scope: "chapter", blockId: anchor.blockId };
+}

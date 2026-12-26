@@ -95,6 +95,8 @@ For a quiz hide the answer until the reader chooses. Put the supporting quotatio
 {"type":"quiz","title":"When will the sensor stop?","choices":["Below freezing","Above freezing"],"answer":0,"explanation":"It [stops below freezing](#quote:b17)."}
 For checkable tasks keep each item plain text. Put the supporting quotation in the sentence before the fence.
 {"type":"checklist","title":"Preparation","items":["Read the example","Test it"]}
+For a branching process, a feedback loop or relationships between claims use a diagram. Connect short node IDs with directed edges. Each node may include a note and a source blockId with an exact quote. Keep relation labels short.
+{"type":"diagram","title":"Sensor control","nodes":[{"id":"cold","label":"Below freezing","blockId":"b17","quote":"below freezing"},{"id":"stop","label":"Stop","note":"The sensor stops taking readings."}],"edges":[{"from":"cold","to":"stop","label":"triggers"}]}
 For guided learning use steps. A panel needs label plus text, formula (TeX), or view (one activity from above). Layouts never nest. To create tabs, columns, stack or disclosure, change type itself. There is no layout field.
 {"type":"steps","title":"Derivation","panels":[{"label":"Expand","text":"Expand the square.","formula":"(x+1)^2"},{"label":"Simplify","formula":"x^2+2x+1"}]}
 Only panel text and quiz explanation support Markdown inside JSON. Use plain text in titles, labels, notes, choices and checklist items. Only code and quoted source words keep their original language. Before sending, check each #quote substring against its exact block, including inside a view. A single incorrect source link can prevent a view from rendering.`;
@@ -266,6 +268,7 @@ function readerProfilePrompt(entries: readonly ProfileEntry[]): string {
 }
 
 export interface MemoryLocation {
+  readonly profileIds?: readonly string[] | undefined;
   readonly sourceId: string;
   readonly versionId: string;
   readonly chapterId?: string;
@@ -326,7 +329,10 @@ export async function readerMemoryPrompt(
 
   const snapshot = library.liveMemory(captured);
   const allowedCategories = new Set(policy.profileCategories);
-  const filteredProfile = snapshot.profile.filter((entry) => allowedCategories.has(entry.category));
+  const selected = location.profileIds && new Set(location.profileIds);
+  const filteredProfile = snapshot.profile.filter(
+    (entry) => allowedCategories.has(entry.category) && (!selected || selected.has(entry.id)),
+  );
   const entries = profileWithin(filteredProfile, budget);
   const profile = readerProfilePrompt(entries);
 

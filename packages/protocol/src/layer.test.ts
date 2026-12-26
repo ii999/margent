@@ -45,6 +45,22 @@ describe("layer schemas", () => {
     expect(patch.Check({ ...highlight, anchor: { blockId: "b1", quote: "" } })).toBe(false);
   });
 
+  it("accepts an image as a chapter move target only", () => {
+    const image = { blockId: "image", quote: "", figureAsset: "a".repeat(32) + ".png" };
+    const move = {
+      ...highlight,
+      kind: "arrangement",
+      operation: "reorder",
+      scope: "chapter",
+      anchor: image,
+      following: [highlight.anchor],
+    };
+    expect(patch.Check(move)).toBe(true);
+    expect(patch.Check({ ...move, scope: "section" })).toBe(false);
+    expect(patch.Check({ ...move, anchor: { ...image, figureAsset: "../cover.jpg" } })).toBe(false);
+    expect(patch.Check({ ...highlight, anchor: image })).toBe(false);
+  });
+
   it("refuse an empty transaction", () => {
     const request = { versionId: "abcdefghij", transactionId: "t1" };
     expect(

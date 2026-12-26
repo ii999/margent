@@ -1,0 +1,76 @@
+.diagram-map {
+  position: relative;
+  display: grid;
+  gap: 34px;
+  padding: 18px 20px 4px;
+  min-width: 0;
+}
+.diagram-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.diagram-lines > path {
+  stroke: var(--ink3);
+  stroke-width: 1.2px;
+}
+.diagram-lines > .connected {
+  stroke: var(--agent);
+  stroke-width: 1.7px;
+}
+.diagram-lines marker path {
+  stroke: var(--agent);
+}
+.diagram-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 24px 12px;
+}
+.reading-view .diagram-row button[type="button"] {
+  min-width: 0;
+  flex: 1 1 7.5em;
+  max-width: 18em;
+  padding: 0.52em 0.8em;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  line-height: 1.35;
+  background: var(--paper);
+  font-size: var(--control-font);
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.reading-view .diagram-row button[type="button"][aria-pressed="true"] {
+  border-color: var(--agent);
+  background: color-mix(in oklab, var(--agent) 9%, var(--paper));
+  color: var(--agent);
+}
+.diagram-inspect {
+  display: grid;
+  justify-items: start;
+  gap: 0.3em;
+  min-width: 0;
+}
+.reading-view .diagram-inspect button[type="button"] {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.36em 0;
+  min-width: 0;
+  border-color: transparent;
+  background: none;
+  text-align: start;
+  color: var(--agent);
+  cursor: pointer;
+}
+.diagram-inspect button svg {
+  flex: none;
+}
+.diagram-inspect button span:not(.sr-only) {
+  color: var(--ink2);
+}
+.diagram-inspect button:hover strong {
+  text-decoration: underline;
+}

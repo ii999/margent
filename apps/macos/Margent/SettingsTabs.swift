@@ -733,7 +733,27 @@ struct SafetySettingsTab: View {
                     }
                     .padding(.vertical, 2)
 
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(Localized.string("assist.enabled"), isOn: Binding(
+                            get: { settings.budget.proactive ?? true },
+                            set: { store.enqueueSettingsMutation(.setProactive($0)) }
+                        ))
+                        Text(verbatim: Localized.string("assist.description"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if settings.budget.mode == "low" {
+                        Toggle(Localized.string("assist.markers"), isOn: Binding(
+                            get: { settings.budget.lowBudget.markers ?? true },
+                            set: { store.enqueueSettingsMutation(.setMarkers($0)) }
+                        ))
+                        .disabled(settings.budget.proactive == false)
+                        Toggle(Localized.string("assist.prepared"), isOn: Binding(
+                            get: { settings.budget.lowBudget.prepared ?? false },
+                            set: { store.enqueueSettingsMutation(.setPrepared($0)) }
+                        ))
+                        .disabled(settings.budget.proactive == false)
                         Toggle(Localized.string("settings.safety.budget.importScan"), isOn: Binding(
                             get: { settings.budget.lowBudget.importScan },
                             set: { value in

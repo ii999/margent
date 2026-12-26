@@ -500,6 +500,12 @@ function Usage({ summary }: { summary: UsageSummary }) {
 }
 
 const OPERATIONS = new Set([
+  "summary",
+  "expanded",
+  "guide",
+  "practice",
+  "restate",
+  "assist",
   "conversation",
   "compaction",
   "rule",

@@ -56,8 +56,11 @@ export function IndexPopover({
   const activeButtonRef = useRef<HTMLButtonElement>(null);
 
   const untitledTitle = useCallback(
-    (index: number) => t("reader.untitledChapter", { number: index + 1 }),
-    [t],
+    (index: number) =>
+      chapters[index]?.imageStart
+        ? t("reading.illustration")
+        : t("reader.untitledChapter", { number: index + 1 }),
+    [chapters, t],
   );
 
   const fullTree = useMemo(

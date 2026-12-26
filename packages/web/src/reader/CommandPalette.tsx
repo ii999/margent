@@ -129,6 +129,24 @@ export function CommandPalette({
       ...(!readOnly
         ? [
             {
+              id: "tool-plan",
+              section: "tools" as const,
+              label: t("reading.title"),
+              icon: <BookOpenIcon className="size-4 text-ink2" />,
+              run: () => {
+                onOpenFolio("plan");
+              },
+            },
+            {
+              id: "tool-study",
+              section: "tools" as const,
+              label: t("study.title"),
+              icon: <FileTextIcon className="size-4 text-ink2" />,
+              run: () => {
+                onOpenFolio("study");
+              },
+            },
+            {
               id: "tool-rules",
               section: "tools" as const,
               label: t("rules.title"),

@@ -44,6 +44,15 @@ export const ServerMessage = Type.Union([
   Type.Object({ type: Type.Literal("agentChanged") }),
   ...LayerMessage.anyOf,
   ...OperationMessage.anyOf,
+  /** Counts validated source batches. No draft or personal goal leaves the requesting operation. */
+  Type.Object({
+    type: Type.Literal("readingProgress"),
+    sourceId: Id,
+    versionId: Id,
+    transactionId: Type.String(),
+    completed: Type.Integer({ minimum: 0 }),
+    total: Type.Integer({ minimum: 1 }),
+  }),
   ...ConversationEvent.anyOf,
   /** The reader profile or the reading history changed. */
   ReaderMemoryEvent,

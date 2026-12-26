@@ -221,6 +221,17 @@ describe("library", () => {
     const reopened = await (await openLibrary()).library.document(id, "desktop");
     expect(reopened?.position).toEqual({ chapterId: chapter.id, blockId: second?.id, offset });
     expect((await library.document(id, "phone"))?.position).toBeUndefined();
+
+    const place = {
+      chapterId: chapter.id,
+      blockId: second?.id ?? "",
+      offset,
+      arrangement: { patchId: "guide", point: 2, offset: 19 },
+    };
+    await library.setPosition(id, "phone", document.versionId, place);
+    const afterRestart = (await openLibrary()).library;
+    expect((await afterRestart.document(id, "phone"))?.position).toEqual(place);
+    expect((await afterRestart.document(id, "desktop"))?.position).toEqual(reopened?.position);
   });
 
   it("describes a damaged positions file for the log without quoting the file", async () => {

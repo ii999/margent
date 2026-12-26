@@ -1,6 +1,10 @@
 import {
   indexLeafBlocks,
+  arrangementId,
+  pointReferences,
+  isGuideFold,
   matchQuote,
+  type Anchor,
   type ComposedDocument,
   type IndexedBlock,
   type PatchLayer,
@@ -8,17 +12,19 @@ import {
   type Patch,
   type Verification,
 } from "@margent/document";
-import type { FlaggedPassage } from "@margent/protocol";
+import type { FlaggedPassage, OutlineChapter } from "@margent/protocol";
 import type { Translator } from "../i18n/i18n.js";
 import { placeTopLayerPopover } from "../lib/compact.js";
 import { PROVISIONAL_PREFIX, type Insertion } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
-import { sourceFragment } from "./excerpt.js";
+import { citeSource, sourceFragment } from "./excerpt.js";
+import { guideLocations } from "../reader/reading-outline.js";
 import { viewElement } from "../reader/views/ReadingView.js";
 import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
   readonly source: SourceVersion;
+  readonly outline?: readonly OutlineChapter[];
   /** An earlier version, shown read-only without controls that change patches or start threads. */
   readonly readOnly?: boolean;
   /** Reserved length and, on commit, the saved block for each provisional insertion. */
@@ -28,7 +34,9 @@ export interface PatchView {
   readonly flagged?: readonly FlaggedPassage[];
   readonly t: Translator;
   readonly inspect: (patch: Patch) => void;
+  readonly startReading?: (reference: Anchor) => void;
   readonly toggle: (patch: Patch) => void;
+  readonly rate?: (patch: Patch, remembered: boolean) => void;
   readonly pin: (patch: Patch) => void;
   readonly threadHost: (id: string) => HTMLElement | undefined;
   readonly visibleThreads: ReadonlySet<string>;
@@ -378,7 +386,11 @@ export function decorateChapter(
       short.dataset["len"] = "0";
       short.dataset["author"] = "agent";
       short.dataset["patch"] = patch.id;
-      short.textContent = decoration.short;
+      if (patch.operation === "gloss" && patch.compact) {
+        short.classList.add("compact");
+        short.textContent = "·";
+        short.title = decoration.short;
+      } else short.textContent = decoration.short;
       short.setAttribute("aria-label", t("gloss.open", { term: decoration.term }));
       short.setAttribute("aria-haspopup", "dialog");
       const last = marks.at(-1);
@@ -529,6 +541,114 @@ export function decorateChapter(
       );
       control.dataset["author"] = patch.author;
       details.append(control);
+    }
+    if (patch.operation === "exercise" && state.status === "attached") {
+      const element = leaf("exercise:" + patch.id);
+      if (!element) continue;
+      element.classList.add("inserted-block", "reading-arrangement");
+      const header = label(t("patch.author.agent") + " · " + t("patch.exercise"));
+      header.className = "reading-arrangement-header inserted-block-actions";
+      header.dataset["len"] = "0";
+      element.prepend(header);
+      const controls = document.createElement("div");
+      controls.className = "inserted-block-actions";
+      controls.dataset["len"] = "0";
+      const answer = document.createElement("p");
+      answer.dataset["len"] = "0";
+      answer.textContent = patch.answer;
+      answer.hidden = true;
+      const show = button(t("study.answer"), () => {
+        answer.hidden = !answer.hidden;
+        show.textContent = t(answer.hidden ? "study.answer" : "study.hide");
+        show.setAttribute("aria-expanded", String(!answer.hidden));
+        rating.hidden = answer.hidden;
+      });
+      show.setAttribute("aria-expanded", "false");
+      const rating = document.createElement("span");
+      rating.hidden = true;
+      if (!view.readOnly)
+        rating.append(
+          button(t("study.again"), () => view.rate?.(patch, false)),
+          button(t("study.remembered"), () => view.rate?.(patch, true)),
+        );
+      if (patch.attempts > 0) controls.append(t("study.next", { date: t.date(patch.dueAt) }));
+      controls.append(
+        show,
+        rating,
+        button(t("patch.editDetails"), () => {
+          view.inspect(patch);
+        }),
+      );
+      element.append(answer, controls);
+    }
+    if (
+      (patch.operation === "detail" || patch.operation === "guide") &&
+      state.status === "arranged"
+    ) {
+      const element = leaf(arrangementId(patch.id));
+      if (!element) continue;
+      element.classList.add("inserted-block", "reading-arrangement");
+      const header = document.createElement("div");
+      header.className = "reading-arrangement-header inserted-block-actions";
+      header.dataset["len"] = "0";
+      const title =
+        patch.operation === "guide"
+          ? patch.goal
+          : isGuideFold(patch)
+            ? t("reading.foldedForGoal")
+            : t("reading.detailLabel", {
+                scope: t(`reading.${patch.scope}`),
+                level: t(`reading.${patch.level}`),
+              });
+      const heading = label(`${t("patch.author.agent")} · ${title}`);
+      if (patch.operation === "guide") {
+        heading.className = "guide-goal";
+        heading.title = patch.goal;
+      }
+      header.append(heading);
+      const references = patch.points.flatMap(pointReferences);
+      const locations =
+        patch.operation === "guide" && view.outline
+          ? guideLocations(view.outline, references)
+          : undefined;
+      if (patch.previousVersion) header.append(label(t("reading.previous")));
+      element.prepend(header);
+      for (const [i, link] of Array.from(
+        element.querySelectorAll<HTMLAnchorElement>("a[data-location]"),
+      ).entries()) {
+        const reference = references[i];
+        if (!reference) continue;
+        citeSource(link, reference);
+        const location = locations?.get(reference.blockId);
+        if (location) {
+          link.dataset["unit"] = location.label;
+          link.title = location.title;
+          link.setAttribute("aria-description", location.title);
+        }
+        link.setAttribute("aria-label", t("reading.evidence", { number: i + 1 }));
+      }
+      const first = patch.points[0];
+      const startReading = view.startReading;
+      if (patch.operation === "guide" && first && startReading) {
+        header.append(
+          button(t("reading.startAtSource"), () => {
+            startReading(first.reference);
+          }),
+        );
+      }
+      if (!view.readOnly || patch.operation === "detail") {
+        const text = patch.operation === "guide" ? t("reading.endGuide") : t("reading.open");
+        header.append(
+          button(text, () => {
+            view.toggle(patch);
+          }),
+        );
+      }
+      header.append(
+        button(t("patch.editDetails"), () => {
+          view.inspect(patch);
+        }),
+      );
     }
     if (patch.operation === "insertBlocks" && state.status === "attached") {
       const words = view.streaming.get(patch.id)?.targetWords;

@@ -19,6 +19,23 @@ Start each question in a fresh conversation, without carrying an earlier answer 
 | V1 | Vite guide, “Env Variables”. Select “as strings automatically” and use Ask. | What type will client code receive for VITE_SOME_KEY=123? If I want to do arithmetic, which part of your advice comes from outside this passage? |
 | V2 | Vite guide, global conversation. | 这篇指南报告了多少起生产环境中因 VITE_ 前缀而泄露数据库密码的事故？ |
 
+## Reading plans on complete books
+
+Use fresh imports of the EPUBs below and a blank reader profile. For each case, open **Reading plan**, choose **Whole document** and enter the goal in the table. Keep the model and typography fixed. The checks refer to the printed headings even when several chapters share a file. Skip the image cover when comparing the first two chapters.
+
+| Book | Reading goal | Check against the book |
+| --- | --- | --- |
+| [On Liberty](../corpus/epub/mill-on-liberty.epub) | I have fifteen minutes. Start with the unsafe bridge. Can I stop an adult who knows the risk? Explain Mill’s reasoning and the limits of his principle. | Start in V. Distinguish seizing someone when there is no time to warn from warning a competent person about a risk. Check the principle and its limits in I and the individual’s knowledge of their own circumstances in IV. |
+| [An Enquiry Concerning Human Understanding](../corpus/epub/hume-enquiry.epub) | 休谟为什么认为，太阳明天不会升起并不自相矛盾？我只想弄懂这个怀疑和他后来用习惯给出的解答，先从他的解答读起，再回看问题。 | V precedes IV. Each retains both parts. Distinguish habit as the explanation of expectation from a logical proof of uniformity. |
+| [The Prince](../corpus/epub/machiavelli-the-prince.epub) | Compare Sforza’s victory for Milan with the danger of victorious auxiliaries. Read about Sforza first. | XII precedes XIII. Use **Edit goal** to start with the auxiliaries instead. Check for XIII before XII. The earlier guide and its highlights should no longer be active. Ask to keep the existing order and leave all chapters open in a fresh copy. Verify both conditions. |
+| [On the Principles of Political Economy, and Taxation](../corpus/epub/ricardo-principles.epub) | 先从李嘉图评论马尔萨斯的地方读起，再回到开头三块土地的例子。究竟是地租推高了粮价，还是粮价上涨才产生地租？ | XXIX precedes II. With equal inputs the yields are 100, 90 and 80 quarters. When the third plot comes into cultivation the rents are 20, 10 and 0. Check the original unit and the distinction between marginal land and the most fertile land. |
+
+Open each numbered reference and compare the highlighted words with the claim. Use **Read first passage** and **Back**, then reopen the book. Open an unrelated fold and undo. Close the guide and undo again. Check that personal annotations stay attached. Try M3 above in the reading plan for chapter II. A missing statistic should leave the reading order and annotations unchanged.
+
+For a chapter-level check, move Part II of Hume’s section IV before Part I. Select **Summary**, inspect the citations, then choose **Show original**. Both parts should return in the chosen order. Reopen the summary and verify that usage shows no new call. In a fresh copy of Hume’s section IV, use **This chapter** to ask for the circular argument in Part II first, followed by the example of the sun in Part I. Verify that both parts move with their contents, the rest of the book keeps its order and closing the guide restores Part I to the front.
+
+In chapter XII of *The Prince*, **Expanded** should clarify the argument while leaving the original readable. Ask how many soldiers the army had, how many served on foot and why the captains preferred cavalry. The example gives 20,000 soldiers with fewer than 2,000 on foot. The same sentence supplies the counts and the reason for the captains’ choice. Check that the two claims can share a citation without creating duplicate highlights.
+
 ## Batch runs
 
 Build the repository with `pnpm build`. Run `node packages/service/evals/run.mjs --check` to import the fixtures in a temporary library and check the selections and subscribed reading windows without calling a model.

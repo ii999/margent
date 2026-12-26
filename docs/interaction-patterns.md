@@ -52,7 +52,7 @@ Permanent glosses and full translation make a difficult text readable at once, b
 - As the term recurs and the reader passes it without dwelling on it or opening the note, the gloss shrinks to a faint marker and eventually stops appearing.
 - Passages whose vocabulary and structure fall within the reader's demonstrated level stay untouched.
 
-Fading relies on the same reading-behavior signals as [proactive intervention](#7-proactive-intervention).
+**Reduce hints as terms become familiar** is on by default for glosses. A pass counts when a gloss leaves the screen after at least two seconds in view without being opened. A term passed once or twice gets a small marker that still opens the full explanation. Three passes suppress the hint. Opening an explanation resets the count. A saved gloss reflects this history when the reader reopens the book. Pinned explanations remain visible. Alongside rules offer a separate option to skip passages that the reader can likely follow unaided.
 
 ### 3. Reorganization around a reading goal
 
@@ -60,11 +60,15 @@ The reader arrives with a question, such as "I only need to know how to configur
 
 The answer and its evidence share one view, and the reader verifies the answer by reading the highlighted source. The links in the answer behave as [location links](#location-links). The main risk is collapsing content the reader needed. Collapsed sections therefore stay visible as summaries and expand with one action.
 
+Open **Reading plan** from the reader tools or **Folio**. Enter a goal, choose **This chapter** or **Whole document** if the book has several chapters, then choose **Organize reading**. Choose **Read first passage** to jump to the first supporting passage, then **Back** to resume the guide. Select a numbered reference to preview the original words without leaving the guide. When a claim spans paragraphs, each paragraph has a separate link. Distinct claims may cite the same passage. Choose **Edit goal** in an empty form to bring back the current wording and scope. The guide stays in place while you edit. **Close guide** switches off that goal's answer, highlights, folds and moves together. Undo restores the group. A new chapter goal replaces an overlapping goal while leaving independent chapter guides in place.
+
+The arrows in **Sections** move sibling sections together with their contents, including lower-level headings. The arrows in **Chapters** move complete chapters, including image pages. A book guide opens at the first chapter with text. When the guide draws on several chapters, the default order follows the first citation of each chapter. You can ask to keep the existing order. **Folded** marks chapters the guide has shortened. Choose **Show original** on a fold to open the complete passage, or choose **Summary** to request a separate summary with citations. **Restore reading order** resets the order and keeps the current levels of detail. These controls work without a model call.
+
 ### 4. Adjustable level of detail
 
 Each section or paragraph switches between a summary, the original, and an expanded version. The expanded version adds background, examples, and intermediate derivation steps, which suits textbooks and papers. The summary suits long-winded business books and blog posts. The original is always the middle level. The other levels are cached after generation and marked as agent-generated.
 
-Hovering or tapping in the gutter beside a paragraph or a section heading reveals a three-state control: `Summary`, `Original`, `Expanded`. The reader switches states with it, and the block or section updates in place without opening a conversation.
+Hover or tap in the margin beside a paragraph or a heading, or open the detail menu on a selection. Choose **Summary**, **Original** or **Expanded**. The same controls in **Reading plan** apply to the active chapter and its sections. Generating a level can take several model calls for a long text. Returning to the original and switching to a cached level are saved with the book. Opening a nested section also opens any enclosing summaries that would hide it. In an earlier edition or offline copy, **Show original** temporarily reveals the source and **Restore saved view** brings the summaries back.
 
 ### 5. Conversations anchored to a location
 
@@ -82,7 +86,7 @@ Select a passage, a table value, a formula or part of a code listing. Choose **E
 | A claim and its limits | A side-by-side comparison with links to the relevant passages. |
 | A formula | A graph with parameters the reader can vary, or a derivation using the original notation. |
 | Two versions of a function | A line-by-line comparison showing the change that matters. |
-| A process with several decisions | A sequence of steps or a checklist. |
+| A process with several decisions | A sequence of steps, a checklist or an interactive diagram. Select a node to follow incoming and outgoing connections or inspect its source. |
 
 When a note includes a JavaScript example, read or edit it and choose **Run code**. The example runs locally with the displayed numeric inputs. It can print values and calculate a result. It cannot use the network, file system or reader page. Imports, timers and asynchronous tasks are unavailable. You can stop a running example or restore its initial code. On a phone, run an example while connected to the computer before trying it offline. The phone may need to fetch the runtime again after an update or cache eviction.
 
@@ -94,13 +98,17 @@ A completed view can be used while the answer continues. Changing a slider, answ
 
 The agent acts on signals from reading behavior: a long dwell time, repeated re-reading, a selection with no action, and fast skipping. It intervenes at one of two levels: a small marker in the margin, or an explanation generated in advance and shown on a click.
 
-This is the one pattern in which the reader has not addressed the agent, so the agent makes no unprompted change to the text itself. The level follows the reader's [budget mode](#budget-mode). In the high-budget mode the agent goes as far as prepared explanations. In the low-budget mode it places margin markers only by default, and the switches of that mode let the reader add prepared explanations or drop the markers. The reader can also switch proactive intervention off altogether. Misjudged interventions lead readers to switch the feature off, so this pattern follows the earlier ones once they are stable.
+A suggestion stays in the margin until the reader acts on it. Choose **Explain** on a marker or **Keep explanation** on a prepared answer to add it to the page. A prepared answer that the reader keeps is pinned. Dismiss the suggestion to leave the text untouched.
+
+**Offer reading help** in Settings controls this feature in both [budget modes](#budget-mode). High budget prepares explanations. Low budget shows markers by default and has separate switches for markers and prepared explanations. Both levels can send text and context to the selected provider and incur charges. Leaving the book or disabling suggestions cancels work that is still pending.
 
 ### 8. Testing and output
 
-Active recall is one part of this pattern. The agent generates exercises from what the reader has read and from the places where the reader asked for help, and schedules them for spaced repetition. The reader can also restate a passage in their own words, and the agent points out where the restatement departs from the source.
+Select a passage and choose **Study selection**. Write a restatement and choose **Check against source**. The reader's wording becomes a margin note and the feedback appears beside it. Both changes can be undone together.
 
-The other part is export. The material accumulated during reading is compiled into a set of notes. The reader's own notes and the agent results the reader has [pinned](architecture.md#provenance) form the main output. Unpinned rewrites are left out unless the reader chooses to include them. Recall gives learning-oriented readers a reason to return, and export gives every reader something to keep after finishing.
+**Practice this passage** makes recall questions on a selection. **Practice this chapter** in **Folio › Study** uses material up to the visible reading position, taking account of prior pauses and questions. Each exercise links back to its passage. Reveal the answer and rate your recall. A miss schedules another try in ten minutes. Consecutive successful reviews are spaced one day, three days, then twice the previous interval up to a year. The review schedule lists due questions first.
+
+Open **Folio › Patches › Export notes** to save or copy Markdown grouped by source chapter. The export includes personal notes, highlights and [pinned results](architecture.md#provenance) with their original passages. You can leave out highlights or include unpinned rewrites. Interactive material is represented as text, including diagram relationships and chart values.
 
 ### Later patterns
 
@@ -116,6 +124,8 @@ A reading lens is a reusable combination of standing rewrite rules, a reading go
 - An **environment lens** adapts a technical guide to the reader's operating system, package manager, runtime version, and directory layout.
 - A **role or goal lens** reorganizes a design document around operational risk, security boundaries, or migration steps.
 - A **guided study lens** sets rules for a textbook or paper: expand derivations, recall prerequisites, and add glosses calibrated to the learner's background.
+
+In **Reading plan**, write a goal and choose **Save as lens**. Name the lens and choose which profile entries and active rules to carry over. The lens references those entries, so edits take effect the next time it is used and deleted profile text is never copied into a lens. In another book, select the lens, review its instructions, choose the scope and select **Apply lens**. Closing a guide or deleting a lens leaves the applied rules available in **Rules**, where they can be paused or removed.
 
 The patches a lens produces for one document belong to that document's patch layer. [Shared patch layers](architecture.md#shared-patch-layers) explains how an exported layer differs from a lens.
 

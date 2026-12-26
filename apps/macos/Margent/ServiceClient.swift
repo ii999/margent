@@ -376,8 +376,11 @@ nonisolated struct BudgetSettingsDTO: Codable, Equatable, Sendable {
     struct LowBudget: Codable, Equatable, Sendable {
         var importScan: Bool
         var rulesAhead: Bool
+        var markers: Bool?
+        var prepared: Bool?
     }
     var mode: String
+    var proactive: Bool?
     var lowBudget: LowBudget
     var tokenBudget: String?
 }

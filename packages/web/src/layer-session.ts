@@ -149,6 +149,11 @@ export class LayerSession {
     this.#expected.add(transactionId);
   }
 
+  /** Stops tracking a request the service declined before committing. */
+  forget(transactionId: string): void {
+    this.#expected.delete(transactionId);
+  }
+
   async change(transaction: Transaction): Promise<boolean> {
     return (await this.#submit(transaction, "change")) === "submitted";
   }

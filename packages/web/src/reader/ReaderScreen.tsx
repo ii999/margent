@@ -29,6 +29,9 @@ import {
   createAnchor,
   indexLeafBlocks,
   isLeafBlock,
+  matchQuote,
+  toggleReadingPatch,
+  rateExercise,
   type Anchor,
   type Patch,
   type PatchOperation,
@@ -94,6 +97,13 @@ import { AppearancePopover } from "./AppearancePopover.js";
 import { listenForReaderGestures } from "./reader-gestures.js";
 import { useReadingTools, useSpreadAvailable } from "./useReadingTools.js";
 import { LiveVoice, type VoiceMode } from "./voice/LiveVoice.js";
+import { ReadingHelp } from "./ReadingHelp.js";
+import { DetailGutter } from "./DetailMenu.js";
+import { StudyPanel } from "./Study.js";
+import { NoteExport } from "./NoteExport.js";
+import { PlanPanel } from "./ReadingPlan.js";
+import { useReadingPlan } from "./useReadingPlan.js";
+import { readingOutline } from "./reading-outline.js";
 import { ChapterWindow } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
 import { PassageExcerpt } from "./PassageExcerpt.js";
@@ -131,6 +141,7 @@ import {
   ruleName,
   ruleOf,
   RuleSession,
+  projectGlosses,
   type KindOptions,
 } from "./rules.js";
 import {
@@ -202,6 +213,7 @@ export function ReaderScreen({
   }, [sourceId]);
   const earlierVersion = earlier?.versionId;
   const [checkNotice, setCheckNotice] = useState<string>();
+  const [studySelection, setStudySelection] = useState<Anchor>();
   const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
   const [tocOpen, setTocOpen] = useState(false);
   const [tocAnchor, setTocAnchor] = useState<"left" | "center">("left");
@@ -263,6 +275,8 @@ export function ReaderScreen({
     match?: ReadingSearchHit;
     quote?: string;
     quoteOffset?: number;
+    selector?: Anchor;
+    unitTitle?: string;
   }>();
   const [history, setHistory] = useState(() => historyFor(sourceId));
   const [revision, setRevision] = useState(0);
@@ -324,6 +338,7 @@ export function ReaderScreen({
         position?: ViewPosition;
         flash: boolean;
         restorePassage?: boolean;
+        startOfBook?: boolean;
         after?: () => void;
         turnDirection?: 1 | -1;
       }
@@ -378,16 +393,42 @@ export function ReaderScreen({
   const [page, setPage] = useState<PageReport | undefined>();
   const pageRef = useRef<PageReport | undefined>(undefined);
 
+  const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document. An earlier version shows its stored layer alone.
   const viewLayer = useMemo(
-    () => (readOnly ? session.layer : tracker.provisional(session.layer, session.versionId)),
-    [tracker, session, readOnly, revision, operationRevision],
+    () =>
+      readOnly
+        ? session.layer
+        : projectGlosses(tracker.provisional(session.layer, session.versionId), rules.glosses),
+    [tracker, session, readOnly, revision, operationRevision, rules.glosses],
   );
+  const [revealed, setRevealed] = useState<string>();
+  const [localDetails, setLocalDetails] = useState<ReadonlyMap<string, boolean>>();
+  useEffect(() => {
+    setLocalDetails(undefined);
+    setRevealed(undefined);
+  }, [readOnly, source?.id]);
   const composed = useMemo(
-    () => (source === undefined ? undefined : compose(source, viewLayer)),
-    [source, viewLayer],
+    () =>
+      source === undefined
+        ? undefined
+        : compose(source, viewLayer, {
+            ...(document_ && { outline: document_.chapters }),
+            ...(revealed && { reveal: revealed }),
+            ...(readOnly && localDetails && { enabled: localDetails }),
+          }),
+    [source, viewLayer, document_?.chapters, revealed, readOnly, localDetails],
   );
+  const chapters = useMemo(
+    () => readingOutline(document_?.chapters ?? [], composed),
+    [document_?.chapters, composed],
+  );
+  useLayoutEffect(() => {
+    if (!composed) return;
+    surfaceRef.current?.setOutline(chapters);
+    windowRef.current?.arrange(composed.chapterOrder);
+  }, [composed, chapters]);
   const leafIndex = useMemo(
     () => (source === undefined ? undefined : indexLeafBlocks(source)),
     [source],
@@ -395,11 +436,9 @@ export function ReaderScreen({
   const chapterOf = useMemo(
     () =>
       new Map(
-        document_?.chapters.flatMap((chapter) =>
-          chapter.blockIds.map((id) => [id, chapter.id] as const),
-        ),
+        chapters.flatMap((chapter) => chapter.blockIds.map((id) => [id, chapter.id] as const)),
       ),
-    [document_?.chapters],
+    [chapters],
   );
   const detached = useMemo(() => {
     const loaded = new Set(source?.chapters.map((chapter) => chapter.id));
@@ -424,7 +463,6 @@ export function ReaderScreen({
       codeTranslation: [...new Set(chapters.flatMap((chapter) => chapter.codeTranslation))],
     };
   }, [document_?.chapters]);
-  const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
   useEffect(() => {
     rules.readingSession = measurement?.id;
   }, [rules, measurement]);
@@ -547,6 +585,7 @@ export function ReaderScreen({
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
     [sourceId, source?.id, document_?.source.language, t],
   );
+  const startReading = useRef<((reference: Anchor) => void) | undefined>(undefined);
   const patchView = useMemo(
     () =>
       source === undefined || composed === undefined
@@ -556,6 +595,7 @@ export function ReaderScreen({
             readOnly,
             layer: viewLayer,
             composed,
+            ...(document_ && { outline: document_.chapters }),
             ...(document_?.flagged === undefined ? {} : { flagged: document_.flagged }),
             streaming,
             visibleThreads,
@@ -570,6 +610,7 @@ export function ReaderScreen({
               setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
             },
             t,
+            startReading: (reference: Anchor) => startReading.current?.(reference),
             inspect: (patch: Patch) => {
               measurement?.opened(patch.id, "inspect");
               setInspected(patch.id);
@@ -578,10 +619,17 @@ export function ReaderScreen({
               if (how === "open") measurement?.opened(patch.id, how);
               else measurement?.inspected(patch, how);
             },
+            rate: (patch: Patch, remembered: boolean) => {
+              if (patch.operation === "exercise")
+                void session.change(rateExercise(patch, remembered, Date.now()));
+            },
             toggle: (patch: Patch) => {
-              void session.change({
-                operations: [{ type: "setEnabled", patchId: patch.id, enabled: !patch.enabled }],
-              });
+              if (readOnly) {
+                if (patch.operation === "detail")
+                  setLocalDetails((previous) => new Map(previous).set(patch.id, false));
+                return;
+              }
+              void session.change(toggleReadingPatch(session.layer, patch));
             },
             pin: (patch: Patch) => {
               void session.change({
@@ -601,6 +649,7 @@ export function ReaderScreen({
       readOnly,
       composed,
       viewLayer,
+      document_?.chapters,
       document_?.flagged,
       streaming,
       visibleThreads,
@@ -750,7 +799,12 @@ export function ReaderScreen({
         window.clearTimeout(pending.current.timer);
       }
       pending.current = {
-        position: { chapterId: current, blockId: position.blockId, offset: position.offset },
+        position: {
+          chapterId: current,
+          blockId: position.blockId,
+          offset: position.offset,
+          ...(position.arrangement && { arrangement: position.arrangement }),
+        },
         timer: window.setTimeout(() => void flushPosition(), POSITION_DELAY_MS),
       };
     },
@@ -787,7 +841,11 @@ export function ReaderScreen({
         }
         return;
       }
-      if (chapterRef.current === id && surface.contains(position?.blockId ?? "")) {
+      if (
+        renderedViewRef.current === view &&
+        chapterRef.current === id &&
+        surface.contains(position?.blockId ?? "")
+      ) {
         if (position !== undefined) {
           surface.scrollTo(position, { flash, restorePassage });
         }
@@ -809,7 +867,7 @@ export function ReaderScreen({
       } else if (
         surface.form === "scroll" &&
         !surface.singleChapterScroll &&
-        id !== windowRef.current?.outline.chapters[0]?.id
+        id !== view.composed.chapterOrder[0]
       ) {
         surface.scrollToChapter(id);
       } else {
@@ -832,7 +890,14 @@ export function ReaderScreen({
     ) => {
       const view = currentView.current;
       setLoadingChapter(undefined);
-      if (view?.source.chapters.some((chapter) => chapter.id === id)) {
+      const reveal = flash ? position?.blockId : undefined;
+      const updateProjection =
+        reveal !== revealed &&
+        view?.layer.patches.some(
+          (patch) => patch.operation === "detail" && patch.level === "summary" && patch.enabled,
+        );
+      if (updateProjection) setRevealed(reveal);
+      if (!updateProjection && view?.source.chapters.some((chapter) => chapter.id === id)) {
         navigation.current = undefined;
         const apply = (): void => {
           showChapter(id, position, flash);
@@ -855,7 +920,7 @@ export function ReaderScreen({
       }
       void windowRef.current?.focus(id);
     },
-    [showChapter],
+    [showChapter, revealed],
   );
 
   const followLink = useCallback(
@@ -888,12 +953,15 @@ export function ReaderScreen({
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
 
-  const jump = (blockId: string, offset = 0) => {
+  startReading.current = (reference) => {
+    jump(reference.blockId, 0, reference);
+  };
+  const jump = (blockId: string, offset = 0, citation?: Anchor) => {
     const chapter = chapterOf.get(blockId);
     if (!chapter || !source) return;
     const capture = captureReturn();
     setPreview(undefined);
-    openChapter(chapter, { blockId, offset }, true, capture);
+    openChapter(chapter, { blockId, offset, ...(citation && { citation }) }, true, capture);
   };
   const captureReturn = () => {
     const current = position();
@@ -919,8 +987,16 @@ export function ReaderScreen({
   const previewLink = (blockId: string, link: HTMLAnchorElement) => {
     const quote = link.dataset["quote"] ?? /^“([\s\S]+)”$/u.exec(link.textContent)?.[1];
     const offset = Number(link.dataset["offset"]);
+    const { prefix, suffix, unit } = link.dataset;
     const reference = quote
-      ? { quote, ...(Number.isSafeInteger(offset) && { quoteOffset: offset }) }
+      ? {
+          quote,
+          ...(unit && { unitTitle: link.title }),
+          ...((prefix ?? suffix) && {
+            selector: { blockId, quote, ...(prefix && { prefix }), ...(suffix && { suffix }) },
+          }),
+          ...(Number.isSafeInteger(offset) && { quoteOffset: offset }),
+        }
       : {};
     if (link.closest(".location-preview")) {
       setPreview(
@@ -1174,12 +1250,12 @@ export function ReaderScreen({
       const result = surface.turn(direction, options);
       if (result === "moved") return options?.moved?.(true);
       const from = pageRef.current;
-      const chapters = windowRef.current?.outline.chapters ?? [];
-      const index = chapters.findIndex((chapter) => chapter.id === chapterRef.current);
-      const target = chapters[index + direction];
+      const order = currentView.current?.composed.chapterOrder ?? [];
+      const index = order.findIndex((id) => id === chapterRef.current);
+      const target = order[index + direction];
       if (index === -1 || target === undefined) return options?.moved?.(false);
       openChapter(
-        target.id,
+        target,
         undefined,
         false,
         () => {
@@ -1188,7 +1264,7 @@ export function ReaderScreen({
             surface.setPageNumber(
               from.number + (direction === 1 ? from.span : -(pageRef.current?.span ?? 1)),
             );
-          options?.moved?.(chapterRef.current === target.id);
+          options?.moved?.(chapterRef.current === target);
         },
         animate ? direction : undefined,
       );
@@ -1414,6 +1490,7 @@ export function ReaderScreen({
           ...(position && { position }),
           flash: earlier?.blockId !== undefined,
           restorePassage: earlier?.blockId === undefined && response.position !== undefined,
+          startOfBook: !earlier && !position,
         };
         setLoadingChapter(target);
         void reader.focus(target);
@@ -1487,6 +1564,14 @@ export function ReaderScreen({
   useLayoutEffect(() => {
     if (!patchView || !composed) return;
     const move = navigation.current;
+    const start = composed.chapterOrder[0];
+    if (move?.startOfBook && start && start !== move.id && !readOnly) {
+      move.id = start;
+      move.startOfBook = false;
+      setLoadingChapter(start);
+      void windowRef.current?.focus(start);
+      if (!source?.chapters.some((chapter) => chapter.id === start)) return;
+    }
     if (move && source?.chapters.some((chapter) => chapter.id === move.id)) {
       navigation.current = undefined;
       setLoadingChapter(undefined);
@@ -1649,7 +1734,6 @@ export function ReaderScreen({
   }, [hingeGap]);
 
   // Publish document navigation state to the desktop or native mobile shell.
-  const chapters = document_?.chapters ?? [];
   const ruleCount = rules.rules?.length ?? 0;
   const hostReaderState = windowsChrome || iosChrome ? state : undefined;
   const hostPage = windowsChrome || iosChrome ? page : undefined;
@@ -1659,7 +1743,7 @@ export function ReaderScreen({
     (offline && shell.usesAndroidChrome && selection !== undefined);
   const answerPopoverOpen =
     !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
-  const hostOverlayOpen =
+  const blockingOverlayOpen =
     app.findOpen ||
     voice === "prompt" ||
     settingsOpen ||
@@ -1668,7 +1752,6 @@ export function ReaderScreen({
     (iosChrome &&
       ((chatOpen && !earlier) ||
         draft !== undefined ||
-        selectionOverlayOpen ||
         reanchoring !== undefined ||
         openMarker !== undefined ||
         answerPopoverOpen)) ||
@@ -1677,6 +1760,7 @@ export function ReaderScreen({
     wordingRule !== undefined ||
     ruleDraft !== undefined ||
     activeBlocked !== undefined;
+  const hostOverlayOpen = blockingOverlayOpen || (iosChrome && selectionOverlayOpen);
   const overlayOpen =
     hostOverlayOpen ||
     appearanceOpen ||
@@ -2175,9 +2259,9 @@ export function ReaderScreen({
     }
   };
 
-  const startOperation = (action: Action, language?: string): void => {
+  const startOperation = (action: Action, language?: string, target = selection): void => {
     const versionId = session.versionId;
-    if (selection === undefined || versionId === undefined) return;
+    if (target === undefined || versionId === undefined) return;
     const top = surfaceRef.current?.topPosition();
     const chapter = chapterRef.current;
     const rect = selectionRect();
@@ -2185,7 +2269,7 @@ export function ReaderScreen({
       request: {
         versionId,
         action,
-        selection: { kind: selection.kind, anchor: selection.anchor, text: selection.text },
+        selection: { kind: target.kind, anchor: target.anchor, text: target.text },
         readerLanguage: t.language,
         ...(measurement && { readingSession: measurement.id }),
         ...(top === undefined || chapter === undefined
@@ -2303,10 +2387,20 @@ export function ReaderScreen({
   const leaf = originalBlock && isLeafBlock(originalBlock) ? originalBlock : undefined;
   const originalText = leaf ? blockText(leaf) : undefined;
   const quoted = preview?.match?.match ?? preview?.quote;
+  const selected =
+    preview?.selector && originalText !== undefined
+      ? matchQuote(originalText, preview.selector)
+      : undefined;
   const quoteOffset =
     preview?.match?.offset ??
     preview?.quoteOffset ??
-    (quoted ? originalText?.indexOf(quoted) : undefined);
+    (selected
+      ? selected.kind === "found"
+        ? selected.range.start
+        : undefined
+      : quoted
+        ? originalText?.indexOf(quoted)
+        : undefined);
   const excerpt =
     leaf &&
     originalText !== undefined &&
@@ -2325,7 +2419,7 @@ export function ReaderScreen({
     (target ? (
       <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
         <strong className="mb-1 block text-[12.5px] font-semibold text-ink">
-          {target.chapter.title}
+          {preview.unitTitle ?? target.chapter.title}
         </strong>
         {excerpt ? (
           <PassageExcerpt {...excerpt} />
@@ -2437,6 +2531,32 @@ export function ReaderScreen({
     measurement?.opened(patch.id, "open");
   };
 
+  const plan = useReadingPlan({
+    session,
+    connection: app.connection,
+    sourceId,
+    source,
+    readingSession: measurement?.id,
+    position: () => {
+      const last = readingView.current?.last;
+      const owner = last && chapterOf.get(last);
+      return last && owner ? { chapterId: owner, blockId: last, offset: 0 } : position();
+    },
+    openChapter,
+    chapterOf,
+    composed,
+    resetReveal: () => {
+      setRevealed(undefined);
+    },
+    close: () => {
+      tools.hide();
+      setStudySelection(undefined);
+      setFolioTab(undefined);
+      clearSelection();
+    },
+    readOnly,
+  });
+  const activeChapter = source?.chapters.find((entry) => entry.id === chapterId);
   const selectedBlock =
     selection === undefined ? undefined : leafIndex?.get(selection.anchor.blockId)?.block;
   const selectedOptions = selectedBlock === undefined ? undefined : kindOptions([selectedBlock]);
@@ -2879,7 +2999,59 @@ export function ReaderScreen({
         onJumpToBlock={jump}
       />
 
+      {!readOnly && modelAvailable && source && leafIndex && session.ready && (
+        <ReadingHelp
+          key={source.id}
+          sourceId={sourceId}
+          versionId={source.id}
+          index={leafIndex}
+          session={session}
+          connection={app.connection}
+          host={hostRef}
+          first={readingBlock ?? readingView.current?.first}
+          selection={selection?.anchor}
+          last={() => readingView.current?.last}
+          paused={
+            blockingOverlayOpen ||
+            voiceActive ||
+            !!plan.pending ||
+            appearanceOpen ||
+            tocOpen ||
+            chatOpen ||
+            answerPopoverOpen ||
+            tracker.runningOn(session.versionId).length > 0
+          }
+          explain={({ anchor }) => {
+            startOperation("explain", undefined, {
+              anchor,
+              kind: selectionKind(source, session.layer, anchor, fiction),
+              text: anchor.quote,
+            });
+          }}
+        />
+      )}
+      {!readOnly && leafIndex && !overlayOpen && !selection && (
+        <DetailGutter host={containerRef} index={leafIndex} plan={plan} />
+      )}
       <SelectionPill
+        onStudy={(anchor) => {
+          setStudySelection(anchor);
+          clearSelection();
+          openFolio("study");
+        }}
+        detail={
+          selectedBlock &&
+          (selectedBlock.type === "paragraph" ||
+            (selectedBlock.type === "heading" && plan.headings.has(selectedBlock.id)))
+            ? {
+                plan,
+                target: {
+                  scope: selectedBlock.type === "heading" ? "section" : "paragraph",
+                  blockId: selectedBlock.id,
+                },
+              }
+            : undefined
+        }
         readOnly={readOnly}
         reanchoring={reanchoring !== undefined}
         selection={ruleDraft !== undefined ? undefined : selection}
@@ -2948,11 +3120,58 @@ export function ReaderScreen({
 
       <FolioDialog
         tab={folioTab}
+        study={
+          chapterId && (
+            <StudyPanel
+              plan={plan}
+              chapterId={
+                studySelection ? (chapterOf.get(studySelection.blockId) ?? chapterId) : chapterId
+              }
+              selection={studySelection}
+              clear={() => {
+                setStudySelection(undefined);
+              }}
+              detached={detached}
+              jump={(id) => {
+                setFolioTab(undefined);
+                setStudySelection(undefined);
+                jump(id);
+              }}
+            />
+          )
+        }
+        notes={document_ && <NoteExport book={document_} layer={session.layer} />}
+        plan={
+          activeChapter && (
+            <PlanPanel
+              plan={plan}
+              chapter={activeChapter}
+              chapters={chapters}
+              rules={rules.rules ?? []}
+              readChapter={async (id) => {
+                const reader = windowRef.current;
+                if (!reader) throw new Error("The active reading window has closed.");
+                return reader.read(id);
+              }}
+              onNavigate={(id, blockId) => {
+                tools.hide();
+                setFolioTab(undefined);
+                openChapter(
+                  id,
+                  blockId ? { blockId, offset: 0 } : undefined,
+                  !!blockId,
+                  captureReturn(),
+                );
+              }}
+            />
+          )
+        }
         onTabChange={(nextTab) => {
           if (nextTab === "rules") setListView(readingView.current);
           setFolioTab(nextTab);
         }}
         onClose={() => {
+          setStudySelection(undefined);
           setFolioTab(undefined);
         }}
         sourceId={sourceId}
@@ -3000,6 +3219,7 @@ export function ReaderScreen({
       />
 
       <PatchInspectDialog
+        layer={session.layer}
         patch={inspectedPatch}
         readOnly={readOnly}
         context={context}
@@ -3166,6 +3386,20 @@ export function ReaderScreen({
             {t("reader.loadingChapter", { chapter: chapterTitle(loadingChapter) })}
           </div>
         )}
+        {readOnly && !!localDetails?.size && (
+          <GlassPill interactive className="pointer-events-auto px-2 py-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setLocalDetails(undefined);
+              }}
+            >
+              {t("reading.restoreDetails")}
+            </Button>
+          </GlassPill>
+        )}
+        {!readOnly && plan.report}
         {!readOnly && <RunningOperations tracker={tracker} />}
         {ruleNotice !== undefined && (
           <div

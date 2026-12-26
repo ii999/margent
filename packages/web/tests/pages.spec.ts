@@ -2262,9 +2262,12 @@ test("macOS trackpad gestures track 1:1 with live preview, snap back, commit on 
   expect(await pageNumber(page)).toBe(1);
 
   // 5) Fade mode tracks opacity without spatial translate and commits cleanly.
-  await page.evaluate(() => window.margent?.preferencesChanged({ pageTurnAnimation: "fade" }));
-  await dispatchGesture(page, { phase: "began", dx: 0, dy: 0, ...pt, timestamp: 5000 });
-  await dispatchGesture(page, { phase: "changed", dx: 90, dy: 0, ...pt, timestamp: 5016 });
+  await page.evaluate((point) => {
+    const gesture = { type: "pageTurnGesture" as const, ...point, dy: 0 };
+    window.margent?.preferencesChanged({ pageTurnAnimation: "fade" });
+    window.margent?.dispatchAction({ ...gesture, phase: "began", dx: 0, timestamp: 5000 });
+    window.margent?.dispatchAction({ ...gesture, phase: "changed", dx: 90, timestamp: 5016 });
+  }, pt);
   const fadeDrag = await page.evaluate(() => {
     const live = document.querySelector<HTMLElement>(".reader-page");
     const sheet = document.querySelector<HTMLElement>(".page-turn-sheet");

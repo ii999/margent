@@ -56,12 +56,15 @@ const SettingsFile = Compile(
     model: Type.Optional(
       Type.Object({ provider: Type.String({ minLength: 1 }), id: Type.String({ minLength: 1 }) }),
     ),
+    proactive: Type.Optional(Type.Boolean()),
     budget: Type.Optional(Type.Union([Type.Literal("high"), Type.Literal("low")])),
     tokenBudget: Type.Optional(TokenBudgetTier),
     lowBudget: Type.Optional(
       Type.Object({
         importScan: Type.Optional(Type.Boolean()),
         rulesAhead: Type.Optional(Type.Boolean()),
+        markers: Type.Optional(Type.Boolean()),
+        prepared: Type.Optional(Type.Boolean()),
       }),
     ),
     gate: Type.Optional(
@@ -219,11 +222,13 @@ export class Installation {
         !budget.lowBudget.importScan
       )
         throw new ScanPolicyChange();
+      const proactive = budget.proactive ?? this.#settings.budget.proactive;
       this.#settings = {
         ...this.#settings,
         budget: {
           mode: budget.mode,
-          lowBudget: { ...budget.lowBudget },
+          ...(proactive !== undefined && { proactive }),
+          lowBudget: { ...this.#settings.budget.lowBudget, ...budget.lowBudget },
           tokenBudget:
             budget.tokenBudget ?? this.#settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
         },
@@ -262,6 +267,9 @@ export class Installation {
             ownWriting: [...this.#settings.ownWriting],
             ...(this.#model === null ? {} : { model: { ...this.#model } }),
             budget: this.#settings.budget.mode,
+            ...(this.#settings.budget.proactive !== undefined && {
+              proactive: this.#settings.budget.proactive,
+            }),
             tokenBudget: this.#settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
             lowBudget: { ...this.#settings.budget.lowBudget },
             gate: { ...this.#settings.gate },
@@ -345,6 +353,7 @@ async function readSettings(
       ownWriting: value.ownWriting ?? [],
       budget: {
         mode: value.budget ?? DEFAULT_BUDGET.mode,
+        ...(value.proactive !== undefined && { proactive: value.proactive }),
         lowBudget: { ...DEFAULT_BUDGET.lowBudget, ...value.lowBudget },
         tokenBudget: value.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER,
       },

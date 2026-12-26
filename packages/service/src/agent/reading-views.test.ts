@@ -303,3 +303,43 @@ it("charts negative amounts whether the sign precedes or follows the currency sy
   expect(result.value.columns).toEqual([{ name: "Balance", unit: "$" }]);
   expect(result.value.rows.map((row) => row.cells[0]?.value)).toEqual([-5, -6, -1200, 7]);
 });
+it("grounds a branching diagram and a return edge without accepting missing nodes or invented evidence", () => {
+  const spec = {
+    type: "diagram",
+    title: "Review process",
+    nodes: [
+      { id: "phase", label: "Phase 1", blockId: "p", quote: "first phase" },
+      { id: "review", label: "Review" },
+      { id: "edit", label: "Edit" },
+    ],
+    edges: [
+      { from: "phase", to: "review" },
+      { from: "phase", to: "edit", label: "revise" },
+      { from: "review", to: "phase", label: "return" },
+    ],
+  };
+  const diagram = answer(fence(spec))[0];
+  expect(diagram).toMatchObject({
+    type: "readingView",
+    view: {
+      type: "diagram",
+      edges: spec.edges,
+      nodes: [
+        { source: { blockId: "p", text: "first phase", offset: 9 } },
+        spec.nodes[1],
+        spec.nodes[2],
+      ],
+    },
+  });
+  expect(schema.Check(diagram)).toBe(true);
+  for (const invalid of [
+    { ...spec, edges: [{ from: "phase", to: "missing" }] },
+    { ...spec, nodes: [...spec.nodes, spec.nodes[0]] },
+    { ...spec, nodes: [{ ...spec.nodes[0], quote: "second phase" }, ...spec.nodes.slice(1)] },
+    {
+      ...spec,
+      nodes: [{ ...spec.nodes[0], blockId: "hidden", quote: "First" }, ...spec.nodes.slice(1)],
+    },
+  ])
+    expect(answer(fence(invalid))[0]?.type).toBe("paragraph");
+});

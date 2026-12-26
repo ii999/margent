@@ -20,6 +20,14 @@ Select a passage and choose **Explain**, **Background** or **Example**. The agen
 
 Choose **Explore chart** below a table with numeric columns to inspect it locally. Click a value to check its source. For a rewritten code listing, choose **Original** to see the changes line by line.
 
+Open **Folio › Reading plan** to work with an entire chapter or book. Enter a goal, choose its scope and select **Organize reading**. Choose **Read first passage** to go straight to the first supporting passage. Each numbered reference previews the cited words without moving your reading position. **Edit goal** brings the current goal and scope back to the form. You can change them before organizing the book again. **Show original** opens a folded passage. **Close guide** removes the guide, its highlights and its proposed order from the page. The arrows beside a heading move the whole section with its subsections. **Restore reading order** puts chapters and sections back in source order.
+
+For a single passage, hover or tap beside the text, or use the selection toolbar. Choose **Summary**, **Original** or **Expanded**. Margent saves generated levels for reuse. **Save as lens** keeps the goal with chosen rules and profile entries for another book. You can review the included instructions before applying the lens.
+
+Choose **Study selection** to check your own restatement or make practice questions. **Folio › Study** lists the review schedule. **Folio › Patches › Export notes** saves or copies Markdown with your notes, highlights and pinned answers. You can include unpinned rewrites separately.
+
+In **Settings**, turn off **Offer reading help** to prevent automatic suggestions. When it is on, pausing, rereading, skipping ahead or leaving text selected can send a passage and relevant context to your chosen provider. High budget prepares an explanation. Low budget offers a marker by default. Provider charges can apply to these calls and to each part of a long reading request.
+
 ## Repository contents
 
 The repository is a pnpm workspace. [Implementation plan](docs/implementation-plan.md#repository-layout) describes what each package owns.

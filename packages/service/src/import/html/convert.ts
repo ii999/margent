@@ -66,6 +66,8 @@ export interface HtmlDocument {
 
 export interface Conversion {
   readonly chapters: readonly Chapter[];
+  /** Resolved input paths and fragments. Navigation uses the same targets as internal links. */
+  readonly anchors: ReadonlyMap<string, string>;
   readonly warnings: readonly ImportWarning[];
 }
 
@@ -427,6 +429,7 @@ class SourceConverter {
         blocks: chapter.blocks.map((block) => this.resolveBlock(block)),
       })),
       warnings: this.warnings,
+      anchors: this.anchors,
     };
   }
 

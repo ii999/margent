@@ -47,11 +47,20 @@ export async function call<Name extends RouteName>(
 ): Promise<RouteResponse<Name>> {
   if (isOffline()) throw new OfflineError();
   const route = routes[name];
+  const payload = body === null ? undefined : JSON.stringify(body);
+  // The last position and a small measurement batch can be sent as the page unloads.
+  // Reserve space for the position in the browser's shared 64 KiB keepalive budget.
+  const keepalive =
+    name === "setPosition" ||
+    (name === "reportMeasurements" &&
+      payload !== undefined &&
+      new Blob([payload]).size <= 32 * 1024);
   const response = await fetch(pathOf(route.path, params as Record<string, string>), {
     method: route.method,
     credentials: "same-origin",
+    keepalive,
     ...(signal === undefined ? {} : { signal }),
-    ...(body === null
+    ...(payload === undefined
       ? {}
       : {
           headers: {
@@ -60,7 +69,7 @@ export async function call<Name extends RouteName>(
               "X-Margent-Client": clientId,
             }),
           },
-          body: JSON.stringify(body),
+          body: payload,
         }),
   });
   if (response.status === 204) {

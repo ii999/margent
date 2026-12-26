@@ -6,6 +6,10 @@ import {
   type Anchor,
   type Block,
   type LeafBlock,
+  arrangementBlock,
+  pointReferences,
+  toggleReadingPatch,
+  goalPatches,
   type Patch,
   type PatchLayer,
   type Transaction,
@@ -18,6 +22,7 @@ import { call } from "../api.js";
 import { navigate } from "../App.js";
 import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
+import { citeSource } from "../surface/excerpt.js";
 import { cn } from "../lib/utils.js";
 import {
   readBlockedChip,
@@ -186,11 +191,7 @@ export function PatchListTab({
                 variant="outline"
                 className="h-7 rounded-full px-3 text-[12px]"
                 onClick={() => {
-                  void submit({
-                    operations: [
-                      { type: "setEnabled", patchId: entry.id, enabled: !entry.enabled },
-                    ],
-                  });
+                  void submit(toggleReadingPatch(layer, entry));
                 }}
               >
                 {t(entry.enabled ? "patch.disable" : "patch.enable")}
@@ -205,6 +206,7 @@ export function PatchListTab({
 
 /** Modal inspection sheet for a single patch. */
 export function PatchInspectDialog({
+  layer,
   patch,
   readOnly,
   context,
@@ -214,6 +216,7 @@ export function PatchInspectDialog({
   onLink,
   onBlocked,
 }: {
+  readonly layer: PatchLayer;
   readonly patch: Patch | undefined;
   readonly readOnly: boolean;
   readonly context: RenderContext;
@@ -237,7 +240,13 @@ export function PatchInspectDialog({
     >
       <DialogContent closeLabel={t("action.close")}>
         <DialogTitle>{patch === undefined ? "" : t(`patch.${patch.operation}`)}</DialogTitle>
-        <DialogDescription>{patch?.anchor.quote}</DialogDescription>
+        <DialogDescription>
+          {patch?.operation === "guide"
+            ? patch.goal
+            : patch?.operation === "reorder" && patch.anchor.figureAsset
+              ? t("reading.illustration")
+              : patch?.anchor.quote}
+        </DialogDescription>
         {patch !== undefined && (
           <div className="grid gap-3" data-author={patch.author}>
             <p className="m-0 flex items-center gap-2 text-[12.5px] font-semibold">
@@ -248,6 +257,10 @@ export function PatchInspectDialog({
               />
               {t(`patch.author.${patch.author}`)}
             </p>
+            {(patch.operation === "detail" || patch.operation === "guide") &&
+              patch.previousVersion && (
+                <div className="text-sm text-warn">{t("reading.previous")}</div>
+              )}
             <div className="rounded-[12px] border border-line bg-paper p-3">
               <PatchContent
                 patch={patch}
@@ -266,11 +279,7 @@ export function PatchInspectDialog({
                   variant="prominent"
                   className="rounded-full"
                   onClick={() => {
-                    void submit({
-                      operations: [
-                        { type: "setEnabled", patchId: patch.id, enabled: !patch.enabled },
-                      ],
-                    });
+                    void submit(toggleReadingPatch(layer, patch));
                   }}
                 >
                   {t(patch.enabled ? "patch.disable" : "patch.enable")}
@@ -282,9 +291,7 @@ export function PatchInspectDialog({
                     className="rounded-full"
                     disabled={!patch.enabled}
                     onClick={() => {
-                      void submit({
-                        operations: [{ type: "setEnabled", patchId: patch.id, enabled: false }],
-                      });
+                      void submit(toggleReadingPatch(layer, patch));
                     }}
                   >
                     {t("patch.revert")}
@@ -329,7 +336,10 @@ export function PatchInspectDialog({
                     className="rounded-full text-warn hover:text-warn"
                     onClick={() => {
                       void submit({
-                        operations: [{ type: "remove", patchId: patch.id, expected: patch }],
+                        operations: (patch.operation === "guide" && patch.trigger.kind === "goal"
+                          ? goalPatches(layer, patch.trigger.goalId)
+                          : [patch]
+                        ).map((item) => ({ type: "remove", patchId: item.id, expected: item })),
                       }).then((success) => {
                         if (success) onClose();
                       });
@@ -486,6 +496,7 @@ export function PatchContent({
   onBlocked?: (blocked: BlockedChip) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const t = useT();
   useEffect(() => {
     const blocks =
       patch.operation === "marginNote"
@@ -495,13 +506,32 @@ export function PatchContent({
           : patch.operation === "insertBlocks"
             ? patch.blocks
             : [];
-    if (patch.operation === "rewrite") {
+    if (patch.operation === "exercise") {
+      if (ref.current) ref.current.textContent = patch.question + " " + patch.answer;
+    } else if (patch.operation === "detail" || patch.operation === "guide") {
+      ref.current?.replaceChildren(
+        ...renderChapter({ id: "", title: "", blocks: [arrangementBlock(patch)] }, context).element
+          .childNodes,
+      );
+      const references = patch.points.flatMap(pointReferences);
+      for (const [index, link] of Array.from(
+        ref.current?.querySelectorAll<HTMLAnchorElement>("a[data-location]") ?? [],
+      ).entries()) {
+        const reference = references[index];
+        if (reference) citeSource(link, reference);
+      }
+    } else if (patch.operation === "reorder") {
+      if (ref.current)
+        ref.current.textContent = [patch.anchor, ...patch.following]
+          .map(({ quote, figureAsset }) => (figureAsset ? t("reading.illustration") : quote))
+          .join(" → ");
+    } else if (patch.operation === "rewrite") {
       if (ref.current !== null) ref.current.textContent = inlineText(patch.replacement);
     } else
       ref.current?.replaceChildren(
         ...renderChapter({ id: "", title: "", blocks }, context).element.childNodes,
       );
-  }, [patch, context]);
+  }, [patch, context, t]);
   return (
     // Links in patch content are rendered as in the document and followed by the reader, not by
     // the browser, which would replace the application's route with the link's fragment.

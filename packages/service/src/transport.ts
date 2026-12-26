@@ -317,6 +317,7 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       body: unknown,
       clientId?: string,
       deviceId?: string,
+      signal?: AbortSignal,
     ) => Promise<HandlerResult<RouteName>>;
     let clientId: string | undefined;
     if (route.name === "startConversation" || route.name === "sendConversationMessage") {
@@ -327,7 +328,19 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       }
       clientId = header;
     }
-    const result = await handler(params, body, clientId, deviceId);
+    // A disconnected or revoked phone must not leave a long-running reading request behind.
+    const controller = new AbortController();
+    const disconnect = () => {
+      controller.abort();
+    };
+    response.once("close", disconnect);
+    if (response.destroyed) disconnect();
+    const result = await handler(params, body, clientId, deviceId, controller.signal).finally(
+      () => {
+        response.off("close", disconnect);
+      },
+    );
+    if (response.destroyed) return;
     log(`${route.name}: ${String(result.status)}`);
     if (!("body" in result)) {
       response.writeHead(result.status).end();

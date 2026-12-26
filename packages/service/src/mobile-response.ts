@@ -136,9 +136,12 @@ export function mobileResponse(name: RouteName, value: unknown): unknown {
     return {
       budget: {
         mode: budget.mode,
+        ...(budget.proactive !== undefined && { proactive: budget.proactive }),
         lowBudget: {
           importScan: budget.lowBudget.importScan,
           rulesAhead: budget.lowBudget.rulesAhead,
+          ...(budget.lowBudget.markers !== undefined && { markers: budget.lowBudget.markers }),
+          ...(budget.lowBudget.prepared !== undefined && { prepared: budget.lowBudget.prepared }),
         },
         ...(budget.tokenBudget ? { tokenBudget: budget.tokenBudget } : {}),
       },
