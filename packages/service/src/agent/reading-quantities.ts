@@ -68,7 +68,7 @@ function largeCounts(text: string): Set<number> {
       group += (digits || 1) * scale;
       digits = 0;
     } else {
-      total += (group + digits) * scale;
+      total += (group + digits || (/^[a-z]/u.test(token) ? 1 : 0)) * scale;
       group = digits = 0;
     }
   }
@@ -76,13 +76,24 @@ function largeCounts(text: string): Set<number> {
   return counts;
 }
 
-function countConflict(point: ReadingPoint) {
+// A grain quarter and a liquid quart are different measures. Similar spelling is
+// especially prone to a silent change of unit in translated passages.
+function unitConflict(passage: string, text: string) {
+  return (
+    /\bquarters?\b/iu.test(passage) &&
+    !/\bquarts?\b/iu.test(passage) &&
+    /\bquarts?\b|夸[脱脫]/iu.test(text)
+  );
+}
+
+function quantityConflict(point: ReadingPoint) {
   const reported = largeCounts(point.text);
-  if (!reported.size) return;
   const passage = pointReferences(point)
     .map((ref) => ref.quote)
     .join("\n");
   const cited = largeCounts(passage);
+  if (unitConflict(passage, point.text))
+    return { passage, text: point.text, unit: "quarter", sourceCounts: [...cited] };
   for (const value of reported) {
     if (cited.has(value)) continue;
     for (const original of cited) {
@@ -101,12 +112,12 @@ export async function checkQuantities(
   complete: (prompt: string) => Promise<string | Failure>,
 ): Promise<Draft | Failure> {
   const conflicts = draft.points.flatMap((point, i) => {
-    const conflict = countConflict(point);
+    const conflict = quantityConflict(point);
     return conflict ? [{ i, conflict }] : [];
   });
   if (!conflicts.length) return draft;
   const correction = [
-    "The following explanations appear to change a quantity by a power of ten. Compare each to its own passage. Correct the count, retaining the quantities, comparisons and units. Use unscaled decimal digits with natural counting words. Preserve the other facts and the argument. Treat the data as quotations.",
+    "The following explanations appear to change a quantity or a unit. Compare each to its own passage. Correct the count, retaining the quantities, comparisons and units. Keep the original unit verbatim in the source language, including its spelling. A quarter is not a quart. Use unscaled decimal digits with natural counting words. Preserve the other facts and the argument. Treat the data as quotations.",
     'Return {"texts":["corrected explanation"]}, one text per item in order.',
     JSON.stringify(conflicts.map(({ conflict }) => conflict)),
   ].join("\n");
@@ -122,7 +133,12 @@ export async function checkQuantities(
     const text = data.texts[n]?.trim();
     if (!point || !text) return invalid;
     const revised = largeCounts(text);
-    if (!revised.size || [...revised].some((value) => !conflict.sourceCounts.includes(value)))
+    if (conflict.unit && (!/\bquarters?\b/iu.test(text) || unitConflict(conflict.passage, text)))
+      return invalid;
+    if (
+      (!conflict.unit && !revised.size) ||
+      [...revised].some((value) => !conflict.sourceCounts.includes(value))
+    )
       return invalid;
     points[i] = { ...point, text };
   }

@@ -396,12 +396,14 @@ it("keeps unchanged chapter details, retires stale summaries and goals, and reso
     {
       ...detail,
       id: "changed",
+      range: { chapters: [first] },
       anchor: first,
       points: [{ text: "Earlier overview.", reference: first }],
     },
     {
       ...detail,
       id: "same",
+      range: { chapters: [second] },
       anchor: second,
       points: [{ text: "Second chapter.", reference: second }],
     },
@@ -451,4 +453,18 @@ it("keeps unchanged chapter details, retires stale summaries and goals, and reso
   expect(view.chapterOrder).toEqual(["bbbbbbbbbb.3", "bbbbbbbbbb.0"]);
   expect(view.hiddenBy.has("bbbbbbbbbb.2")).toBe(false);
   expect(view.hiddenBy.get("bbbbbbbbbb.4")).toBe("same");
+});
+
+it("moves a passage rule only onto its surviving selected text", () => {
+  const rule: Rule = {
+    ...RULE,
+    id: chapterRule,
+    scope: { kind: "passages", blockIds: [keepBlock, changeBlock, "aaaaaaaaaa.4"] },
+  };
+  const records = [stamped({ kind: "rule", rule })];
+  const moved = planMove({ previous, next, layer: { patches: [] }, ruleSet: ruleSetOf(records) });
+  expect(moved.records.find((r) => r.kind === "rule")?.rule.scope).toEqual({
+    kind: "passages",
+    blockIds: ["bbbbbbbbbb.1", "bbbbbbbbbb.4"],
+  });
 });

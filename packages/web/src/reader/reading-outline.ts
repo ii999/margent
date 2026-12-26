@@ -8,30 +8,56 @@ export function readingOutline(
 ): readonly OutlineChapter[] {
   if (
     !view ||
-    (!view.headingOrder.size && view.chapterOrder.every((id, i) => source[i]?.id === id))
+    (!view.chapterGroups?.size &&
+      !view.headingOrder.size &&
+      view.chapterOrder.every((id, i) => source[i]?.id === id))
   )
     return source;
   const byId = new Map(source.map((chapter) => [chapter.id, chapter]));
-  return view.chapterOrder.flatMap((id) => {
-    const chapter = byId.get(id);
-    if (!chapter) return [];
-    const order = view.headingOrder.get(id);
-    if (!order || order.every((key, i) => chapter.headings[i]?.blockId === key)) return [chapter];
-    const groups = new Map<string, string[]>();
-    const preface: string[] = [];
-    let group = preface;
-    const top = new Set(order);
+  const headings = new Map(
+    source.flatMap((chapter) =>
+      chapter.headings.map((heading) => [heading.blockId, heading] as const),
+    ),
+  );
+  const groups = new Map<string, string[]>();
+  const prefixes = new Map<string, string[]>();
+  // A transferred heading brings its entire run of leaves, including nested containers.
+  for (const chapter of source) {
+    if (!view.headingOrder.has(chapter.id)) continue;
+    let group: string[] = [];
+    prefixes.set(chapter.id, group);
     for (const key of chapter.blockIds) {
-      if (top.has(key)) {
+      const heading = headings.get(key);
+      if (heading && !heading.nested) {
         group = [];
         groups.set(key, group);
       }
       group.push(key);
     }
-    const blockIds = [...preface, ...order.flatMap((key) => groups.get(key) ?? [])];
-    const headingsById = new Map(chapter.headings.map((heading) => [heading.blockId, heading]));
+  }
+  return view.chapterOrder.flatMap((id) => {
+    const chapter = byId.get(id);
+    if (!chapter) return [];
+    const order = view.headingOrder.get(id);
+    const label = view.chapterGroups?.get(id);
+    const base = label ? { ...chapter, group: label } : chapter;
+    if (
+      !order ||
+      (order.length === chapter.headings.length &&
+        order.every((key, i) => chapter.headings[i]?.blockId === key))
+    )
+      return [base];
+    const blockIds = [
+      ...(prefixes.get(id) ?? []),
+      ...order.flatMap((key) => groups.get(key) ?? []),
+    ];
     return [
-      { ...chapter, blockIds, headings: blockIds.flatMap((key) => headingsById.get(key) ?? []) },
+      {
+        ...base,
+        blockIds,
+        showAllHeadings: true,
+        headings: blockIds.flatMap((key) => headings.get(key) ?? []),
+      },
     ];
   });
 }

@@ -1,48 +1,45 @@
 import {
-  arrangementTime,
-  blockAnchor,
-  blockText,
-  chapterOrderAnchor,
-  chapterTitleLength,
-  sectionsOf,
-  switchPatches,
+  activeLayout,
+  guideIncludes,
+  rangeChapters,
   toggleReadingPatch,
   type Chapter,
-  type DetailTarget,
-  type ReorderPatch,
-  type Section,
+  type GuidePatch,
 } from "@margent/document";
+import { ChapterPicker } from "./ChapterPicker.js";
+import { DetailControl } from "./DetailControl.js";
+import { ReadingRoute } from "./ReadingRoute.js";
+import { suggestedMinutes } from "./reading-time.js";
+import { PlanOrder } from "./PlanOrder.js";
 import { Lenses } from "./Lenses.js";
-import type { DetailChoice, OutlineChapter, ReadingLens, Rule } from "@margent/protocol";
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import type { OutlineChapter, ReadingLens, Rule } from "@margent/protocol";
+import { useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
 import "./reading-plan.css";
 import { chapterTarget, type ReadingPlan } from "./useReadingPlan.js";
 
-export function DetailControl({ plan, target }: { plan: ReadingPlan; target: DetailTarget }) {
-  const t = useT();
-  const value = plan.currentLevel(target);
+function scopeLabel(label: string, short: string) {
+  if (label === short) return label;
   return (
-    <SegmentedControl<DetailChoice>
-      ariaLabel={t("reading.target", { scope: t(`reading.${target.scope}`) })}
-      disabled={!!plan.pending}
-      value={value}
-      options={levels.map((level) => ({ value: level, label: t(`reading.${level}`) }))}
-      onValueChange={(level) => {
-        plan.choose(target, level);
-      }}
-    />
+    <>
+      <span className="sr-only">{label}</span>
+      <span aria-hidden="true" className="scope-label-long">
+        {label}
+      </span>
+      <span aria-hidden="true" className="scope-label-short">
+        {short}
+      </span>
+    </>
   );
 }
 
-export const levels = ["summary", "original", "expanded"] as const;
-
 export function PlanPanel({
   plan,
+  requestedRoute,
   chapter,
+  sources,
   chapters,
   readChapter,
   onNavigate,
@@ -50,7 +47,9 @@ export function PlanPanel({
 }: {
   rules: readonly Rule[];
   plan: ReadingPlan;
+  requestedRoute: string | undefined;
   chapter: Chapter;
+  sources: readonly Chapter[];
   chapters: readonly OutlineChapter[];
   readChapter: (id: string) => Promise<Chapter>;
   onNavigate: (id: string, blockId?: string) => void;
@@ -58,123 +57,56 @@ export function PlanPanel({
   const t = useT();
   const { session } = plan;
   const input = useRef<HTMLTextAreaElement>(null);
-  const [requestedScope, setScope] = useState<"chapter" | "document">();
+  const [requestedScope, setScope] = useState<GuidePatch["scope"]>();
+  const [picked, setPicked] = useState<Set<string>>();
   const [goal, setGoal] = useState("");
+  const [time, setTime] = useState<string>();
+  const minutes = time === undefined ? suggestedMinutes(goal) : Number(time);
   const [lens, setLens] = useState<ReadingLens>();
-  const [moving, setMoving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const structure = useMemo(() => sectionsOf(chapter), [chapter]);
-  const current = chapters.find((entry) => entry.id === chapter.id);
-  const ids = useMemo(() => {
-    const title =
-      structure.roots.length === 1 && chapterTitleLength(chapter) > 0
-        ? structure.roots[0]?.heading.id
-        : undefined;
-    return (
-      current?.headings.flatMap(({ blockId, nested }) =>
-        nested || blockId === title ? [] : [blockId],
-      ) ?? []
-    );
-  }, [chapter, current, structure]);
-  const neighbors = useMemo(() => {
-    const result = new Map<string, { up?: string; down?: string }>();
-    const last = new Map<readonly Section[], string>();
-    for (const id of ids) {
-      const group = structure.siblings.get(id);
-      if (!group) continue;
-      const up = last.get(group);
-      if (up) result.set(up, { ...result.get(up), down: id });
-      result.set(id, up ? { up } : {});
-      last.set(group, id);
-    }
-    return result;
-  }, [ids, structure]);
+  const original = (id: string) => plan.originalChapterOf.get(id);
   const active = session.layer.patches.findLast(
-    (patch) =>
+    (patch): patch is GuidePatch =>
       patch.operation === "guide" &&
       patch.enabled &&
-      (patch.scope === "document" || current?.blockIds.includes(patch.anchor.blockId)),
+      !patch.previousVersion &&
+      guideIncludes(patch, chapter.id, original),
   );
-  const orders = session.layer.patches.filter(
-    (patch) => patch.operation === "reorder" && patch.enabled,
-  );
+  const inactive = active && plan.inactive(active.id);
   const target = chapterTarget(chapter);
-  const currentScope = active?.operation === "guide" ? active.scope : "chapter";
-  const scope = target ? (requestedScope ?? currentScope) : "document";
-  const hasText = !!target || chapters.some((entry) => entry.characters > 0);
-  const movable = (entry?: OutlineChapter) =>
-    entry && (entry.imageStart || entry.characters > 0) ? entry.id : undefined;
-  const busy = !!plan.pending || moving;
-  async function move(kind: ReorderPatch["scope"], first: string, second: string) {
-    setMoving(true);
-    setFailed(false);
-    try {
-      const read = async (id: string) => {
-        if (kind === "chapter") return chapterOrderAnchor(await readChapter(id));
-        const heading = structure.byHeading.get(id)?.heading;
-        return heading && blockAnchor(heading);
-      };
-      const [anchor, next] = await Promise.all([read(first), read(second)]);
-      if (!anchor || !next) {
-        setFailed(true);
-        return;
-      }
-      const patch: ReorderPatch = {
-        id: crypto.randomUUID(),
-        createdAt: arrangementTime(session.layer, Date.now()),
-        enabled: true,
-        pinned: false,
-        author: "reader",
-        trigger: { kind: "readerAction" },
-        kind: "arrangement",
-        operation: "reorder",
-        scope: kind,
-        anchor,
-        following: [next],
-      };
-      if (!(await session.change({ operations: [{ type: "add", patch }] }))) setFailed(true);
-    } catch {
-      setFailed(true);
-    } finally {
-      setMoving(false);
-    }
-  }
-  const arrows = (
-    label: string,
-    kind: ReorderPatch["scope"],
-    id: string,
-    up: string | undefined,
-    down: string | undefined,
-  ) => {
-    return (
-      <div className="flex shrink-0">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={!up || busy}
-          aria-label={t("reading.moveUp", { title: label })}
-          onClick={() => {
-            if (up) void move(kind, id, up);
-          }}
-        >
-          <ArrowUpIcon aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={!down || busy}
-          aria-label={t("reading.moveDown", { title: label })}
-          onClick={() => {
-            if (down) void move(kind, down, id);
-          }}
-        >
-          <ArrowDownIcon aria-hidden="true" />
-        </Button>
-      </div>
-    );
-  };
+  const hasTransfers = activeLayout(session.layer)?.moves.some(
+    (move) =>
+      plan.originalChapterOf.get(move.section.blockId) === chapter.id ||
+      plan.originalChapterOf.get(move.destination.blockId) === chapter.id,
+  );
+  const recent = session.layer.patches.findLast(
+    (p) =>
+      p.enabled &&
+      !plan.inactive(p.id) &&
+      (p.operation === "overview" || (p.operation === "argument" && p.scope === "chapters")) &&
+      p.range &&
+      rangeChapters(p.range, original).has(chapter.id),
+  );
+  const saved =
+    active?.scope === "chapters"
+      ? active.range
+      : recent && "range" in recent
+        ? recent.range
+        : undefined;
+  const readable = chapters.filter((c) => c.characters > 0);
+  const previousScope = saved
+    ? saved.chapters.length === readable.length
+      ? "document"
+      : "chapters"
+    : undefined;
+  const scope =
+    requestedScope ?? active?.scope ?? previousScope ?? (target ? "chapter" : "document");
+  const selected =
+    picked ?? (saved ? rangeChapters(saved, original) : new Set(target ? [chapter.id] : []));
+  const chapterIds = readable
+    .filter((c) => scope === "document" || selected.has(c.id))
+    .map((c) => c.id);
+  const hasText = scope === "chapter" ? !!target : chapterIds.length > 0;
+  const busy = !!plan.pending;
   return (
     <div className="reading-plan grid min-w-0 grid-cols-1 content-start gap-5 text-[13px]">
       <form
@@ -184,14 +116,14 @@ export function PlanPanel({
           if (hasText && !busy && goal.trim())
             void plan.run({
               kind: "guide",
-              scope,
-              chapterId: chapter.id,
+              ...(scope === "chapters" ? { scope, chapterIds } : { scope, chapterId: chapter.id }),
               goal: goal.trim(),
+              ...(minutes && { minutes }),
               ...(lens && { lensId: lens.id }),
             });
         }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="plan-scope flex min-w-0 flex-wrap items-center justify-between gap-2">
           <label className="font-semibold text-[14px]" htmlFor="reading-goal">
             {t("reading.goal")}
           </label>
@@ -201,12 +133,62 @@ export function PlanPanel({
               value={scope}
               options={[
                 { value: "chapter", label: t("reading.chapter"), disabled: !target },
-                { value: "document", label: t("reading.document") },
+                {
+                  value: "chapters",
+                  label: scopeLabel(t("range.custom"), t("range.customShort")),
+                  disabled: !readable.length,
+                },
+                {
+                  value: "document",
+                  label: scopeLabel(t("reading.document"), t("range.documentShort")),
+                },
               ]}
               onValueChange={setScope}
             />
           )}
         </div>
+        {scope === "chapters" && (
+          <ChapterPicker
+            chapters={readable}
+            selected={selected}
+            change={setPicked}
+            initiallyOpen={!saved || requestedScope === "chapters"}
+          />
+        )}
+        {hasTransfers && scope === "chapter" && (
+          <p className="m-0 text-xs text-ink2 leading-relaxed">{t("plan.sourceScope")}</p>
+        )}
+        {scope !== "chapter" && (
+          <div className="range-actions flex flex-wrap items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !hasText}
+              onClick={() => void plan.run({ kind: "overview", chapterIds })}
+            >
+              {t("overview.action")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !hasText}
+              onClick={() => void plan.run({ kind: "argument", scope: "chapters", chapterIds })}
+            >
+              {t("argument.action")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !hasText}
+              onClick={() => void plan.run({ kind: "practice", chapterId: chapter.id, chapterIds })}
+            >
+              {t("range.practice")}
+            </Button>
+          </div>
+        )}
         <textarea
           ref={input}
           id="reading-goal"
@@ -219,6 +201,24 @@ export function PlanPanel({
           placeholder={t("reading.goalHint")}
           className="w-full min-w-0 resize-y rounded-xl border border-line-strong bg-paper px-3 py-2 text-[15px] text-ink placeholder:text-ink3 focus-visible:outline-2 focus-visible:outline-accent"
         />
+        <label className="flex flex-wrap items-center gap-2 text-xs text-ink2">
+          {t("path.time")}
+          <input
+            type="number"
+            inputMode="numeric"
+            min="1"
+            step="1"
+            max={Number.MAX_SAFE_INTEGER}
+            className="h-8 w-20 rounded-lg border border-line-strong bg-paper px-2 text-center text-[15px] text-ink"
+            aria-label={t("path.time")}
+            placeholder={t("path.noLimit")}
+            value={time ?? minutes ?? ""}
+            onChange={(event) => {
+              setTime(event.target.value);
+            }}
+          />
+          {t("path.minutes")}
+        </label>
         <Lenses
           apply={
             <Button
@@ -247,8 +247,10 @@ export function PlanPanel({
           >
             {active.goal}
           </strong>
+          {inactive && <p className="m-0 w-full text-xs text-ink2">{t("range.changed")}</p>}
           <div className="flex flex-wrap gap-2">
             <Button
+              disabled={inactive}
               size="sm"
               variant="outline"
               onClick={() => {
@@ -263,7 +265,11 @@ export function PlanPanel({
               disabled={busy || !!goal.trim()}
               onClick={() => {
                 setScope(active.scope);
+                if (active.range) setPicked(rangeChapters(active.range, original));
                 setGoal(active.goal);
+                setTime(
+                  active.path?.minutes === undefined ? undefined : String(active.path.minutes),
+                );
                 input.current?.focus();
               }}
             >
@@ -279,6 +285,19 @@ export function PlanPanel({
           </div>
         </div>
       )}
+      {active?.operation === "guide" && !inactive && active.path && (
+        <ReadingRoute
+          key={active.id}
+          guide={active}
+          originalChapterOf={plan.originalChapterOf}
+          chapters={chapters}
+          readChapter={readChapter}
+          requested={requestedRoute === active.id}
+          onVisit={(i) => {
+            plan.visit(active, i);
+          }}
+        />
+      )}
       {target && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
           <strong
@@ -290,100 +309,14 @@ export function PlanPanel({
           <DetailControl plan={plan} target={target} />
         </div>
       )}
-      {failed && (
-        <p role="alert" className="m-0 text-warn">
-          {t("reading.error.failed")}
-        </p>
-      )}
-      {orders.length > 0 && (
-        <Button
-          className="justify-self-start"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => void session.change({ operations: switchPatches(orders, false) })}
-        >
-          {t("reading.restore")}
-        </Button>
-      )}
-      {ids.length > 0 && (
-        <section className="grid min-w-0 gap-1">
-          <h3 className="m-0 text-[13px] font-semibold">{t("reading.headingOrder")}</h3>
-          {structure.byHeading.size > 1 && (
-            <p className="m-0 text-xs text-ink3">{t("reading.orderNote")}</p>
-          )}
-          <div className="grid min-w-0 divide-y divide-line">
-            {ids.map((id) => {
-              const section = structure.byHeading.get(id);
-              if (!section || !blockAnchor(section.heading)) return null;
-              const name = blockText(section.heading);
-              const sibling = neighbors.get(id);
-              return (
-                <div key={id} className="plan-section">
-                  <button
-                    type="button"
-                    className="plan-jump"
-                    style={{ paddingInlineStart: Math.min(3, section.heading.level - 1) * 10 }}
-                    title={name}
-                    onClick={() => {
-                      onNavigate(chapter.id, id);
-                    }}
-                  >
-                    <span className="line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
-                    <ChevronRightIcon className="size-3.5 shrink-0 text-ink3" aria-hidden="true" />
-                  </button>
-                  <DetailControl plan={plan} target={{ scope: "section", blockId: id }} />
-                  {(sibling?.up ?? sibling?.down) &&
-                    arrows(name, "section", id, sibling.up, sibling.down)}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-      {chapters.length > 1 && (
-        <section className="grid min-w-0 gap-1">
-          <h3 className="m-0 text-[13px] font-semibold">{t("reading.chapterOrder")}</h3>
-          {chapters.map((entry, index) => {
-            const { id, title, imageStart } = entry;
-            const level = entry.firstTextBlockId
-              ? plan.currentLevel({ scope: "chapter", blockId: entry.firstTextBlockId })
-              : "original";
-            const label =
-              title ||
-              (imageStart
-                ? t("reading.illustration")
-                : t("reader.untitledChapter", { number: index + 1 }));
-            return (
-              <div className="flex min-w-0 items-center gap-2" key={id}>
-                <button
-                  className="plan-jump min-w-0 flex-1"
-                  aria-current={chapter.id === id ? "location" : undefined}
-                  title={label}
-                  onClick={() => {
-                    onNavigate(id);
-                  }}
-                >
-                  <span className="line-clamp-2 [overflow-wrap:anywhere]">{label}</span>
-                </button>
-                {level !== "original" && (
-                  <span className="shrink-0 text-xs text-ink3">
-                    {level ? t(`reading.${level}`) : t("reading.folded")}
-                  </span>
-                )}
-                {movable(entry) &&
-                  arrows(
-                    label,
-                    "chapter",
-                    id,
-                    movable(chapters[index - 1]),
-                    movable(chapters[index + 1]),
-                  )}
-              </div>
-            );
-          })}
-        </section>
-      )}
+      <PlanOrder
+        plan={plan}
+        chapter={chapter}
+        sources={sources}
+        chapters={chapters}
+        readChapter={readChapter}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }

@@ -215,6 +215,7 @@ export function FolioDialog({
                 mode={activeTab === "detached" ? "detached" : "all"}
                 layer={layer}
                 detached={detached}
+                inactiveRanges={composed?.inactiveRanges}
                 context={context}
                 onCloseFolio={onClose}
                 onInspect={(id) => {

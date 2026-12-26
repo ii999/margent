@@ -118,8 +118,8 @@ function insertSorted(patches: readonly Patch[], patch: Patch): Patch[] {
 
 function missingQuote(patch: Patch): boolean {
   if (
-    patch.operation === "reorder" &&
-    patch.scope === "chapter" &&
+    (patch.operation === "layout" ||
+      (patch.operation === "reorder" && patch.scope === "chapter")) &&
     patch.anchor.figureAsset &&
     patch.anchor.quote === ""
   )

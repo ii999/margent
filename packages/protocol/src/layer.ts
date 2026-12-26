@@ -13,6 +13,7 @@
  * from the epoch that its sequence numbers no longer apply and receives a fresh copy.
  */
 
+import { TRACE_ROLES, ARGUMENT_ROLES, type ArgumentRole, type TraceRole } from "@margent/document";
 import type {
   Anchor,
   Block,
@@ -228,14 +229,35 @@ const orderTarget = Type.Union([
     figureAsset: AssetName,
   }),
 ]);
-const points = Type.Array(
+const layoutName = Type.String({ minLength: 1, maxLength: 200, pattern: "\\S" });
+const orderSequence = Type.Union([
   object({
-    text: Type.String({ minLength: 1 }),
-    reference: structuralTarget,
-    continuation: Type.Optional(Type.Array(structuralTarget, { minItems: 1 })),
+    scope: Type.Literal("section"),
+    anchor: structuralTarget,
+    following: Type.Array(structuralTarget, { minItems: 1 }),
   }),
-  { minItems: 1 },
+  object({
+    scope: Type.Literal("chapter"),
+    anchor: orderTarget,
+    following: Type.Array(orderTarget, { minItems: 1 }),
+  }),
+]);
+export const ArgumentRoleSchema = Type.Unsafe<ArgumentRole>(
+  Type.Union(ARGUMENT_ROLES.map((role) => Type.Literal(role))),
 );
+export const TraceRoleSchema = Type.Unsafe<TraceRole>(
+  Type.Union(TRACE_ROLES.map((role) => Type.Literal(role))),
+);
+const point = {
+  text: Type.String({ minLength: 1 }),
+  reference: structuralTarget,
+  continuation: Type.Optional(Type.Array(structuralTarget, { minItems: 1 })),
+};
+const points = Type.Array(object(point), { minItems: 1 });
+const readingRange = object({
+  chapters: Type.Array(orderTarget, { minItems: 1 }),
+  transfers: Type.Optional(Type.Array(structuralTarget, { minItems: 1 })),
+});
 const arrangement = { ...header, anchor: structuralTarget, kind: Type.Literal("arrangement") };
 
 /** A patch of any kind. The TypeScript type is the document package's `Patch`. */
@@ -250,8 +272,45 @@ export const PatchSchema = Type.Unsafe<Patch>(
       verification: Type.Optional(VerificationSchema),
     }),
     object({
+      ...header,
+      kind: Type.Literal("annotation"),
+      operation: Type.Literal("overview"),
+      range: readingRange,
+      points,
+      previousVersion: Type.Optional(Type.Literal(true)),
+    }),
+    object({
+      ...header,
+      kind: Type.Literal("annotation"),
+      operation: Type.Literal("argument"),
+      range: Type.Optional(readingRange),
+      scope: Type.Union([
+        Type.Literal("chapter"),
+        Type.Literal("section"),
+        Type.Literal("selection"),
+        Type.Literal("chapters"),
+      ]),
+      previousVersion: Type.Optional(Type.Literal(true)),
+      points: Type.Array(
+        object({
+          ...point,
+          role: ArgumentRoleSchema,
+          links: Type.Array(Type.Integer({ minimum: 1 }), { uniqueItems: true }),
+        }),
+        { minItems: 1 },
+      ),
+    }),
+    object({
+      ...header,
+      kind: Type.Literal("annotation"),
+      operation: Type.Literal("trace"),
+      previousVersion: Type.Optional(Type.Literal(true)),
+      points: Type.Array(object({ ...point, role: TraceRoleSchema }), { minItems: 1 }),
+    }),
+    object({
       ...arrangement,
       operation: Type.Literal("detail"),
+      range: Type.Optional(readingRange),
       previousVersion: Type.Optional(Type.Literal(true)),
       scope: Type.Union([
         Type.Literal("paragraph"),
@@ -276,10 +335,48 @@ export const PatchSchema = Type.Unsafe<Patch>(
     }),
     object({
       ...arrangement,
+      operation: Type.Literal("layout"),
+      name: Type.Optional(layoutName),
+      anchor: orderTarget,
+      orders: Type.Array(orderSequence),
+      groups: Type.Array(
+        object({ name: layoutName, chapters: Type.Array(orderTarget, { minItems: 1 }) }),
+      ),
+      moves: Type.Array(
+        object({
+          section: structuralTarget,
+          destination: orderTarget,
+          before: Type.Optional(structuralTarget),
+        }),
+      ),
+    }),
+    object({
+      ...arrangement,
       operation: Type.Literal("guide"),
       previousVersion: Type.Optional(Type.Literal(true)),
-      scope: Type.Union([Type.Literal("chapter"), Type.Literal("document")]),
+      scope: Type.Union([
+        Type.Literal("chapter"),
+        Type.Literal("document"),
+        Type.Literal("chapters"),
+      ]),
+      range: Type.Optional(readingRange),
       goal: Type.String({ minLength: 1 }),
+      path: Type.Optional(
+        object({
+          minutes: Type.Optional(Type.Integer({ minimum: 1 })),
+          omitted: Type.Integer({ minimum: 0 }),
+          steps: Type.Array(
+            object({
+              point: Type.Integer({ minimum: 0 }),
+              from: structuralTarget,
+              to: structuralTarget,
+              seconds: Type.Integer({ minimum: 1 }),
+              why: Type.Optional(Type.String({ minLength: 1 })),
+              prerequisite: Type.Optional(Type.String({ minLength: 1 })),
+            }),
+          ),
+        }),
+      ),
       profileIds: Type.Optional(Type.Array(NodeId, { uniqueItems: true })),
       points,
     }),

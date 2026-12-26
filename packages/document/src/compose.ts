@@ -1,4 +1,10 @@
-import { arrange, arrangementBlock, type Arrangement, type ChapterOutline } from "./arrangement.js";
+import {
+  arrange,
+  arrangementBlock,
+  readingBlock,
+  type Arrangement,
+  type ChapterOutline,
+} from "./arrangement.js";
 import { analyzeLayer, resolveInStructure, type DetachReason } from "./chain.js";
 import {
   isLeafBlock,
@@ -10,13 +16,19 @@ import {
 import { blocksWithOrigin } from "./origin.js";
 import {
   patchOrigin,
+  pointReferences,
+  validArgumentLinks,
   SOURCE_ORIGIN,
   type Composed,
+  type ReadingRange,
+  type Anchor,
   type DetailPatch,
   type Origin,
   type Patch,
   type PatchLayer,
 } from "./patch.js";
+import { chapterTitleLength } from "./structure.js";
+import { rangeChapters, rangeMatches } from "./reading-range.js";
 import type { TextRange } from "./quote.js";
 
 export interface ComposeOptions {
@@ -37,7 +49,12 @@ export type PatchState =
   /** A transform whose result is displayed, alone or under later transforms of its chain. */
   | { readonly status: "active"; readonly blockId: string }
   /** An annotation displayed at `range` of the displayed text of its block. */
-  | { readonly status: "attached"; readonly blockId: string; readonly range: TextRange }
+  | {
+      readonly status: "attached";
+      readonly blockId: string;
+      readonly range: TextRange;
+      readonly atSelection?: true;
+    }
   /** A patch that is switched off. */
   | { readonly status: "off" }
   /** A transform that is switched on but follows the switched-off transform `switchedOff`. */
@@ -159,11 +176,88 @@ export function compose(
     });
   }
 
+  const arrangements = layer.patches.filter((patch) => patch.kind === "arrangement");
+  const projection = arrangements.length
+    ? arrange({
+        source,
+        outline: options.outline,
+        reveal: options.reveal,
+        index: structure.blocks,
+        states,
+        patches: arrangements,
+        isOn,
+      })
+    : undefined;
+  const inactiveRanges = new Set(projection?.inactiveRanges);
+  let knownBlocks: Map<string, string> | undefined;
+  const owner = (id: string) => {
+    const chapter = structure.blocks.get(id)?.chapterId;
+    if (chapter || !options.outline) return chapter;
+    knownBlocks ??= new Map(
+      options.outline.flatMap((c) => c.blockIds.map((block) => [block, c.id] as const)),
+    );
+    return knownBlocks.get(id);
+  };
   const insertions = new Map<string, { blocks: readonly InsertedBlock[]; origin: Origin }[]>();
+  const introductions = new Map<string, Block<Composed>[]>();
+  function inRange(range: ReadingRange, anchors: readonly Anchor[]) {
+    const ids = rangeChapters(range, owner);
+    return anchors.every((a) =>
+      ids.has(projection?.transfers?.owners.get(a.blockId) ?? owner(a.blockId) ?? ""),
+    );
+  }
   const decorations: Decoration[] = [];
   for (const patch of layer.patches) {
     if (patch.kind !== "annotation") continue;
-    const resolved = resolveInStructure(structure, patch.anchor);
+    if (patch.trigger.kind === "goal" && projection?.inactiveGoals.has(patch.trigger.goalId)) {
+      states.set(patch.id, { status: "off" });
+      continue;
+    }
+    if ("range" in patch) {
+      const anchors = [...patch.range.chapters, ...(patch.range.transfers ?? [])];
+      if (
+        anchors.some(
+          (a) =>
+            !owner(a.blockId) ||
+            (structure.blocks.has(a.blockId) &&
+              !("figureAsset" in a && a.figureAsset) &&
+              !resolveInStructure(structure, a).ok),
+        )
+      ) {
+        states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
+        continue;
+      }
+      if (!rangeMatches(patch.range, owner, projection?.transfers)) {
+        inactiveRanges.add(patch.id);
+        states.set(patch.id, { status: "off" });
+        continue;
+      }
+      if (!inRange(patch.range, [patch.anchor, ...patch.points.flatMap(pointReferences)])) {
+        states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
+        continue;
+      }
+    }
+    if (
+      patch.operation === "argument" &&
+      ((patch.scope === "chapters" && !patch.range) || !validArgumentLinks(patch.points))
+    ) {
+      states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
+      continue;
+    }
+    let resolved = resolveInStructure(structure, patch.anchor);
+    if (resolved.ok && "points" in patch) {
+      for (const reference of patch.points.flatMap(pointReferences)) {
+        // A window can verify membership without loading the other chapters' text.
+        if (options.outline && !structure.blocks.has(reference.blockId)) {
+          if (owner(reference.blockId)) continue;
+        }
+        const citation = resolveInStructure(structure, reference);
+        if (!citation.ok) {
+          resolved = citation;
+          break;
+        }
+      }
+    }
     if (!resolved.ok) {
       states.set(patch.id, {
         status: "detached",
@@ -201,28 +295,50 @@ export function compose(
       break;
     }
     if (range === undefined) continue;
-    states.set(patch.id, { status: "attached", blockId, range });
+    states.set(patch.id, {
+      status: "attached",
+      blockId,
+      range,
+      ...("points" in patch && { atSelection: true as const }),
+    });
     const origin = patchOrigin(patch);
     const placement = { patchId: patch.id, origin, blockId, range };
     switch (patch.operation) {
+      case "overview":
+      case "argument":
+      case "trace":
       case "exercise":
       case "insertBlocks": {
+        const chapterId = projection?.transfers?.owners.get(blockId) ?? owner(blockId);
+        if (
+          chapterId &&
+          (patch.operation === "overview" ||
+            (patch.operation === "argument" &&
+              (patch.scope === "chapter" || patch.scope === "chapters")))
+        ) {
+          const before = introductions.get(chapterId) ?? [];
+          before.push(arrangementBlock(patch));
+          introductions.set(chapterId, before);
+          break;
+        }
         const blocks: readonly InsertedBlock[] =
           patch.operation === "insertBlocks"
             ? patch.blocks
-            : [
-                {
-                  type: "callout",
-                  id: "exercise:" + patch.id,
-                  blocks: [
-                    {
-                      type: "paragraph",
-                      id: "question:" + patch.id,
-                      content: [{ type: "text", text: patch.question }],
-                    },
-                  ],
-                },
-              ];
+            : "points" in patch
+              ? [readingBlock(patch)]
+              : [
+                  {
+                    type: "callout",
+                    id: "exercise:" + patch.id,
+                    blocks: [
+                      {
+                        type: "paragraph",
+                        id: "question:" + patch.id,
+                        content: [{ type: "text", text: patch.question }],
+                      },
+                    ],
+                  },
+                ];
         const list = insertions.get(blockId) ?? [];
         list.push({ blocks, origin });
         insertions.set(blockId, list);
@@ -296,19 +412,7 @@ export function compose(
       return [{ ...block, origin: SOURCE_ORIGIN, blocks: composeBlocks(block.blocks, paragraph) }];
     });
 
-  const arrangements = layer.patches.filter((patch) => patch.kind === "arrangement");
-  const projection = arrangements.length
-    ? arrange({
-        source,
-        outline: options.outline,
-        reveal: options.reveal,
-        index: structure.blocks,
-        states,
-        patches: arrangements,
-        isOn,
-      })
-    : undefined;
-  const chapters: ComposedChapter[] = projection
+  const chapters = projection
     ? projection.chapters.map(({ chapter, segments }) => ({
         ...chapter,
         origin: SOURCE_ORIGIN,
@@ -323,12 +427,24 @@ export function compose(
         origin: SOURCE_ORIGIN,
         blocks: composeBlocks(chapter.blocks),
       }));
+  // Keep an analysis with its displayed chapter even when a separate summary
+  // has folded the first source paragraph. Split EPUB titles stay together.
+  for (const chapter of chapters) {
+    const entries = introductions.get(chapter.id);
+    if (!entries) continue;
+    const at = chapterTitleLength(chapter) || (chapter.blocks[0]?.type === "heading" ? 1 : 0);
+    chapter.blocks.splice(at, 0, ...entries);
+  }
   const hiddenBy = projection?.hiddenBy ?? new Map<string, string>();
   return {
     sourceId: source.id,
     chapterOrder:
       projection?.chapterOrder ?? (options.outline ?? source.chapters).map(({ id }) => id),
     headingOrder: projection?.headingOrder ?? new Map<string, string[]>(),
+    ...(projection?.dependencies && { dependencies: projection.dependencies }),
+    ...(projection?.chapterGroups && { chapterGroups: projection.chapterGroups }),
+    ...(projection?.transfers && { transfers: projection.transfers }),
+    ...(inactiveRanges.size && { inactiveRanges }),
     hiddenBy,
     chapters,
     decorations:

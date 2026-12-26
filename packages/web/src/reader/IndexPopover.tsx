@@ -147,6 +147,12 @@ export function IndexPopover({
 
     return (
       <li key={entry.chapter.id}>
+        {entry.chapter.group &&
+          (isFiltering || chapters[entry.index - 1]?.group !== entry.chapter.group) && (
+            <div className="mx-2 mt-3 mb-1 text-xs font-semibold text-ink2 [overflow-wrap:anywhere]">
+              {entry.chapter.group}
+            </div>
+          )}
         <button
           ref={isCurrent ? activeButtonRef : undefined}
           type="button"

@@ -5,7 +5,12 @@
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+  type FauxResponseStep,
+} from "@earendil-works/pi-ai";
 import {
   compose,
   chapterAnchor,
@@ -124,7 +129,7 @@ function model(answer: Answer, options: ModelOptions = {}): FauxResponseStep[] {
       typeof content === "string"
         ? content
         : content.map((part) => ("text" in part ? part.text : "")).join("");
-    const system = (context as { readonly systemPrompt?: string }).systemPrompt ?? "";
+    const system = getCurrentSystemPrompt(context.messages);
     if (system.startsWith("You check actions")) {
       return fauxAssistantMessage(options.review ?? "no review");
     }
@@ -1717,4 +1722,23 @@ describe("the gate and the context", () => {
     expect(landed).toHaveLength(1);
     expect(JSON.stringify(landed[0])).toContain('"blocked"');
   });
+});
+
+it("omits unselected text from both the rule batch and the model's surrounding context", async () => {
+  const ids = blocks("paragraph").filter((id) => leaves.get(id)?.text.includes("borrow checker"));
+  expect(ids).toHaveLength(2);
+  agent.script(model(() => ({ text: "A paraphrase." })));
+  const rule = await create(
+    { kind: "alongside", mode: "paraphrase" },
+    { kind: "passages", blockIds: ids },
+  );
+  await readAll();
+  expect(await modifiedBlocks(rule.id)).toEqual([...ids].sort());
+  const material = [...systemPrompts, ...prompts].join("\n");
+  expect(systemPrompts[0]).toContain("<location>");
+  expect(material).toContain("borrow checker");
+  expect(material).not.toContain("npm install widget");
+  expect(material).not.toContain("widget.toml");
+  expect(material).not.toContain("setup done");
+  expect(material).not.toContain("widget ready");
 });

@@ -216,6 +216,7 @@ export function ReadingHelp({
       setPlace(undefined);
       return;
     }
+    const toolbar = document.querySelector<HTMLElement>(".selection-actions");
     const position = () => {
       const element = host.current?.querySelector<HTMLElement>(
         `.doc [data-block="${CSS.escape(offer.anchor.blockId)}"]`,
@@ -231,19 +232,31 @@ export function ReadingHelp({
         setOpen(false);
         return;
       }
-      setPlace({
-        left: Math.min(window.innerWidth - 35, rect.right + 2),
-        top: Math.max(34, rect.top),
-      });
+      const left = Math.min(window.innerWidth - 35, rect.right + 2);
+      let top = Math.max(34, rect.top);
+      const bar = toolbar?.getBoundingClientRect();
+      // A long selection menu can reach into the margin reserved for the offer.
+      if (
+        bar &&
+        left < bar.right + 6 &&
+        left + 32 > bar.left - 6 &&
+        top < bar.bottom + 6 &&
+        top + 32 > bar.top - 6
+      )
+        top = bar.bottom + 38 <= window.innerHeight ? bar.bottom + 6 : Math.max(0, bar.top - 38);
+      setPlace({ left, top });
     };
     position();
+    const observer = new ResizeObserver(position);
+    if (toolbar) observer.observe(toolbar);
     window.addEventListener("scroll", position, true);
     window.addEventListener("resize", position);
     return () => {
+      observer.disconnect();
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  }, [offer, host, first, index, session.layer]);
+  }, [offer, host, first, index, selection, session.layer]);
 
   if (!level || level === "off" || paused) return null;
   if (failed)

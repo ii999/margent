@@ -6,7 +6,7 @@
  * same character of the source, and a position inside a rewrite's replacement maps to the start
  * of the passage it replaced. Content that patches add is skipped: a position in inserted blocks
  * maps where the displayed end of the block they follow maps, and a position in a margin note or popover maps to
- * the start of the passage it annotates.
+ * the start of the passage it annotates. A concept trace or argument outline returns to its selection.
  *
  * A later rewrite in a chain may replace text that lies partly in an earlier rewrite's replacement
  * and partly in the source. Mapping through the rewrites one at a time would then map a source
@@ -117,7 +117,7 @@ export function toSourcePosition(
     if (state?.status === "arranged") return ok({ blockId: state.blockId, offset: 0 });
     if (state?.status !== "attached") return err({ kind: "patchNotDisplayed", patchId });
     const isDecoration = composed.decorations.some((decoration) => decoration.patchId === patchId);
-    if (isDecoration) {
+    if (state.atSelection || isDecoration) {
       return toSourcePosition(composed, {
         kind: "text",
         blockId: state.blockId,

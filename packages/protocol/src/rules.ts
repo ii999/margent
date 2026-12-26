@@ -120,6 +120,10 @@ export type RuleKind = RuleParameters["kind"];
 export const RuleScope = Type.Union([
   object({ kind: Type.Literal("block"), blockId: BlockId }),
   object({ kind: Type.Literal("chapter"), chapterId: BlockId }),
+  object({
+    kind: Type.Literal("passages"),
+    blockIds: Type.Array(BlockId, { minItems: 1, uniqueItems: true }),
+  }),
   object({ kind: Type.Literal("document") }),
 ]);
 export type RuleScope = Static<typeof RuleScope>;
@@ -344,11 +348,21 @@ export function isRuleCandidate(block: LeafBlock, parameters: RuleParameters): b
   }
 }
 
+const passageSets = new WeakMap<RuleScope, ReadonlySet<string>>();
+
 /** Whether the indexed block lies in `scope`. */
 export function inRuleScope(indexed: IndexedBlock, scope: RuleScope): boolean {
   switch (scope.kind) {
     case "block":
       return indexed.block.id === scope.blockId;
+    case "passages": {
+      let ids = passageSets.get(scope);
+      if (!ids) {
+        ids = new Set(scope.blockIds);
+        passageSets.set(scope, ids);
+      }
+      return ids.has(indexed.block.id);
+    }
     case "chapter":
       return indexed.chapterId === scope.chapterId;
     case "document":

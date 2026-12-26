@@ -12,6 +12,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   indexLeafBlocks,
+  leavesOf,
   visibleReadingOrder,
   type Block,
   type IndexedBlock,
@@ -1192,10 +1193,22 @@ export class Rules {
       maxOutputTokens: model.maxTokens,
     });
     const maxContextTokens = Math.max(0, fallbackBudget - renderedBatchTokens - repairTokens);
-    // Lean context around the batch (excluding batch blocks themselves, which appear in `<batch>`).
+    // Bound surrounding sentences and headings as well as the batch itself.
+    const selected = rule.scope.kind === "passages" ? new Set(rule.scope.blockIds) : undefined;
+    const material = selected
+      ? {
+          ...source,
+          chapters: source.chapters.flatMap((chapter) => {
+            const blocks = Array.from(leavesOf(chapter.blocks)).filter((block) =>
+              selected.has(block.id),
+            );
+            return blocks.length ? [{ ...chapter, blocks }] : [];
+          }),
+        }
+      : source;
     const context = assembleContext({
       sourceId,
-      source,
+      source: material,
       title: summary.title,
       fiction: summary.fiction,
       selectionBlockId: firstId,
@@ -1209,7 +1222,7 @@ export class Rules {
       maxContextTokens,
       excludeBlockIds: batchIds,
     });
-    const visible = readableBlocks(source, summary.fiction, firstId, lastId);
+    const visible = readableBlocks(material, summary.fiction, firstId, lastId);
     const memory = await library.readerMemory.snapshot();
     const memoryPrompt = await readerMemoryPrompt(
       library,
@@ -1220,7 +1233,7 @@ export class Rules {
         chapterId: snapshot.leaves.get(firstId)?.chapterId ?? "",
         profileIds: rule.profileIds,
         leaves: snapshot.leaves,
-        ...(summary.fiction ? { visible } : {}),
+        ...(summary.fiction || selected ? { visible } : {}),
       },
       ruleMemoryPolicy(rule.parameters),
       model.contextWindow,
@@ -2068,6 +2081,10 @@ function checkScope(
   switch (scope.kind) {
     case "document":
       return undefined;
+    case "passages": {
+      const leaves = indexLeafBlocks(source);
+      return scope.blockIds.every((id) => leaves.has(id)) ? undefined : "scopeNotFound";
+    }
     case "chapter":
       return source.chapters.some((chapter) => chapter.id === scope.chapterId)
         ? undefined

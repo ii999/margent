@@ -357,7 +357,7 @@ export function createHandlers(parts: Parts): Handlers {
 
     explainedTerms: async ({ sourceId, versionId }) => {
       if ((await library.versionTitle(sourceId, versionId)) === undefined) return NOT_FOUND;
-      return { status: 200, body: { terms: await memory.explainedTerms(sourceId, versionId) } };
+      return { status: 200, body: await memory.explainedTerms(sourceId, versionId) };
     },
 
     reportGloss: ({ sourceId }, body) => rules.reportGloss(sourceId, body),

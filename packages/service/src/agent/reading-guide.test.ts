@@ -5,6 +5,7 @@ import {
   indexLeafBlocks,
   resolveAnchor,
   toggleReadingPatch,
+  toSourcePosition,
   type Block,
   type SourceVersion,
 } from "@margent/document";
@@ -314,4 +315,278 @@ it("follows the first citation in each chapter unless the goal keeps the existin
     if ("kind" in draft) throw new Error(draft.reason);
     expect(draft.chapterOrder).toEqual(preserve ? undefined : ["army", "intro"]);
   }
+});
+
+it("budgets the original excerpts around each claim without crossing another heading", async () => {
+  const filler = "Evidence ".repeat(68);
+  const section: SourceVersion = {
+    id: "route",
+    chapters: [
+      {
+        id: "preface",
+        title: "Custom",
+        blocks: [
+          heading("intro", "A digression", 1),
+          paragraph("first", "Excluded introduction."),
+          heading("solution", "The solution", 1),
+          paragraph("before", filler + "once."),
+          paragraph("key", "Custom explains the expectation."),
+          paragraph("after", filler + "twice."),
+          paragraph("later", filler + "thrice."),
+          heading("question", "The question", 1),
+          paragraph("sun", "Tomorrow the sun may not rise."),
+        ],
+      },
+    ],
+  };
+  const read = async (minutes: number) => {
+    const goal = { ...intent, minutes };
+    const scope = readingScope(section, goal, new Set(indexLeafBlocks(section).keys()), new Set());
+    if (!scope) throw new Error("Expected a readable route.");
+    const draft = await readStructure({
+      source: section,
+      intent: goal,
+      scope,
+      layer: emptyLayer,
+      budget: 18000,
+      language: "en",
+      memory: "",
+      progress: () => undefined,
+      complete: () =>
+        Promise.resolve(
+          JSON.stringify({
+            points: [
+              {
+                source: 5,
+                text: "Expectations come from custom.",
+                why: "Start with the answer.",
+                prerequisite: "Recall what custom means.",
+              },
+              {
+                source: 9,
+                text: "The contrary is possible.",
+                why: "Return to the original puzzle.",
+              },
+            ],
+          }),
+        ),
+    });
+    if ("kind" in draft || !draft.path) throw new Error("Expected a plan with source excerpts.");
+    return draft.path;
+  };
+  const short = await read(1);
+  expect(short.steps).toHaveLength(2);
+  expect(short.steps.reduce((sum, item) => sum + item.seconds, 0)).toBeLessThanOrEqual(60);
+  expect(short.steps[0]).toMatchObject({
+    point: 0,
+    from: { blockId: "before" },
+    to: { blockId: "after" },
+    prerequisite: "Recall what custom means.",
+  });
+  const full = await read(10);
+  expect(full.steps[0]).toMatchObject({ from: { blockId: "before" }, to: { blockId: "later" } });
+  expect(full.steps[1]).toMatchObject({ from: { blockId: "sun" }, to: { blockId: "sun" } });
+});
+
+it("anchors the concept in a later occurrence, orders checked passages by source and never folds another chapter", async () => {
+  const early =
+    "Such is the influence of custom, that, where it is strongest, it not only covers our natural ignorance, but even conceals itself.";
+  const definition = "This principle is Custom or Habit.";
+  const selected = "Custom, then, is the great guide of human life.";
+  const book: SourceVersion = {
+    id: "enquiry",
+    chapters: [
+      { id: "iv", title: "Doubts", blocks: [paragraph("early", early)] },
+      {
+        id: "v",
+        title: "Solution",
+        blocks: [paragraph("definition", definition), paragraph("use", selected)],
+      },
+      { id: "vi", title: "Later", blocks: [paragraph("spoiler", "Unreached passage.")] },
+    ],
+  };
+  const intent = {
+    kind: "trace",
+    selection: { blockId: "use", quote: "Custom", suffix: ", then" },
+  } as const;
+  const scope = readingScope(book, intent, new Set(["early", "definition", "use"]), new Set());
+  if (!scope) throw new Error("Missing source.");
+  const draft = await readStructure({
+    source: book,
+    layer: emptyLayer,
+    intent,
+    scope,
+    language: "en",
+    budget: 6000,
+    memory: "",
+    progress: () => undefined,
+    complete: (prompt) => {
+      expect(prompt).not.toContain("Unreached passage.");
+      if (prompt.includes("Review each numbered point"))
+        return Promise.resolve(
+          JSON.stringify({
+            texts: [
+              { number: 3, text: "Custom guides human life." },
+              { number: 1, text: "The influence is strongest when unseen." },
+              { number: 2, text: "Hume names the principle custom or habit." },
+            ],
+            first: ["C2"],
+          }),
+        );
+      return Promise.resolve(
+        JSON.stringify({
+          points: [
+            { source: 3, text: "Custom guides humans and animals.", role: "use" },
+            { source: 1, text: "Custom can conceal itself.", role: "introduction" },
+            { source: 2, text: "Custom or habit.", role: "definition" },
+          ],
+        }),
+      );
+    },
+  });
+  if ("kind" in draft) throw new Error(draft.reason);
+  const change = planChange(book, emptyLayer, intent, scope, draft, 10);
+  if (change?.patch.operation !== "trace") throw new Error("Missing trace.");
+  expect(change.patch.anchor).toEqual(intent.selection);
+  expect(change.patch.points.map((p) => [p.role, p.reference.quote, p.text])).toEqual([
+    ["introduction", early, "The influence is strongest when unseen."],
+    ["definition", definition, "Hume names the principle custom or habit."],
+    ["use", selected, "Custom guides human life."],
+  ]);
+  const committed = applyTransaction(emptyLayer, change.transaction);
+  if (!committed.ok) throw new Error("Missing annotation.");
+  const { layer } = committed.value;
+  const view = compose(book, layer);
+  expect(view.chapterOrder).toEqual(["iv", "v", "vi"]);
+  expect(toSourcePosition(view, { kind: "patchContent", patchId: change.patch.id })).toEqual({
+    ok: true,
+    value: { blockId: "use", offset: 0 },
+  });
+  expect(view.hiddenBy.size).toBe(0);
+  const window = { ...book, chapters: book.chapters.slice(1) };
+  const state = compose(window, layer, {
+    outline: book.chapters.map((c) => ({ id: c.id, blockIds: c.blocks.map((b) => b.id) })),
+  });
+  expect(state.patches.get(change.patch.id)?.status).toBe("attached");
+  expect(compose(window, layer).patches.get(change.patch.id)?.status).toBe("detached");
+});
+
+it("keeps grain quarters distinct from liquid quarts and rejects a failed unit correction", async () => {
+  const book: SourceVersion = {
+    id: "corn",
+    chapters: [
+      {
+        id: "c",
+        title: "Rent",
+        blocks: [paragraph("grain", "The same million quarters of corn as before.")],
+      },
+    ],
+  };
+  const goal = { ...intent, chapterId: "c" };
+  const scope = readingScope(book, goal, new Set(["grain"]), new Set());
+  if (!scope) throw new Error("Missing grain example.");
+  for (const text of ["仍是 1000000 quarters 谷物。", "仍是100万夸脱谷物。"]) {
+    const result = await readStructure({
+      source: book,
+      layer: emptyLayer,
+      intent: goal,
+      scope,
+      language: "zh-Hans",
+      budget: 6000,
+      memory: "",
+      progress: () => undefined,
+      complete: (prompt) =>
+        Promise.resolve(
+          JSON.stringify(
+            prompt.includes("The following explanations")
+              ? { texts: [text] }
+              : { points: [{ source: 1, text: "谷物仍为一百万夸脱。" }] },
+          ),
+        ),
+    });
+    if (text.includes("quarters"))
+      expect(result).toMatchObject({ points: [{ text, reference: { blockId: "grain" } }] });
+    else expect(result).toEqual({ kind: "failed", reason: "invalidAnswer" });
+  }
+});
+
+it("links a counterexample to the claim, replaces the analysis in one undo step and rejects circular links", async () => {
+  const blue: SourceVersion = {
+    id: "blue",
+    chapters: [
+      {
+        id: "c",
+        title: "Of the origin of ideas",
+        blocks: [
+          paragraph("premise", "All our ideas are copies of our impressions."),
+          paragraph("exception", "There is, however, one contradictory phenomenon."),
+          paragraph(
+            "limit",
+            "The instance is so singular that it need not alter the general maxim.",
+          ),
+        ],
+      },
+    ],
+  };
+  const chapter = { kind: "argument", scope: "chapter", blockId: "premise" } as const;
+  const scope = readingScope(blue, chapter, new Set(indexLeafBlocks(blue).keys()), new Set());
+  if (!scope) throw new Error("Missing analysis target.");
+  const texts = [
+    "Ideas copy impressions.",
+    "There appears to be an exception.",
+    "The exception leaves the maxim in place.",
+  ];
+  const draft = await readStructure({
+    source: blue,
+    scope,
+    intent: chapter,
+    layer: emptyLayer,
+    budget: 7200,
+    language: "en",
+    memory: "",
+    progress: () => undefined,
+    complete: (prompt) =>
+      Promise.resolve(
+        JSON.stringify(
+          prompt.includes("Review each numbered point")
+            ? { texts: texts.map((text, index) => ({ number: index + 1, text, links: [100] })) }
+            : {
+                points: [
+                  { source: 1, text: texts[0], role: "claim", links: [] },
+                  { source: 2, text: texts[1], role: "counterexample", links: [1] },
+                  { source: 3, text: texts[2], role: "conclusion", links: [1, 2] },
+                ],
+              },
+        ),
+      ),
+  });
+  if ("kind" in draft) throw new Error(draft.reason);
+  const change = planChange(blue, emptyLayer, chapter, scope, draft, 5);
+  if (change?.patch.operation !== "argument") throw new Error("Expected analysis.");
+  expect(change.patch.points.map((p) => [p.role, p.reference.blockId, p.links])).toEqual([
+    ["claim", "premise", []],
+    ["counterexample", "exception", [1]],
+    ["conclusion", "limit", [1, 2]],
+  ]);
+  const committed = applyTransaction(emptyLayer, change.transaction);
+  if (!committed.ok) throw new Error("Analysis failed.");
+  const { layer } = committed.value;
+  const view = compose(blue, layer);
+  expect(view.chapters[0]?.blocks.map((b) => b.id)).toEqual([
+    "arrangement:" + change.patch.id,
+    "premise",
+    "exception",
+    "limit",
+  ]);
+  const next = planChange(blue, layer, chapter, scope, draft, 11);
+  if (!next) throw new Error("Missing revision.");
+  const updated = applyTransaction(layer, next.transaction);
+  if (!updated.ok) throw new Error("Failed to revise analysis.");
+  expect(updated.value.layer.patches.filter((p) => p.enabled)).toEqual([next.patch]);
+  expect(applyTransaction(updated.value.layer, updated.value.inverse)).toMatchObject({
+    ok: true,
+    value: { layer },
+  });
+  const cyclic = { points: draft.points.map((p, i) => (i === 1 ? { ...p, links: [3] } : p)) };
+  expect(planChange(blue, emptyLayer, chapter, scope, cyclic, 6)).toBeUndefined();
 });

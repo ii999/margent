@@ -35,6 +35,9 @@ export const OutlineChapter = Type.Object({
   headings: Type.Array(OutlineHeading),
   firstTextBlockId: Type.Optional(Type.String()),
   imageStart: Type.Optional(Type.Object({ blockId: Type.String(), asset: AssetName })),
+  /** A reader-defined label on the projected outline. */
+  group: Type.Optional(Type.String()),
+  showAllHeadings: Type.Optional(Type.Boolean()),
   /** Navigation and size estimates for chapters whose body the client has not requested. */
   blockIds: Type.Array(Type.String()),
   characters: Type.Integer({ minimum: 0 }),

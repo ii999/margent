@@ -44,10 +44,14 @@ export function patchExcerpt(patch: Patch): string {
   switch (patch.operation) {
     case "exercise":
       return patch.question;
+    case "overview":
+    case "argument":
+    case "trace":
     case "detail":
       return normalizeExcerpt(patch.points.map((point) => point.text).join(" "));
     case "guide":
       return patch.goal;
+    case "layout":
     case "reorder":
     case "highlight":
     case "conversation":

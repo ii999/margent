@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   arrangementTime,
+  arrangedSource,
+  captureRange,
+  sameRange,
+  emptyLayer,
+  type ChapterTransfers,
+  type ReadingRange,
+  type OverviewPatch,
   overlappingGoals,
   pointReferences,
   blockAnchor,
@@ -19,6 +26,14 @@ import {
   type Patch,
   type PatchLayer,
   type ReadingPoint,
+  TRACE_ROLES,
+  ARGUMENT_ROLES,
+  validArgumentLinks,
+  type ArgumentPatch,
+  type ArgumentRole,
+  type TracePatch,
+  type TraceRole,
+  type ReadingPath,
   type SourceVersion,
   type Transaction,
 } from "@margent/document";
@@ -36,19 +51,31 @@ const Plan = Type.Object({
 });
 const check = Compile(Plan);
 
-export type PassageIntent = Exclude<ReadingIntent, { kind: "guide" }>;
+export type PassageIntent = Exclude<
+  ReadingIntent,
+  { kind: "guide" | "trace" | "argument" | "overview" }
+>;
 export type Answer = Static<typeof Plan>;
 export interface Draft {
-  points: (ReadingPoint & { question?: string })[];
+  points: (ReadingPoint & {
+    question?: string;
+    role?: TraceRole | ArgumentRole;
+    links?: readonly number[];
+  })[];
   fold?: { blockId: string; summary: string; scope: "chapter" | "section" }[];
   order?: string[][];
   chapterOrder?: string[];
+  path?: ReadingPath;
 }
 
 export interface ReadingScope {
   readonly chapter: Chapter;
+  readonly chapters: readonly Chapter[];
+  readonly range?: ReadingRange;
+  readonly transfers?: ChapterTransfers;
   readonly anchor: Anchor;
   readonly rows: readonly SourceRow[];
+  readonly titles: ReadonlyMap<string, string>;
   readonly evidence: AnswerEvidence;
   readonly targets: ReadonlySet<string>;
   readonly groups: ReadonlyMap<string, readonly Block[]>;
@@ -72,33 +99,70 @@ export function readingScope(
   intent: ReadingIntent,
   readable: ReadonlySet<string>,
   flagged: ReadonlySet<string>,
+  layer: PatchLayer = emptyLayer,
 ): ReadingScope | undefined {
   const leaves = indexLeafBlocks(source);
-  const chapterId =
-    intent.kind === "detail" ? leaves.get(intent.blockId)?.chapterId : intent.chapterId;
-  const chapter = source.chapters.find((entry) => entry.id === chapterId);
-  if (!chapter) return;
-  const chapters =
-    intent.kind === "guide" && intent.scope === "document" ? source.chapters : [chapter];
+  const selection = "selection" in intent ? intent.selection : undefined;
+  const blockId = "blockId" in intent ? intent.blockId : selection?.blockId;
+  const ids = "chapterIds" in intent ? new Set(intent.chapterIds) : undefined;
+  const projected =
+    intent.kind === "trace"
+      ? { chapters: source.chapters, transfers: undefined }
+      : arrangedSource(source, layer, leaves, intent.kind === "guide");
+  const { transfers } = projected;
+  const owner = (id: string) => transfers?.owners.get(id) ?? leaves.get(id)?.chapterId;
+  const byId = new Map(source.chapters.map((c) => [c.id, c]));
+  const isChapter = "scope" in intent && intent.scope === "chapter";
+  if (intent.kind === "practice" && ids && selection) return;
+  const chapterId = selection
+    ? owner(selection.blockId)
+    : "chapterId" in intent
+      ? intent.chapterId
+      : blockId && (isChapter ? leaves.get(blockId)?.chapterId : owner(blockId));
+  if (
+    selection &&
+    "chapterId" in intent &&
+    intent.chapterId !== chapterId &&
+    intent.chapterId !== leaves.get(selection.blockId)?.chapterId
+  )
+    return;
+  const document =
+    intent.kind === "trace" || (intent.kind === "guide" && intent.scope === "document");
+  const chapters = projected.chapters.filter(
+    (c) => document || (ids ? ids.has(c.id) : c.id === chapterId),
+  );
+  const chapter = ids ? chapters[0] : chapters.find((c) => c.id === chapterId);
+  if (!chapter || (ids && ids.size !== chapters.length)) return;
+  const original = byId.get(chapter.id);
+  if (!original) return;
+  if (isChapter && blockId && chapterAnchor(original)?.blockId !== blockId) return;
+  const range =
+    ids || isChapter
+      ? captureRange(source, ids ?? new Set([chapter.id]), transfers, leaves)
+      : undefined;
+  if (range && range.chapters.length !== chapters.length) return;
   const groups = new Map<string, readonly Block[]>();
   const chapterStarts = new Map<string, Anchor>();
   const chapterBodies = new Map<string, readonly Block[]>();
   const rows: SourceRow[] = [];
+  const titles = new Map<string, string>();
   const targets = new Set<string>();
   const collect = (entry: Chapter, blocks: readonly Block[], contextOnly = false) => {
-    const start = chapterAnchor(entry);
+    let first = true;
     for (const leaf of leavesOf(blocks)) {
       if (!readable.has(leaf.id) || !blockText(leaf).trim()) continue;
       if (!contextOnly) targets.add(leaf.id);
+      titles.set(leaf.id, entry.title);
       rows.push({
         id: leaf.id,
         kind: leaf.type,
         text: blockText(leaf),
-        ...(leaf.id === start?.blockId && { chapter: entry.title }),
+        ...(first && { chapter: entry.title }),
         ...(leaf.type === "heading" && { level: leaf.level }),
         ...(flagged.has(leaf.id) && { flagged: true }),
         ...(contextOnly && { contextOnly: true }),
       });
+      first = false;
     }
   };
   if (intent.kind === "practice" || intent.kind === "restate") {
@@ -110,13 +174,32 @@ export function readingScope(
       collect(chapter, all.slice(Math.max(0, i - 2), i), true);
       collect(chapter, all.slice(i, i + 1));
       collect(chapter, all.slice(i + 1, i + 3), true);
-    } else collect(chapter, chapter.blocks);
+    } else for (const entry of chapters) collect(entry, entry.blocks);
     const first = targets.values().next().value;
     const start = first && leaves.get(first);
     const anchor = start && blockAnchor(start.block);
     if (anchor) chapterStarts.set(anchor.blockId, anchor);
-  } else if (intent.kind === "detail") {
-    const blocks = unitBlocks(chapter, intent.scope, intent.blockId);
+  } else if (
+    intent.kind === "overview" ||
+    (intent.kind === "argument" && intent.scope === "chapters")
+  ) {
+    for (const entry of chapters) {
+      const count = targets.size;
+      collect(entry, entry.blocks);
+      if (targets.size === count) return;
+    }
+  } else if (intent.kind === "argument" && intent.scope === "selection") {
+    // Preserve the full local argument even when its premises precede the selected sentence.
+    collect(chapter, chapter.blocks);
+  } else if (intent.kind === "detail" || intent.kind === "argument") {
+    const ownerChapter = byId.get(leaves.get(intent.blockId)?.chapterId ?? "");
+    const blocks =
+      intent.scope === "chapter"
+        ? chapter.blocks
+        : ownerChapter &&
+          unitBlocks(ownerChapter, intent.scope, intent.blockId)?.filter((b) => {
+            return Array.from(leavesOf([b])).some((leaf) => owner(leaf.id) === chapter.id);
+          });
     // A summary must never hide a part of the work the model was not allowed to read.
     if (!blocks || [...leavesOf(blocks)].some(({ id }) => !readable.has(id))) return;
     if (intent.scope === "paragraph") {
@@ -128,38 +211,59 @@ export function readingScope(
     } else collect(chapter, blocks);
   } else {
     for (const entry of chapters) {
-      const start = chapterAnchor(entry);
-      if (!start || !readable.has(start.blockId)) continue;
-      chapterStarts.set(start.blockId, start);
-      if (
-        intent.scope === "document" &&
-        [...leavesOf(entry.blocks)].every(({ id }) => readable.has(id))
-      )
-        chapterBodies.set(start.blockId, entry.blocks);
+      const canonical = byId.get(entry.id);
+      const start = canonical && chapterAnchor(canonical);
+      const count = targets.size;
       collect(entry, entry.blocks);
+      if (!start || count === targets.size) {
+        if (ids) return;
+        continue;
+      }
+      chapterStarts.set(start.blockId, start);
+      if ((ids || document) && [...leavesOf(entry.blocks)].every((leaf) => readable.has(leaf.id)))
+        chapterBodies.set(start.blockId, entry.blocks);
+    }
+    // A transferred section still uses its own original heading and subtree.
+    // Only complete units may be folded or reordered by the model.
+    for (const entry of source.chapters) {
       for (const { heading, start, end } of sectionsOf(entry).byHeading.values()) {
+        if (!targets.has(heading.id)) continue;
+        const body = entry.blocks.slice(start, end);
         if (
-          !readable.has(heading.id) ||
-          ![...leavesOf(entry.blocks.slice(start, end))].every(({ id }) => readable.has(id))
+          [...leavesOf(body)].every(
+            (leaf) => readable.has(leaf.id) && owner(leaf.id) === owner(heading.id),
+          )
         )
-          continue;
-        groups.set(heading.id, entry.blocks.slice(start, end));
+          groups.set(heading.id, body);
       }
     }
   }
+  const first = targets.values().next().value;
   const targetId =
-    intent.kind === "detail"
-      ? intent.blockId
-      : intent.kind !== "guide" && intent.selection
-        ? intent.selection.blockId
-        : chapterStarts.keys().next().value;
+    intent.kind === "guide"
+      ? chapterStarts.keys().next().value
+      : intent.kind === "argument" && isChapter
+        ? first
+        : (blockId ?? first);
   const target = targetId && leaves.get(targetId);
-  const anchor = target && blockAnchor(target.block);
-  if (!anchor || !targets.has(anchor.blockId)) return;
+  const anchor =
+    (intent.kind === "trace" || intent.kind === "argument") && selection
+      ? selection
+      : target && blockAnchor(target.block);
+  if (
+    !anchor ||
+    !first ||
+    (!targets.has(anchor.blockId) && !(isChapter || intent.kind === "guide"))
+  )
+    return;
   return {
     chapter,
+    chapters,
+    ...(range && { range }),
+    ...(transfers && { transfers }),
     anchor,
     rows,
+    titles,
     targets,
     groups,
     chapterStarts,
@@ -185,7 +289,7 @@ export function readingInstruction(intent: PassageIntent, language: string): str
   if (intent.kind === "practice")
     return (
       common +
-      " Create one to three short, open recall questions about the material already read. Add a question string to every point, with its answer in text. Prefer passages where the reader asked for help or paused. Give enough context to understand each question later. " +
+      " Create one to three short, open recall questions about the material already read. Ask about one idea per question. Each answer must follow entirely from its own short excerpt. Do not combine details from different paragraphs. Add a question string to every point, with its answer in text. Where possible vary which selected chapters supply the questions. Prefer passages where the reader asked for help or paused. Give enough context to understand each question later. " +
       (intent.selection
         ? "Focus on the reader's selection: " + JSON.stringify(intent.selection.quote)
         : "")
@@ -233,6 +337,19 @@ export function checkedPoint(
   return { text: item.text.trim(), reference: { blockId: item.blockId, quote: excerpt.text } };
 }
 
+/** Skip front matter without moving the reader to a later argument's first cited example. */
+function firstCitedChapter(scope: ReadingScope, points: readonly ReadingPoint[]): Anchor {
+  const cited = new Set(points.map((p) => p.reference.blockId));
+  for (const chapter of scope.chapters) {
+    const material = Array.from(leavesOf(chapter.blocks));
+    if (!material.some((b) => cited.has(b.id))) continue;
+    const first = material.find((b) => scope.targets.has(b.id));
+    const start = first && blockAnchor(first);
+    if (start) return start;
+  }
+  return scope.anchor;
+}
+
 export function planChange(
   source: SourceVersion,
   layer: PatchLayer,
@@ -258,7 +375,84 @@ export function planChange(
         : { kind: "readerAction" as const },
   });
   const { points } = draft;
-  if (!points.length) return;
+  if (!points.length || points.flatMap(pointReferences).some((r) => !scope.targets.has(r.blockId)))
+    return;
+  const { range } = scope;
+  if (intent.kind === "overview") {
+    if (!range) return;
+    const patch: OverviewPatch = {
+      ...header(firstCitedChapter(scope, points)),
+      kind: "annotation",
+      operation: "overview",
+      range,
+      points,
+    };
+    const previous = layer.patches.filter(
+      (p) => p.operation === "overview" && sameRange(p.range, range),
+    );
+    return {
+      patch,
+      transaction: { operations: [...switchPatches(previous, false), { type: "add", patch }] },
+    };
+  }
+  if (intent.kind === "trace" || intent.kind === "argument") {
+    const anchor =
+      intent.kind === "argument" && intent.scope === "chapters"
+        ? firstCitedChapter(scope, points)
+        : scope.anchor;
+    const previous = layer.patches.filter(
+      (p) =>
+        p.operation === intent.kind &&
+        (p.operation !== "argument" ||
+          (intent.kind === "argument" && p.scope === intent.scope && sameRange(p.range, range))) &&
+        (range !== undefined ||
+          (p.anchor.blockId === anchor.blockId &&
+            p.anchor.transformId === anchor.transformId &&
+            p.anchor.quote === anchor.quote &&
+            p.anchor.prefix === anchor.prefix &&
+            p.anchor.suffix === anchor.suffix)),
+    );
+    const apply = (patch: TracePatch | ArgumentPatch) => ({
+      patch,
+      transaction: {
+        operations: [...switchPatches(previous, false), { type: "add" as const, patch }],
+      },
+    });
+    if (intent.kind === "trace") {
+      const evidence: TracePatch["points"][number][] = [];
+      for (const { reference, continuation, text, role: label } of points) {
+        const role = TRACE_ROLES.find((value) => value === label);
+        if (!role) return;
+        evidence.push({ reference, ...(continuation && { continuation }), text, role });
+      }
+      return apply({ ...header(anchor), kind: "annotation", operation: "trace", points: evidence });
+    }
+    const steps: ArgumentPatch["points"][number][] = [];
+    for (const { reference, continuation, text, role: label, links } of points) {
+      const role = ARGUMENT_ROLES.find((value) => value === label);
+      if (!role) return;
+      steps.push({
+        reference,
+        ...(continuation && { continuation }),
+        text,
+        role,
+        links: links ?? [],
+      });
+    }
+    if (
+      !validArgumentLinks(steps) ||
+      !steps.some((point) => point.role === "claim" || point.role === "conclusion")
+    )
+      return;
+    return apply({
+      ...header(anchor),
+      kind: "annotation",
+      operation: "argument",
+      ...(range && { range }),
+      scope: intent.scope,
+      points: steps,
+    });
+  }
   if (intent.kind === "practice") {
     const exercises: Patch[] = [];
     for (const point of points) {
@@ -338,9 +532,20 @@ export function planChange(
       operation: "detail",
       scope: intent.scope,
       level: intent.level,
+      ...(range && { range }),
       points,
     } as const;
-    return { patch, transaction: chooseDetail(layer, intent, patch, scope.chapter) };
+    const original = source.chapters.find((c) => c.id === scope.chapter.id);
+    return {
+      patch,
+      transaction: chooseDetail(
+        layer,
+        intent,
+        patch,
+        scope.chapter,
+        original && chapterAnchor(original)?.blockId,
+      ),
+    };
   }
   const guide = {
     ...header(scope.anchor),
@@ -348,10 +553,18 @@ export function planChange(
     operation: "guide",
     scope: intent.scope,
     goal: intent.goal.trim(),
+    ...(range && { range }),
+    ...(draft.path && { path: draft.path }),
     points,
     ...(profileIds && { profileIds }),
   } as const;
   const additions: Patch[] = [guide];
+  if (
+    draft.path?.steps.some(
+      (step) => !scope.targets.has(step.from.blockId) || !scope.targets.has(step.to.blockId),
+    )
+  )
+    return;
   const references = points.flatMap(pointReferences);
   const important = new Set(references.map(({ blockId }) => blockId));
   for (const reference of references) {
@@ -368,12 +581,17 @@ export function planChange(
       additions.push({ ...header(reference), kind: "annotation", operation: "highlight" });
   }
   const folded = new Set<string>();
+  const index = draft.fold?.some((f) => f.scope === "chapter")
+    ? indexLeafBlocks(source)
+    : undefined;
   for (const fold of draft.fold ?? []) {
     const kind = fold.scope;
     const blocks = (kind === "chapter" ? scope.chapterBodies : scope.groups).get(fold.blockId);
     const heading = scope.evidence.sourceBlock(fold.blockId);
-    if (!blocks || !heading || (kind === "section" && heading.type !== "heading")) return;
-    const anchor = blockAnchor(heading);
+    if (!blocks || (kind === "section" && heading?.type !== "heading")) return;
+    const anchor =
+      kind === "chapter" ? scope.chapterStarts.get(fold.blockId) : heading && blockAnchor(heading);
+    const chapterId = kind === "chapter" && index?.get(fold.blockId)?.chapterId;
     const leaves = [...leavesOf(blocks)];
     // Protect cited, unread and already hidden passages from a conflicting recommendation.
     if (
@@ -386,6 +604,9 @@ export function planChange(
       )
     )
       continue;
+    const first = leaves.find((l) => scope.targets.has(l.id));
+    const reference = first && blockAnchor(first);
+    if (!reference) return;
     for (const { id } of leaves) folded.add(id);
     additions.push({
       ...header(anchor),
@@ -393,7 +614,10 @@ export function planChange(
       operation: "detail",
       scope: kind,
       level: "summary",
-      points: [{ text: fold.summary.trim(), reference: anchor }],
+      ...(chapterId && {
+        range: captureRange(source, new Set([chapterId]), scope.transfers, index),
+      }),
+      points: [{ text: fold.summary.trim(), reference }],
     });
   }
   if (draft.chapterOrder) {

@@ -1,3 +1,10 @@
+import {
+  chapterTransfers,
+  rangeChapters,
+  rangeMatches,
+  type ChapterTransfers,
+} from "./reading-range.js";
+import { layoutTargets } from "./layout.js";
 import { resolveQuote } from "./chain.js";
 import type { PatchState } from "./compose.js";
 import {
@@ -8,6 +15,7 @@ import {
   type Chapter,
   type HeadingLevel,
   type Inline,
+  type InsertedBlock,
   type SourceVersion,
 } from "./model.js";
 import { blockWithOrigin } from "./origin.js";
@@ -19,7 +27,12 @@ import {
   type Composed,
   type DetailPatch,
   type GuidePatch,
+  type TracePatch,
+  type ArgumentPatch,
+  type OverviewPatch,
   type OrderTarget,
+  type OrderSequence,
+  type LayoutPatch,
   type PatchLayer,
 } from "./patch.js";
 import {
@@ -33,7 +46,7 @@ import {
   type Section,
 } from "./structure.js";
 
-type Content = DetailPatch | GuidePatch;
+type Content = DetailPatch | GuidePatch | TracePatch | ArgumentPatch | OverviewPatch;
 
 export function arrangementId(id: string): string {
   return `arrangement:${id}`;
@@ -45,31 +58,32 @@ export function isGuideFold(patch: Content): boolean {
 }
 
 /** Generated text is plain text with local, numbered evidence links. */
-export function arrangementBlock(patch: Content): Block<Composed> {
+export function readingBlock(patch: Content): InsertedBlock {
   const id = arrangementId(patch.id);
   let number = 0;
-  return blockWithOrigin(
-    {
-      type: "callout",
-      id,
-      blocks: patch.points.map((point, index) => ({
-        id: `${id}.${String(index)}`,
-        type: "paragraph",
-        content: [
-          { type: "text", text: point.text },
-          ...(isGuideFold(patch) ? [] : pointReferences(point)).flatMap((reference): Inline[] => [
-            { type: "text", text: " " },
-            {
-              type: "link",
-              target: { kind: "location", blockId: reference.blockId },
-              children: [{ type: "text", text: `[${String(++number)}]` }],
-            },
-          ]),
-        ],
-      })),
-    },
-    patchOrigin(patch),
-  );
+  return {
+    type: "callout",
+    id,
+    blocks: patch.points.map((point, index) => ({
+      id: `${id}.${String(index)}`,
+      type: "paragraph",
+      content: [
+        { type: "text", text: point.text },
+        ...(isGuideFold(patch) ? [] : pointReferences(point)).flatMap((reference): Inline[] => [
+          { type: "text", text: " " },
+          {
+            type: "link",
+            target: { kind: "location", blockId: reference.blockId },
+            children: [{ type: "text", text: `[${String(++number)}]` }],
+          },
+        ]),
+      ],
+    })),
+  };
+}
+
+export function arrangementBlock(patch: Content): Block<Composed> {
+  return blockWithOrigin(readingBlock(patch), patchOrigin(patch));
 }
 
 export interface ChapterOutline {
@@ -93,6 +107,12 @@ export interface Arrangement {
   readonly hiddenBy: ReadonlyMap<string, string>;
   /** Source headings in reading order, including those currently folded away. */
   readonly headingOrder: ReadonlyMap<string, readonly string[]>;
+  /** Additional source bodies needed to display sections moved into each chapter. */
+  readonly dependencies?: ReadonlyMap<string, readonly string[]>;
+  readonly chapterGroups?: ReadonlyMap<string, string>;
+  readonly transfers?: ChapterTransfers;
+  /** Results kept in the layer while a different set of source runs is in the chapter. */
+  readonly inactiveRanges?: ReadonlySet<string>;
 }
 
 type Segment = { readonly blocks: readonly Block[] } | { readonly patch: Content };
@@ -103,6 +123,7 @@ interface ProjectedChapter {
 interface Projection extends Arrangement {
   readonly chapters: readonly ProjectedChapter[];
   readonly paragraphs: ReadonlyMap<string, DetailPatch>;
+  readonly inactiveGoals: ReadonlySet<string>;
 }
 
 interface Composition {
@@ -139,37 +160,57 @@ export function arrange({
   // An unloaded section can still be moved in the table of contents. Build its
   // sibling tree from the outline, without fetching the chapter body.
   for (const patch of patches) {
-    if (patch.operation !== "reorder" || patch.scope !== "section") continue;
-    const id = owners.get(patch.anchor.blockId);
-    if (!id || trees.has(id)) continue;
-    const headings = navigation.get(id)?.headings;
-    if (!headings) continue;
-    trees.set(
-      id,
-      sectionsOf({
+    const targets =
+      patch.operation === "layout"
+        ? layoutTargets(patch)
+        : patch.operation === "reorder" && patch.scope === "section"
+          ? [patch.anchor]
+          : [];
+    for (const target of targets) {
+      const id = owners.get(target.blockId);
+      if (!id || trees.has(id)) continue;
+      const headings = navigation.get(id)?.headings;
+      if (!headings) continue;
+      trees.set(
         id,
-        title: "",
-        blocks: headings
-          .filter((heading) => !heading.nested)
-          .map((heading) => ({
-            type: "heading",
-            id: heading.blockId,
-            level: heading.level,
-            content: [{ type: "text", text: heading.text }],
-          })),
-      }),
-    );
+        sectionsOf({
+          id,
+          title: "",
+          blocks: headings
+            .filter((heading) => !heading.nested)
+            .map((heading) => ({
+              type: "heading",
+              id: heading.blockId,
+              level: heading.level,
+              content: [{ type: "text", text: heading.text }],
+            })),
+        }),
+      );
+    }
   }
   const order = new Map<readonly Section[], readonly Section[]>();
+  const dependencies = new Map<string, string[]>();
+  const chapterGroups = new Map<string, string>();
+  const moved = new Set<string>();
+  interface Incoming {
+    from: string;
+    section: Section;
+  }
+  const incoming = new Map<string, Incoming[]>();
+  const beforeHeading = new Map<string, Incoming[]>();
   const hiddenBy = new Map<string, string>();
   const headingOrder = new Map<string, string[]>();
   let chapterOrder: readonly string[] = (outline ?? source.chapters).map((chapter) => chapter.id);
   const details = new Map<string, DetailPatch>();
   const guides = new Map<string, GuidePatch>();
-  let bookGuide: GuidePatch | undefined;
+  const spanningGuides: GuidePatch[] = [];
+  const inactiveRanges = new Set<string>();
+  const inactiveGoals = new Set<string>();
+  const original = (id: string) => index.get(id)?.chapterId ?? owners.get(id);
+  let transfers: ChapterTransfers | undefined;
+  const displayedOwner = (id: string) => transfers?.owners.get(id) ?? original(id);
   const protectedByGuide = new Map<string, number>();
-  const owner = (anchor: Anchor) =>
-    index.get(anchor.blockId)?.chapterId ?? owners.get(anchor.blockId);
+  const owner = (anchor: Anchor) => original(anchor.blockId);
   const resolves = (anchor: OrderTarget): boolean => {
     if (anchor.transformId !== undefined) return false;
     const id = owner(anchor);
@@ -200,43 +241,150 @@ export function arrange({
     const first = chapter ? chapterAnchor(chapter)?.blockId : entry?.firstTextBlockId;
     return first === undefined ? !chapter : first === anchor.blockId;
   };
+  const applyOrder = (sequence: OrderSequence, enabled: boolean): boolean => {
+    const targets = reorderTargets(sequence);
+    if (!targets.every(resolves)) return false;
+    if (sequence.scope === "chapter") {
+      if (!targets.every(chapterTarget)) return false;
+      const ids = targets.flatMap((anchor) => owner(anchor) ?? []);
+      const next = permute(chapterOrder, ids);
+      if (!next) return false;
+      if (enabled) chapterOrder = next;
+    } else {
+      const chapterId = owner(sequence.anchor);
+      if (!chapterId || targets.some((anchor) => owner(anchor) !== chapterId)) return false;
+      const tree = trees.get(chapterId);
+      if (!tree) return !chapters.has(chapterId);
+      const siblings = tree.siblings.get(sequence.anchor.blockId);
+      if (!siblings) return false;
+      const requested = targets.flatMap((anchor) => tree.byHeading.get(anchor.blockId) ?? []);
+      if (requested.length !== targets.length) return false;
+      const next = permute(order.get(siblings) ?? siblings, requested);
+      if (!next) return false;
+      if (enabled) order.set(siblings, next);
+    }
+    return true;
+  };
+  const validLayout = (layout: LayoutPatch): boolean => {
+    if (
+      !layoutTargets(layout).every(resolves) ||
+      !layout.orders.every((order) => applyOrder(order, false))
+    )
+      return false;
+    const grouped = new Set<string>();
+    for (const group of layout.groups) {
+      for (const target of group.chapters) {
+        const id = owner(target);
+        if (!id || !chapterTarget(target) || grouped.has(id)) return false;
+        grouped.add(id);
+      }
+    }
+    const sections = new Set(layout.moves.map((m) => m.section.blockId));
+    if (sections.size !== layout.moves.length) return false;
+    const checked = new Set<string>();
+    for (const { section, destination, before } of layout.moves) {
+      const from = owner(section);
+      if (!from || owner(destination) === from || !chapterTarget(destination)) return false;
+      const tree = trees.get(from);
+      const node = tree?.byHeading.get(section.blockId);
+      if (!node || !tree) return false;
+      if (!checked.has(from)) {
+        const first = chapters.get(from)?.blocks[0]?.id ?? navigation.get(from)?.blockIds[0];
+        if (
+          tree.roots[0]?.heading.id === first &&
+          tree.roots.every((root) => sections.has(root.heading.id))
+        )
+          return false;
+        checked.add(from);
+      }
+      if (before) {
+        const to = owner(destination);
+        const target = to && trees.get(to);
+        const next = target && target.byHeading.get(before.blockId);
+        if (!target || !next || owner(before) !== to) return false;
+        // A placement cannot point into a subtree that itself leaves this chapter.
+        for (const moving of sections) {
+          const ancestor = target.byHeading.get(moving);
+          if (ancestor && next.start >= ancestor.start && next.start < ancestor.end) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const layout = patches.findLast((p): p is LayoutPatch => p.operation === "layout" && isOn(p));
   const apply = (patch: ArrangementPatch, chapterId: string): boolean => {
     const { blockId } = patch.anchor;
     const chapter = chapters.get(chapterId);
     const tree = trees.get(chapterId);
-    if (patch.operation === "reorder") {
-      const targets = reorderTargets(patch);
-      if (!targets.every(resolves)) return false;
-      if (patch.scope === "chapter") {
-        if (!targets.every(chapterTarget)) return false;
-        const ids = targets.flatMap((anchor) => owner(anchor) ?? []);
-        const next = permute(chapterOrder, ids);
-        if (!next) return false;
-        if (isOn(patch)) chapterOrder = next;
-      } else {
-        if (targets.some((anchor) => owner(anchor) !== chapterId)) return false;
-        if (!tree) return true;
-        const siblings = tree.siblings.get(blockId);
-        if (!siblings) return false;
-        const requested = targets.flatMap((anchor) => tree.byHeading.get(anchor.blockId) ?? []);
-        if (requested.length !== targets.length) return false;
-        const next = permute(order.get(siblings) ?? siblings, requested);
-        if (!next) return false;
-        if (isOn(patch)) order.set(siblings, next);
+    if (patch.operation === "reorder") return applyOrder(patch, isOn(patch));
+    if (patch.operation === "layout") {
+      if (!validLayout(patch)) return false;
+      if (layout !== patch) return true;
+      for (const sequence of patch.orders) applyOrder(sequence, true);
+      for (const group of patch.groups)
+        for (const target of group.chapters) {
+          const id = owner(target);
+          if (id) chapterGroups.set(id, group.name);
+        }
+      for (const move of patch.moves) {
+        const from = owner(move.section);
+        const to = owner(move.destination);
+        const section = from && trees.get(from)?.byHeading.get(move.section.blockId);
+        if (!section || !from || !to) continue;
+        moved.add(move.section.blockId);
+        const sources = dependencies.get(to) ?? [];
+        if (!sources.includes(from)) sources.push(from);
+        dependencies.set(to, sources);
+        const placements = move.before ? beforeHeading : incoming;
+        const slot = move.before?.blockId ?? to;
+        const incomingSections = placements.get(slot) ?? [];
+        incomingSections.push({ from, section });
+        placements.set(slot, incomingSections);
       }
+      if (patch.moves.length) transfers = chapterTransfers(source, patch, original, outline);
       return true;
     }
+    if (
+      patch.range &&
+      (!patch.range.chapters.every((a) => resolves(a) && chapterTarget(a)) ||
+        patch.range.transfers?.some((a) => !resolves(a)) ||
+        (patch.scope === "chapter" &&
+          (patch.range.chapters.length !== 1 ||
+            patch.range.chapters[0]?.blockId !== patch.anchor.blockId)) ||
+        (patch.scope !== "chapter" && patch.scope !== "chapters"))
+    )
+      return false;
     const references = patch.points.flatMap(pointReferences);
     if (!references.length || !references.every(resolves)) return false;
     if (patch.operation === "guide") {
       if (!chapterTarget(patch.anchor)) return false;
       if (
-        patch.scope === "chapter" &&
-        references.some((reference) => owner(reference) !== chapterId)
+        patch.path?.steps.some((step) => {
+          const point = patch.points[step.point];
+          return (
+            !point ||
+            !resolves(step.from) ||
+            !resolves(step.to) ||
+            owner(step.from) !== owner(point.reference) ||
+            owner(step.to) !== owner(point.reference) ||
+            displayedOwner(step.from.blockId) !== displayedOwner(point.reference.blockId) ||
+            displayedOwner(step.to.blockId) !== displayedOwner(point.reference.blockId)
+          );
+        })
+      )
+        return false;
+      if (patch.scope === "chapters" && !patch.range) return false;
+      const allowed = patch.range ? rangeChapters(patch.range, original) : new Set([chapterId]);
+      if (
+        patch.scope !== "document" &&
+        (!allowed.has(chapterId) ||
+          references.some(
+            (ref) => !allowed.has((patch.range ? displayedOwner(ref.blockId) : owner(ref)) ?? ""),
+          ))
       )
         return false;
       if (isOn(patch)) {
-        if (patch.scope === "document") bookGuide = patch;
+        if (patch.scope !== "chapter") spanningGuides.push(patch);
         else guides.set(chapterId, patch);
       }
       return true;
@@ -253,7 +401,7 @@ export function arrange({
     if (
       references.some(
         (reference) =>
-          owner(reference) !== chapterId ||
+          (patch.range ? displayedOwner(reference.blockId) : owner(reference)) !== chapterId ||
           (patch.scope === "paragraph" && reference.blockId !== blockId),
       )
     )
@@ -274,27 +422,78 @@ export function arrange({
     }
     return true;
   };
+  // A saved layout establishes a base. Later manual moves operate on its slots.
+  if (layout) {
+    const id = owner(layout.anchor);
+    states.set(
+      layout.id,
+      id && resolves(layout.anchor) && apply(layout, id)
+        ? { status: "arranged", blockId: layout.anchor.blockId }
+        : { status: "detached", reason: { kind: "invalidArrangement" } },
+    );
+  }
   for (const patch of patches) {
+    if (!("range" in patch)) continue;
+    if (
+      patch.range.chapters.some((a) => !original(a.blockId)) ||
+      patch.range.transfers?.some((a) => !original(a.blockId))
+    )
+      continue;
+    if (rangeMatches(patch.range, original, transfers)) continue;
+    inactiveRanges.add(patch.id);
+    if (patch.operation === "guide" && patch.trigger.kind === "goal")
+      inactiveGoals.add(patch.trigger.goalId);
+  }
+  // The canonical start can itself be a heading that has moved elsewhere.
+  const displayedStart = (id: string) => {
+    const chapter = chapters.get(id),
+      entry = navigation.get(id);
+    if (!chapter && (entry?.imageStart || entry?.characters === 0)) return;
+    const first = chapter
+      ? chapterAnchor(chapter)?.blockId
+      : (entry?.firstTextBlockId ?? entry?.blockIds[0]);
+    if (!first || !transfers?.owners.has(first)) return first;
+    if (chapter) {
+      for (const leaf of leavesOf(chapter.blocks))
+        if (!transfers.owners.has(leaf.id) && blockText(leaf).trim()) return leaf.id;
+    }
+    return entry?.blockIds.find((blockId) => !transfers?.owners.has(blockId));
+  };
+  for (const patch of patches) {
+    if (patch === layout) continue;
+    if (
+      inactiveRanges.has(patch.id) ||
+      (patch.trigger.kind === "goal" && inactiveGoals.has(patch.trigger.goalId))
+    ) {
+      states.set(patch.id, { status: "off" });
+      continue;
+    }
     const id = owner(patch.anchor);
     if (!id || !resolves(patch.anchor) || !apply(patch, id)) {
       states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
     } else {
       states.set(
         patch.id,
-        isOn(patch) ? { status: "arranged", blockId: patch.anchor.blockId } : { status: "off" },
+        isOn(patch) && (patch.operation !== "layout" || layout === patch)
+          ? {
+              status: "arranged",
+              blockId:
+                (patch.operation === "guide" || patch.operation === "detail") &&
+                patch.scope === "chapter"
+                  ? (displayedStart(id) ?? patch.anchor.blockId)
+                  : patch.anchor.blockId,
+            }
+          : { status: "off" },
       );
     }
   }
   // A document goal travels with the start of the reading order, while its
   // citations and stored anchor keep referring to the original source.
-  if (bookGuide) {
+  for (const bookGuide of spanningGuides) {
+    const allowed = bookGuide.range && rangeChapters(bookGuide.range, original);
     for (const id of chapterOrder) {
-      const chapter = chapters.get(id);
-      const entry = navigation.get(id);
-      if (!chapter && (entry?.imageStart || entry?.characters === 0)) continue;
-      const blockId = chapter
-        ? chapterAnchor(chapter)?.blockId
-        : (entry?.firstTextBlockId ?? entry?.blockIds[0]);
+      if (allowed && !allowed.has(id)) continue;
+      const blockId = displayedStart(id);
       if (!blockId) continue;
       guides.set(id, bookGuide);
       states.set(bookGuide.id, { status: "arranged", blockId });
@@ -307,79 +506,116 @@ export function arrange({
   }
   const shouldReveal = (id: string, detail: DetailPatch) =>
     id === reveal || (protectedByGuide.get(id) ?? -Infinity) > detail.createdAt;
+  // Build the complete outline before projecting the loaded bodies. A moved subtree is
+  // emitted exactly once, even when it lives outside the current reading window.
   for (const [id, tree] of trees) {
-    if (chapters.has(id)) continue;
     const headings: string[] = [];
-    const walk = (peers: readonly Section[]) => {
-      for (const node of order.get(peers) ?? peers) {
+    const walk = (nodes: readonly Section[]) => {
+      for (const node of order.get(nodes) ?? nodes) {
+        if (moved.has(node.heading.id)) continue;
+        for (const { section } of beforeHeading.get(node.heading.id) ?? []) {
+          headings.push(section.heading.id);
+          walk(section.children);
+        }
         headings.push(node.heading.id);
         walk(node.children);
       }
     };
     walk(tree.roots);
+    for (const { section } of incoming.get(id) ?? []) {
+      headings.push(section.heading.id);
+      walk(section.children);
+    }
     headingOrder.set(id, headings);
   }
   function project(chapter: Chapter): ProjectedChapter {
     const { blocks } = chapter;
-    const headings: string[] = [];
     const tree = trees.get(chapter.id);
     const segments: Segment[] = [];
     const guide = guides.get(chapter.id);
     if (guide) segments.push({ patch: guide });
-    const add = (from: number, to: number) => {
-      if (from < to) segments.push({ blocks: blocks.slice(from, to) });
-    };
+    let chapterFold: string | undefined;
     const visit = (
+      body: readonly Block[],
       start: number,
       end: number,
       children: readonly Section[],
       detail: DetailPatch | undefined,
-      concealed: boolean,
+      concealedBy?: string,
     ) => {
       if (detail?.level === "summary" && (reveal !== undefined || protectedByGuide.size > 0)) {
-        for (const leaf of leavesOf(blocks.slice(start, end))) {
-          if (shouldReveal(leaf.id, detail)) {
-            states.set(detail.id, { status: "off" });
-            detail = undefined;
-            break;
-          }
+        const matches = (id: string) => detail !== undefined && shouldReveal(id, detail);
+        const open =
+          detail.scope === "chapter" && detail.range
+            ? [reveal, ...protectedByGuide.keys()].some(
+                (id) => id !== undefined && displayedOwner(id) === chapter.id && matches(id),
+              )
+            : Array.from(leavesOf(body.slice(start, end))).some((leaf) => matches(leaf.id));
+        if (open) {
+          states.set(detail.id, { status: "off" });
+          detail = undefined;
         }
       }
-      const hide = concealed || detail?.level === "summary";
-      if (!concealed && detail) {
-        const lead = blocks[start];
+      if (!concealedBy && detail) {
+        const lead = body[start];
         if (
           lead?.type === "heading" &&
-          (detail.scope === "section" || (hide && blockText(lead) === chapter.title))
+          (detail.scope === "section" || !moved.has(lead.id)) &&
+          (detail.scope === "section" ||
+            (detail.level === "summary" && blockText(lead) === chapter.title))
         ) {
-          add(start, start + 1);
+          segments.push({ blocks: [lead] });
           start++;
         }
         segments.push({ patch: detail });
-        if (hide) {
-          for (const leaf of leavesOf(blocks.slice(start, end))) hiddenBy.set(leaf.id, detail.id);
+        if (detail.level === "summary") {
+          concealedBy = detail.id;
+          if (detail.scope === "chapter" && detail.range) chapterFold = detail.id;
         }
       }
-      if (!hide) add(start, children[0]?.start ?? end);
+      const until = children[0]?.start ?? end;
+      if (start < until) {
+        const prefix = body.slice(start, until);
+        if (concealedBy) {
+          for (const leaf of leavesOf(prefix)) hiddenBy.set(leaf.id, concealedBy);
+        } else segments.push({ blocks: prefix });
+      }
       for (const section of order.get(children) ?? children) {
-        headings.push(section.heading.id);
+        if (moved.has(section.heading.id)) continue;
+        place(beforeHeading.get(section.heading.id));
         visit(
+          body,
           Math.max(section.start, start),
           section.end,
           section.children,
           details.get("section:" + section.heading.id),
-          hide,
+          concealedBy,
         );
+      }
+    };
+    const place = (sections: readonly Incoming[] | undefined) => {
+      for (const { from, section } of sections ?? []) {
+        const origin = chapters.get(from);
+        if (origin)
+          visit(
+            origin.blocks,
+            section.start,
+            section.end,
+            section.children,
+            details.get("section:" + section.heading.id),
+            chapterFold,
+          );
       }
     };
     const first = chapterAnchor(chapter);
     visit(
+      blocks,
       0,
       blocks.length,
       tree?.roots ?? [],
       first && details.get("chapter:" + first.blockId),
-      false,
     );
+    place(incoming.get(chapter.id));
     // A guide or expansion belongs below the chapter's own title, even when the
     // importer uses the first heading for that title.
     const bodyIndex = segments.findIndex((segment) => "blocks" in segment);
@@ -392,7 +628,6 @@ export function arrange({
         segments.unshift({ blocks: body.blocks.slice(0, count) });
       }
     }
-    headingOrder.set(chapter.id, headings);
     return { chapter, segments };
   }
   const displayed = chapterOrder.flatMap((id) => {
@@ -417,7 +652,47 @@ export function arrange({
     paragraphs,
     chapterOrder,
     headingOrder,
+    dependencies,
+    chapterGroups,
+    ...(transfers && { transfers }),
+    inactiveRanges,
+    inactiveGoals,
     hiddenBy,
+  };
+}
+
+/** Compute the reading material before folds, rewrites or generated prose. The
+ * chapter projection and the model use the same placement of original blocks. */
+export function arrangedSource(
+  source: SourceVersion,
+  layer: PatchLayer,
+  index = indexLeafBlocks(source),
+  manualOnly = false,
+  outline?: readonly ChapterOutline[],
+): { chapters: readonly Chapter[]; transfers?: ChapterTransfers } {
+  const patches = layer.patches.filter(
+    (p): p is ArrangementPatch =>
+      p.kind === "arrangement" &&
+      p.operation !== "detail" &&
+      p.enabled &&
+      (!manualOnly || p.trigger.kind !== "goal"),
+  );
+  if (!patches.some((p) => p.operation === "layout" || p.operation === "reorder"))
+    return { chapters: source.chapters };
+  const result = arrange({
+    source,
+    outline,
+    index,
+    patches,
+    states: new Map(),
+    isOn: () => true,
+  });
+  return {
+    chapters: result.chapters.map(({ chapter, segments }) => ({
+      ...chapter,
+      blocks: segments.flatMap((s) => ("blocks" in s ? s.blocks : [])),
+    })),
+    ...(result.transfers && { transfers: result.transfers }),
   };
 }
 

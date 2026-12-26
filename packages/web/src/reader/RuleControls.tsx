@@ -711,13 +711,19 @@ function RuleEntry({
     switch (rule.scope.kind) {
       case "block":
         return t("rules.scopeOf.block");
+      case "passages":
+        return t("rules.scopeOf.passages", { count: rule.scope.blockIds.length });
       case "chapter":
         return t("rules.scopeOf.chapter", { chapter: list.chapterTitle(rule.scope.chapterId) });
       case "document":
         return t("rules.scopeOf.document");
     }
   })();
-  const scopes: { key: RuleScope["kind"]; scope: RuleScope | undefined; current: boolean }[] = [
+  const scopes: {
+    key: Exclude<RuleScope["kind"], "passages">;
+    scope: RuleScope | undefined;
+    current: boolean;
+  }[] = [
     {
       key: "block",
       scope: inView === undefined ? undefined : { kind: "block", blockId: inView },

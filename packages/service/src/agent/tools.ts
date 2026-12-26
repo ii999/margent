@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import {
   anchorText,
   blockAnchor,
+  chapterAnchor,
   arrangementTime,
   chooseDetail,
   compose,
@@ -28,6 +29,7 @@ import {
 import { ProfileEntryRequest } from "@margent/protocol";
 import { Type, type Static, type TSchema } from "typebox";
 import { estimateTokens, renderLeaf, truncateToTokens } from "./context.js";
+import { readingScope } from "./reading-plan.js";
 import { answerEvidence } from "./evidence.js";
 import { readingRepairPlan } from "./repair-plan.js";
 import { correctionInput } from "./answer-repair.js";
@@ -393,18 +395,25 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
         ),
       }),
       async ({ blockId, scope, level, points }) => {
-        const anchor = unit(blockId, scope);
-        const owner = leaves.get(blockId);
-        const chapter = context.source.chapters.find(({ id }) => id === owner?.chapterId);
-        if (!anchor || !chapter)
-          return { isError: true, text: "Choose the start of a fully readable unit." };
-        const target = { scope, blockId };
         const layer = await context.layer();
-        if (level === "original")
-          return change(chooseDetail(layer, target, undefined, chapter), "Restored the original.");
-        const members = new Set(
-          [...leavesOf(unitBlocks(chapter, scope, blockId) ?? [])].map(({ id }) => id),
+        const target = { scope, blockId };
+        const readable = new Set([...leaves.keys()].filter(hasLocation));
+        const material = readingScope(
+          context.source,
+          { kind: "detail", ...target, level: level === "original" ? "summary" : level },
+          readable,
+          new Set(),
+          layer,
         );
+        if (!material) return { isError: true, text: "Choose the start of a fully readable unit." };
+        const { chapter, anchor, targets: members, range } = material;
+        const canonical = context.source.chapters.find((c) => c.id === chapter.id);
+        const start = canonical && chapterAnchor(canonical)?.blockId;
+        if (level === "original")
+          return change(
+            chooseDetail(layer, target, undefined, chapter, start),
+            "Restored the original.",
+          );
         const supported = [];
         for (const point of points ?? []) {
           const located = await locate({ blockId: point.blockId, quote: point.quote });
@@ -427,8 +436,10 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
               scope,
               level,
               points: supported,
+              ...(range && { range }),
             },
             chapter,
+            start,
           ),
           "Updated reading detail.",
         );

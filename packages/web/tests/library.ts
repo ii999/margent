@@ -356,8 +356,12 @@ function unblockPatch(patch: Patch, itemId: string): Patch {
     case "highlight":
     case "conversation":
     case "exercise":
+    case "trace":
+    case "overview":
+    case "argument":
     case "guide":
     case "detail":
+    case "layout":
     case "reorder":
       return patch;
   }

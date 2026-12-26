@@ -1,16 +1,24 @@
 import {
   arrangementId,
+  arrangedSource,
   chapterAnchor,
   chooseDetail,
   detailsFor,
   isGuideFold,
   type DetailPatch,
+  type GuidePatch,
   type Chapter,
   type ComposedDocument,
   type DetailTarget,
   type SourceVersion,
 } from "@margent/document";
-import type { DetailChoice, ReadingIntent, SourcePosition } from "@margent/protocol";
+import type {
+  DetailChoice,
+  ReadingIntent,
+  SourcePosition,
+  OutlineChapter,
+} from "@margent/protocol";
+import { ArrowLeftIcon, ArrowRightIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, ServiceError } from "../api.js";
 import { Button } from "../components/ui/button.js";
@@ -29,6 +37,8 @@ export function useReadingPlan({
   position,
   openChapter,
   chapterOf,
+  originalChapterOf,
+  outline,
   composed,
   resetReveal,
   close,
@@ -40,8 +50,10 @@ export function useReadingPlan({
   source: SourceVersion | undefined;
   readingSession: string | undefined;
   position: () => SourcePosition | undefined;
-  openChapter: (chapter: string, position?: ViewPosition) => void;
+  openChapter: (chapter: string, position?: ViewPosition, flash?: boolean) => void;
   chapterOf: ReadonlyMap<string, string>;
+  originalChapterOf: ReadonlyMap<string, string>;
+  outline: readonly OutlineChapter[] | undefined;
   composed: ComposedDocument | undefined;
   resetReveal: () => void;
   close: () => void;
@@ -69,6 +81,7 @@ export function useReadingPlan({
   const [pending, setPending] = useState<ReadingIntent>();
   const current = useRef<AbortController | undefined>(undefined);
   const [error, setError] = useState<{ message: string; retry?: ReadingIntent }>();
+  const [pathPosition, setPathPosition] = useState<{ guideId: string; step: number }>();
   const [destination, setDestination] = useState<{ id: string; blockId: string }>();
   const cancel = () => {
     current.current?.abort();
@@ -77,6 +90,7 @@ export function useReadingPlan({
   };
   useEffect(() => {
     setDestination(undefined);
+    setPathPosition(undefined);
     setError(undefined);
     setPending(undefined);
     return () => {
@@ -110,7 +124,21 @@ export function useReadingPlan({
       bounds.top >= window.innerHeight - 50 ||
       element?.closest("[hidden]")
     ) {
-      openChapter(id, { blockId, offset: 0 });
+      if (
+        patch.operation === "trace" ||
+        patch.operation === "argument" ||
+        patch.operation === "overview"
+      )
+        openChapter(
+          id,
+          {
+            blockId: patch.anchor.blockId,
+            offset: 0,
+            arrangement: { patchId: patch.id, point: 0, offset: 0 },
+          },
+          true,
+        );
+      else openChapter(id, { blockId, offset: 0 });
     }
   }, [destination, session, session.layer, chapterOf, openChapter, source, composed]);
   const run = async (intent: ReadingIntent): Promise<boolean> => {
@@ -154,7 +182,14 @@ export function useReadingPlan({
         session.forget(transactionId);
         const reason = response?.reason ?? "failed";
         if (reason !== "cancelled")
-          setError({ message: t(`reading.error.${reason}`), retry: intent });
+          setError({
+            message:
+              reason === "noEvidence" &&
+              (intent.kind === "trace" || intent.kind === "argument" || intent.kind === "overview")
+                ? t(`${intent.kind}.noEvidence`)
+                : t(`reading.error.${reason}`),
+            retry: intent,
+          });
         return false;
       }
       setDestination({ id: response.patchId, blockId: response.anchor.blockId });
@@ -167,11 +202,15 @@ export function useReadingPlan({
             cause instanceof ServiceError && cause.code === "noCredential"
               ? t("agent.report.noCredential", {
                   action: t(
-                    intent.kind === "detail"
-                      ? "patch.detail"
-                      : intent.kind === "guide"
-                        ? "patch.guide"
-                        : "study.title",
+                    intent.kind === "trace" ||
+                      intent.kind === "argument" ||
+                      intent.kind === "overview"
+                      ? `${intent.kind}.action`
+                      : intent.kind === "detail"
+                        ? "patch.detail"
+                        : intent.kind === "guide"
+                          ? "patch.guide"
+                          : "study.title",
                   ),
                 })
               : t("reading.error.failed"),
@@ -193,6 +232,7 @@ export function useReadingPlan({
         patch.level === level &&
         !patch.previousVersion &&
         patch.trigger.kind !== "goal" &&
+        !composed?.inactiveRanges?.has(patch.id) &&
         composed?.patches.get(patch.id)?.status !== "detached",
     );
     if (level !== "original" && !cached) {
@@ -201,13 +241,102 @@ export function useReadingPlan({
     }
     resetReveal();
     close();
-    const owner = source?.chapters.find((entry) => entry.id === chapterOf.get(target.blockId));
-    const transaction = chooseDetail(session.layer, target, cached, owner);
+    const id = chapterOf.get(target.blockId);
+    const owner = source?.chapters.find((entry) => entry.id === id);
+    const projected =
+      source && composed?.transfers && target.scope !== "chapter"
+        ? arrangedSource(source, session.layer, undefined, false, outline).chapters.find(
+            (c) => c.id === id,
+          )
+        : owner;
+    const transaction = chooseDetail(
+      session.layer,
+      target,
+      cached,
+      projected,
+      owner && chapterAnchor(owner)?.blockId,
+    );
     if (transaction.operations.length)
       void session.change(transaction).then((ok) => {
         if (ok && cached) setDestination({ id: cached.id, blockId: target.blockId });
       });
   };
+  const currentGuide =
+    pathPosition &&
+    session.layer.patches.find(
+      (p): p is GuidePatch =>
+        p.operation === "guide" &&
+        p.id === pathPosition.guideId &&
+        p.enabled &&
+        !p.previousVersion &&
+        !composed?.inactiveRanges?.has(p.id),
+    );
+  const visit = (guide: GuidePatch, i: number) => {
+    const step = guide.path?.steps[i];
+    const citation = step && guide.points[step.point]?.reference;
+    const owner = citation && chapterOf.get(citation.blockId);
+    if (!owner) {
+      setError({ message: t("path.error") });
+      return;
+    }
+    close();
+    setPathPosition({ guideId: guide.id, step: i });
+    openChapter(owner, { blockId: citation.blockId, offset: 0, citation }, true);
+  };
+  const step = pathPosition?.step ?? 0;
+  const total = currentGuide?.path?.steps.length ?? 0;
+  const routeControls = currentGuide && total > 0 && (
+    <GlassPill
+      interactive
+      className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 px-1.5 py-1"
+    >
+      <Button
+        size="icon"
+        variant="ghost"
+        disabled={step === 0}
+        aria-label={t("path.previous")}
+        onClick={() => {
+          visit(currentGuide, step - 1);
+        }}
+      >
+        <ArrowLeftIcon />
+      </Button>
+      <span className="text-xs tabular-nums" role="status">
+        {t("path.step", { current: step + 1, total })}
+      </span>
+      <Button
+        size="icon"
+        variant="ghost"
+        disabled={step === total - 1}
+        aria-label={t("path.next")}
+        onClick={() => {
+          visit(currentGuide, step + 1);
+        }}
+      >
+        <ArrowRightIcon />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          setPathPosition(undefined);
+          setDestination({ id: currentGuide.id, blockId: currentGuide.anchor.blockId });
+        }}
+      >
+        {t("path.back")}
+      </Button>
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={t("path.close")}
+        onClick={() => {
+          setPathPosition(undefined);
+        }}
+      >
+        <XIcon />
+      </Button>
+    </GlassPill>
+  );
   const report = (pending ?? error) && (
     <GlassPill
       interactive
@@ -223,13 +352,17 @@ export function useReadingPlan({
                   ? t("reading.findingEvidence")
                   : t("reading.parts", { part: progress.completed + 1, total: progress.total })
               : t(
-                  pending.kind === "guide"
-                    ? "reading.pendingGuide"
-                    : pending.kind === "detail"
-                      ? "reading.pendingDetail"
-                      : pending.kind === "practice"
-                        ? "study.creating"
-                        : "study.checking",
+                  pending.kind === "trace" ||
+                    pending.kind === "argument" ||
+                    pending.kind === "overview"
+                    ? `${pending.kind}.pending`
+                    : pending.kind === "guide"
+                      ? "reading.pendingGuide"
+                      : pending.kind === "detail"
+                        ? "reading.pendingDetail"
+                        : pending.kind === "practice"
+                          ? "study.creating"
+                          : "study.checking",
                 )}
           </span>
           <Button size="sm" variant="ghost" onClick={cancel}>
@@ -277,8 +410,13 @@ export function useReadingPlan({
     run,
     choose,
     pending,
+    visit,
+    routeControls,
     report,
     session,
+    originalChapterOf,
+    inactive: (id: string) => composed?.inactiveRanges?.has(id) ?? false,
+    detached: (id: string) => composed?.patches.get(id)?.status === "detached",
     show: (id: string, blockId: string) => {
       close();
       setDestination({ id, blockId });

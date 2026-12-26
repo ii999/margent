@@ -11,6 +11,8 @@ import {
   SlidersHorizontalIcon,
   StickyNoteIcon,
   XIcon,
+  WaypointsIcon,
+  ListTreeIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
@@ -115,6 +117,7 @@ export function SelectionPill({
   onAgentAction,
   onOpenAsk,
   onStudy,
+  onAnalyze,
   voiceActive,
   onVoice,
   onOpenRule,
@@ -136,6 +139,7 @@ export function SelectionPill({
   readonly onAgentAction: (action: Action, language?: string) => void;
   readonly onOpenAsk: (anchor: Anchor) => void;
   readonly onStudy: (anchor: Anchor) => void;
+  readonly onAnalyze: (kind: "trace" | "argument", anchor: Anchor) => void;
   readonly voiceActive: boolean;
   readonly onVoice: (anchor: Anchor) => void;
   readonly onOpenRule: (blockId: string) => void;
@@ -287,6 +291,10 @@ export function SelectionPill({
       {!iconOnly && t("action.copy")}
     </Button>
   );
+  const analyses = [
+    { kind: "trace", Icon: WaypointsIcon },
+    { kind: "argument", Icon: ListTreeIcon },
+  ] as const;
   const voiceLabel = t(voiceActive ? "voice.attach" : "voice.useSelection");
 
   return (
@@ -477,6 +485,18 @@ export function SelectionPill({
                           </DropdownMenuItem>
                         ),
                       )}
+                    {!offline &&
+                      analyses.map(({ kind, Icon }) => (
+                        <DropdownMenuItem
+                          key={kind}
+                          onSelect={() => {
+                            onAnalyze(kind, selection.anchor);
+                          }}
+                        >
+                          <Icon />
+                          {t(`${kind}.action`)}
+                        </DropdownMenuItem>
+                      ))}
                     <DropdownMenuItem
                       onSelect={() => {
                         onStudy(selection.anchor);
@@ -510,6 +530,21 @@ export function SelectionPill({
             ) : (
               <>
                 <SelectionActions selection={selection} onAction={onAgentAction} />
+                {!offline &&
+                  analyses.map(({ kind, Icon }) => (
+                    <Button
+                      key={kind}
+                      size="icon"
+                      variant="ghost"
+                      title={t(`${kind}.action`)}
+                      aria-label={t(`${kind}.action`)}
+                      onClick={() => {
+                        onAnalyze(kind, selection.anchor);
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                    </Button>
+                  ))}
                 {detail && <DetailMenu control={detail} onOpenChange={setMoreOpen} />}
                 <Button
                   size="icon"

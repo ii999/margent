@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Choose individual chapters, a continuous range or a named group for a cited overview, argument analysis, reading route, lens or recall questions. Chapters outside the selection keep their positions.
+- Chapter summaries, expansions, guides and argument analysis now follow moved sections. Results that cover different contents stay in Patches and can return with the earlier arrangement.
+- Drag chapters and sections, move a section into a different chapter, group chapters and save several reading orders. A refresh control regenerates an individual summary or expansion.
+- Set a reading time to get a route with selected passages, estimates, reasons and prerequisites.
+- Select a term to trace it through the book and revisit earlier questions. Analyze an argument in a passage, section or chapter, follow the reasoning between steps and inspect each citation in the original.
 - When several EPUB chapters share a file, Margent can use the book’s linked contents to separate them. Each chapter can then move with its text, even when the text continues into the next file.
 - Use **Reading plan** to reorder chapters and sections, adjust detail or follow a reading goal with links to the source. Save a lens to reuse a goal, selected profile entries and rules across books.
 - Choose **Study selection** to check a restatement or practice recall. Rate an answer to schedule its next review. Export notes, highlights and pinned explanations as Markdown from **Patches**.

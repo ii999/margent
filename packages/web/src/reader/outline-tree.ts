@@ -109,14 +109,17 @@ export function buildOutlineTree(
 
   for (const [index, chapter] of chapters.entries()) {
     const title = chapter.title || untitledTitle(index);
-    const headings = chapter.headings.filter((heading) => heading.level <= 3);
+    const headings = chapter.headings.filter(
+      (heading) => chapter.showAllHeadings ?? heading.level <= 3,
+    );
     const shown = headings[0]?.text === chapter.title ? headings.slice(1) : headings;
     const rawPath = chapter.path !== undefined && chapter.path !== "" ? chapter.path : undefined;
 
     let visibleHeadings: readonly OutlineHeading[] = shown;
     let forceExpandHeadings = false;
     if (needle !== "") {
-      const titleMatches = title.toLowerCase().includes(needle);
+      const titleMatches =
+        title.toLowerCase().includes(needle) || chapter.group?.toLowerCase().includes(needle);
       const pathMatches = rawPath?.toLowerCase().includes(needle) ?? false;
       const matchingHeadings = shown.filter((heading) =>
         heading.text.toLowerCase().includes(needle),

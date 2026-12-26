@@ -87,7 +87,19 @@ export type HistoryResponse = Static<typeof HistoryResponse>;
 export const ExplainedTerm = object({ term: Term, explanations: Type.Array(ExplainedSummary) });
 export type ExplainedTerm = Static<typeof ExplainedTerm>;
 
-export const ExplainedTermsResponse = object({ terms: Type.Array(ExplainedTerm) });
+export const ExplainedTermsResponse = object({
+  terms: Type.Array(ExplainedTerm),
+  /** First visit of each kind per block in the requested version. No conversation content. */
+  visits: Type.Optional(
+    Type.Array(
+      object({
+        blockId: BlockId,
+        kind: Type.Union([Type.Literal("paused"), Type.Literal("asked")]),
+        time: Type.Number(),
+      }),
+    ),
+  ),
+});
 export type ExplainedTermsResponse = Static<typeof ExplainedTermsResponse>;
 
 /**

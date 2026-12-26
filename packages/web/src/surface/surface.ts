@@ -173,6 +173,8 @@ export class DocumentSurface {
   #page: PageState | undefined;
   /** The source position of the page's start, for a start whose leaf changes. */
   #pageSource: ViewPosition | undefined;
+  /** Retain the hidden point for undo, only until the reader navigates away. */
+  #hiddenPoint: ViewPosition | undefined;
   /** Pages already turned through, by the key of their start: where the next page begins. */
   #nextPages = new Map<string, PageStart | undefined>();
   #previousPages = new Map<string, PageStart>();
@@ -776,7 +778,10 @@ export class DocumentSurface {
     state: PageState,
     how: "forward" | "backward" | "jump" | "refill",
   ): void {
-    if (how !== "refill") this.#activeView = undefined;
+    if (how !== "refill") {
+      this.#activeView = undefined;
+      this.#hiddenPoint = undefined;
+    }
     const previousSpan = this.#page?.span ?? 1;
     this.#page = state;
     this.#width = pages.columnWidth;
@@ -838,6 +843,24 @@ export class DocumentSurface {
     const pages = this.#pages;
     if (pages === undefined) return;
     let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText, committed);
+    if (
+      source?.arrangement &&
+      patchView.composed.patches.get(source.arrangement.patchId)?.status === "off"
+    ) {
+      this.#hiddenPoint = source;
+    } else if (this.#hiddenPoint?.arrangement) {
+      const hidden = this.#hiddenPoint;
+      const status = patchView.composed.patches.get(this.#hiddenPoint.arrangement.patchId)?.status;
+      if (status !== "off") {
+        this.#hiddenPoint = undefined;
+        const restored = this.#displayPosition(hidden);
+        if (
+          restored.blockId !== hidden.blockId &&
+          (!hidden.chapterId || hidden.chapterId === chapter.id)
+        )
+          start = this.#startFor(pages, restored);
+      }
+    }
     if (start === undefined) {
       // The text before the start changed, as in a rewrite of its block: its source position
       // finds the line again.
@@ -929,8 +952,17 @@ export class DocumentSurface {
     const item = pages.items[pages.itemOfBlock(position.blockId)];
     const key = item === undefined ? undefined : itemKey(item);
     if (key === undefined) return this.#firstStart(pages);
-    return this.#element(position.blockId)?.dataset["leaf"] !== undefined
-      ? { item: key, leaf: position.blockId, offset: position.offset }
+    const target = this.#element(position.blockId);
+    // A destination heading immediately above a transferred section is not its source.
+    // A direct jump must preserve the moved heading as the saved reading position.
+    const moved = target?.dataset["sectionSource"] !== undefined && position.offset === 0;
+    return target?.dataset["leaf"] !== undefined
+      ? {
+          item: key,
+          leaf: position.blockId,
+          offset: position.offset,
+          ...(moved && { exact: true }),
+        }
       : { item: key };
   }
 
@@ -944,7 +976,7 @@ export class DocumentSurface {
       const leaf = item + "." + String(at.point);
       const text = this.#leafText.get(leaf);
       if (
-        state?.status === "arranged" &&
+        (state?.status === "arranged" || state?.status === "attached") &&
         state.blockId === position.blockId &&
         text !== undefined &&
         at.offset <= text.length

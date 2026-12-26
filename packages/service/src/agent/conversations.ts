@@ -737,7 +737,13 @@ export class Conversations {
       ...(positionBlockId === undefined ? {} : { positionBlockId }),
       ...(request.readerLanguage === undefined ? {} : { readerLanguage: request.readerLanguage }),
       memoryLocation: {
-        profileIds: guideProfile(current.layer, leaves, chapterId),
+        profileIds: guideProfile(
+          current.layer,
+          leaves,
+          chapterId,
+          source,
+          anchor?.blockId ?? positionBlockId,
+        ),
         sourceId,
         versionId: source.id,
         leaves,

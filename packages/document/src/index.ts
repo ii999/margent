@@ -79,18 +79,31 @@ export type { Result } from "./result.js";
 export type { QuoteSelector, TextRange } from "./quote.js";
 export { CONTEXT_LENGTH, matchQuote, selectorFor, trimRange } from "./quote.js";
 
-export { pointReferences } from "./patch.js";
+export { pointReferences, TRACE_ROLES, ARGUMENT_ROLES, validArgumentLinks } from "./patch.js";
 export type {
   Anchor,
   AnnotationPatch,
   ArrangementPatch,
   DetailPatch,
   ExercisePatch,
+  TracePatch,
+  TraceRole,
+  ArgumentPatch,
+  ArgumentPoint,
+  ArgumentRole,
   DetailScope,
   DetailLevel,
   ReadingPoint,
+  ReadingRange,
+  OverviewPatch,
+  ReadingStep,
+  ReadingPath,
   GuidePatch,
   OrderTarget,
+  OrderSequence,
+  SectionMove,
+  ChapterGroup,
+  LayoutPatch,
   ReorderPatch,
   Author,
   Composed,
@@ -109,6 +122,16 @@ export type {
   Verification,
   VerificationLevel,
 } from "./patch.js";
+export {
+  chapterTransfers,
+  rangeChapters,
+  rangeMatches,
+  captureRange,
+  sameRange,
+  guideIncludes,
+  type ChapterTransfers,
+} from "./reading-range.js";
+export { activeLayout, applyLayout, snapshotOrders, rangeOrder, layoutTargets } from "./layout.js";
 export { createLayer, emptyLayer } from "./patch.js";
 
 export type { AnchorCandidate, AnchorError, DetachReason } from "./chain.js";
@@ -152,6 +175,7 @@ export {
   arrangementId,
   isGuideFold,
   visibleReadingOrder,
+  arrangedSource,
   type Arrangement,
 } from "./arrangement.js";
 export {

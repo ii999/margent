@@ -314,7 +314,7 @@ export class Operations {
         sourceId,
         versionId: current.versionId,
         chapterId: leaf.chapterId,
-        profileIds: guideProfile(current.layer, leaves, leaf.chapterId),
+        profileIds: guideProfile(current.layer, leaves, leaf.chapterId, source, target.id),
         leaves,
         ...(term === undefined ? {} : { term }),
         ...(summary.fiction ? { visible } : {}),

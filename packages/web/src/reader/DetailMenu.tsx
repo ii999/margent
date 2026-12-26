@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { useT } from "../i18n/i18n.js";
-import { levels } from "./ReadingPlan.js";
+import { levels } from "./DetailControl.js";
 import type { ReadingPlan } from "./useReadingPlan.js";
 
 export interface PassageControl {
@@ -36,6 +36,14 @@ export function DetailOptions({ control: { plan, target } }: { control: PassageC
           {level === value && <CheckIcon aria-hidden="true" />}
         </DropdownMenuItem>
       ))}
+      {value && value !== "original" && (
+        <DropdownMenuItem
+          disabled={!!plan.pending}
+          onSelect={() => void plan.run({ kind: "detail", ...target, level: value })}
+        >
+          {t("plan.regenerate", { level: t(`reading.${value}`) })}
+        </DropdownMenuItem>
+      )}
     </>
   );
 }

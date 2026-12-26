@@ -6,10 +6,33 @@ import { SourcePosition } from "./document.js";
 
 const target = Type.String({ minLength: 1, maxLength: 200 });
 
+const chapterIds = Type.Array(target, { minItems: 1, uniqueItems: true });
+const guidance = {
+  kind: Type.Literal("guide"),
+  lensId: Type.Optional(Id),
+  minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  goal: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
+};
+
 export const ReadingIntent = Type.Union([
+  Type.Object({ kind: Type.Literal("overview"), chapterIds }),
+  Type.Object({ kind: Type.Literal("argument"), scope: Type.Literal("chapters"), chapterIds }),
+  Type.Object({ ...guidance, scope: Type.Literal("chapters"), chapterIds }),
+  Type.Object({ kind: Type.Literal("trace"), selection: AnchorSchema }),
+  Type.Object({
+    kind: Type.Literal("argument"),
+    scope: Type.Literal("selection"),
+    selection: AnchorSchema,
+  }),
+  Type.Object({
+    kind: Type.Literal("argument"),
+    scope: Type.Union([Type.Literal("chapter"), Type.Literal("section")]),
+    blockId: target,
+  }),
   Type.Object({
     kind: Type.Literal("practice"),
     chapterId: target,
+    chapterIds: Type.Optional(chapterIds),
     selection: Type.Optional(AnchorSchema),
   }),
   Type.Object({
@@ -29,11 +52,9 @@ export const ReadingIntent = Type.Union([
     level: Type.Union([Type.Literal("summary"), Type.Literal("expanded")]),
   }),
   Type.Object({
-    kind: Type.Literal("guide"),
+    ...guidance,
     scope: Type.Union([Type.Literal("chapter"), Type.Literal("document")]),
     chapterId: target,
-    lensId: Type.Optional(Id),
-    goal: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
   }),
 ]);
 export type ReadingIntent = Static<typeof ReadingIntent>;

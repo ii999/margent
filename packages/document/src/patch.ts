@@ -144,6 +144,9 @@ export type AnnotationPatch =
   | PopoverPatch
   | GlossPatch
   | ExercisePatch
+  | TracePatch
+  | OverviewPatch
+  | ArgumentPatch
   | ConversationPatch;
 /** A claim and the exact passage that supports it in the immutable source. */
 export interface ReadingPoint {
@@ -151,6 +154,75 @@ export interface ReadingPoint {
   readonly reference: Anchor;
   /** Further source paragraphs when the same claim spans a paragraph break. */
   readonly continuation?: readonly Anchor[];
+}
+
+export const TRACE_ROLES = [
+  "introduction",
+  "definition",
+  "use",
+  "development",
+  "contrast",
+  "example",
+  "limit",
+] as const;
+export type TraceRole = (typeof TRACE_ROLES)[number];
+
+/** The reader's selected term stays anchored even when the evidence spans several chapters. */
+export interface TracePatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "trace";
+  readonly previousVersion?: true;
+  readonly points: readonly (ReadingPoint & { readonly role: TraceRole })[];
+}
+
+export const ARGUMENT_ROLES = [
+  "claim",
+  "premise",
+  "evidence",
+  "assumption",
+  "inference",
+  "objection",
+  "counterexample",
+  "reply",
+  "limit",
+  "gap",
+  "conclusion",
+] as const;
+export type ArgumentRole = (typeof ARGUMENT_ROLES)[number];
+export interface ArgumentPoint extends ReadingPoint {
+  readonly role: ArgumentRole;
+  /** Earlier steps that this one uses or addresses, numbered from one in display order. */
+  readonly links: readonly number[];
+}
+
+export function validArgumentLinks(points: readonly ArgumentPoint[]): boolean {
+  return points.every((point, index) => point.links.every((step) => step >= 1 && step <= index));
+}
+
+/** A selection of displayed chapters, fixed to this version. A transferred
+ * heading represents the run of original blocks up to the next heading.
+ * Only runs entering or leaving the selection need to be recorded. */
+export interface ReadingRange {
+  readonly chapters: readonly OrderTarget[];
+  readonly transfers?: readonly Anchor[];
+}
+
+/** A single synthesis leaves all selected chapters readable. */
+export interface OverviewPatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "overview";
+  readonly range: ReadingRange;
+  readonly points: readonly ReadingPoint[];
+  readonly previousVersion?: true;
+}
+
+export interface ArgumentPatch extends PatchHeader {
+  readonly kind: "annotation";
+  readonly operation: "argument";
+  readonly scope: "chapter" | "section" | "selection" | "chapters";
+  readonly range?: ReadingRange;
+  readonly previousVersion?: true;
+  readonly points: readonly ArgumentPoint[];
 }
 
 export function pointReferences(point: ReadingPoint): readonly Anchor[] {
@@ -166,6 +238,7 @@ export interface DetailPatch extends PatchHeader {
   readonly operation: "detail";
   readonly previousVersion?: true;
   readonly scope: DetailScope;
+  readonly range?: ReadingRange;
   readonly level: DetailLevel;
   readonly points: readonly ReadingPoint[];
 }
@@ -184,17 +257,61 @@ export interface ReorderPatch extends PatchHeader {
   readonly following: readonly OrderTarget[];
 }
 
+export type OrderSequence = Pick<ReorderPatch, "scope" | "anchor" | "following">;
+
+/** A moved subtree still belongs to its source chapter for citations, notes and saved positions. */
+export interface SectionMove {
+  readonly section: Anchor;
+  readonly destination: OrderTarget;
+  /** Insert before a native heading of the destination, or after the chapter when absent. */
+  readonly before?: Anchor;
+}
+
+export interface ChapterGroup {
+  readonly name: string;
+  readonly chapters: readonly OrderTarget[];
+}
+
+/** A named layout freezes the active permutations. Later edits leave it available for reuse. */
+export interface LayoutPatch extends PatchHeader {
+  readonly kind: "arrangement";
+  readonly operation: "layout";
+  readonly anchor: OrderTarget;
+  readonly name?: string;
+  readonly groups: readonly ChapterGroup[];
+  readonly moves: readonly SectionMove[];
+  readonly orders: readonly OrderSequence[];
+}
+
+/** The boundaries of an original-text excerpt. Offsets are resolved at display time. */
+export interface ReadingStep {
+  readonly point: number;
+  readonly from: Anchor;
+  readonly to: Anchor;
+  readonly seconds: number;
+  readonly why?: string;
+  readonly prerequisite?: string;
+}
+
+export interface ReadingPath {
+  readonly minutes?: number;
+  readonly steps: readonly ReadingStep[];
+  readonly omitted: number;
+}
+
 export interface GuidePatch extends PatchHeader {
   readonly kind: "arrangement";
   readonly operation: "guide";
   readonly previousVersion?: true;
-  readonly scope: "chapter" | "document";
+  readonly scope: "chapter" | "document" | "chapters";
+  readonly range?: ReadingRange;
   readonly goal: string;
+  readonly path?: ReadingPath;
   readonly profileIds?: readonly string[];
   readonly points: readonly ReadingPoint[];
 }
 
-export type ArrangementPatch = DetailPatch | ReorderPatch | GuidePatch;
+export type ArrangementPatch = DetailPatch | ReorderPatch | LayoutPatch | GuidePatch;
 export type Patch = TransformPatch | AnnotationPatch | ArrangementPatch;
 
 /**

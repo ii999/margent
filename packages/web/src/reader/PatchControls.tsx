@@ -22,6 +22,7 @@ import { call } from "../api.js";
 import { navigate } from "../App.js";
 import { useOffline } from "../ConnectionNotice.js";
 import { useT } from "../i18n/i18n.js";
+import { markAnalysis } from "../surface/reading-evidence.js";
 import { citeSource } from "../surface/excerpt.js";
 import { cn } from "../lib/utils.js";
 import {
@@ -60,6 +61,7 @@ export function PatchListTab({
   mode,
   layer,
   detached,
+  inactiveRanges,
   context,
   onCloseFolio,
   onInspect,
@@ -74,6 +76,7 @@ export function PatchListTab({
   readonly mode: "all" | "detached";
   readonly layer: PatchLayer;
   readonly detached: ReadonlySet<string>;
+  readonly inactiveRanges: ReadonlySet<string> | undefined;
   readonly context: RenderContext;
   readonly onCloseFolio: () => void;
   readonly onInspect: (id: string) => void;
@@ -129,6 +132,9 @@ export function PatchListTab({
               </span>
             )}
           </div>
+          {entry.enabled && inactiveRanges?.has(entry.id) && (
+            <p className="text-xs text-ink2">{t("range.inactive")}</p>
+          )}
           {entry.anchor.quote.trim() !== "" && <blockquote>{entry.anchor.quote}</blockquote>}
           {detached.has(entry.id) && (
             <FormerPassage sourceId={sourceId} anchor={entry.anchor} onOpen={onCloseFolio} />
@@ -257,10 +263,9 @@ export function PatchInspectDialog({
               />
               {t(`patch.author.${patch.author}`)}
             </p>
-            {(patch.operation === "detail" || patch.operation === "guide") &&
-              patch.previousVersion && (
-                <div className="text-sm text-warn">{t("reading.previous")}</div>
-              )}
+            {"points" in patch && patch.previousVersion && (
+              <div className="text-sm text-warn">{t("reading.previous")}</div>
+            )}
             <div className="rounded-[12px] border border-line bg-paper p-3">
               <PatchContent
                 patch={patch}
@@ -508,11 +513,13 @@ export function PatchContent({
             : [];
     if (patch.operation === "exercise") {
       if (ref.current) ref.current.textContent = patch.question + " " + patch.answer;
-    } else if (patch.operation === "detail" || patch.operation === "guide") {
+    } else if ("points" in patch) {
       ref.current?.replaceChildren(
         ...renderChapter({ id: "", title: "", blocks: [arrangementBlock(patch)] }, context).element
           .childNodes,
       );
+      if (ref.current && (patch.operation === "trace" || patch.operation === "argument"))
+        markAnalysis(ref.current, patch, t);
       const references = patch.points.flatMap(pointReferences);
       for (const [index, link] of Array.from(
         ref.current?.querySelectorAll<HTMLAnchorElement>("a[data-location]") ?? [],
@@ -520,6 +527,15 @@ export function PatchContent({
         const reference = references[index];
         if (reference) citeSource(link, reference);
       }
+    } else if (patch.operation === "layout") {
+      if (ref.current)
+        ref.current.textContent = [
+          patch.name,
+          ...patch.groups.map((group) => group.name),
+          ...patch.moves.map((move) => move.section.quote + " → " + move.destination.quote),
+        ]
+          .filter(Boolean)
+          .join(" · ");
     } else if (patch.operation === "reorder") {
       if (ref.current)
         ref.current.textContent = [patch.anchor, ...patch.following]

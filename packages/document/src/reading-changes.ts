@@ -1,5 +1,7 @@
+import { chapterTransfers, guideIncludes, rangeMatches, sameRange } from "./reading-range.js";
+import { activeLayout, applyLayout } from "./layout.js";
 import { chapterAnchor, leavesOf, sectionsOf } from "./structure.js";
-import type { Chapter } from "./model.js";
+import type { Chapter, SourceVersion } from "./model.js";
 import type {
   DetailPatch,
   DetailScope,
@@ -41,15 +43,20 @@ export function chooseDetail(
   target: DetailTarget,
   chosen?: DetailPatch,
   chapter?: Chapter,
+  chapterStart?: string,
 ): Transaction {
   const matches = detailsFor(layer, target);
   const operations = switchPatches(
-    matches.filter((patch) => patch.id !== chosen?.id),
+    matches.filter(
+      (patch) =>
+        patch.id !== chosen?.id &&
+        (!chosen || !patch.range || !chosen.range || sameRange(patch.range, chosen.range)),
+    ),
     false,
   );
   // Selecting a nested level opens just its collapsed ancestors in the same undo step.
   if (chapter && target.scope !== "chapter") {
-    const first = chapterAnchor(chapter)?.blockId;
+    const first = chapterStart ?? chapterAnchor(chapter)?.blockId;
     const tree = sectionsOf(chapter);
     const location = chapter.blocks.findIndex((block) => {
       for (const leaf of leavesOf([block])) if (leaf.id === target.blockId) return true;
@@ -81,13 +88,14 @@ export function goalPatches(layer: PatchLayer, id: string): Patch[] {
 
 /** A chapter goal only supersedes goals affecting the same chapter. */
 export function overlappingGoals(layer: PatchLayer, guide: GuidePatch): Patch[] {
+  const targets = new Set((guide.range?.chapters ?? [guide.anchor]).map((a) => a.blockId));
   const previous = new Set(
     layer.patches.flatMap((entry) => {
       if (entry.operation !== "guide" || entry.id === guide.id || entry.trigger.kind !== "goal")
         return [];
       return guide.scope === "document" ||
         entry.scope === "document" ||
-        entry.anchor.blockId === guide.anchor.blockId
+        (entry.range?.chapters ?? [entry.anchor]).some((a) => targets.has(a.blockId))
         ? [entry.trigger.goalId]
         : [];
     }),
@@ -105,6 +113,7 @@ export function arrangementTime(layer: PatchLayer, now: number): number {
 
 /** Undoing a guide includes its highlights, summaries and reading-order changes. */
 export function toggleReadingPatch(layer: PatchLayer, patch: Patch): Transaction {
+  if (patch.operation === "layout" && !patch.enabled) return applyLayout(layer, patch);
   if (patch.operation === "detail") {
     return chooseDetail(
       layer,
@@ -126,12 +135,19 @@ export function guideProfile(
   layer: PatchLayer,
   leaves: ReadonlyMap<string, { readonly chapterId: string }>,
   chapterId: string | undefined,
+  source: SourceVersion,
+  blockId?: string,
 ): readonly string[] | undefined {
+  const original = (id: string) => leaves.get(id)?.chapterId;
+  const layout = activeLayout(layer);
+  const transfers = layout?.moves.length ? chapterTransfers(source, layout, original) : undefined;
+  const displayed = (blockId && transfers?.owners.get(blockId)) ?? chapterId;
   const active = layer.patches.findLast(
     (patch) =>
       patch.operation === "guide" &&
       patch.enabled &&
-      (patch.scope === "document" || leaves.get(patch.anchor.blockId)?.chapterId === chapterId),
+      guideIncludes(patch, displayed, original) &&
+      (!patch.range || rangeMatches(patch.range, original, transfers)),
   );
   return active?.operation === "guide" ? active.profileIds : undefined;
 }

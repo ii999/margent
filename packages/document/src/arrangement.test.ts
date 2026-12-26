@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTransaction,
+  applyLayout,
   arrangementId,
+  visibleReadingOrder,
   chapterOrderAnchor,
   chooseDetail,
   compose,
@@ -17,6 +19,7 @@ import {
   type Block,
   type Chapter,
   type DetailPatch,
+  type LayoutPatch,
   type Patch,
   type PatchLayer,
   type ReorderPatch,
@@ -396,4 +399,123 @@ it("moves an image-only cover in loaded and unloaded views and identifies it aga
     ],
   };
   expect(moveLayer(result.value.layer, duplicate).results.get(move.id)?.outcome).toBe("detached");
+});
+
+describe("saved reading orders", () => {
+  const saved: LayoutPatch = {
+    ...header,
+    id: "layout",
+    operation: "layout",
+    enabled: false,
+    author: "reader",
+    name: "Walkthrough",
+    anchor: anchor("Install"),
+    moves: [{ section: anchor("Install"), destination: anchor("last") }],
+    groups: [{ name: "Getting started", chapters: [anchor("last"), anchor("start")] }],
+    orders: [{ scope: "chapter", anchor: anchor("last"), following: [anchor("start")] }],
+  };
+  it("moves the complete section once, carrying attached notes and keeping their source", () => {
+    const original = layer(saved, reorder, insertBlocks("extra", anchor("two"), "my note"));
+    const changed = applyTransaction(original, applyLayout(original, saved));
+    if (!changed.ok) throw new Error("Cannot apply order.");
+    const view = compose(source, changed.value.layer);
+    expect(view.chapters.map((c) => c.blocks.map((b) => b.id))).toEqual([
+      ["last", "Install", "one", "Mac", "two", "extra-c", "Windows", "three"],
+      ["start", "Verify", "four"],
+    ]);
+    expect(view.chapterGroups?.get("b")).toBe("Getting started");
+    expect(view.patches.get("extra")).toMatchObject({ status: "attached", blockId: "two" });
+    expect(visibleReadingOrder(source, changed.value.layer)).toEqual([
+      "last",
+      "Install",
+      "one",
+      "Mac",
+      "two",
+      "Windows",
+      "three",
+      "start",
+      "Verify",
+      "four",
+    ]);
+    const undone = applyTransaction(changed.value.layer, changed.value.inverse);
+    expect(undone.ok && undone.value.layer).toEqual(original);
+  });
+
+  it("orders transferred subtrees at a destination heading, including after source IDs change", () => {
+    const target = {
+      id: "b",
+      title: "B",
+      blocks: [paragraph("last", "last"), heading("Next", 1), paragraph("end", "end")],
+    };
+    const book = { ...source, chapters: [chapter, target] };
+    const positioned = {
+      ...saved,
+      enabled: true,
+      moves: ["Windows", "Mac"].map((id) => ({
+        section: anchor(id),
+        destination: anchor("last"),
+        before: anchor("Next"),
+      })),
+    };
+    const original = layer(positioned);
+    const view = compose(book, original);
+    expect(view.headingOrder.get("b")).toEqual(["Windows", "Mac", "Next"]);
+    expect(view.chapters[0]?.blocks.map((b) => b.id)).toEqual([
+      "last",
+      "Windows",
+      "three",
+      "Mac",
+      "two",
+      "Next",
+      "end",
+    ]);
+    const edition = {
+      id: "new",
+      chapters: [
+        chapter,
+        {
+          ...target,
+          blocks: target.blocks.map((b) => (b.id === "Next" ? { ...b, id: "revised" } : b)),
+        },
+      ],
+    };
+    const updated = moveLayer(original, edition);
+    expect(compose(edition, updated.layer).headingOrder.get("b")).toEqual([
+      "Windows",
+      "Mac",
+      "revised",
+    ]);
+    const missing = {
+      ...positioned,
+      moves: positioned.moves.map((m) => ({ ...m, before: anchor("Install") })),
+    };
+    expect(compose(book, layer(missing)).patches.get(missing.id)?.status).toBe("detached");
+  });
+
+  it("keeps the moved subtree visible outside a folded parent and rejects incomplete snapshots as a unit", () => {
+    const child = {
+      ...saved,
+      enabled: true,
+      moves: [{ section: anchor("Mac"), destination: anchor("last") }],
+    };
+    const moved = compose(source, layer(child, summary));
+    expect(moved.hiddenBy.has("two")).toBe(false);
+    expect(moved.hiddenBy.get("three")).toBe("summary");
+    for (const patch of [
+      { ...child, moves: [...child.moves, ...child.moves] },
+      { ...child, moves: [{ section: anchor("two"), destination: anchor("last") }] },
+      { ...child, groups: [...child.groups, ...child.groups] },
+      {
+        ...child,
+        orders: [
+          ...child.orders,
+          { scope: "section" as const, anchor: anchor("Verify"), following: [anchor("Mac")] },
+        ],
+      },
+    ]) {
+      const invalid = compose(source, layer(patch));
+      expect(invalid.patches.get(patch.id)?.status).toBe("detached");
+      expect(invalid.chapters).toEqual(compose(source, emptyLayer).chapters);
+    }
+  });
 });

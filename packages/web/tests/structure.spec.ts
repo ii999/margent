@@ -394,18 +394,17 @@ test("Explain can connect claims in an interactive diagram with a source link an
       ],
     },
   );
-  const map = page.locator(".diagram-map");
+  const diagramRegion = page.getByRole("region", { name: diagram.view.title, exact: true });
+  const map = diagramRegion.locator(".diagram-map");
+  const inspection = diagramRegion.locator(".diagram-inspect");
   await expect(map.locator("svg > path[d^=M]")).toHaveCount(2);
-  await page
-    .locator(".diagram-inspect")
-    .getByRole("button", { name: /Examines/ })
-    .click();
+  await inspection.getByRole("button", { name: /Examines/ }).click();
   await expect(map.getByRole("button", { name: "Civil or Social Liberty" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await expect(page.locator(".diagram-inspect")).toContainText("exercise power");
-  await page.locator(".diagram-inspect a").click();
+  await expect(inspection).toContainText("exercise power");
+  await inspection.getByRole("link", { name: "View passage" }).click();
   await expect(page.locator(".passage-excerpt mark")).toHaveText("Civil, or Social Liberty");
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 320, height: 700 });
@@ -413,7 +412,7 @@ test("Explain can connect claims in an interactive diagram with a source link an
     .poll(() => map.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeLessThanOrEqual(1);
   await map.getByRole("button", { name: "Liberty of the Will" }).click();
-  await expect(page.locator(".diagram-inspect")).toContainText("philosophical question");
+  await expect(inspection).toContainText("philosophical question");
   expect(peer.chatRequests).toEqual([]);
 });
 

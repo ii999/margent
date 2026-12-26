@@ -7,7 +7,7 @@ import {
   type Heading,
   type LeafBlock,
 } from "./model.js";
-import type { Anchor, DetailScope, OrderTarget, ReorderPatch } from "./patch.js";
+import type { Anchor, DetailScope, OrderTarget, OrderSequence } from "./patch.js";
 import { selectorFor, trimRange } from "./quote.js";
 
 /** Half-open top-level block ranges. Headings inside lists, notes and quotations stay with them. */
@@ -128,6 +128,6 @@ export function permute<T>(siblings: readonly T[], order: readonly T[]): readonl
   return index === order.length ? result : undefined;
 }
 
-export function reorderTargets(patch: ReorderPatch): readonly OrderTarget[] {
+export function reorderTargets(patch: OrderSequence): readonly OrderTarget[] {
   return [patch.anchor, ...patch.following];
 }

@@ -129,12 +129,32 @@ export function compileNotes(
     const name = t(`patch.${patch.operation}`);
     output.push(`### ${author} · ${name}`);
     const from = patch.anchor.transformId ? t("patch.rewrite") : t("notes.reference");
-    if (patch.operation === "detail" || patch.operation === "guide") {
+    if ("points" in patch) {
       if (patch.previousVersion) output.push(t("reading.previous"));
-      output.push(literal(patch.operation === "guide" ? patch.goal : patch.anchor.quote));
+      if ("range" in patch && (patch.operation === "overview" || patch.scope === "chapters")) {
+        const titles = patch.range.chapters.map((a) =>
+          chapterName(locations.get(a.blockId)?.chapter ?? -1),
+        );
+        output.push(literal(titles.join(" · ")));
+      }
+      if (patch.operation === "guide") output.push(literal(patch.goal));
+      else if (
+        patch.operation !== "overview" &&
+        !(patch.operation === "argument" && patch.scope === "chapters")
+      )
+        output.push(literal(patch.anchor.quote));
       let number = 0;
-      for (const point of patch.points) {
-        output.push(literal(point.text));
+      for (const [i, point] of patch.points.entries()) {
+        const prefix: string[] = [];
+        const step = patch.operation === "argument" ? patch.points[i] : undefined;
+        const concept = patch.operation === "trace" ? patch.points[i] : undefined;
+        if (step) {
+          prefix.push(String(i + 1), t(`argument.${step.role}`));
+          if (step.links.length)
+            prefix.push(t("argument.related", { steps: step.links.join(", ") }));
+        }
+        if (concept) prefix.push(t(`trace.${concept.role}`));
+        output.push([...prefix, literal(point.text)].join(" · "));
         if (isGuideFold(patch)) continue;
         for (const reference of pointReferences(point)) {
           const at = locations.get(reference.blockId);

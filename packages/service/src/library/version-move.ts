@@ -9,6 +9,8 @@
 import { createHash } from "node:crypto";
 import {
   applyTransaction,
+  arrangedSource,
+  rangeMatches,
   childBlocks,
   compose,
   indexLeafBlocks,
@@ -112,6 +114,10 @@ function mapScope(
   switch (scope.kind) {
     case "document":
       return scope;
+    case "passages": {
+      const blockIds = [...new Set(scope.blockIds.flatMap((id) => blocks.get(id) ?? []))];
+      return blockIds.length ? { kind: "passages", blockIds } : undefined;
+    }
     case "chapter": {
       const chapterId = chapters.get(scope.chapterId);
       return chapterId === undefined ? undefined : { kind: "chapter", chapterId };
@@ -246,6 +252,9 @@ export function planMove({
   // Retain the old result for inspection but leave new text visible and generate a fresh view
   // on request. A reading goal can depend on evidence anywhere in the source.
   const oldPatches = new Map(base.patches.map((item) => [item.id, item]));
+  const transfers = base.patches.some((p) => p.operation === "detail" && p.range?.transfers);
+  const beforeLayout = transfers ? arrangedSource(previous, base, prevLeaves) : undefined;
+  const afterLayout = transfers ? arrangedSource(next, moved.layer, nextLeaves) : undefined;
   const unchangedUnit = (patch: Patch): boolean => {
     if (patch.operation !== "detail") return true;
     const old = oldPatches.get(patch.id);
@@ -257,8 +266,23 @@ export function planMove({
       ({ id }) => id === nextLeaves.get(patch.anchor.blockId)?.chapterId,
     );
     if (!from || !to) return false;
-    const a = unitBlocks(from, patch.scope, old.anchor.blockId);
-    const b = unitBlocks(to, patch.scope, patch.anchor.blockId);
+    const checkMembership = patch.scope === "chapter" && patch.range?.transfers;
+    if (
+      checkMembership &&
+      (!beforeLayout ||
+        !afterLayout ||
+        old.operation !== "detail" ||
+        !old.range ||
+        !rangeMatches(old.range, (id) => prevLeaves.get(id)?.chapterId, beforeLayout.transfers) ||
+        !rangeMatches(patch.range, (id) => nextLeaves.get(id)?.chapterId, afterLayout.transfers))
+    )
+      return false;
+    const a = checkMembership
+      ? beforeLayout?.chapters.find((c) => c.id === from.id)?.blocks
+      : unitBlocks(from, patch.scope, old.anchor.blockId);
+    const b = checkMembership
+      ? afterLayout?.chapters.find((c) => c.id === to.id)?.blocks
+      : unitBlocks(to, patch.scope, patch.anchor.blockId);
     if (!a || !b) return false;
     const before = [...leavesOf(a)];
     const after = [...leavesOf(b)];
@@ -270,8 +294,14 @@ export function planMove({
   // The moved layer, with rule patches naming the copies of their rules.
   const finalLayer: PatchLayer = {
     patches: moved.layer.patches.map((patch) => {
-      if (patch.trigger.kind === "goal" || !unchangedUnit(patch)) {
-        return patch.operation === "detail" || patch.operation === "guide"
+      if (
+        patch.trigger.kind === "goal" ||
+        patch.operation === "trace" ||
+        patch.operation === "overview" ||
+        patch.operation === "argument" ||
+        !unchangedUnit(patch)
+      ) {
+        return "points" in patch
           ? { ...patch, enabled: false, previousVersion: true }
           : { ...patch, enabled: false };
       }
