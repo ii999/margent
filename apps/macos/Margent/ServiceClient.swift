@@ -600,6 +600,7 @@ nonisolated struct UsageBySourceDTO: Codable, Equatable, Identifiable, Sendable 
 }
 
 nonisolated struct UsageSummaryDTO: Codable, Equatable, Sendable {
+    let incompleteVoice: Bool?
     let total: UsageTotalsDTO
     let byOperation: [UsageByOperationDTO]
     let bySource: [UsageBySourceDTO]

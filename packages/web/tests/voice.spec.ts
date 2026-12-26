@@ -155,6 +155,58 @@ async function voiceReader(
   };
 }
 
+test("usage reminders leave focus and the call alone and offer one-click hangup", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  const { start, speak, frames, root, indicator } = await voiceReader(page, context);
+  await start();
+  const token = "11111111-0000-4000-8000-111111111111";
+  speak({ type: "heartbeat", token, seconds: 895, cost: 0.81 });
+  await expect.poll(() => frames.at(-1)).toEqual({ type: "heartbeat", token });
+  await indicator.focus();
+  speak({ type: "reminder", seconds: 900, cost: 0.82 });
+  const reminder = page.locator(".voice-reminder");
+  await expect(reminder).toContainText("15:00");
+  await expect(reminder).toContainText("$0.820");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(indicator).toBeFocused();
+  await expect(reminder.getByRole("button")).toHaveCount(1);
+  const stop = reminder.getByRole("button", { name: "End voice" });
+  await expect(stop).toHaveText("");
+  await expect(stop.locator("svg")).toBeVisible();
+  await page.clock.fastForward(4000);
+  await expect(reminder).toBeVisible();
+  await page.clock.fastForward(1000);
+  await expect(reminder).toBeHidden({ timeout: 500 });
+  await expect(indicator).toHaveAccessibleDescription("Listening");
+  await expect(root).toHaveAttribute("data-voice-commands", "start");
+  expect(frames.map((event) => event.type)).toEqual(["start", "heartbeat"]);
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  speak({ type: "reminder", seconds: 955, cost: 1.03 });
+  speak({ type: "reminder", seconds: 956, cost: 2.25 });
+  await expect(reminder).toContainText("$2.250");
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  await stop.click();
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop");
+  await expect(indicator).toBeHidden();
+  await expect(reminder).toBeHidden();
+  await expect
+    .poll(() => frames.map((event) => event.type))
+    .toEqual(["start", "heartbeat", "stop"]);
+});
+
+test("the reader stops capture if the service silently disappears", async ({ page, context }) => {
+  await page.clock.install();
+  const { start, root, frames } = await voiceReader(page, context);
+  await start();
+  await page.clock.fastForward(21_000);
+  await expect(root).toHaveAttribute("data-voice-commands", "start,stop");
+  await expect.poll(() => frames.map((e) => e.type)).toEqual(["start", "stop"]);
+});
+
 test("voice confirms the first connection and folds into the margin once per call", async ({
   page,
   context,

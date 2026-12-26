@@ -77,7 +77,6 @@ export class GeminiLive implements LiveAdapter {
   readonly #peer: LivePeer;
   readonly #language: string;
   #resume: string | undefined;
-  #silence: ReturnType<typeof setInterval> | undefined;
   constructor(peer: LivePeer, language: string) {
     this.#peer = peer;
     this.#language = language;
@@ -187,16 +186,7 @@ export class GeminiLive implements LiveAdapter {
     });
   }
   mute(muted: boolean) {
-    clearInterval(this.#silence);
-    if (muted) {
-      this.#peer.send({ realtimeInput: { audioStreamEnd: true } });
-      // WebSocket pings alone do not count as client activity on BidiGenerateContent.
-      const silent = Buffer.alloc(4800);
-      this.#silence = setInterval(() => {
-        if (this.#peer.open) this.input(silent);
-      }, 60_000);
-      this.#silence.unref();
-    }
+    if (muted) this.#peer.send({ realtimeInput: { audioStreamEnd: true } });
   }
   result(call: Invocation, outcome: ToolOutcome) {
     const quiet =
@@ -213,8 +203,5 @@ export class GeminiLive implements LiveAdapter {
         ],
       },
     });
-  }
-  dispose() {
-    clearInterval(this.#silence);
   }
 }

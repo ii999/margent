@@ -12,6 +12,8 @@ On macOS, open **Settings › Models & Credentials** and [sign in to a subscript
 
 [Live voice](docs/interaction-patterns.md#voice-interaction) is in beta and may cost more than you expect. To use it, set up an OpenAI or Google API key with voice access and select a reading model in **Model Providers** on the computer. In **Settings**, choose **GPT-Live 1.2** or **Gemini Live 1** and decide whether to hear replies. Open a book and choose **Live voice (Beta)**. After the first microphone authorization, this action starts a call with your saved preferences. You can keep talking while the reading agent searches, explains or annotates the book. The selected provider processes the audio. The provider can charge for connected time even during silence, and the reading agent's model use can add to the bill. End the call when you finish.
 
+Voice ends after two minutes of inactivity. Every 15 minutes or each time the estimated cost increases by US$1, a brief reminder shows the elapsed time and cost. The call continues unless you choose **End voice**. A provider can report charges after a call ends, so the estimate can differ from the bill.
+
 ## Interactive reading
 
 Select a passage and choose **Explain**, **Background** or **Example**. The agent reads the selection in context and adds a note directly below it. A sentence may be enough. When it helps to compare values, vary an input or trace a process, the note can include an [interactive view](docs/interaction-patterns.md#6-static-content-made-interactive). The reader can switch off the note or undo it. **Ask** is available for a separate discussion.

@@ -33,7 +33,8 @@ export interface SessionPeer {
   deliver(event: VoiceEvent): void;
   ask(question: VoiceQuestion): Promise<{ conversationId: string; text: string }>;
   record(usage: CallUsage): void;
-  closed(): void;
+  input(bytes: Buffer): void;
+  closed(confirmed: boolean): void;
   log(message: string): void;
 }
 
@@ -123,7 +124,7 @@ export class RealtimeSession {
     this.#turn = undefined;
     this.#playing = undefined;
     if (reason) this.#peer.deliver({ type: "error", reason });
-    this.#peer.closed();
+    this.#peer.closed(!reason);
     this.#socket.terminate();
   }
 
@@ -143,6 +144,7 @@ export class RealtimeSession {
           this.close("audio");
           return;
         }
+        this.#peer.input(bytes);
         this.#send({ type: "input_audio_buffer.append", audio: command.data });
         break;
       }

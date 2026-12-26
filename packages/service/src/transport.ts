@@ -425,7 +425,13 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
       acceptEventsConnection(connection, log, (message) => {
         if (deviceId !== DESKTOP_DEVICE && mobile?.device(request)?.id !== deviceId) return;
         if (message.type === "voice") {
-          if (handlers.voice && clientId && subscribed.has(message.sourceId)) {
+          // Resubscription temporarily clears the layer. The voice owner still needs
+          // to receive a hangup, even when the new snapshot never arrives.
+          if (
+            handlers.voice &&
+            clientId &&
+            (message.event.type === "stop" || subscribed.has(message.sourceId))
+          ) {
             handlers.voice.receive(message, window, clientId, deviceId);
           } else if (message.event.type === "start") {
             send(connection, {

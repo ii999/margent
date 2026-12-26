@@ -4864,6 +4864,23 @@
         }
       }
     },
+    "settings.insights.usage.incompleteVoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some voice calls are ongoing or lack a final usage report. These totals include estimates. Check your provider’s bill for actual charges."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分语音通话仍在进行或缺少最终用量报告，合计金额包含估算值。实际费用以提供商账单为准。"
+          }
+        }
+      }
+    },
     "settings.insights.usage.total": {
       "extractionState": "manual",
       "localizations": {
@@ -5890,13 +5907,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live voice may cost more than you expect. Your provider can charge for the whole time you’re connected, even while muted, and the reading agent’s model use can add to the bill. End the call when you finish."
+            "value": "Live voice may cost more than you expect. Providers can charge while muted and bill reading tasks separately. Voice ends after 2 minutes of inactivity. Reminders appear every 15 minutes or each additional $1 of estimated cost. Calls continue automatically. Your final bill may differ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实时语音产生的费用可能超出预期。连接期间即使静音也可能计费，阅读智能体调用模型还可能产生额外费用。用完后请及时结束语音。"
+            "value": "实时语音费用可能超出预期。静音时仍可能计费，阅读任务另行计费。空闲 2 分钟后语音自动结束。每满 15 分钟或预估费用每增加 1 美元会显示提醒。忽略提醒即可继续通话。实际费用以提供商账单为准。"
           }
         }
       }

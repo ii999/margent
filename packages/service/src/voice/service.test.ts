@@ -868,6 +868,7 @@ it.each(liveModels)(
       (entry) => entry.operation === "voice",
     );
     expect(records).toHaveLength(1);
+    expect(records[0]?.voice?.incomplete).toBe(false);
     expect(records[0]?.cost).toBeCloseTo(
       duplex ? 0.015 : model === "gpt-live-1.2" ? 0.05 / 6 : 0.00042,
       7,
@@ -1059,4 +1060,234 @@ it("untold links in generated tool arguments do not become trusted reader messag
     },
   });
   expect(await waitFor("result")).toMatchObject({ text: "A guide." });
+});
+
+it("honors hangup while a reader is waiting for a replacement snapshot", async () => {
+  const secret = randomUUID().replaceAll("-", "").repeat(2);
+  let resume: (() => void) | undefined;
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let subscriptions = 0;
+  const transport = await startTransport({
+    secret,
+    webRoot: folder,
+    log: (line) => logs.push(line),
+    handlers: () => {
+      const handlers = createHandlers({ ...parts, voice: service });
+      return {
+        ...handlers,
+        subscribeLayer: async (...args) => {
+          if (++subscriptions > 1) await blocked;
+          return handlers.subscribeLayer(...args);
+        },
+      };
+    },
+    asset: () => Promise.resolve(undefined),
+    fetched: () => Promise.resolve(undefined),
+  });
+  const socket = new WebSocket(`ws://127.0.0.1:${String(transport.port)}/events?clientId=reader`, {
+    headers: { Cookie: `margent_secret=${secret}` },
+  });
+  const messages: ServerMessage[] = [];
+  socket.on("message", (data: Buffer) =>
+    messages.push(JSON.parse(data.toString()) as ServerMessage),
+  );
+  const subscribe = () => {
+    socket.send(JSON.stringify({ type: "subscribeLayer", sourceId }));
+  };
+  try {
+    await once(socket, "open");
+    subscribe();
+    await vi.waitFor(() => {
+      expect(messages.some((m) => m.type === "layerSnapshot")).toBe(true);
+    });
+    socket.send(JSON.stringify(input({ ...start, model: "gpt-live-1.2" })));
+    await outgoing("session.start");
+    emit({ type: "session.started" });
+    await vi.waitFor(() => {
+      expect(messages.some((m) => m.type === "voice" && m.event.type === "ready")).toBe(true);
+    });
+    subscribe();
+    await vi.waitFor(() => {
+      expect(subscriptions).toBe(2);
+    });
+    socket.send(JSON.stringify({ ...input({ type: "stop" }), sessionId: randomUUID() }));
+    socket.send(JSON.stringify({ type: "ping", id: "reader" }));
+    await vi.waitFor(() => {
+      expect(messages.some((m) => m.type === "pong")).toBe(true);
+    });
+    expect(sent.some((m) => m["type"] === "session.close")).toBe(false);
+    socket.send(JSON.stringify(input({ type: "stop" })));
+    await outgoing("session.close");
+    emit({ type: "session.closed", usage: { seconds: 12 } });
+    await vi.waitFor(() => {
+      expect(provider.clients.size).toBe(0);
+    });
+  } finally {
+    resume?.();
+    socket.terminate();
+    await transport.close();
+  }
+});
+
+it("replaces a lost socket for the same reader without letting an old stop end the new call", async () => {
+  await liveReady("gemini-live-1");
+  const previous = remote;
+  const closed = once(previous, "close");
+  const old = input({ type: "stop" });
+  const next = { ...reader, id: reader.id + 1 };
+  id = randomUUID();
+  const connected = once(provider, "connection");
+  service.receive(
+    input({ ...start, model: "gemini-live-1", consent: "google" }),
+    next,
+    "initiating-reader",
+    "paired-device",
+  );
+  await Promise.all([closed, connected]);
+  service.receive(old, reader, "initiating-reader", "paired-device");
+  expect(provider.clients.size).toBe(1);
+  service.receive(input({ type: "stop" }), next, "initiating-reader", "paired-device");
+  await vi.waitFor(() => {
+    expect(provider.clients.size).toBe(0);
+  });
+});
+
+it("closes a muted call when its reader stops acknowledging fresh challenges", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  try {
+    await liveReady("gemini-live-1");
+    send({ type: "mute", muted: true });
+    vi.advanceTimersByTime(5000);
+    const first = reply.at(-1);
+    if (first?.type !== "heartbeat") throw new Error("Missing challenge");
+    send({ type: "heartbeat", token: first.token });
+    vi.advanceTimersByTime(10000);
+    send({ type: "heartbeat", token: first.token });
+    vi.advanceTimersByTime(6000);
+    expect(reply.at(-1)).toEqual({ type: "error", reason: "connection" });
+    await vi.waitFor(() => {
+      expect(provider.clients.size).toBe(0);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("persists one incomplete GPT estimate during the call and on loss before any usage report", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  try {
+    await liveReady("gpt-live-1.2");
+    for (let n = 0; n < 3; n++) {
+      send({ type: "audio", data: sample });
+      vi.advanceTimersByTime(5000);
+      const challenge = reply.at(-1);
+      if (challenge?.type !== "heartbeat") throw new Error("Missing reader challenge");
+      send({ type: "heartbeat", token: challenge.token });
+    }
+    const read = async () =>
+      (await parts.library.readUsage()).filter((v) => v.operation === "voice");
+    await vi.waitFor(async () => {
+      expect((await read())[0]?.cost).toBeCloseTo(0.0125, 6);
+    });
+    remote.terminate();
+    await waitFor("error");
+    await service.settled();
+    const usage = await read();
+    expect(usage).toHaveLength(1);
+    expect(usage[0]?.voice?.incomplete).toBe(true);
+    expect(usage[0]?.cost).toBeGreaterThanOrEqual(0.0125);
+    const summary = await createHandlers(parts).usageSummary({}, { from: null, to: null });
+    expect(summary).toMatchObject({
+      status: 200,
+      body: { incompleteVoice: true, total: { calls: 1 } },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps audio flowing after a delayed bill crosses multiple dollars, until the reader stops", async () => {
+  await liveReady("gemini-live-1");
+  emit({ usageMetadata: { responseTokenCount: 500000 } });
+  expect(await waitFor("reminder")).toMatchObject({ cost: 2.25 });
+  expect(reply.filter((event) => event.type === "reminder")).toHaveLength(1);
+  send({ type: "audio", data: sample });
+  await vi.waitFor(() => {
+    expect(sent).toContainEqual({
+      realtimeInput: { audio: { mimeType: "audio/pcm;rate=24000", data: sample } },
+    });
+  });
+  expect(reply.some((event) => event.type === "error")).toBe(false);
+  send({ type: "stop" });
+  await service.settled();
+  await vi.waitFor(() => {
+    expect(provider.clients.size).toBe(0);
+  });
+  const records = await parts.library.readUsage();
+  expect(records).toHaveLength(1);
+  expect(records[0]?.cost).toBeCloseTo(2.25);
+});
+
+it("expires a pending document lookup before a late result can start billing", async () => {
+  const current = await parts.documents.current(sourceId);
+  let finish: (() => void) | undefined;
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.spyOn(parts.documents, "current").mockImplementationOnce(async () => {
+    await delay;
+    return current;
+  });
+  vi.useFakeTimers();
+  try {
+    send({ ...start, model: "gpt-live-1.2" });
+    vi.advanceTimersByTime(20_000);
+    expect(reply).toEqual([{ type: "error", reason: "timeout" }]);
+    finish?.();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(provider.clients.size).toBe(0);
+  } finally {
+    service.stop();
+    finish?.();
+    vi.useRealTimers();
+  }
+});
+
+it("ends the call when recording usage fails", async () => {
+  vi.spyOn(parts.library, "recordUsage").mockRejectedValueOnce(new Error("Write failed"));
+  await liveReady("gemini-live-1");
+  expect(await waitFor("error")).toMatchObject({ reason: "metering" });
+  await vi.waitFor(() => {
+    expect(provider.clients.size).toBe(0);
+  });
+  expect(logs).toContain("Could not record realtime voice usage");
+});
+
+it("allows an intentional repeat but blocks reissued work with a new ID and no new speech", async () => {
+  agent.script([fauxAssistantMessage("A metal."), fauxAssistantMessage("A metal.")]);
+  await liveReady("gemini-live-1");
+  const repeat = (key: string) => {
+    emit({
+      toolCall: {
+        functionCalls: [
+          { id: key, name: "ask_reading_agent", args: { request: "What is mercury?" } },
+        ],
+      },
+    });
+  };
+  repeat("first");
+  await waitFor("result");
+  emit({ serverContent: { inputTranscription: { text: "What is mercury?" } } });
+  repeat("second");
+  await vi.waitFor(() => {
+    expect(reply.filter((e) => e.type === "result")).toHaveLength(2);
+  });
+  repeat("retry");
+  expect(await waitFor("error")).toMatchObject({ reason: "repeated" });
+  expect(agent.calls()).toBe(2);
+  await vi.waitFor(() => {
+    expect(provider.clients.size).toBe(0);
+  });
 });

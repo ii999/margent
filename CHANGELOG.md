@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Live voice shows the call duration and estimated cost every 15 minutes or each time the estimate reaches another whole US dollar. Tap the phone icon to hang up or keep talking. The reminder disappears after five seconds. Usage history flags calls with incomplete estimates.
 - On macOS, sign in to a subscription in **Settings › Models & Credentials**. The model picker shows the provider and marks subscription access so you can distinguish the same model offered through different accounts or API keys.
 - Select text and choose **Explain** to get a note in the document. The agent can choose prose or add a chart linked to original table cells, a passage comparison, a code comparison, an adjustable plot, steps, a quiz or a checklist. You can also explore numeric tables without a model.
 - Reading answers can automatically correct mismatched quotations and invalid interactive views. Margent shows progress, limits additional model calls and keeps usable content when a correction fails.
@@ -63,6 +64,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Live voice ends after two minutes of inactivity or when the reader loses contact with the computer. Hanging up works during document synchronization. Margent stops the call if the voice model repeats an identical reading request under a new ID without fresh speech.
 - In paginated view, a tall chart, comparison or other generated view in a note is no longer cut at the page edge, and the page before it no longer holds a single line.
 - In paginated view, comparing a rewritten passage with the original continues across pages between lines. It no longer leaves a nearly empty page or cuts through a line at the page edge.
 - A reading note stays in view when its first text arrives at the same time as the saved note. Expanding an example near a page break keeps its controls visible.

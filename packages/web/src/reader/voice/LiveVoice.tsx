@@ -30,6 +30,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.js";
+import { GlassPill } from "../../components/ui/glass.js";
 import { useT } from "../../i18n/i18n.js";
 import { voiceChoice, voiceModelNames } from "../../voice-preferences.js";
 import { VoiceCall, type VoiceState, type VoiceReader } from "./call.js";
@@ -283,6 +284,67 @@ export function LiveVoice({
   );
 }
 
+function VoiceReminder({
+  reminder,
+  onEnd,
+}: {
+  reminder: NonNullable<VoiceState["reminder"]>;
+  onEnd: () => void;
+}) {
+  const t = useT();
+  const [expired, setExpired] = useState<typeof reminder>();
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (focused) return;
+    const timer = window.setTimeout(() => {
+      setExpired(reminder);
+    }, 5000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [reminder, focused]);
+  if (expired === reminder) return null;
+  return (
+    <GlassPill className="voice-reminder gap-3 p-1 pl-[18px]">
+      <div role="status" className="min-w-0 text-[13px] leading-snug tabular-nums">
+        <div className="font-medium">
+          {t("voice.reminderTime", { time: elapsedTime(reminder.seconds) })}
+        </div>
+        <div className="text-xs text-ink2">
+          {t("voice.reminderCost", { cost: reminder.cost.toFixed(3) })}
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={t("reader.endVoice")}
+        className="size-11 rounded-full bg-warn/10 text-warn hover:bg-warn/15 active:bg-warn/20 [&_svg]:size-5"
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onClick={onEnd}
+      >
+        <PhoneOffIcon aria-hidden="true" />
+      </Button>
+    </GlassPill>
+  );
+}
+
+function elapsedTime(seconds: number) {
+  return String(Math.floor(seconds / 60)) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+function usageLabel(
+  t: ReturnType<typeof useT>,
+  { seconds, cost }: NonNullable<VoiceState["usage"]>,
+) {
+  return t("voice.estimate", { time: elapsedTime(seconds), cost: cost.toFixed(3) });
+}
+
 function Selection({ text, onClear }: { text: string; onClear: () => void }) {
   const t = useT();
   return (
@@ -411,6 +473,7 @@ function VoiceIndicator({
   return (
     <DropdownMenu modal={false} onOpenChange={finishStartup}>
       <div className="voice-anchor">
+        {state.reminder && <VoiceReminder reminder={state.reminder} onEnd={onEnd} />}
         <DropdownMenuTrigger
           className="voice-indicator"
           data-voice-state={status}
@@ -418,7 +481,7 @@ function VoiceIndicator({
           aria-describedby={statusId}
           title={deviceHint ? `${label} · ${deviceHint}` : label}
         >
-          {startup !== "done" && (
+          {!state.reminder && startup !== "done" && (
             <VoiceStartup
               progress={waiting ? label : undefined}
               folding={startup === "fold"}
@@ -446,6 +509,11 @@ function VoiceIndicator({
       <DropdownMenuContent side="top" align="end" sideOffset={0} className="voice-menu">
         <DropdownMenuLabel className="text-ink2">
           {label}
+          {state.usage && (
+            <span className="mt-1 block whitespace-normal tabular-nums">
+              {usageLabel(t, state.usage)}
+            </span>
+          )}
           {deviceHint && (
             <span className="mt-1 block whitespace-normal font-normal">{deviceHint}</span>
           )}

@@ -198,6 +198,8 @@ export type UsageRecord = Stamped & {
   readonly reasoning?: number;
   /** The cost in US dollars, from the model catalog's prices. */
   readonly cost: number;
+  /** Each snapshot replaces the previous total for this voice call. */
+  readonly voice?: { readonly id: string; readonly incomplete: boolean };
 };
 
 /**

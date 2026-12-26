@@ -9,6 +9,7 @@ import {
 } from "./live-adapter.js";
 import { geminiTools, readAction, STATUS_TOOL } from "./gemini-tools.js";
 import { Microphone16k } from "./pcm.js";
+import { durationCost } from "./usage.js";
 import type { Invocation, ToolOutcome } from "./live-work.js";
 
 const id = Type.String({ minLength: 1, maxLength: 256 });
@@ -20,6 +21,7 @@ const usage = Type.Object({
   total_output_tokens: count,
   total_thought_tokens: count,
 });
+type Usage = Static<typeof usage>;
 const bill = { usage: Type.Optional(usage) };
 const events = Type.Union([
   Type.Object({ event_type: Type.Literal("interaction.created"), interaction_id: id }),
@@ -79,7 +81,6 @@ export class GeminiDuplex implements LiveAdapter {
   #pulse: ReturnType<typeof setInterval> | undefined;
   #last = 0;
   #interaction: string | undefined;
-  #usage: Static<typeof usage> | undefined;
 
   constructor(peer: LivePeer, language: string) {
     this.#peer = peer;
@@ -134,7 +135,7 @@ export class GeminiDuplex implements LiveAdapter {
       this.#peer.failure("provider");
       return;
     }
-    if ("usage" in event) this.#usage = event.usage;
+    if ("usage" in event) this.#record(event.usage);
     switch (event.event_type) {
       case "interaction.created":
         this.#interaction = event.interaction_id;
@@ -153,7 +154,7 @@ export class GeminiDuplex implements LiveAdapter {
         break;
       case "interaction.completed":
       case "interaction.cancelled":
-        this.#peer.ended();
+        this.#peer.ended(event.usage?.total_audio_seconds !== undefined);
         break;
       case "output.audio.append":
         this.#peer.audio(event.data);
@@ -272,13 +273,13 @@ export class GeminiDuplex implements LiveAdapter {
     this.#tasks.clear();
     this.#captions.clear();
     this.#converter.reset();
-    const usage = this.#usage;
-    if (!usage) return;
+  }
+  #record(usage: Usage) {
     const cacheRead = usage.total_cached_tokens ?? 0;
     const input = Math.max(0, (usage.total_input_tokens ?? 0) - cacheRead);
     const output = (usage.total_output_tokens ?? 0) + (usage.total_thought_tokens ?? 0);
     const cost =
-      ((usage.total_audio_seconds ?? 0) * 0.09) / 60 +
+      durationCost("gemini-live-duplex-1", usage.total_audio_seconds ?? 0) +
       (input * 1.5 + output * 7.5 + cacheRead * 0.075) / 1_000_000;
     this.#peer.record({
       provider: "google",

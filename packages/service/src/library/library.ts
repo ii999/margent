@@ -852,7 +852,11 @@ export class Library {
   }
 
   /** Appends the usage of one model call to this writer's usage log. */
-  async recordUsage(usage: CallUsage, operation: string, sourceId: string): Promise<void> {
+  async recordUsage(
+    usage: CallUsage & Pick<UsageRecord, "voice">,
+    operation: string,
+    sourceId: string,
+  ): Promise<void> {
     await this.#storage.appendUsage({
       ...this.#stamp(),
       kind: "usage",
@@ -908,8 +912,14 @@ export class Library {
   }
 
   /** The records of every writer's usage log. */
-  readUsage(): Promise<readonly UsageRecord[]> {
-    return this.#storage.readUsage();
+  async readUsage(): Promise<readonly UsageRecord[]> {
+    // Writer logs are append-only. Resolve snapshots before filtering by reporting period.
+    const records = await this.#storage.readUsage();
+    const latest = new Map<string, UsageRecord>();
+    for (const record of records) {
+      if (record.voice) latest.set(record.voice.id, record);
+    }
+    return records.filter((record) => !record.voice || latest.get(record.voice.id) === record);
   }
 
   async list(): Promise<SourceSummary[]> {

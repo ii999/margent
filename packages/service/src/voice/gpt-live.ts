@@ -3,6 +3,7 @@ import { Type, type Static } from "typebox";
 import { Compile } from "typebox/compile";
 import { liveInstructions, voiceError, type LiveAdapter, type LivePeer } from "./live-adapter.js";
 import type { Invocation, LiveAction, ToolOutcome } from "./live-work.js";
+import { durationCost } from "./usage.js";
 
 const ms = Type.Number({ minimum: 0 });
 const transcript = { delta: Type.String(), start_ms: ms, end_ms: ms };
@@ -85,7 +86,6 @@ export class GptLive implements LiveAdapter {
   #words: Fragment[] = [];
   #consumed = -1;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #seconds = 0;
   #mic:
     | {
         id: string;
@@ -173,8 +173,16 @@ export class GptLive implements LiveAdapter {
       }
       case "session.usage.updated":
       case "session.closed":
-        this.#seconds = event.usage.active_seconds ?? event.usage.seconds;
-        if (event.type === "session.closed") this.#peer.ended();
+        this.#peer.record({
+          provider: "openai",
+          model: "gpt-live-1.2",
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cost: durationCost("gpt-live-1.2", event.usage.seconds),
+        });
+        if (event.type === "session.closed") this.#peer.ended(true);
         break;
       case "error":
         this.#peer.failure(voiceError(event.error.code ?? undefined));
@@ -297,15 +305,5 @@ export class GptLive implements LiveAdapter {
     this.#mic = undefined;
     clearTimeout(this.#timer);
     this.#words = [];
-    if (this.#seconds)
-      this.#peer.record({
-        provider: "openai",
-        model: "gpt-live-1.2",
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cost: (this.#seconds * 0.05) / 60,
-      });
   }
 }

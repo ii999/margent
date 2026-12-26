@@ -1020,6 +1020,11 @@ struct InsightsSettingsTab: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if usage.incompleteVoice == true {
+                        Text(verbatim: Localized.string("settings.insights.usage.incompleteVoice"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     if !usage.byOperation.isEmpty {
                         ForEach(usage.byOperation) { row in
                             HStack {

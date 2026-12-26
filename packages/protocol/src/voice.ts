@@ -47,6 +47,7 @@ export const VoiceClientMessage = object({
   ...route,
   event: Type.Union([
     VoiceStart,
+    object({ type: Type.Literal("heartbeat"), token: SessionId }),
     object({ type: Type.Literal("context"), context: VoiceContext }),
     object({ type: Type.Literal("audio"), data: audio }),
     object({ type: Type.Literal("mute"), muted: Type.Boolean() }),
@@ -66,6 +67,9 @@ const failure = Type.Union([
   Type.Literal("quota"),
   Type.Literal("connection"),
   Type.Literal("timeout"),
+  Type.Literal("idle"),
+  Type.Literal("repeated"),
+  Type.Literal("metering"),
   Type.Literal("provider"),
   Type.Literal("document"),
   Type.Literal("audio"),
@@ -87,10 +91,17 @@ const activity = Type.Union([
 ]);
 export type VoiceActivity = Static<typeof activity>;
 
+const meter = { seconds: Type.Integer({ minimum: 0 }), cost: Type.Number({ minimum: 0 }) };
 export const VoiceServerMessage = object({
   ...route,
   event: Type.Union([
     object({ type: Type.Literal("ready") }),
+    object({
+      type: Type.Literal("heartbeat"),
+      token: SessionId,
+      ...meter,
+    }),
+    object({ type: Type.Literal("reminder"), ...meter }),
     object({ type: Type.Literal("speech") }),
     // The two speakers and the reading task can all make progress independently.
     object({

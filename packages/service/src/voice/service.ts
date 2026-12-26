@@ -3,13 +3,15 @@ import {
   type VoiceActivity,
   type VoiceClientMessage,
   type VoiceEvent,
+  type VoiceFailure,
   type VoiceStart,
   type VoiceModel,
 } from "@margent/protocol";
 import type { Conversations, SpokenTurn } from "../agent/conversations.js";
 import type { AgentSettings } from "../agent/agent.js";
 import type { Credentials } from "../agent/credentials.js";
-import type { CallUsage } from "../agent/runtime.js";
+import { VoiceGuard } from "./guard.js";
+import type { VoiceCharge } from "./usage.js";
 import type { Documents } from "../documents.js";
 import { historyBody } from "../agent/output.js";
 import { contentOf } from "../gate/inputs.js";
@@ -53,6 +55,7 @@ interface Owner {
   readonly deviceId: string;
   readonly sessionId: string;
   readonly deliver: (event: VoiceEvent) => void;
+  readonly guard: VoiceGuard;
   session?: RealtimeSession | LiveSession;
 }
 
@@ -83,17 +86,40 @@ export class VoiceService {
     const current = this.#owners.get(connection.id);
     if (event.type !== "start") {
       if (current?.sessionId !== sessionId || current.sourceId !== sourceId) return;
-      if (event.type === "stop") this.close(connection.id, sourceId);
-      else current.session?.receive(event);
+      if (event.type === "stop") {
+        this.close(connection.id, sourceId);
+        return;
+      }
+      if (event.type !== "audio") current.guard.command(event);
+      if (event.type !== "heartbeat") current.session?.receive(event);
       return;
     }
     if (current?.sessionId === sessionId) return;
+    // A reconnect gets a new events socket, even if the old socket never sent FIN.
+    for (const [id, other] of this.#owners) {
+      if (other.clientId !== clientId || other.deviceId !== deviceId || id === connection.id)
+        continue;
+      if (id > connection.id) return;
+      this.#end(id, other, "connection");
+    }
     if (current) this.#end(connection.id, current);
     const owner: Owner = {
       sourceId,
       sessionId,
       clientId,
       deviceId,
+      guard: new VoiceGuard(
+        event.model,
+        (reply) => {
+          owner.deliver(reply);
+        },
+        (reason) => {
+          this.#end(connection.id, owner, reason);
+        },
+        (usage) => {
+          this.#record(connection.id, owner, usage);
+        },
+      ),
       deliver: (event) => {
         if (this.#owners.get(connection.id) === owner)
           connection.deliver({ type: "voice", sourceId, sessionId, event });
@@ -125,10 +151,11 @@ export class VoiceService {
     await Promise.all(this.#writes);
   }
 
-  #end(id: number, owner: Owner, reason?: "document" | "configuration" | "connection") {
+  #end(id: number, owner: Owner, reason?: VoiceFailure) {
     if (this.#owners.get(id) !== owner) return;
     if (reason) owner.deliver({ type: "error", reason });
     this.#owners.delete(id);
+    owner.guard.stop();
     owner.session?.close();
   }
 
@@ -148,12 +175,19 @@ export class VoiceService {
     }
     const peer: SessionPeer = {
       log: this.#options.log,
-      deliver: owner.deliver,
+      deliver: (event) => {
+        owner.guard.observe(event);
+        owner.deliver(event);
+      },
+      input: (bytes) => {
+        owner.guard.input(bytes);
+      },
       ask: (question) => this.#ask(owner, start, question),
       record: (usage) => {
-        this.#record(owner.sourceId, usage);
+        owner.guard.record(usage);
       },
-      closed: () => {
+      closed: (confirmed) => {
+        owner.guard.finish(confirmed);
         if (this.#owners.get(id) === owner) this.#owners.delete(id);
       },
     };
@@ -197,6 +231,9 @@ export class VoiceService {
     return new Promise((resolve, reject) => {
       const spoken: SpokenTurn = {
         controller,
+        onUsage: (cost) => {
+          owner.guard.reading(cost);
+        },
         onTool: (name) => {
           const activity = activities.get(name);
           if (activity) owner.deliver({ type: "activity", activity });
@@ -234,11 +271,12 @@ export class VoiceService {
     });
   }
 
-  #record(sourceId: string, usage: CallUsage) {
+  #record(id: number, owner: Owner, usage: VoiceCharge) {
     const write = this.#options.library
-      .recordUsage(usage, "voice", sourceId)
+      .recordUsage(usage, "voice", owner.sourceId)
       .catch(() => {
         this.#options.log("Could not record realtime voice usage");
+        this.#end(id, owner, "metering");
       })
       .finally(() => {
         this.#writes.delete(write);

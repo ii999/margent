@@ -215,6 +215,7 @@ const UsageTotals = {
 
 export const UsageSummary = object({
   period: Period,
+  incompleteVoice: Type.Optional(Type.Literal(true)),
   total: object(UsageTotals),
   /** By operation, such as an action, `conversation`, `rule`, `review`, or `scan`, largest cost first. */
   byOperation: Type.Array(object({ operation: Type.String({ maxLength: 100 }), ...UsageTotals })),

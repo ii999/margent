@@ -152,6 +152,10 @@ GPT-Live 1.2 lets you speak while listening. Gemini Live 1 uses pauses to take t
 
 Tap the indicator to see the current status and available controls. Tap outside the menu or press Escape to return to reading. The page keeps its place throughout the call. The book's chat holds the reading agent's saved answers.
 
+The menu shows elapsed time and an estimated US dollar total once the first usage update arrives. The estimate includes reported reading costs. Voice ends after two minutes without reader speech or use of the voice controls. Muting the microphone leaves the call open until you end it or a limit applies.
+
+Every 15 minutes or each time the estimated cost reaches another whole US dollar, a brief reminder appears beside the voice indicator. It shows the call duration and the estimated cost so far. Tap the phone icon to hang up immediately. If you keep reading or talking, the reminder disappears after five seconds. Providers may report additional charges later, so check their billing records for the final amount.
+
 Interrupt a reply to stop hearing it. Use **Cancel reading task** to stop outstanding requests. An explicit correction can replace unfinished work. Changes that have already reached the page remain available to undo.
 
 Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.

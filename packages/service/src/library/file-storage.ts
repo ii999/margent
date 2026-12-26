@@ -140,6 +140,7 @@ const UsageLine = Compile(
     cacheWrite: Type.Number({ minimum: 0 }),
     reasoning: Type.Optional(Type.Number({ minimum: 0 })),
     cost: Type.Number({ minimum: 0 }),
+    voice: Type.Optional(closed({ id: SessionId, incomplete: Type.Boolean() })),
   }),
 );
 const measured = {
