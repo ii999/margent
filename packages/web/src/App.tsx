@@ -7,6 +7,7 @@
 
 import type { ReadingSearchHit } from "@margent/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { OverlayScrollbars } from "./components/ui/overlay-scrollbar.js";
 import { useAgentStatus } from "./agent-status.js";
 import { Connection, type ConnectionState } from "./connection.js";
@@ -221,10 +222,15 @@ export function App() {
   useEffect(() => {
     window.margent = margent;
     margent.preferencesChanged = (changed) => {
-      setPreferenceState((current) => ({ ...current, ...changed }));
+      // The shell can dispatch the first gesture immediately after changing the turn style.
+      const apply = () => {
+        setPreferenceState((current) => ({ ...current, ...changed }));
+      };
+      if (changed.pageTurnAnimation !== undefined) flushSync(apply);
+      else apply();
     };
     margent.applyPreferences = (changed) => {
-      setPreferenceState((current) => ({ ...current, ...changed }));
+      margent.preferencesChanged(changed);
       void shell.setPreferences(changed);
     };
     shell.preferences().then(

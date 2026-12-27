@@ -97,13 +97,19 @@ export const RuleParameters = Type.Union([
   object({ kind: Type.Literal("codeTranslation"), language: CodeLanguageSchema }),
   object({
     kind: Type.Literal("gloss"),
+    fading: Type.Optional(Type.Boolean()),
     subjects: Type.Array(GlossSubject, { minItems: 1, maxItems: 4, uniqueItems: true }),
     language: Type.Optional(LanguageTag),
   }),
-  object({ kind: Type.Literal("alongside"), mode: Type.Literal("paraphrase") }),
+  object({
+    kind: Type.Literal("alongside"),
+    mode: Type.Literal("paraphrase"),
+    adaptive: Type.Optional(Type.Boolean()),
+  }),
   object({
     kind: Type.Literal("alongside"),
     mode: Type.Literal("translation"),
+    adaptive: Type.Optional(Type.Boolean()),
     language: LanguageTag,
   }),
 ]);
@@ -114,6 +120,10 @@ export type RuleKind = RuleParameters["kind"];
 export const RuleScope = Type.Union([
   object({ kind: Type.Literal("block"), blockId: BlockId }),
   object({ kind: Type.Literal("chapter"), chapterId: BlockId }),
+  object({
+    kind: Type.Literal("passages"),
+    blockIds: Type.Array(BlockId, { minItems: 1, uniqueItems: true }),
+  }),
   object({ kind: Type.Literal("document") }),
 ]);
 export type RuleScope = Static<typeof RuleScope>;
@@ -130,6 +140,7 @@ export type RuleState = Static<typeof RuleState>;
 
 export const Rule = object({
   id: RuleId,
+  profileIds: Type.Optional(Type.Array(Type.String(), { uniqueItems: true })),
   /** The source version the rule applies to. */
   versionId: Id,
   parameters: RuleParameters,
@@ -166,6 +177,19 @@ export const RulesResponse = object({
   versionId: Id,
   rules: Type.Array(Rule),
   failures: Type.Array(RuleBlockFailure),
+  /** Session-local presentation of existing glosses. Stored patches retain the complete explanation. */
+  glosses: Type.Optional(
+    Type.Array(
+      object({
+        patchId: Type.String(),
+        display: Type.Union([
+          Type.Literal("full"),
+          Type.Literal("compact"),
+          Type.Literal("hidden"),
+        ]),
+      }),
+    ),
+  ),
 });
 export type RulesResponse = Static<typeof RulesResponse>;
 
@@ -324,11 +348,21 @@ export function isRuleCandidate(block: LeafBlock, parameters: RuleParameters): b
   }
 }
 
+const passageSets = new WeakMap<RuleScope, ReadonlySet<string>>();
+
 /** Whether the indexed block lies in `scope`. */
 export function inRuleScope(indexed: IndexedBlock, scope: RuleScope): boolean {
   switch (scope.kind) {
     case "block":
       return indexed.block.id === scope.blockId;
+    case "passages": {
+      let ids = passageSets.get(scope);
+      if (!ids) {
+        ids = new Set(scope.blockIds);
+        passageSets.set(scope, ids);
+      }
+      return ids.has(indexed.block.id);
+    }
     case "chapter":
       return indexed.chapterId === scope.chapterId;
     case "document":

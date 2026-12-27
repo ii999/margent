@@ -230,7 +230,6 @@ it("Gemini replaces the available page tools in-session and rejects invented cli
   });
   expect(peer.audio).not.toHaveBeenCalled();
   expect(peer.deliver).toHaveBeenCalledWith({ type: "cut" });
-  live.dispose();
 });
 
 it("a correction supersedes an unfinished edit, and cancellation discards late results without blocking navigation", async () => {
@@ -245,6 +244,7 @@ it("a correction supersedes an unfinished edit, and cancellation discards late r
       events.push(event);
     },
     record: vi.fn(),
+    input: vi.fn(),
     closed: vi.fn(),
     log: vi.fn(),
     ask: (question) =>

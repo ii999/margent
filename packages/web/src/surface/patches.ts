@@ -1,6 +1,7 @@
 import {
   indexLeafBlocks,
   matchQuote,
+  type Anchor,
   type ComposedDocument,
   type IndexedBlock,
   type PatchLayer,
@@ -8,17 +9,22 @@ import {
   type Patch,
   type Verification,
 } from "@margent/document";
-import type { FlaggedPassage } from "@margent/protocol";
+import type { FlaggedPassage, OutlineChapter } from "@margent/protocol";
+import type { TraceHistory } from "../reader/trace-history.js";
 import type { Translator } from "../i18n/i18n.js";
 import { placeTopLayerPopover } from "../lib/compact.js";
 import { PROVISIONAL_PREFIX, type Insertion } from "../reader/operations.js";
 import { wrapProjection } from "./position.js";
 import { sourceFragment } from "./excerpt.js";
+import { decorateReading } from "./reading-evidence.js";
+import { button, label, margin } from "./patch-elements.js";
 import { viewElement } from "../reader/views/ReadingView.js";
 import { renderChapter, type RenderContext } from "./render.js";
 
 export interface PatchView {
   readonly source: SourceVersion;
+  readonly outline?: readonly OutlineChapter[];
+  readonly traceHistory?: TraceHistory;
   /** An earlier version, shown read-only without controls that change patches or start threads. */
   readonly readOnly?: boolean;
   /** Reserved length and, on commit, the saved block for each provisional insertion. */
@@ -28,7 +34,11 @@ export interface PatchView {
   readonly flagged?: readonly FlaggedPassage[];
   readonly t: Translator;
   readonly inspect: (patch: Patch) => void;
+  readonly startReading?: (reference: Anchor) => void;
+  readonly inspectRoute?: (id: string) => void;
+  readonly showStep?: (patch: Patch, point: number) => void;
   readonly toggle: (patch: Patch) => void;
+  readonly rate?: (patch: Patch, remembered: boolean) => void;
   readonly pin: (patch: Patch) => void;
   readonly threadHost: (id: string) => HTMLElement | undefined;
   readonly visibleThreads: ReadonlySet<string>;
@@ -378,7 +388,11 @@ export function decorateChapter(
       short.dataset["len"] = "0";
       short.dataset["author"] = "agent";
       short.dataset["patch"] = patch.id;
-      short.textContent = decoration.short;
+      if (patch.operation === "gloss" && patch.compact) {
+        short.classList.add("compact");
+        short.textContent = "·";
+        short.title = decoration.short;
+      } else short.textContent = decoration.short;
       short.setAttribute("aria-label", t("gloss.open", { term: decoration.term }));
       short.setAttribute("aria-haspopup", "dialog");
       const last = marks.at(-1);
@@ -529,6 +543,63 @@ export function decorateChapter(
       );
       control.dataset["author"] = patch.author;
       details.append(control);
+    }
+    if (patch.operation === "layout" && state.status === "arranged") {
+      for (const move of patch.moves) {
+        const heading = leaf(move.section.blockId);
+        const originId = sources.get(move.section.blockId)?.chapterId;
+        const original = view.outline?.find((c) => c.id === originId);
+        if (heading && original) {
+          const title =
+            original.title ||
+            t("reader.untitledChapter", { number: (view.outline?.indexOf(original) ?? 0) + 1 });
+          const hint = t("plan.origin", { title });
+          heading.dataset["sectionSource"] = hint;
+          heading.setAttribute("aria-description", hint);
+        }
+      }
+    }
+    if (patch.operation === "exercise" && state.status === "attached") {
+      const element = leaf("exercise:" + patch.id);
+      if (!element) continue;
+      element.classList.add("inserted-block", "reading-arrangement", "reading-exercise");
+      const header = label(t("patch.author.agent") + " · " + t("patch.exercise"));
+      header.className = "reading-arrangement-header inserted-block-actions";
+      header.dataset["len"] = "0";
+      element.prepend(header);
+      const controls = document.createElement("div");
+      controls.className = "inserted-block-actions";
+      controls.dataset["len"] = "0";
+      const answer = document.createElement("p");
+      answer.dataset["len"] = "0";
+      answer.textContent = patch.answer;
+      answer.hidden = true;
+      const show = button(t("study.answer"), () => {
+        answer.hidden = !answer.hidden;
+        show.textContent = t(answer.hidden ? "study.answer" : "study.hide");
+        show.setAttribute("aria-expanded", String(!answer.hidden));
+        rating.hidden = answer.hidden;
+      });
+      show.setAttribute("aria-expanded", "false");
+      const rating = document.createElement("span");
+      rating.hidden = true;
+      if (!view.readOnly)
+        rating.append(
+          button(t("study.again"), () => view.rate?.(patch, false)),
+          button(t("study.remembered"), () => view.rate?.(patch, true)),
+        );
+      if (patch.attempts > 0) controls.append(t("study.next", { date: t.date(patch.dueAt) }));
+      controls.append(
+        show,
+        rating,
+        button(t("patch.editDetails"), () => {
+          view.inspect(patch);
+        }),
+      );
+      element.append(answer, controls);
+    }
+    if ("points" in patch && (state.status === "arranged" || state.status === "attached")) {
+      decorateReading(patch, view, byId, leaf, (id) => leafText?.get(id) ?? sources.get(id)?.text);
     }
     if (patch.operation === "insertBlocks" && state.status === "attached") {
       const words = view.streaming.get(patch.id)?.targetWords;
@@ -694,24 +765,6 @@ function warningIcon(): SVGSVGElement {
   return svg;
 }
 
-function margin(element: HTMLElement): HTMLElement {
-  let wrapper = element.closest(".patch-row");
-  if (wrapper === null) {
-    wrapper = document.createElement("div");
-    wrapper.className = "patch-row";
-    const target = element.closest(".rewrite-block") ?? element;
-    target.replaceWith(wrapper);
-    wrapper.append(target);
-  }
-  let column = wrapper.querySelector<HTMLElement>(":scope > .patch-margin");
-  if (column === null) {
-    column = document.createElement("aside");
-    column.className = "patch-margin";
-    column.dataset["len"] = "0";
-    wrapper.append(column);
-  }
-  return column;
-}
 /** Keep the verified quote in the text projection. A quotation that completes a sentence
  * is part of the prose and must stay readable even with supporting citations folded. */
 function addCitations(
@@ -769,20 +822,6 @@ function addCitations(
   };
   display(controls?.snapshot().quotationsOpen ?? false);
   actions.append(toggle);
-}
-
-function button(text: string, action: (event: MouseEvent) => void): HTMLButtonElement {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.textContent = text;
-  element.dataset["len"] = "0";
-  element.addEventListener("click", action);
-  return element;
-}
-function label(text: string): HTMLElement {
-  const element = document.createElement("strong");
-  element.textContent = text;
-  return element;
 }
 
 /** The control a block shows for a preview of a standing rewrite rule. */

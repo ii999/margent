@@ -37,16 +37,25 @@ export const DEFAULT_TOKEN_BUDGET_TIER: TokenBudgetTier = "medium";
  */
 export const BudgetSettings = Type.Object({
   mode: BudgetMode,
+  proactive: Type.Optional(Type.Boolean()),
   lowBudget: Type.Object({
     /** The scan of imported untrusted sources for instructions aimed at the agent. */
     importScan: Type.Boolean(),
     /** The application of standing rewrite rules further ahead than the next screens. */
     rulesAhead: Type.Boolean(),
+    markers: Type.Optional(Type.Boolean()),
+    prepared: Type.Optional(Type.Boolean()),
   }),
   /** Fallback token ceiling tier configured under Advanced budget settings (default `"medium"`). */
   tokenBudget: Type.Optional(TokenBudgetTier),
 });
 export type BudgetSettings = Static<typeof BudgetSettings>;
+
+export function assistanceLevel(budget: BudgetSettings): "off" | "marker" | "prepared" {
+  if (budget.proactive === false) return "off";
+  if (budget.mode === "high" || budget.lowBudget.prepared) return "prepared";
+  return budget.lowBudget.markers === false ? "off" : "marker";
+}
 
 /** The kinds of action in agent output that the gate on untrusted content checks. */
 export const GatedKind = Type.Union([Type.Literal("link"), Type.Literal("image")]);

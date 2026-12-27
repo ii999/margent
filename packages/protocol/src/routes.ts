@@ -79,6 +79,8 @@ import {
   ScanRejection,
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
+import { LensInput, type ReadingLens } from "./lenses.js";
+import { ReadingRequest, type ReadingResult } from "./reading-task.js";
 import { ReadingSearchRequest, ReadingSearchResponse } from "./search.js";
 
 type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -132,6 +134,7 @@ const VersionChapterParams = Type.Object({
 });
 const ProfileEntryParams = Type.Object({ entryId: MemoryId });
 const HistoryRecordParams = Type.Object({ recordId: MemoryId });
+const LensParams = Type.Object({ lensId: Id });
 const RuleParams = Type.Object({ sourceId: Id, ruleId: RuleId });
 const RULES_PATH = "/api/sources/:sourceId/rules";
 const RULE_PATH = `${RULES_PATH}/:ruleId`;
@@ -139,6 +142,30 @@ const CONVERSATIONS_PATH = "/api/sources/:sourceId/conversations";
 const CONVERSATION_PATH = `${CONVERSATIONS_PATH}/:conversationId`;
 
 export const routes = {
+  listLenses: route<"GET", typeof NoParams, typeof NoBody, { lenses: ReadingLens[] }>(
+    "GET",
+    "/api/lenses",
+    NoParams,
+    NoBody,
+  ),
+  saveLens: route<"POST", typeof NoParams, typeof LensInput, ReadingLens>(
+    "POST",
+    "/api/lenses",
+    NoParams,
+    LensInput,
+  ),
+  deleteLens: route<"DELETE", typeof LensParams, typeof NoBody, null>(
+    "DELETE",
+    "/api/lenses/:lensId",
+    LensParams,
+    NoBody,
+  ),
+  readingTask: route<"POST", typeof SourceParams, typeof ReadingRequest, ReadingResult>(
+    "POST",
+    "/api/sources/:sourceId/reading",
+    SourceParams,
+    ReadingRequest,
+  ),
   searchReading: route<"POST", typeof NoParams, typeof ReadingSearchRequest, ReadingSearchResponse>(
     "POST",
     "/api/library/search",

@@ -20,7 +20,12 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import type { Block, Chapter } from "@margent/document";
-import type { ConversationOutcome, ConversationSeed, ServerMessage } from "@margent/protocol";
+import {
+  ruleCandidates,
+  type ConversationOutcome,
+  type ConversationSeed,
+  type ServerMessage,
+} from "@margent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createHandlers, type Parts } from "../api.js";
@@ -2950,5 +2955,217 @@ it("keeps previews aligned while a trailing unclosed fence is being corrected", 
   expect(result.message.body.slice(0, 2)).toMatchObject([
     previews[0]?.views?.[0]?.block,
     { type: "readingView", view: { title: "Next" } },
+  ]);
+});
+
+it("keeps explicit conversational structure changes on the same source units as the reading controls", async () => {
+  const responses: string[] = [];
+  const use = (tool: string, fields: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(tool, fields), { stopReason: "toolUse" });
+  const summarize = (blockId: string, quote: string) =>
+    use("set_detail", {
+      blockId: "heading",
+      scope: "section",
+      level: "summary",
+      points: [{ text: "Mercury is a liquid metal.", blockId, quote }],
+    });
+  agent.script([
+    summarize("present", "Mercury"),
+    (ctx) => {
+      responses.push(JSON.stringify(ctx.messages.at(-1)));
+      return summarize("definition", "liquid at room temperature");
+    },
+    use("reorder_sections", { scope: "chapter", blockIds: ["present", "heading"] }),
+    fauxAssistantMessage("I moved Applications first and summarized Substances."),
+  ]);
+  await start("Put Applications before the introduction and summarize the section on substances.");
+  await parts.conversations.settled();
+  expect(responses[0]).toContain("Use evidence in the target passage.");
+  const layer = await library.loadLayer(sourceId, versionId);
+  expect(layer.patches).toHaveLength(2);
+  expect(layer.patches.find((patch) => patch.operation === "detail")).toMatchObject({
+    scope: "section",
+    anchor: { blockId: "heading" },
+  });
+  expect(layer.patches.find((patch) => patch.operation === "reorder")).toMatchObject({
+    scope: "chapter",
+    anchor: { blockId: "present" },
+  });
+});
+
+it("keeps chapter actions and practice inside the fiction boundary", async () => {
+  await library.setFiction(sourceId, true);
+  const position = { chapterId: "earlier", blockId: "similar", offset: 0 };
+  const request = { versionId, position, readerLanguage: "en", transactionId: "fiction-scope" };
+  for (const intent of [
+    { kind: "detail", scope: "chapter", level: "summary", blockId: "heading" },
+    { kind: "assist", blockId: "spoiler", reason: "pause" },
+    { kind: "practice", chapterId: "later" },
+  ] as const) {
+    const reply = await parts.operations.read(sourceId, { ...request, intent }, parts.rules);
+    expect(reply).toMatchObject({ body: { kind: "failed", reason: "scope" } });
+  }
+  expect(agent.calls()).toBe(0);
+  const prompts: string[] = [];
+  agent.script([
+    (ctx) => {
+      prompts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage(
+        JSON.stringify({
+          points: [
+            {
+              text: "The author introduces technical terms.",
+              source: 2,
+            },
+          ],
+        }),
+      );
+    },
+  ]);
+  const answer = await parts.operations.read(
+    sourceId,
+    {
+      ...request,
+      intent: {
+        kind: "guide",
+        scope: "document",
+        chapterId: "earlier",
+        goal: "Explain the terms so far.",
+      },
+    },
+    parts.rules,
+  );
+  expect(answer).toMatchObject({ body: { kind: "applied" } });
+  expect(prompts[0]).not.toContain("room temperature");
+  expect(prompts[0]).not.toContain("Applications");
+  expect(prompts[0]).not.toContain("Mira leaves the city");
+});
+
+it("applies a lens only to the selected passages and refuses future chapters before calling the model", async () => {
+  const lens = await library.saveLens({
+    name: "Glossary",
+    goal: "Follow the terms.",
+    profileIds: [],
+    rules: [{ parameters: { kind: "alongside", mode: "paraphrase" }, wording: "Use plain words." }],
+  });
+  const chapterIds = ["earlier", "later"];
+  const request = {
+    versionId,
+    readerLanguage: "en",
+    position: { chapterId: "current", blockId: "present", offset: 0 },
+  };
+  const intent = {
+    kind: "guide",
+    scope: "chapters",
+    chapterIds,
+    lensId: lens.id,
+    goal: lens.goal,
+  } as const;
+  await library.setFiction(sourceId, true);
+  for (const action of [
+    intent,
+    { kind: "overview", chapterIds },
+    { kind: "argument", scope: "chapters", chapterIds },
+  ] as const) {
+    expect(
+      await parts.operations.read(
+        sourceId,
+        { ...request, intent: action, transactionId: "future-" + action.kind },
+        parts.rules,
+      ),
+    ).toMatchObject({ body: { kind: "failed", reason: "scope" } });
+  }
+  expect(agent.calls()).toBe(0);
+  await library.setFiction(sourceId, false);
+  const prompts: string[] = [];
+  agent.script([
+    (ctx) => {
+      prompts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage(
+        JSON.stringify({ points: [{ source: 2, text: "Mercurial is a related adjective." }] }),
+      );
+    },
+    fauxAssistantMessage(
+      JSON.stringify({ texts: [{ number: 1, text: "Mercurial is a related adjective." }] }),
+    ),
+  ]);
+  const answer = await parts.operations.read(
+    sourceId,
+    { ...request, intent, transactionId: "chosen" },
+    parts.rules,
+  );
+  expect(answer).toMatchObject({ body: { kind: "applied" } });
+  expect(prompts[0]).toContain("Mira leaves the city");
+  expect(prompts[0]).toContain("Mercurial is a related adjective");
+  expect(prompts[0]).not.toContain("thermometers");
+  const [rule] = (await library.ruleSet(sourceId)).rules;
+  if (!rule) throw Error("Missing lens rule.");
+  const source = await library.source(sourceId, versionId);
+  expect(ruleCandidates(source, rule.parameters, rule.scope)).toEqual([
+    "similar",
+    "definition",
+    "spoiler",
+  ]);
+});
+
+it("rejects a late overview after a reader revises an order in place", async () => {
+  const patch = {
+    id: "order",
+    kind: "arrangement",
+    operation: "layout",
+    author: "reader",
+    anchor: { blockId: "heading", quote: "Substances" },
+    trigger: { kind: "readerAction" },
+    createdAt: 10,
+    pinned: false,
+    enabled: true,
+    moves: [],
+    groups: [],
+    orders: [],
+  } as const;
+  const commit = parts.documents.commit.bind(parts.documents);
+  const initial = await commit(sourceId, {
+    versionId,
+    transactionId: "arrange",
+    transaction: { operations: [{ type: "add", patch }] },
+  });
+  expect(initial.status).toBe(200);
+  vi.spyOn(parts.documents, "commit").mockImplementationOnce(async (...args) => {
+    const updated = {
+      ...patch,
+      orders: [
+        {
+          scope: "chapter" as const,
+          anchor: { blockId: "present", quote: "Mercury was once used in thermometers." },
+          following: [patch.anchor],
+        },
+      ],
+    };
+    const changed = await commit(sourceId, {
+      versionId,
+      transactionId: "edit-order",
+      transaction: { operations: [{ type: "replace", expected: patch, patch: updated }] },
+    });
+    expect(changed.status).toBe(200);
+    return commit(...args);
+  });
+  const text = "Mercury was used in thermometers.";
+  agent.script([
+    fauxAssistantMessage(JSON.stringify({ points: [{ source: 4, text }] })),
+    fauxAssistantMessage(JSON.stringify({ texts: [{ number: 1, text }] })),
+  ]);
+  const reply = await parts.operations.read(
+    sourceId,
+    {
+      versionId,
+      transactionId: "late",
+      readerLanguage: "en",
+      intent: { kind: "overview", chapterIds: ["earlier", "current"] },
+    },
+    parts.rules,
+  );
+  expect(reply).toMatchObject({ body: { kind: "failed", reason: "conflict" } });
+  expect((await library.loadLayer(sourceId, versionId)).patches.map((p) => p.id)).toEqual([
+    "order",
   ]);
 });

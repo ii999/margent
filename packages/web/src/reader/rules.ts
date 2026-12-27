@@ -68,12 +68,15 @@ export function ruleName(t: Translator, parameters: RuleParameters): string {
           ),
         ),
       });
-    case "alongside":
-      return parameters.mode === "paraphrase"
-        ? t("rules.name.paraphrase")
-        : t("rules.name.translation", {
-            language: languageDisplayName(parameters.language, t.language),
-          });
+    case "alongside": {
+      const name =
+        parameters.mode === "paraphrase"
+          ? t("rules.name.paraphrase")
+          : t("rules.name.translation", {
+              language: languageDisplayName(parameters.language, t.language),
+            });
+      return parameters.adaptive ? `${name} · ${t("rules.adapted")}` : name;
+    }
   }
 }
 
@@ -194,6 +197,26 @@ export interface RuleFailure {
   readonly retrying: boolean;
 }
 
+type GlossDisplay = "full" | "compact" | "hidden";
+
+/** Apply familiarity only to the displayed copy so the full explanation can always be recovered. */
+export function projectGlosses(
+  layer: PatchLayer,
+  displays: ReadonlyMap<string, GlossDisplay>,
+): PatchLayer {
+  const patches = layer.patches.map((patch): Patch => {
+    if (patch.operation !== "gloss" || !patch.enabled) return patch;
+    const display = patch.pinned ? "full" : displays.get(patch.id);
+    if (!display || display === (patch.compact ? "compact" : "full")) return patch;
+    if (display === "hidden") return { ...patch, enabled: false };
+    if (display === "compact") return { ...patch, compact: true };
+    const shown = { ...patch };
+    delete shown.compact;
+    return shown;
+  });
+  return patches.some((patch, index) => patch !== layer.patches[index]) ? { patches } : layer;
+}
+
 export class RuleSession {
   readonly #sourceId: string;
   readonly #listeners = new Set<() => void>();
@@ -209,6 +232,7 @@ export class RuleSession {
   /** The version whose views the window reported last, whose readiness it shows. */
   #viewed: string | undefined;
   rules: readonly Rule[] | undefined;
+  glosses: ReadonlyMap<string, GlossDisplay> = new Map();
   loadFailed = false;
   readiness: { readonly ready: number; readonly total: number } | undefined;
 
@@ -232,6 +256,10 @@ export class RuleSession {
       const response = await call("listRules", { sourceId: this.#sourceId }, null);
       if (load !== this.#loads) return;
       this.rules = response?.rules ?? [];
+      if (response?.glosses || this.glosses.size)
+        this.glosses = new Map(
+          response?.glosses?.map(({ patchId, display }) => [patchId, display]),
+        );
       this.loadFailed = false;
       const ids = new Set(this.rules.map((rule) => rule.id));
       for (const map of [this.#applying, this.#results, this.#awaited])

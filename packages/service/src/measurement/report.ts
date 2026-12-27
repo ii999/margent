@@ -270,9 +270,11 @@ export function usageSummary(
   const total = zero();
   const byOperation = new Map<string, ReturnType<typeof zero>>();
   const bySource = new Map<string, ReturnType<typeof zero>>();
+  let incompleteVoice = false;
   for (const record of records) {
     if (period.from !== null && record.time < period.from) continue;
     if (period.to !== null && record.time >= period.to) continue;
+    if (record.voice?.incomplete) incompleteVoice = true;
     for (const totals of [
       total,
       entry(byOperation, record.operation, zero),
@@ -296,6 +298,7 @@ export function usageSummary(
   return {
     period,
     total: formatTotals(total),
+    ...(incompleteVoice && { incompleteVoice: true }),
     byOperation: [...byOperation]
       .map(([operation, totals]) => ({ operation, ...formatTotals(totals) }))
       .sort((a, b) => order(a, b) || a.operation.localeCompare(b.operation)),

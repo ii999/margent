@@ -15,13 +15,15 @@ import {
 } from "@margent/document";
 import { Type, type Static } from "typebox";
 import { CODE_LANGUAGES, CodeLanguageSchema, isRuleCandidate, type CodeLanguage } from "./rules.js";
-import { Id, SourceSummary } from "./library.js";
+import { AssetName, Id, SourceSummary } from "./library.js";
 
 /** A heading of a chapter, for the table of contents. */
 export const OutlineHeading = Type.Object({
   blockId: Type.String(),
   level: Type.Unsafe<HeadingLevel>(Type.Integer({ minimum: 1, maximum: 6 })),
   text: Type.String(),
+  /** A nested heading belongs to its container and cannot move separately. */
+  nested: Type.Optional(Type.Literal(true)),
 });
 export type OutlineHeading = Static<typeof OutlineHeading>;
 
@@ -31,6 +33,11 @@ export const OutlineChapter = Type.Object({
   /** For a Markdown file set, the file's POSIX path relative to the content root. */
   path: Type.Optional(Type.String()),
   headings: Type.Array(OutlineHeading),
+  firstTextBlockId: Type.Optional(Type.String()),
+  imageStart: Type.Optional(Type.Object({ blockId: Type.String(), asset: AssetName })),
+  /** A reader-defined label on the projected outline. */
+  group: Type.Optional(Type.String()),
+  showAllHeadings: Type.Optional(Type.Boolean()),
   /** Navigation and size estimates for chapters whose body the client has not requested. */
   blockIds: Type.Array(Type.String()),
   characters: Type.Integer({ minimum: 0 }),
@@ -44,6 +51,8 @@ export type OutlineChapter = Static<typeof OutlineChapter>;
 export function outlineOf(chapter: Chapter): OutlineChapter {
   const headings: OutlineHeading[] = [];
   const blockIds: string[] = [];
+  let firstTextBlockId: string | undefined;
+  let imageStart: OutlineChapter["imageStart"];
   let characters = 0;
   let substitution = false;
   let gloss = false;
@@ -55,10 +64,18 @@ export function outlineOf(chapter: Chapter): OutlineChapter {
         visit(childBlocks(block), inNote || block.type === "footnote");
         continue;
       }
+      if (!imageStart && block.type === "figure" && block.asset)
+        imageStart = { blockId: block.id, asset: block.asset };
       const text = blockText(block);
       characters += text.length;
+      if (firstTextBlockId === undefined && text.trim()) firstTextBlockId = block.id;
       if (!inNote && block.type === "heading")
-        headings.push({ blockId: block.id, level: block.level, text });
+        headings.push({
+          blockId: block.id,
+          level: block.level,
+          text,
+          ...(blocks !== chapter.blocks && { nested: true as const }),
+        });
       substitution ||= isRuleCandidate(block, { kind: "substitution" });
       gloss ||= isRuleCandidate(block, { kind: "gloss", subjects: ["terms"] });
       if (block.type === "codeListing")
@@ -73,6 +90,8 @@ export function outlineOf(chapter: Chapter): OutlineChapter {
     title: chapter.title,
     ...(chapter.path === undefined ? {} : { path: chapter.path }),
     headings,
+    ...(firstTextBlockId && { firstTextBlockId }),
+    ...(!firstTextBlockId && imageStart && { imageStart }),
     blockIds,
     characters,
     substitution,
@@ -81,11 +100,23 @@ export function outlineOf(chapter: Chapter): OutlineChapter {
   };
 }
 
+/** If this addition is still visible, resume there before falling back to the source. */
+export const ArrangementPosition = Type.Object(
+  {
+    patchId: Type.String({ minLength: 1 }),
+    point: Type.Integer({ minimum: 0 }),
+    offset: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+export type ArrangementPosition = Static<typeof ArrangementPosition>;
+
 /** A location in the source text of a leaf block. */
 export const SourcePosition = Type.Object({
   chapterId: Type.String({ minLength: 1 }),
   blockId: Type.String({ minLength: 1 }),
   offset: Type.Integer({ minimum: 0 }),
+  arrangement: Type.Optional(ArrangementPosition),
 });
 export type SourcePosition = Static<typeof SourcePosition>;
 

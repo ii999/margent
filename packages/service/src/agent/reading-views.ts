@@ -3,6 +3,7 @@ import {
   plotFunction,
   validParameters,
   type Activity,
+  type DiagramView,
   type Panel,
   type StudyReference,
   type Block,
@@ -100,6 +101,7 @@ function studyReferences(text: string, evidence: AnswerEvidence): StudyReference
 }
 
 function hasQuotation(view: ReadingView): boolean {
+  if (view.type === "diagram") return view.nodes.some((node) => node.source !== undefined);
   if (view.type === "compare") return true;
   if (view.type === "quiz") return Boolean(view.references?.some((ref) => ref.quote));
   return (
@@ -160,6 +162,23 @@ function resolveActivity(
       return "source";
     if (listing.code.length > remaining) return "size";
     return { ...common, blockId: listing.id, code: listing.code };
+  }
+  if (spec.type === "diagram") {
+    const ids = new Set(spec.nodes.map(({ id }) => id));
+    if (
+      ids.size !== spec.nodes.length ||
+      spec.edges.some(({ from, to }) => !ids.has(from) || !ids.has(to))
+    )
+      return "format";
+    const nodes: DiagramView["nodes"][number][] = [];
+    for (const { id, label, note, blockId, quote } of spec.nodes) {
+      const source = blockId && sourceExcerpt(evidence, blockId, quote);
+      if ((quote || blockId) && !source) return "source";
+      if (source) remaining -= Buffer.byteLength(source.text);
+      if (remaining < 0) return "size";
+      nodes.push({ id, label, ...(note && { note }), ...(source && { source }) });
+    }
+    return { type: "diagram", title: spec.title, nodes, edges: spec.edges };
   }
   if (spec.type === "checklist") return spec;
   if (spec.type === "quiz") {

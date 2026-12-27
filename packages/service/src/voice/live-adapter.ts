@@ -20,7 +20,7 @@ export interface LivePeer {
   invoke(call: Invocation, action: LiveAction): void;
   failure(reason: VoiceFailure): void;
   reconnect(): void;
-  ended(): void;
+  ended(confirmed: boolean): void;
   record(usage: CallUsage): void;
 }
 
@@ -35,7 +35,7 @@ export interface LiveAdapter {
   result(call: Invocation, outcome: ToolOutcome): void;
   /** Return a closing message if the server reports final usage before releasing the socket. */
   finalEvent?(): object;
-  dispose(): void;
+  dispose?(): void;
 }
 
 export function liveInstructions(language: string) {

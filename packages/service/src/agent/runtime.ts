@@ -43,7 +43,7 @@ export interface CompletionRequest {
    * the model spends reasoning tokens inside the same output limit.
    */
   readonly maxAnswerTokens: number;
-  /** Requested reasoning depth (`medium` by default; `high`/`xhigh` for complex tasks). */
+  /** Requested reasoning depth, clamped to a level supported by the reader’s chosen model. */
   readonly reasoning: ReasoningLevel;
   /** Identifies calls that share `systemPrompt`, for providers that cache by session. */
   readonly cacheKey: string;

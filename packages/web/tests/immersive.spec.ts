@@ -81,8 +81,8 @@ test("the canvas starts clear, keeps its place on tap and requests no microphone
   await expect(toolbar).toBeVisible();
   await expect(foot).toBeVisible();
   expect(await intro.boundingBox()).toEqual(initial);
-  await page.getByRole("button", { name: "Live voice", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Live voice" });
+  await page.getByRole("button", { name: "Live voice (Beta)", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Live voice (Beta)" });
   await expect(dialog).toContainText("OpenAI API key");
   await expect(dialog.getByRole("button", { name: "Start voice" })).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -335,5 +335,7 @@ test("a native desktop can reveal reading tools and switch layouts without a sec
   await page.locator(".page-edge.right-0").click();
   await expect(root).toHaveAttribute("data-reading-tools", "false");
   await page.evaluate(() => window.margent?.dispatchAction({ type: "toggleVoice" }));
-  await expect(page.getByRole("dialog", { name: "Live voice" })).toContainText("OpenAI API key");
+  await expect(page.getByRole("dialog", { name: "Live voice (Beta)" })).toContainText(
+    "OpenAI API key",
+  );
 });

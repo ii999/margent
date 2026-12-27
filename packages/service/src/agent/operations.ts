@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import {
   blockText,
   createAnchor,
+  guideProfile,
   indexLeafBlocks,
   resolveAnchor,
   type Anchor,
@@ -28,6 +29,7 @@ import {
   type LandingForm,
   type OperationOutcome,
   type OperationRequest,
+  type ReadingRequest,
   type PreviewView,
   type SharedMessage,
 } from "@margent/protocol";
@@ -62,6 +64,8 @@ import {
   type ReasoningLevel,
 } from "./policy.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
+import type { Rules } from "../rules/rules.js";
+import { runReadingTask } from "./reading-task.js";
 import { startMeasurement } from "../measurement/measurement.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
@@ -129,6 +133,7 @@ export interface OperationsOptions {
 
 export class Operations {
   readonly #options: OperationsOptions;
+  readonly #reading = new Map<AbortController, { id: string; proactive: boolean }>();
   readonly #running = new Map<string, RunningOperation>();
   readonly #popovers = new Map<string, KeptPopover>();
   /** The recent outcomes of ended operations, other than popovers, in the order they ended. */
@@ -170,6 +175,7 @@ export class Operations {
    * outcomes of its ended operations.
    */
   #forget(sourceId: string): void {
+    for (const [controller, { id }] of this.#reading) if (id === sourceId) controller.abort();
     for (const [operationId, ended] of this.#ended) {
       if (ended.sourceId === sourceId) this.#ended.delete(operationId);
     }
@@ -180,6 +186,32 @@ export class Operations {
       if (popover.sourceId === sourceId) this.#popovers.delete(operationId);
     }
     this.#cleanupAfterLanding.delete(sourceId);
+  }
+
+  read(
+    sourceId: string,
+    request: ReadingRequest,
+    rules: Rules,
+    signal?: AbortSignal,
+  ): Promise<HandlerResult<"readingTask">> {
+    const controller = new AbortController();
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+    this.#reading.set(controller, { id: sourceId, proactive: request.intent.kind === "assist" });
+    const run = runReadingTask(this.#options, sourceId, request, rules, combined)
+      .catch((error: unknown): HandlerResult<"readingTask"> => {
+        if (combined.aborted) return { status: 200, body: { kind: "failed", reason: "cancelled" } };
+        throw error;
+      })
+      .finally(() => this.#reading.delete(controller));
+    this.#track(
+      run.then(
+        () => undefined,
+        (error: unknown) => {
+          this.#options.log("Reading task failed: " + describeError(error));
+        },
+      ),
+    );
+    return run;
   }
 
   async start(
@@ -282,6 +314,7 @@ export class Operations {
         sourceId,
         versionId: current.versionId,
         chapterId: leaf.chapterId,
+        profileIds: guideProfile(current.layer, leaves, leaf.chapterId, source, target.id),
         leaves,
         ...(term === undefined ? {} : { term }),
         ...(summary.fiction ? { visible } : {}),
@@ -578,8 +611,13 @@ export class Operations {
     void work.finally(() => this.#settled.delete(work));
   }
 
+  cancelSuggestions(): void {
+    for (const [controller, { proactive }] of this.#reading) if (proactive) controller.abort();
+  }
+
   /** Cancels every running operation, when the service shuts down. */
   cancelAll(): void {
+    for (const controller of this.#reading.keys()) controller.abort();
     for (const operation of this.#running.values()) operation.controller.abort();
   }
 

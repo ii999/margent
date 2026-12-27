@@ -10,13 +10,29 @@ On iOS and Android, Margent automatically saves books you open and the five most
 
 On the computer, open **Settings › Models & Credentials** and sign in to a subscription or add an API key. Choose a provider and model together. The picker distinguishes ChatGPT from OpenAI Codex even when both offer the same model. Review any usage warning before connecting a provider. See [macOS sign-in](apps/macos/README.md#subscription-sign-in) and [Windows accounts](docs/windows-development.md#models-and-accounts) for details.
 
-To use [live voice](docs/interaction-patterns.md#voice-interaction), set up an OpenAI or Google API key with voice access and select a reading model in **Model Providers** on the computer. In **Settings**, choose **GPT-Live 1.2** or **Gemini Live 1** and decide whether to hear replies. Open a book and choose **Live voice**. After the first microphone authorization, this action starts a call with your saved preferences. You can keep talking while the reading agent searches, explains or annotates the book. The selected provider processes the audio. Model charges may apply even during silence.
+[Live voice](docs/interaction-patterns.md#voice-interaction) is in beta and may cost more than you expect. To use it, set up an OpenAI or Google API key with voice access and select a reading model in **Model Providers** on the computer. In **Settings**, choose **GPT-Live 1.2** or **Gemini Live 1** and decide whether to hear replies. Open a book and choose **Live voice (Beta)**. After the first microphone authorization, this action starts a call with your saved preferences. You can keep talking while the reading agent searches, explains or annotates the book. The selected provider processes the audio. The provider can charge for connected time even during silence, and the reading agent's model use can add to the bill. End the call when you finish.
+
+Voice ends after two minutes of inactivity. Every 15 minutes or each time the estimated cost increases by US$1, a brief reminder shows the elapsed time and cost. The call continues unless you choose **End voice**. A provider can report charges after a call ends, so the estimate can differ from the bill.
 
 ## Interactive reading
 
 Select a passage and choose **Explain**, **Background** or **Example**. The agent reads the selection in context and adds a note directly below it. A sentence may be enough. When it helps to compare values, vary an input or trace a process, the note can include an [interactive view](docs/interaction-patterns.md#6-static-content-made-interactive). The reader can switch off the note or undo it. **Ask** is available for a separate discussion.
 
+Choose **Trace concept** on a term to follow the author’s usage in the original chapter order. Each point links to the passage that supports it. Earlier questions about that term open their existing conversations. Choose **Analyze argument** on a passage, chapter or section to follow the reasoning, including objections and limits. The numbers beside each step lead to the steps it draws on.
+
 Choose **Explore chart** below a table with numeric columns to inspect it locally. Click a value to check its source. For a rewritten code listing, choose **Original** to see the changes line by line.
+
+Open **Folio › Reading plan** to work with the current chapter, a set of chapters or the whole book. Under **Choose chapters**, set the first and last chapters, check individual titles or pick a named group. Search can select or clear matching titles while keeping other choices. Choose **Selected only** to check the list. **Summarize** adds a cited overview and leaves the text open. **Analyze argument** connects the reasoning across the selection. **Practice what I’ve read** makes questions from selected passages up to your current position.
+
+For a reading route, enter a goal and select **Organize reading**. The optional **Reading time** field sets a budget in minutes. **Reading route** explains why to read each passage and shows any prerequisites. Choose **Read excerpt** for the selected text or **Read in book** to follow the route in the original. The guide keeps its citations even if only some passages fit the budget. Reopen the route in this tab to resume at the last passage you visited. **Edit goal** restores the wording, scope, time and saved lens for another run. **Close guide** removes the guide, its highlights and its proposed order from the page.
+
+Drag chapters and sections by their handles, or use the arrows. A section moves with its subsections. Choose **Move to chapter** to place it in another chapter, then drag it into position there. Chapter summaries, argument analysis and guides follow the displayed contents. Citations still lead to the original passages. **Group chapters** places selected chapters together under a name. **Save order** keeps a copy of the arrangement for later use. **Restore reading order** returns to the original chapter and section order while keeping saved copies and levels of detail.
+
+For a single passage, hover or tap beside the text, or use the selection toolbar. Choose **Summary**, **Original** or **Expanded**. Margent saves generated levels for reuse. The refresh button regenerates just the active summary or expansion. **Save as lens** keeps the goal with chosen rules and profile entries for another book. You can review the included instructions before applying the lens.
+
+Choose **Study selection** to check your own restatement or make practice questions. **Folio › Study** lists the review schedule. **Folio › Patches › Export notes** saves or copies Markdown with your notes, highlights and pinned answers. You can include unpinned rewrites separately.
+
+In **Settings**, turn off **Offer reading help** to prevent automatic suggestions. When it is on, pausing, rereading, skipping ahead or leaving text selected can send a passage and relevant context to your chosen provider. High budget prepares an explanation. Low budget offers a marker by default. Provider charges can apply to these calls and to each part of a long reading request.
 
 ## Repository contents
 

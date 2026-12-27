@@ -59,7 +59,7 @@ The documents are listed in a suggested reading order.
 | Patch | One recorded change made by the agent or the reader. A patch is a transform, annotation, or arrangement patch. |
 | Transform patch | A patch that replaces the displayed version of a block with a derived one, such as a rewrite. |
 | Annotation patch | A patch that adds content alongside a block, such as a highlight or a margin note. |
-| Arrangement patch | A patch that collapses a section or reorders sections. |
+| Arrangement patch | A change to the displayed order of chapters or sections, the level of detail of a passage, or the guide at the start of a chapter or book. |
 | Patch layer | The set of patches applied to a source. The displayed content is the source plus its patch layer. |
 | Anchor | The location a patch or a reading position refers to, expressed as a block ID and a quoted fragment of text from the source or from a transform patch. |
 | Pin | The reader's instruction to keep an agent result. A pinned result is not recomputed or evicted. |

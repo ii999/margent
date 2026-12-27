@@ -1,5 +1,6 @@
 import {
   AlertTriangleIcon,
+  BookOpenIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   CommandIcon,
@@ -317,6 +318,16 @@ export function ReaderChrome({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-52">
+                  {!readOnly && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        onOpenFolio("plan");
+                      }}
+                    >
+                      <BookOpenIcon />
+                      {t("reading.title")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onSelect={onVoice}>
                     <MicIcon />
                     {voiceLabel}
@@ -551,6 +562,21 @@ export function ReaderChrome({
               )}
             </Button>
 
+            {!readOnly && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 text-ink"
+                aria-label={t("reading.title")}
+                title={t("reading.title")}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onOpenFolio("plan");
+                }}
+              >
+                <BookOpenIcon aria-hidden="true" />
+              </Button>
+            )}
             {!readOnly && (
               <Button
                 variant="ghost"

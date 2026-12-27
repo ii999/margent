@@ -56,8 +56,11 @@ export function IndexPopover({
   const activeButtonRef = useRef<HTMLButtonElement>(null);
 
   const untitledTitle = useCallback(
-    (index: number) => t("reader.untitledChapter", { number: index + 1 }),
-    [t],
+    (index: number) =>
+      chapters[index]?.imageStart
+        ? t("reading.illustration")
+        : t("reader.untitledChapter", { number: index + 1 }),
+    [chapters, t],
   );
 
   const fullTree = useMemo(
@@ -144,6 +147,12 @@ export function IndexPopover({
 
     return (
       <li key={entry.chapter.id}>
+        {entry.chapter.group &&
+          (isFiltering || chapters[entry.index - 1]?.group !== entry.chapter.group) && (
+            <div className="mx-2 mt-3 mb-1 text-xs font-semibold text-ink2 [overflow-wrap:anywhere]">
+              {entry.chapter.group}
+            </div>
+          )}
         <button
           ref={isCurrent ? activeButtonRef : undefined}
           type="button"

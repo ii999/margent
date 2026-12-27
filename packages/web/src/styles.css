@@ -1145,6 +1145,17 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
+.voice-reminder {
+  position: absolute;
+  right: 44px;
+  bottom: 6px;
+  max-width: calc(100% - 56px);
+  pointer-events: auto;
+  --lg-corner-shape: round;
+}
+.paper-canvas[data-tools="visible"]:not([data-native-pagination]):has(.page-foot) .voice-reminder {
+  bottom: 60px;
+}
 .voice-startup {
   position: absolute;
   inset: 0;
@@ -2281,9 +2292,15 @@ body {
   margin: 0;
 }
 .page-link-preview .location-preview > strong {
+  flex: none;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.page-link-preview .location-preview > :last-child {
+  flex: none;
 }
 .page-link-preview .location-preview > :is(.patch-content, .passage-excerpt) {
   overflow: auto;
@@ -2702,6 +2719,14 @@ body {
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
+}
+.doc button.gloss-short.compact {
+  margin: 0;
+  padding: 0 0.15em;
+  font-size: 1em;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: 0.2em;
 }
 .doc button.gloss-short:hover {
   background: var(--agent-tint);
@@ -3247,6 +3272,12 @@ body {
   --lg-glass: color-mix(in srgb, var(--surface) 96%, transparent);
   background-color: color-mix(in srgb, var(--surface) 91%, transparent);
 }
+/* Keep the compact cost label readable where the capsule overlaps lines of text. */
+.paper-canvas[data-tools] .voice-reminder.lg-glass {
+  --menu-bg: color-mix(in srgb, var(--surface) 96%, transparent);
+  background-color: var(--menu-bg);
+  background-image: var(--lg-rim, none), var(--glass-inner-glow);
+}
 /* The Apple shells draw their own bars, so what floats over the page here is a panel that shares the
  * translucency of the native popovers and sheets. */
 :root:is([data-mac-chrome], [data-ios-chrome]:not([data-android-client])) {
@@ -3277,6 +3308,12 @@ body {
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .paper-canvas[data-tools] .voice-reminder.lg-glass {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   :root:is([data-mac-chrome], [data-ios-chrome]:not([data-android-client])) {
     & .lg-glass:is(.margent-glass-pill, .margent-glass-surface) {
       background: var(--surface);

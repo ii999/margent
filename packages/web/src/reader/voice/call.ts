@@ -43,6 +43,8 @@ export interface VoiceState {
   route?: AudioRoute;
   activity?: VoiceActivity | undefined;
   error?: Failure;
+  usage?: { seconds: number; cost: number };
+  reminder?: Extract<VoiceEvent, { type: "reminder" }>;
   notice?:
     | Extract<VoiceEvent, { type: "notice" }>["reason"]
     | "pageMoved"
@@ -301,6 +303,13 @@ export class VoiceCall {
     this.#send({ type: "cancelWork" });
   }
 
+  #watchService() {
+    window.clearTimeout(this.#timeout);
+    this.#timeout = window.setTimeout(() => {
+      this.#fail("connection");
+    }, 20_000);
+  }
+
   #fail(error: Failure) {
     if (this.#release.signal.aborted) return;
     this.close();
@@ -362,9 +371,19 @@ export class VoiceCall {
       return;
     }
     if (event.type === "ready") {
-      window.clearTimeout(this.#timeout);
+      this.#watchService();
       this.#ready = true;
       this.#set({ phase: "listening" });
+      return;
+    }
+    if (event.type === "heartbeat") {
+      this.#watchService();
+      this.#send({ type: "heartbeat", token: event.token });
+      this.#set({ usage: { seconds: event.seconds, cost: event.cost } });
+      return;
+    }
+    if (event.type === "reminder") {
+      this.#set({ reminder: event, usage: event });
       return;
     }
     if (event.type === "resuming") {

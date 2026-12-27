@@ -7,12 +7,14 @@
 import type { Patch, SourceVersion } from "@margent/document";
 import type {
   Action,
+  ArrangementPosition,
   ConversationRecord,
   HistoryRecord,
   InputKind,
   MeasurementEvent,
   PatchOperation,
   ProfileRecord,
+  LensRecord,
   SourceOrigin,
   StartedKind,
   TrustLevel,
@@ -198,6 +200,8 @@ export type UsageRecord = Stamped & {
   readonly reasoning?: number;
   /** The cost in US dollars, from the model catalog's prices. */
   readonly cost: number;
+  /** Each snapshot replaces the previous total for this voice call. */
+  readonly voice?: { readonly id: string; readonly incomplete: boolean };
 };
 
 /**
@@ -261,6 +265,7 @@ export interface StoredPosition {
   readonly prefix?: string;
   readonly suffix?: string;
   readonly edge: "start" | "end";
+  readonly arrangement?: ArrangementPosition;
   /** Milliseconds since the Unix epoch. */
   readonly updatedAt: number;
 }
@@ -278,6 +283,8 @@ interface ReadLogOptions<Record> {
 }
 
 export interface LibraryStorage {
+  readLensRecords(): Promise<readonly StampedLensRecord[]>;
+  writeLensRecord(record: StampedLensRecord): Promise<void>;
   readProfileRecords(): Promise<readonly StampedProfileRecord[]>;
   writeProfileRecords(records: readonly StampedProfileRecord[], erases?: boolean): Promise<void>;
   /**
@@ -409,6 +416,7 @@ export interface LibraryStorage {
   deleteFetched(sourceId: string, name: string): Promise<void>;
 }
 export type StampedConversationRecord = ConversationRecord & Stamped;
+export type StampedLensRecord = LensRecord & Stamped;
 export type StampedProfileRecord = ProfileRecord & Stamped;
 export type StampedHistoryRecord = HistoryRecord & Stamped;
 

@@ -4,6 +4,7 @@
 
 import {
   DEFAULT_TOKEN_BUDGET_TIER,
+  assistanceLevel,
   type AgentStatus,
   type ModelChoice,
   type TokenBudgetTier,
@@ -53,6 +54,10 @@ export class AgentSettings {
   /** Current fallback token budget tier (`"medium"` by default). */
   tokenBudget(): TokenBudgetTier {
     return this.#installation.settings.budget.tokenBudget ?? DEFAULT_TOKEN_BUDGET_TIER;
+  }
+
+  assistance() {
+    return assistanceLevel(this.#installation.settings.budget);
   }
 
   status(): AgentStatus {

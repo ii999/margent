@@ -606,7 +606,14 @@ internal sealed class ReaderHost
         {
             SuggestedFileName = Path.GetFileName(StringProperty(message, "name") ?? "Margent report.json"),
         };
-        picker.FileTypeChoices.Add("JSON", [".json"]);
+        if (picker.SuggestedFileName.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        {
+            picker.FileTypeChoices.Add("Markdown", [".md"]);
+        }
+        else
+        {
+            picker.FileTypeChoices.Add("JSON", [".json"]);
+        }
         var result = await picker.PickSaveFileAsync();
         if (result is null)
         {

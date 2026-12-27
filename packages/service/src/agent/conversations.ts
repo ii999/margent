@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   indexLeafBlocks,
+  guideProfile,
   resolveAnchor,
   type Anchor,
   type Block,
@@ -122,6 +123,7 @@ interface Prepared {
 /** A voice session owns cancellation of its own turn and receives the committed answer. */
 export interface SpokenTurn {
   readonly controller: AbortController;
+  readonly onUsage: (cost: number) => void;
   readonly onTool: (name: string) => void;
   readonly finish: (conversationId: string, outcome: ConversationOutcome) => void;
 }
@@ -735,6 +737,13 @@ export class Conversations {
       ...(positionBlockId === undefined ? {} : { positionBlockId }),
       ...(request.readerLanguage === undefined ? {} : { readerLanguage: request.readerLanguage }),
       memoryLocation: {
+        profileIds: guideProfile(
+          current.layer,
+          leaves,
+          chapterId,
+          source,
+          anchor?.blockId ?? positionBlockId,
+        ),
         sourceId,
         versionId: source.id,
         leaves,
@@ -1132,6 +1141,7 @@ export class Conversations {
         anchorId: prepared.anchor?.blockId,
         complete: (request) => live.session.complete(request),
         recordUsage: (usage) => {
+          turn.spoken?.onUsage(usage.cost);
           this.#recordUsage(sourceId, "conversation", usage);
         },
         log: this.#options.log,
@@ -1308,13 +1318,13 @@ export class Conversations {
           throw new Error("The source version changed. Reopen the conversation to continue.");
         return current.layer;
       },
-      commit: async (patch) => {
+      commit: async (transaction) => {
         const result = await documents.commit(
           sourceId,
           {
             versionId: source.id,
             transactionId: randomUUID(),
-            transaction: { operations: [{ type: "add", patch }] },
+            transaction,
           },
           {
             signal: state.active.turn.controller.signal,
@@ -1397,6 +1407,7 @@ export class Conversations {
       tools,
       thinkingLevel: conversationBaseReasoning(prepared.scope, prepared.anchoredBlockType),
       onUsage: (usage, operation) => {
+        state.active.turn.spoken?.onUsage(usage.cost);
         this.#recordUsage(sourceId, operation, usage);
       },
     });
@@ -1481,6 +1492,7 @@ export class Conversations {
       model: prepared.model,
       complete: (request) => session.complete(request),
       onUsage: (usage) => {
+        active.turn.spoken?.onUsage(usage.cost);
         this.#recordUsage(active.sourceId, "review", usage);
       },
     };

@@ -8,6 +8,7 @@ import {
 } from "@margent/document";
 import type {
   NumberedTransaction,
+  Rule,
   SharedMessage,
   SubscribeLayer,
   SubmitTransactionRequest,
@@ -16,6 +17,13 @@ import type { HandlerResult } from "./api.js";
 import { describeError, DiagnosticError } from "./diagnostics.js";
 import type { Library } from "./library/library.js";
 import { transactionMeasurements } from "./measurement/measurement.js";
+
+/** Checked in the document queue immediately before applying a generated change. */
+export interface CommitGuard {
+  readonly signal: AbortSignal;
+  readonly startPersistence: () => void;
+  readonly conflict?: (layer: PatchLayer) => string | undefined;
+}
 
 interface OpenDocument {
   versionId: string;
@@ -203,23 +211,35 @@ export class Documents {
   commit(
     sourceId: string,
     request: SubmitTransactionRequest,
-    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
+    guard?: CommitGuard,
+    newRules?: readonly Rule[],
   ): Promise<HandlerResult<"submitTransaction">> {
-    return this.#submit(sourceId, request, applyTransaction, cancellation);
+    return this.#submit(sourceId, request, applyTransaction, guard, newRules);
   }
 
   #submit(
     sourceId: string,
     request: SubmitTransactionRequest,
     apply: typeof applyTransaction,
-    cancellation?: { readonly signal: AbortSignal; readonly startPersistence: () => void },
+    guard?: CommitGuard,
+    newRules?: readonly Rule[],
   ): Promise<HandlerResult<"submitTransaction">> {
     return this.#run(sourceId, async () => {
-      cancellation?.signal.throwIfAborted();
+      guard?.signal.throwIfAborted();
       const document = await this.#load(sourceId);
       if (document === undefined) return { status: 404, body: { error: "notFound" } };
       if (document.versionId !== request.versionId)
         return { status: 409, body: { error: "versionMismatch", versionId: document.versionId } };
+      const conflict = guard?.conflict?.(document.layer);
+      if (conflict !== undefined)
+        return {
+          status: 409,
+          body: {
+            error: "transactionRejected",
+            operationIndex: 0,
+            reason: { kind: "conflict", patchId: conflict },
+          },
+        };
       const applied = apply(document.layer, request.transaction);
       if (!applied.ok)
         return { status: 409, body: { error: "transactionRejected", ...applied.error } };
@@ -238,7 +258,7 @@ export class Documents {
           changedContent.values(),
           staged,
         );
-        cancellation?.signal.throwIfAborted();
+        guard?.signal.throwIfAborted();
         if (unavailable !== undefined) {
           return {
             status: 409,
@@ -249,13 +269,14 @@ export class Documents {
             },
           };
         }
-        cancellation?.startPersistence();
+        guard?.startPersistence();
         await this.library.persistTransaction(
           sourceId,
           document.versionId,
           request.transaction,
           document.layer,
           applied.value.layer,
+          newRules,
         );
       } catch (error) {
         if (staged.size > 0) {

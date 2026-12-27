@@ -63,6 +63,8 @@ export class LiveSession implements LivePeer {
     this.#finish = resolve;
   });
   readonly #seen = new Set<string>();
+  readonly #requests = new Set<string>();
+  #lastRotation = -Infinity;
   #pending: (() => void)[] = [];
   #buffer: Buffer[] = [];
   #bufferSize = 0;
@@ -157,6 +159,12 @@ export class LiveSession implements LivePeer {
 
   reconnect() {
     if (this.#state !== "open") return;
+    const now = performance.now();
+    if (now - this.#lastRotation < 30_000) {
+      this.failure("connection");
+      return;
+    }
+    this.#lastRotation = now;
     clearInterval(this.#heartbeat);
     this.#state = "resuming";
     this.deliver({ type: "resuming" });
@@ -210,6 +218,7 @@ export class LiveSession implements LivePeer {
           this.failure("audio");
           return;
         }
+        this.#peer.input(bytes);
         if (this.#state === "resuming") {
           // Bound the handover buffer to two seconds of the reader's 24 kHz PCM.
           this.#buffer.push(bytes);
@@ -295,6 +304,8 @@ export class LiveSession implements LivePeer {
     if (this.#state !== "open" || (!fragment && !interim)) return;
     if (speaker === "reader") {
       if (fragment.trim()) this.#quiet = false;
+      // A tool call can arrive before the final transcript of the speech that caused it.
+      if (!this.#muted && fragment.trim()) this.#requests.clear();
       if (!interim)
         this.#recentSpeech = ((newSegment ? "" : this.#recentSpeech) + fragment).slice(-8000);
     }
@@ -313,6 +324,19 @@ export class LiveSession implements LivePeer {
     this.#seen.add(call.id);
     this.#quiet = false;
     if (action.kind === "ask") {
+      // A provider can retry the same delegation with a fresh tool ID. Only new
+      // reader speech permits repeating a request, including after a failed tool.
+      const key = action.text
+        .normalize("NFKC")
+        .toLowerCase()
+        .replace(/\s+/gu, " ")
+        .trim()
+        .replace(/[.!?。！？]+$/u, "");
+      if (this.#requests.has(key) || this.#requests.size >= 7) {
+        this.failure("repeated");
+        return;
+      }
+      this.#requests.add(key);
       // The gate trusts addresses in reader messages. A voice model's
       // function arguments alone must never grant an address that trust.
       const addresses = addressesIn(action.text);
@@ -334,20 +358,21 @@ export class LiveSession implements LivePeer {
     if (this.#state === "closing") {
       this.#peer.log("The voice provider disconnected before reporting final usage");
     } else this.#peer.deliver({ type: "error", reason });
-    this.#release();
+    this.#release(false);
   }
 
-  ended() {
+  ended(confirmed: boolean) {
     if (this.#state !== "closing") {
       this.failure("connection");
       return;
     }
-    this.#release();
+    this.#release(confirmed);
   }
 
   close() {
     if (this.#state === "closing" || this.#state === "closed") return;
-    const end = this.#state === "open" ? this.#adapter.finalEvent?.() : undefined;
+    const open = this.#state === "open";
+    const end = open ? this.#adapter.finalEvent?.() : undefined;
     this.#state = "closing";
     this.#work.cancel(false);
     clearTimeout(this.#timer);
@@ -357,10 +382,10 @@ export class LiveSession implements LivePeer {
         this.failure("timeout");
       }, 5_000);
       this.#write(end);
-    } else this.#release();
+    } else this.#release(open && !end && this.#socket.readyState === WebSocket.OPEN);
   }
 
-  #release() {
+  #release(confirmed: boolean) {
     if (this.#state === "closed") return;
     this.#state = "closed";
     this.#work.cancel(false);
@@ -368,8 +393,8 @@ export class LiveSession implements LivePeer {
     clearTimeout(this.#timer);
     this.#buffer = [];
     this.#pending = [];
-    this.#adapter.dispose();
-    this.#peer.closed();
+    this.#adapter.dispose?.();
+    this.#peer.closed(confirmed);
     this.#socket.terminate();
     this.#finish?.();
   }

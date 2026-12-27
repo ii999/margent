@@ -1487,13 +1487,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live voice"
+            "value": "Live voice (Beta)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实时语音"
+            "value": "实时语音（Beta）"
           }
         }
       }
@@ -4864,6 +4864,23 @@
         }
       }
     },
+    "settings.insights.usage.incompleteVoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some voice calls are ongoing or lack a final usage report. These totals include estimates. Check your provider’s bill for actual charges."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分语音通话仍在进行或缺少最终用量报告，合计金额包含估算值。实际费用以提供商账单为准。"
+          }
+        }
+      }
+    },
     "settings.insights.usage.total": {
       "extractionState": "manual",
       "localizations": {
@@ -5391,6 +5408,74 @@
         }
       }
     },
+    "assist.enabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offer reading help"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主动提供阅读帮助"
+          }
+        }
+      }
+    },
+    "assist.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Margent can send nearby passages to your model when you pause, reread, skip ahead or leave a selection. High budget also prepares explanations. These calls may cost money."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停留、重读、快速跳读或选中后未操作时，Margent 可将附近段落发送给模型。高预算还会预先生成解释。这些调用可能产生费用。"
+          }
+        }
+      }
+    },
+    "assist.markers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look for difficulties and show margin hints"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分析阅读难点并在页边提示"
+          }
+        }
+      }
+    },
+    "assist.prepared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepare explanations in advance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提前准备解释"
+          }
+        }
+      }
+    },
     "settings.safety.budget.importScan": {
       "extractionState": "manual",
       "localizations": {
@@ -5884,19 +5969,36 @@
         }
       }
     },
+    "settings.voice.cost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live voice may cost more than you expect. Providers can charge while muted and bill reading tasks separately. Voice ends after 2 minutes of inactivity. Reminders appear every 15 minutes or each additional $1 of estimated cost. Calls continue automatically. Your final bill may differ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音费用可能超出预期。静音时仍可能计费，阅读任务另行计费。空闲 2 分钟后语音自动结束。每满 15 分钟或预估费用每增加 1 美元会显示提醒。忽略提醒即可继续通话。实际费用以提供商账单为准。"
+          }
+        }
+      }
+    },
     "settings.voice.geminiDuplex": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Google receives your audio. You can talk over replies. Duplex works best in English. Connected time is billed even when muted."
+            "value": "Google receives your audio. You can talk over replies. Duplex works best in English."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音会发送给 Google。可以边听边说，当前英文体验更好。按连接时长计费，静音时也会收费。"
+            "value": "语音会发送给 Google。可以边听边说，当前英文体验更好。"
           }
         }
       }
@@ -5924,13 +6026,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenAI receives your audio. You can talk over replies. Connected time is billed even when muted."
+            "value": "OpenAI receives your audio. You can talk over replies."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音会发送给 OpenAI。可以边听边说。按连接时长计费，静音时也会收费。"
+            "value": "语音会发送给 OpenAI。可以边听边说。"
           }
         }
       }
@@ -6009,13 +6111,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live Voice"
+            "value": "Live Voice (Beta)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实时语音"
+            "value": "实时语音（Beta）"
           }
         }
       }

@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Search a long chapter list, select or clear just the matches, and review your selected chapters together. Reopen a reading route in the same tab to continue from the last passage you visited.
+- Choose individual chapters, a continuous range or a named group for a cited overview, argument analysis, reading route, lens or recall questions. Chapters outside the selection keep their positions.
+- Chapter summaries, expansions, guides and argument analysis now follow moved sections. Results that cover different contents stay in Patches and can return with the earlier arrangement.
+- Drag chapters and sections, move a section into a different chapter, group chapters and save several reading orders. A refresh control regenerates an individual summary or expansion.
+- Set a reading time to get a route with selected passages, estimates, reasons and prerequisites.
+- Select a term to trace it through the book and revisit earlier questions. Analyze an argument in a passage, section or chapter, follow the reasoning between steps and inspect each citation in the original.
+- When several EPUB chapters share a file, Margent can use the book’s linked contents to separate them. Each chapter can then move with its text, even when the text continues into the next file.
+- Use **Reading plan** to reorder chapters and sections, adjust detail or follow a reading goal with links to the source. Save a lens to reuse a goal, selected profile entries and rules across books.
+- Choose **Study selection** to check a restatement or practice recall. Rate an answer to schedule its next review. Export notes, highlights and pinned explanations as Markdown from **Patches**.
+- An explanation can include an interactive diagram. Select a step to inspect its connections and follow its evidence back to the text.
+- **Offer reading help** can show a margin hint or prepare an explanation when reading slows down. You can turn it off in Settings. Glosses can fade as terms become familiar, and alongside rules can limit help to difficult paragraphs.
+- Live voice shows the call duration and estimated cost every 15 minutes or each time the estimate reaches another whole US dollar. Tap the phone icon to hang up or keep talking. The reminder disappears after five seconds. Usage history flags calls with incomplete estimates.
 - On macOS and Windows, sign in to a subscription in **Settings › Models & Credentials**. The model picker shows the provider and marks subscription access so you can distinguish the same model offered through different accounts or API keys.
 - On Windows, open a second window with **Ctrl+N**, browse nested contents, search headings and files, check for source updates, and customize inserted blocks and margin notes in **Appearance**. Windows also checks for new releases when enabled.
 - The Windows installer includes local verification for JavaScript and TypeScript listings. Other supported languages use compatible installed tools when available.
@@ -14,7 +26,7 @@ All notable changes to this project are documented in this file. The format foll
 - Edit and run JavaScript examples in an isolated local environment. Only **Run code** starts an example. Changes to its inputs and code stay on the device.
 - In paginated view, a note or a rewritten passage that continues on another page fades into the margin with a small chevron.
 - Documents open with reading tools hidden. Tap the text to show them, or press F6 on a desktop. In a wide landscape window, choose **Two pages** in the paginated view to read facing pages. Margent keeps your place when you rotate the screen or resize the window.
-- **Live voice** lets you choose GPT-Live 1.2 or Gemini Live 1 and set spoken replies in **Settings**. Earlier voice choices use the Live model from the same provider. After you grant microphone access, one tap starts the next call. Keep talking while the reading agent works. A small indicator in the page margin opens the voice controls. You can interrupt speech and cancel pending tasks independently. Set up your chosen provider on the computer. Connected time can incur charges even when muted.
+- **Live voice (Beta)** lets you choose GPT-Live 1.2 or Gemini Live 1 and set spoken replies in **Settings**. Earlier voice choices use the Live model from the same provider. After you grant microphone access, one tap starts the next call. Keep talking while the reading agent works. A small indicator in the page margin opens the voice controls. You can interrupt speech and cancel pending tasks independently. Set up your chosen provider on the computer. It may cost more than you expect, because connected time can incur charges even when muted and the reading agent's model use can add to the bill.
 - iOS and Android save books automatically for offline reading, including after restarting the app. The phone syncs your place and restores computer tools when it reconnects. Update the desktop and phone together to enable offline storage.
 - The iOS application adapts to iPhone Duo. Its library and reading tools use the space beside or above the page on both displays, and the search field and page controls stay clear of the crease while the display is partly folded.
 - On Android, swipe to turn pages, pull down to refresh the library and swipe between Appearance tabs. Update the paired desktop as well as the Android app to use page turns and pull-to-refresh.
@@ -65,6 +77,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Section summaries and arguments now follow the parent’s remaining text when a subsection moves independently. Restoring a different layout keeps its own cached results.
+- If a reading plan or restatement fails, you can edit the draft without retyping it. Editing a guide also restores its reading lens and respects a time limit you cleared.
+- Concept traces and arguments about a selection now check for evidence at the selected passage. Long summaries can drop redundant points while keeping the source links.
+- Live voice ends after two minutes of inactivity or when the reader loses contact with the computer. Hanging up works during document synchronization. Margent stops the call if the voice model repeats an identical reading request under a new ID without fresh speech.
 - In paginated view, a tall chart, comparison or other generated view in a note is no longer cut at the page edge, and the page before it no longer holds a single line.
 - In paginated view, comparing a rewritten passage with the original continues across pages between lines. It no longer leaves a nearly empty page or cuts through a line at the page edge.
 - A reading note stays in view when its first text arrives at the same time as the saved note. Expanding an example near a page break keeps its controls visible.

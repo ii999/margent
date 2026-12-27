@@ -458,6 +458,11 @@ function Usage({ summary }: { summary: UsageSummary }) {
           cost: money.format(summary.total.cost),
         })}
       </p>
+      {summary.incompleteVoice && (
+        <p className="m-0 text-xs leading-relaxed text-warn">
+          {t("settings.usage.incompleteVoice")}
+        </p>
+      )}
       <div className="insights-table-wrap overflow-x-auto">
         <table
           role="table"
@@ -495,6 +500,15 @@ function Usage({ summary }: { summary: UsageSummary }) {
 }
 
 const OPERATIONS = new Set([
+  "summary",
+  "expanded",
+  "guide",
+  "trace",
+  "argument",
+  "overview",
+  "practice",
+  "restate",
+  "assist",
   "conversation",
   "compaction",
   "rule",

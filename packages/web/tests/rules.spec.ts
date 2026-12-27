@@ -823,3 +823,45 @@ test("the reading window is reported when the document opens and when the view s
   });
   expect(Number(report.ahead.slice(1))).toBeGreaterThan(Number(report.view.last.slice(1)));
 });
+
+test("new familiarity changes only the visible hints and pinned explanations stay complete", async ({
+  page,
+  context,
+}) => {
+  const rules = [
+    rule(GLOSS, { kind: "gloss", subjects: ["terms", "people"] }, { kind: "document" }),
+  ];
+  const entries = [
+    gloss("usury", "g1", "usury", "excessive interest", true),
+    gloss("smith", "g2", "Adam Smith", "Scottish economist", false),
+    { ...gloss("tithe", "g3", "tithe", "a tenth of produce", false), pinned: true },
+  ];
+  const peer = await library(context, entries, { chapter: examples, rules, agent: withModel });
+  await page.route("**/api/sources/*/rules", async (route) => {
+    await route.fulfill({
+      json: {
+        versionId,
+        rules,
+        failures: [],
+        glosses: [
+          { patchId: "usury", display: "compact" },
+          { patchId: "smith", display: "hidden" },
+          { patchId: "tithe", display: "hidden" },
+        ],
+      },
+    });
+  });
+  await open(page);
+  const hint = page.getByRole("button", { name: "Gloss of “usury”" });
+  await expect(hint).toHaveText("·");
+  await hint.click();
+  await expect(page.getByRole("dialog", { name: "Gloss of “usury”" })).toContainText(
+    "An explanation of usury.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Gloss of “Adam Smith”" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Gloss of “tithe”" })).toHaveText(
+    "a tenth of produce",
+  );
+  expect(peer.submissions).toHaveLength(0);
+});

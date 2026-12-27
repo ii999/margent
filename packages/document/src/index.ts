@@ -12,6 +12,7 @@ export type {
   SourceExcerpt,
   ComparisonView,
   DiffView,
+  DiagramView,
   Activity,
   QuizView,
   StudyReference,
@@ -76,11 +77,34 @@ export {
 
 export type { Result } from "./result.js";
 export type { QuoteSelector, TextRange } from "./quote.js";
-export { CONTEXT_LENGTH, matchQuote } from "./quote.js";
+export { CONTEXT_LENGTH, matchQuote, selectorFor, trimRange } from "./quote.js";
 
+export { pointReferences, TRACE_ROLES, ARGUMENT_ROLES, validArgumentLinks } from "./patch.js";
 export type {
   Anchor,
   AnnotationPatch,
+  ArrangementPatch,
+  DetailPatch,
+  ExercisePatch,
+  TracePatch,
+  TraceRole,
+  ArgumentPatch,
+  ArgumentPoint,
+  ArgumentRole,
+  DetailScope,
+  DetailLevel,
+  ReadingPoint,
+  ReadingRange,
+  OverviewPatch,
+  ReadingStep,
+  ReadingPath,
+  GuidePatch,
+  OrderTarget,
+  OrderSequence,
+  SectionMove,
+  ChapterGroup,
+  LayoutPatch,
+  ReorderPatch,
   Author,
   Composed,
   ConversationPatch,
@@ -98,6 +122,17 @@ export type {
   Verification,
   VerificationLevel,
 } from "./patch.js";
+export {
+  chapterTransfers,
+  rangeChapters,
+  rangeMatches,
+  captureRange,
+  sameRange,
+  sameOmissions,
+  guideIncludes,
+  type ChapterTransfers,
+} from "./reading-range.js";
+export { activeLayout, applyLayout, snapshotOrders, rangeOrder, layoutTargets } from "./layout.js";
 export { createLayer, emptyLayer } from "./patch.js";
 
 export type { AnchorCandidate, AnchorError, DetachReason } from "./chain.js";
@@ -124,6 +159,41 @@ export type {
   TextEdit,
 } from "./compose.js";
 export { compose } from "./compose.js";
+export {
+  rateExercise,
+  arrangementTime,
+  overlappingGoals,
+  guideProfile,
+  detailsFor,
+  chooseDetail,
+  switchPatches,
+  goalPatches,
+  toggleReadingPatch,
+  type DetailTarget,
+} from "./reading-changes.js";
+export {
+  arrangementBlock,
+  arrangementId,
+  isGuideFold,
+  unfoldedReadingOrder,
+  visibleReadingOrder,
+  arrangedSource,
+  type Arrangement,
+} from "./arrangement.js";
+export {
+  blockAnchor,
+  chapterAnchor,
+  chapterOrderAnchor,
+  chapterTitleLength,
+  leavesOf,
+  sectionsOf,
+  sectionBody,
+  unitBlocks,
+  permute,
+  reorderTargets,
+  type Section,
+  type ChapterStructure,
+} from "./structure.js";
 
 export type {
   DisplayPosition,

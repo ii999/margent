@@ -10,6 +10,7 @@
 
 import {
   blockText,
+  chapterTitleLength,
   chartFromTable,
   inlineText,
   isLeafBlock,
@@ -108,8 +109,7 @@ function appendChapterContent(
   title.className = "chapter-title";
   title.textContent = chapter.title;
   // The chapter title repeats the first heading in many sources; it is shown only when it differs.
-  const first = chapter.blocks[0];
-  if (chapter.title !== "" && !(first?.type === "heading" && blockText(first) === chapter.title)) {
+  if (chapter.title !== "" && !chapterTitleLength(chapter)) {
     target.append(title);
   }
   for (const block of chapter.blocks) {

@@ -52,6 +52,7 @@ export type AnchorError =
 
 /** Why a patch is detached: kept in the layer, but not displayed. */
 export type DetachReason =
+  | { readonly kind: "invalidArrangement" }
   | { readonly kind: "unresolved"; readonly error: AnchorError }
   /** Another transform with the same base on the same block comes first in the layer. */
   | { readonly kind: "chainConflict"; readonly patchId: string }

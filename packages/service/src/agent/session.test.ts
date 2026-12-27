@@ -82,8 +82,8 @@ describe("agent sessions", () => {
       layer: () => Promise.resolve(layer),
       visible: () => true,
       view: () => ({ firstBlockId: "b1", lastBlockId: "b1" }),
-      commit: (patch: Patch) => {
-        const applied = applyTransaction(layer, { operations: [{ type: "add", patch }] });
+      commit: (transaction) => {
+        const applied = applyTransaction(layer, transaction);
         if (!applied.ok) return Promise.resolve({ ok: false, reason: applied.error.reason.kind });
         layer = applied.value.layer;
         return Promise.resolve({ ok: true });
@@ -224,8 +224,8 @@ describe("the reader's selection in the reading tools", () => {
         firstBlockId: "b1",
         selection: { blockId: "b1", transformId: "plain", quote: "the port", prefix: "closed " },
       }),
-      commit: (patch: Patch) => {
-        const applied = applyTransaction(layer, { operations: [{ type: "add", patch }] });
+      commit: (transaction) => {
+        const applied = applyTransaction(layer, transaction);
         if (!applied.ok) return Promise.resolve({ ok: false, reason: applied.error.reason.kind });
         layer = applied.value.layer;
         return Promise.resolve({ ok: true });

@@ -241,6 +241,9 @@ struct ModelsSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: Localized.string("settings.voice.cost"))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             if store.agent != nil && !available(voiceModel.provider) {
                 let name = voiceModel.provider == "openai" ? "OpenAI" : "Google"
                 Text(verbatim: Localized.string("settings.voice.missingKey", name))
@@ -730,7 +733,27 @@ struct SafetySettingsTab: View {
                     }
                     .padding(.vertical, 2)
 
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(Localized.string("assist.enabled"), isOn: Binding(
+                            get: { settings.budget.proactive ?? true },
+                            set: { store.enqueueSettingsMutation(.setProactive($0)) }
+                        ))
+                        Text(verbatim: Localized.string("assist.description"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if settings.budget.mode == "low" {
+                        Toggle(Localized.string("assist.markers"), isOn: Binding(
+                            get: { settings.budget.lowBudget.markers ?? true },
+                            set: { store.enqueueSettingsMutation(.setMarkers($0)) }
+                        ))
+                        .disabled(settings.budget.proactive == false)
+                        Toggle(Localized.string("assist.prepared"), isOn: Binding(
+                            get: { settings.budget.lowBudget.prepared ?? false },
+                            set: { store.enqueueSettingsMutation(.setPrepared($0)) }
+                        ))
+                        .disabled(settings.budget.proactive == false)
                         Toggle(Localized.string("settings.safety.budget.importScan"), isOn: Binding(
                             get: { settings.budget.lowBudget.importScan },
                             set: { value in
@@ -1017,6 +1040,11 @@ struct InsightsSettingsTab: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if usage.incompleteVoice == true {
+                        Text(verbatim: Localized.string("settings.insights.usage.incompleteVoice"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     if !usage.byOperation.isEmpty {
                         ForEach(usage.byOperation) { row in
                             HStack {

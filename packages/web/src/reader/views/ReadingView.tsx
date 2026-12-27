@@ -1,5 +1,6 @@
 import type { ReadingViewBlock } from "@margent/document";
 import { createRoot, type Root } from "react-dom/client";
+import { Diagram } from "./Diagram.js";
 import { RunCode } from "./RunCode.js";
 import { Comparison, Difference } from "./Comparison.js";
 import { Checklist, Quiz, Layout } from "./Study.js";
@@ -11,6 +12,7 @@ export function ReadingView(props: ViewProps) {
   const { view } = props;
   return (
     <section className="reading-view" aria-label={view.title} data-view-type={view.type}>
+      {view.type === "diagram" && <Diagram {...props} view={view} />}
       {view.type === "javascript" && <RunCode {...props} view={view} />}
       {view.type === "quiz" && <Quiz {...props} view={view} />}
       {view.type === "checklist" && <Checklist {...props} view={view} />}

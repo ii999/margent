@@ -77,6 +77,22 @@ export interface ChecklistView {
   readonly items: readonly string[];
 }
 
+export interface DiagramView {
+  readonly type: "diagram";
+  readonly title: string;
+  readonly nodes: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly note?: string;
+    readonly source?: SourceExcerpt;
+  }[];
+  readonly edges: readonly {
+    readonly from: string;
+    readonly to: string;
+    readonly label?: string;
+  }[];
+}
+
 export interface ScriptView {
   readonly type: "javascript";
   readonly title: string;
@@ -85,7 +101,14 @@ export interface ScriptView {
   readonly parameters: readonly Parameter[];
 }
 export type Activity =
-  ChartView | ComparisonView | DiffView | PlotView | QuizView | ChecklistView | ScriptView;
+  | ChartView
+  | ComparisonView
+  | DiffView
+  | PlotView
+  | QuizView
+  | ChecklistView
+  | DiagramView
+  | ScriptView;
 
 export interface Panel {
   readonly label: string;

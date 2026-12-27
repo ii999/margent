@@ -26,9 +26,10 @@ export { DEFAULT_TOKEN_BUDGET_TIER, type TokenBudgetTier };
 
 /**
  * Reasoning depth requested for a model call. Margent keeps reasoning enabled across tasks
- * (`medium` by default) and escalates complex analytical or repair tasks to `high` or `xhigh`.
+ * (`medium` by default). Bounded sentence selection and reading plans use `low`.
+ * Complex analytical and repair tasks can escalate to `high` or `xhigh`.
  */
-export type ReasoningLevel = "medium" | "high" | "xhigh";
+export type ReasoningLevel = "low" | "medium" | "high" | "xhigh";
 
 /**
  * Context assembly profile for a document-grounded model call:
@@ -972,7 +973,7 @@ export function ruleMemoryPolicy(parameters: RuleParameters): MemoryPolicy {
       };
     case "alongside":
       return {
-        profileCategories: ["style"],
+        profileCategories: parameters.adaptive ? ["knowledge", "style"] : ["style"],
         includeEarlierExplanations: false,
         maxOtherTerms: 0,
         maxChapterPauses: 0,

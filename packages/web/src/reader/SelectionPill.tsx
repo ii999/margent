@@ -4,12 +4,15 @@ import {
   ChevronDownIcon,
   CopyIcon,
   HighlighterIcon,
+  GraduationCapIcon,
   MessageSquarePlusIcon,
   MicIcon,
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
   StickyNoteIcon,
   XIcon,
+  WaypointsIcon,
+  ListTreeIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
@@ -32,6 +35,7 @@ import {
   SelectionActions,
   type AgentSelection,
 } from "./AgentControls.js";
+import { DetailMenu, DetailOptions, type PassageControl } from "./DetailMenu.js";
 import { Composer } from "./Conversations.js";
 
 export interface QuestionDraft {
@@ -106,11 +110,14 @@ export function SelectionPill({
   draft,
   hasRuleOption,
   firstSelectionAction,
+  detail,
   onAnchorHere,
   onHighlight,
   onAddNote,
   onAgentAction,
   onOpenAsk,
+  onStudy,
+  onAnalyze,
   voiceActive,
   onVoice,
   onOpenRule,
@@ -125,11 +132,14 @@ export function SelectionPill({
   readonly draft: QuestionDraft | undefined;
   readonly hasRuleOption: boolean;
   readonly firstSelectionAction: ReactNode;
+  readonly detail: PassageControl | undefined;
   readonly onAnchorHere: (anchor: Anchor) => void;
   readonly onHighlight: (anchor: Anchor) => void;
   readonly onAddNote: (anchor: Anchor) => void;
   readonly onAgentAction: (action: Action, language?: string) => void;
   readonly onOpenAsk: (anchor: Anchor) => void;
+  readonly onStudy: (anchor: Anchor) => void;
+  readonly onAnalyze: (kind: "trace" | "argument", anchor: Anchor) => void;
   readonly voiceActive: boolean;
   readonly onVoice: (anchor: Anchor) => void;
   readonly onOpenRule: (blockId: string) => void;
@@ -281,6 +291,10 @@ export function SelectionPill({
       {!iconOnly && t("action.copy")}
     </Button>
   );
+  const analyses = [
+    { kind: "trace", Icon: WaypointsIcon },
+    { kind: "argument", Icon: ListTreeIcon },
+  ] as const;
   const voiceLabel = t(voiceActive ? "voice.attach" : "voice.useSelection");
 
   return (
@@ -471,6 +485,32 @@ export function SelectionPill({
                           </DropdownMenuItem>
                         ),
                       )}
+                    {!offline &&
+                      analyses.map(({ kind, Icon }) => (
+                        <DropdownMenuItem
+                          key={kind}
+                          onSelect={() => {
+                            onAnalyze(kind, selection.anchor);
+                          }}
+                        >
+                          <Icon />
+                          {t(`${kind}.action`)}
+                        </DropdownMenuItem>
+                      ))}
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        onStudy(selection.anchor);
+                      }}
+                    >
+                      <GraduationCapIcon />
+                      {t("study.use")}
+                    </DropdownMenuItem>
+                    {detail && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DetailOptions control={detail} />
+                      </>
+                    )}
                     {hasRuleOption && (
                       <>
                         {selectionActions.further.length > 0 && <DropdownMenuSeparator />}
@@ -490,6 +530,33 @@ export function SelectionPill({
             ) : (
               <>
                 <SelectionActions selection={selection} onAction={onAgentAction} />
+                {!offline &&
+                  analyses.map(({ kind, Icon }) => (
+                    <Button
+                      key={kind}
+                      size="icon"
+                      variant="ghost"
+                      title={t(`${kind}.action`)}
+                      aria-label={t(`${kind}.action`)}
+                      onClick={() => {
+                        onAnalyze(kind, selection.anchor);
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                    </Button>
+                  ))}
+                {detail && <DetailMenu control={detail} onOpenChange={setMoreOpen} />}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  title={t("study.use")}
+                  aria-label={t("study.use")}
+                  onClick={() => {
+                    onStudy(selection.anchor);
+                  }}
+                >
+                  <GraduationCapIcon aria-hidden="true" />
+                </Button>
 
                 <Button
                   variant="ghost"

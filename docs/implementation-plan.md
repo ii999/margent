@@ -439,6 +439,8 @@ Three kinds of change are examined by an independent reviewer before their miles
 
 ## After stage 1
 
+The shared reader now includes the stage 2 and stage 3 reading controls below. [Interaction patterns](interaction-patterns.md) describes their use. The [chapter structure tests](../packages/document/src/arrangement.test.ts) cover movement, nesting, anchors and reversibility. The [reader scenarios](../packages/web/tests/structure.spec.ts) exercise the controls with passages from *On Liberty*, including a book whose outline extends beyond the loaded chapters. Run them with `pnpm --filter @margent/web test:layout structure.spec.ts`.
+
 | Work | Builds on | Adds |
 | --- | --- | --- |
 | iOS and Android clients | The shared service interface and the desktop web core | [Mobile connection infrastructure](#mobile-connection-infrastructure) delivers both mobile shells and both desktop hosts. The native Kotlin shell, isolated WebView transport, Keystore credential storage, and qualification phases for Android are detailed in the [Android client implementation plan](android-implementation-plan.md). Later work adapts reading controls to smaller screens and adds start-at-login and keep-awake preferences on the desktop. |

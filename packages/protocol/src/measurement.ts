@@ -19,6 +19,14 @@ export const PatchOperation = Type.Union([
   Type.Literal("highlight"),
   Type.Literal("marginNote"),
   Type.Literal("insertBlocks"),
+  Type.Literal("exercise"),
+  Type.Literal("trace"),
+  Type.Literal("overview"),
+  Type.Literal("argument"),
+  Type.Literal("detail"),
+  Type.Literal("guide"),
+  Type.Literal("reorder"),
+  Type.Literal("layout"),
   Type.Literal("popover"),
   Type.Literal("gloss"),
   Type.Literal("conversation"),
@@ -215,6 +223,7 @@ const UsageTotals = {
 
 export const UsageSummary = object({
   period: Period,
+  incompleteVoice: Type.Optional(Type.Literal(true)),
   total: object(UsageTotals),
   /** By operation, such as an action, `conversation`, `rule`, `review`, or `scan`, largest cost first. */
   byOperation: Type.Array(object({ operation: Type.String({ maxLength: 100 }), ...UsageTotals })),

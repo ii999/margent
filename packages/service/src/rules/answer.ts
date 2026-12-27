@@ -122,10 +122,14 @@ export function kindInstruction(parameters: RuleParameters): string {
         : 'Keep "short" to an ultra-brief inline hint (at most 80 characters) and "explanation" to 1–3 concise sentences (roughly 25–70 words) adding passage-specific context without merely repeating "short".';
       return `Add a short gloss to the first occurrence in each block of each ${subjects} that a reader of this document may not know. Gloss nothing the reader already knows, nothing explained in the surrounding sentence, and nothing listed as already glossed. Copy the term exactly as it occurs in the block. Set outside to true for a person, work, event, or term whose meaning is not given in the document. You may include a Markdown block link [label](#blockId) inside "explanation" when citing an earlier defining block in context. ${lengthLine} ${languageLine} Return null for a block with nothing to gloss.`;
     }
-    case "alongside":
-      return parameters.mode === "paraphrase"
-        ? "Write a plain-language paraphrase of each paragraph, to be shown after it. Keep its meaning, qualifiers, and document language, matching the original length closely (roughly 0.85x–1.2x) with no commentary or links."
-        : `Translate each paragraph faithfully into the language with the BCP 47 tag ${parameters.language}, to be shown after it. Translate everything it says in a natural register matching the original length closely, follow the glossary's renderings of its terms, and add no commentary or links.`;
+    case "alongside": {
+      const task =
+        parameters.mode === "paraphrase"
+          ? "Write a plain-language paraphrase of each paragraph, to be shown after it. Keep its meaning, qualifiers, and document language, matching the original length closely (roughly 0.85x–1.2x) with no commentary or links."
+          : `Translate each paragraph faithfully into the language with the BCP 47 tag ${parameters.language}, to be shown after it. Translate everything it says in a natural register matching the original length closely, follow the glossary's renderings of its terms, and add no commentary or links.`;
+      if (!parameters.adaptive) return task;
+      return `${task} Return null for paragraphs the reader can likely follow unaided. Use their language level, terms they have repeatedly passed, and sentence complexity. A previously opened explanation can indicate difficulty. Treat reading history as weak evidence and retain help when unsure.`;
+    }
   }
 }
 
@@ -236,7 +240,11 @@ export function rulePrompt(parts: RulePromptParts): string {
           ]
         : []),
       ...(history.stopped.length > 0
-        ? [`Never gloss these terms: ${history.stopped.map(escape).join(", ")}`]
+        ? [
+            parts.rule.parameters.kind === "alongside"
+              ? `Terms passed repeatedly: ${history.stopped.map(escape).join(", ")}`
+              : `Never gloss these terms: ${history.stopped.map(escape).join(", ")}`,
+          ]
         : []),
     ];
     sections.push(

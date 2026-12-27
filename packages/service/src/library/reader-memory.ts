@@ -5,6 +5,7 @@ import {
   termKey,
   type ExplainedSummary,
   type ExplainedTerm,
+  type ExplainedTermsResponse,
   type HistoryResponse,
   type ProfileEntry,
   type ProfileEntryRequest,
@@ -300,10 +301,22 @@ export class ReaderMemory {
     return { explained: await this.explanationSummaries(explanations), passages: passages.size };
   }
 
-  async explainedTerms(sourceId: string, versionId: string): Promise<ExplainedTerm[]> {
+  async explainedTerms(sourceId: string, versionId: string): Promise<ExplainedTermsResponse> {
+    const visits = new Map<string, NonNullable<ExplainedTermsResponse["visits"]>[number]>();
     const byTerm = new Map<string, Explanation[]>();
     for (const event of await this.historyForContext(await this.history())) {
-      if (event.kind !== "explained") continue;
+      if (event.kind !== "explained") {
+        if (
+          event.sourceId === sourceId &&
+          event.versionId === versionId &&
+          (event.kind === "asked" || event.kind === "paused")
+        ) {
+          const { blockId, kind, time } = event;
+          const key = kind + ":" + blockId;
+          if ((visits.get(key)?.time ?? Infinity) > time) visits.set(key, { blockId, kind, time });
+        }
+        continue;
+      }
       const key = termKey(event.term);
       const matches = byTerm.get(key);
       if (matches === undefined) byTerm.set(key, [event]);
@@ -318,7 +331,7 @@ export class ReaderMemory {
       if (term === undefined) terms.set(key, { term: summary.term, explanations: [summary] });
       else term.explanations.push(summary);
     }
-    return [...terms.values()];
+    return { terms: [...terms.values()], ...(visits.size > 0 && { visits: [...visits.values()] }) };
   }
 
   async explanationSummaries(explanations: readonly Explanation[]): Promise<ExplainedSummary[]> {

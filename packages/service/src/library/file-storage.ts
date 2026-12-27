@@ -10,7 +10,7 @@
 //   sources/<source>/conversations/<id>/<writer>.jsonl
 //   sources/<source>/positions/<writer>.toml      Reading positions of the devices of a writer
 //   sources/<source>/fetched/<writer>/<name>      Images a writer fetched for agent output
-//   reader/{profile,history}/<writer>.jsonl       Reader memory
+//   reader/{profile,history,lenses}/<writer>.jsonl       Reader memory
 //   removals/<writer>.jsonl                       Sources removed from the library
 //   usage/<writer>.jsonl                          Tokens and cost of each model call
 //   measurements/<writer>.jsonl                   Counts and IDs that measure reading with the product
@@ -35,6 +35,7 @@ import { dirname, join, sep } from "node:path";
 import type { SourceVersion } from "@margent/document";
 import {
   Action,
+  ArrangementPosition,
   AssetName,
   ConversationId,
   ConversationRecord,
@@ -45,6 +46,7 @@ import {
   SessionId,
   StartedKind,
   ProfileRecord,
+  LensRecord,
   SourceOrigin,
   PatchSchema,
 } from "@margent/protocol";
@@ -72,6 +74,7 @@ import type {
   StampedConversationRecord,
   StampedHistoryRecord,
   StampedProfileRecord,
+  StampedLensRecord,
   StoredFile,
   StoredPosition,
   StoredSource,
@@ -140,6 +143,7 @@ const UsageLine = Compile(
     cacheWrite: Type.Number({ minimum: 0 }),
     reasoning: Type.Optional(Type.Number({ minimum: 0 })),
     cost: Type.Number({ minimum: 0 }),
+    voice: Type.Optional(closed({ id: SessionId, incomplete: Type.Boolean() })),
   }),
 );
 const measured = {
@@ -212,6 +216,7 @@ const conversationLine = Compile(
     ),
   ),
 );
+const lensLine = Compile(closed({ ...LensRecord.properties, ...Stamp }));
 const profileLine = Compile(
   Type.Union(
     ProfileRecord.anyOf.map((record) =>
@@ -347,6 +352,7 @@ const PositionEntry = Compile(
     prefix: Type.Optional(Type.String()),
     suffix: Type.Optional(Type.String()),
     edge: Type.Union([Type.Literal("start"), Type.Literal("end")]),
+    arrangement: Type.Optional(ArrangementPosition),
     updatedAt: Type.Number(),
   }),
 );
@@ -358,6 +364,13 @@ export class FileStorage implements LibraryStorage {
   readonly #writes = new Map<string, Promise<unknown>>();
   /** Folders whose logs this writer erased but whose removal may need to be retried. */
   readonly #pendingConversationFolderRemovals = new Set<string>();
+  readonly #lenses = memoryLog<StampedLensRecord>(
+    (value): value is StampedLensRecord => lensLine.Check(value),
+    (records) => {
+      const removed = new Set(records.filter(({ lens }) => lens === null).map(({ id }) => id));
+      return ({ id, lens }) => lens !== null && removed.has(id);
+    },
+  );
   readonly #profile = memoryLog<StampedProfileRecord>(
     (value): value is StampedProfileRecord => profileLine.Check(value),
     supersededProfileRecord,
@@ -894,6 +907,14 @@ export class FileStorage implements LibraryStorage {
     return records;
   }
 
+  readLensRecords(): Promise<readonly StampedLensRecord[]> {
+    return this.#readMemoryRecords("lenses", this.#lenses);
+  }
+
+  async writeLensRecord(record: StampedLensRecord): Promise<void> {
+    await this.#writeMemoryRecords("lenses", this.#lenses, [record], record.lens === null);
+  }
+
   readProfileRecords(): Promise<readonly StampedProfileRecord[]> {
     return this.#readMemoryRecords("profile", this.#profile);
   }
@@ -965,7 +986,7 @@ export class FileStorage implements LibraryStorage {
   }
 
   async #readMemoryRecords<Record extends Stamped>(
-    part: "profile" | "history",
+    part: "profile" | "history" | "lenses",
     log: MemoryLog<Record>,
   ): Promise<readonly Record[]> {
     const folder = join(this.#root, "reader", part);
@@ -986,7 +1007,7 @@ export class FileStorage implements LibraryStorage {
   }
 
   async #writeMemoryRecords<Record extends Stamped>(
-    part: "profile" | "history",
+    part: "profile" | "history" | "lenses",
     log: MemoryLog<Record>,
     requested: readonly Record[],
     erases: boolean,
@@ -1716,6 +1737,7 @@ function positionToml(position: StoredPosition): Record<string, TomlValue> {
     ...(position.prefix === undefined ? {} : { prefix: position.prefix }),
     ...(position.suffix === undefined ? {} : { suffix: position.suffix }),
     edge: position.edge,
+    ...(position.arrangement && { arrangement: { ...position.arrangement } }),
     updatedAt: new TomlDate(new Date(position.updatedAt)),
   };
 }

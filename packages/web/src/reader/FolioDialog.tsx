@@ -1,6 +1,6 @@
 import type { ComposedDocument, Patch, PatchLayer, Transaction } from "@margent/document";
 import type { Rule, SourceSummary } from "@margent/protocol";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog.js";
 import { ResponsiveTabBar, type ResponsiveTabOption } from "../components/ui/preference-select.js";
 import { useOffline } from "../ConnectionNotice.js";
@@ -17,6 +17,9 @@ import { useVersions, VersionsTab } from "./VersionControls.js";
  */
 export function FolioDialog({
   tab,
+  plan,
+  notes,
+  study,
   onTabChange,
   onClose,
   sourceId,
@@ -37,6 +40,9 @@ export function FolioDialog({
   onVersionChecked,
 }: {
   readonly tab: FolioTab | undefined;
+  readonly plan: ReactNode;
+  readonly notes: ReactNode;
+  readonly study: ReactNode;
   readonly onTabChange: (tab: FolioTab) => void;
   readonly onClose: () => void;
   readonly sourceId: string;
@@ -63,7 +69,10 @@ export function FolioDialog({
 
   const open = tab !== undefined;
   const activeTab =
-    offline && (tab === "rules" || tab === "versions") ? "patches" : (tab ?? "patches");
+    (readOnly && (tab === "plan" || tab === "study")) ||
+    (offline && (tab === "rules" || tab === "versions"))
+      ? "patches"
+      : (tab ?? "patches");
   const versions = useVersions(
     sourceId,
     source?.versionId,
@@ -107,6 +116,16 @@ export function FolioDialog({
     ...(!readOnly
       ? [
           {
+            value: "plan" as const,
+            label: t("reading.title"),
+            selectLabel: t("reading.title"),
+          },
+          {
+            value: "study" as const,
+            label: t("study.title"),
+            selectLabel: t("study.title"),
+          },
+          {
             value: "rules" as const,
             label: t("rules.button", { count: ruleCount }),
             selectLabel: t("rules.button", { count: ruleCount }),
@@ -130,6 +149,10 @@ export function FolioDialog({
         return t("patch.layer");
       case "detached":
         return t("patch.detached", { count: detached.size });
+      case "study":
+        return t("study.title");
+      case "plan":
+        return t("reading.title");
       case "rules":
         return t("rules.title");
       case "versions":
@@ -142,6 +165,10 @@ export function FolioDialog({
       case "patches":
       case "detached":
         return t("patch.layerDescription");
+      case "study":
+        return t("study.intro");
+      case "plan":
+        return t("reading.description");
       case "rules":
         return t("rules.description");
       case "versions":
@@ -160,15 +187,16 @@ export function FolioDialog({
         <DialogContent
           size="lg"
           closeLabel={t("action.close")}
-          className="h-[min(600px,85dvh)] max-[560px]:h-[min(680px,88dvh)] gap-4"
+          className="reading-folio h-[min(640px,85dvh)] max-[560px]:h-[min(680px,88dvh)] gap-4"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus({ preventScroll: true });
           }}
         >
           <div className="grid gap-3">
-            <DialogTitle className="max-[560px]:not-sr-only sr-only">{title}</DialogTitle>
+            <DialogTitle className="sr-only">{title}</DialogTitle>
             <ResponsiveTabBar
+              className="folio-tabs"
               ariaLabel={t("reader.folioTabs")}
               value={activeTab}
               onValueChange={onTabChange}
@@ -180,6 +208,7 @@ export function FolioDialog({
           </div>
 
           <div ref={tabpanelRef} role="tabpanel" className="grid gap-3">
+            {activeTab === "patches" && notes}
             {(activeTab === "patches" || activeTab === "detached") && (
               <PatchListTab
                 sourceId={sourceId}
@@ -187,6 +216,7 @@ export function FolioDialog({
                 mode={activeTab === "detached" ? "detached" : "all"}
                 layer={layer}
                 detached={detached}
+                inactiveRanges={composed?.inactiveRanges}
                 context={context}
                 onCloseFolio={onClose}
                 onInspect={(id) => {
@@ -207,6 +237,8 @@ export function FolioDialog({
               />
             )}
 
+            {activeTab === "study" && !readOnly && study}
+            {activeTab === "plan" && !readOnly && plan}
             {activeTab === "rules" && !readOnly && (
               <RuleListBody {...ruleProps} composed={composed} onRequestDelete={setDeletingRule} />
             )}

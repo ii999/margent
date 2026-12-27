@@ -756,8 +756,39 @@ export function SettingsDialog({
                       ]}
                     />
                   </div>
+                  {settings && (
+                    <div className="settings-row">
+                      <span className="grid gap-0.5 text-xs">
+                        <span className="font-medium text-ink">{t("assist.enabled")}</span>
+                        <span className="text-ink2">{t("assist.description")}</span>
+                      </span>
+                      <Switch
+                        aria-label={t("assist.enabled")}
+                        checked={settings.budget.proactive !== false}
+                        onCheckedChange={(proactive) => {
+                          changeBudget((current) => ({ ...current, proactive }));
+                        }}
+                      />
+                    </div>
+                  )}
                   {settings?.budget.mode === "low" && (
                     <>
+                      {(["markers", "prepared"] as const).map((key) => (
+                        <div key={key} className="settings-row">
+                          <span className="text-xs font-medium text-ink">{t(`assist.${key}`)}</span>
+                          <Switch
+                            aria-label={t(`assist.${key}`)}
+                            disabled={settings.budget.proactive === false}
+                            checked={settings.budget.lowBudget[key] ?? key === "markers"}
+                            onCheckedChange={(value) => {
+                              changeBudget((current) => ({
+                                ...current,
+                                lowBudget: { ...current.lowBudget, [key]: value },
+                              }));
+                            }}
+                          />
+                        </div>
+                      ))}
                       <div className="settings-row">
                         <span className="grid gap-0.5 text-xs">
                           <span className="font-medium text-ink">

@@ -14,14 +14,18 @@
  */
 
 import {
+  arrangementId,
+  chapterTitleLength,
+  resolveAnchor,
   toSourcePosition,
   toDisplayPosition,
+  type Anchor,
   type Block,
   type Chapter,
   type Selection,
 } from "@margent/document";
 import katex from "katex";
-import type { ExplainedTerm, OutlineChapter } from "@margent/protocol";
+import type { ArrangementPosition, ExplainedTerm, OutlineChapter } from "@margent/protocol";
 import {
   applyTypographyVars,
   resolveTypography,
@@ -47,6 +51,9 @@ import type { PageTurnAnimation } from "../shell.js";
 /** A location in the source text of a leaf block of the displayed document. */
 export interface ViewPosition {
   readonly chapterId?: string;
+  readonly arrangement?: ArrangementPosition;
+  /** Resolve a reading guide link after its target chapter loads. */
+  readonly citation?: Anchor;
   readonly blockId: string;
   readonly offset: number;
 }
@@ -166,6 +173,8 @@ export class DocumentSurface {
   #page: PageState | undefined;
   /** The source position of the page's start, for a start whose leaf changes. */
   #pageSource: ViewPosition | undefined;
+  /** Retain the hidden point for undo, only until the reader navigates away. */
+  #hiddenPoint: ViewPosition | undefined;
   /** Pages already turned through, by the key of their start: where the next page begins. */
   #nextPages = new Map<string, PageStart | undefined>();
   #previousPages = new Map<string, PageStart>();
@@ -769,7 +778,10 @@ export class DocumentSurface {
     state: PageState,
     how: "forward" | "backward" | "jump" | "refill",
   ): void {
-    if (how !== "refill") this.#activeView = undefined;
+    if (how !== "refill") {
+      this.#activeView = undefined;
+      this.#hiddenPoint = undefined;
+    }
     const previousSpan = this.#page?.span ?? 1;
     this.#page = state;
     this.#width = pages.columnWidth;
@@ -788,18 +800,21 @@ export class DocumentSurface {
   /** Shows the page that holds the display position, starting at its line. */
   #goTo(pages: PageView, position: ViewPosition, flash?: HTMLElement): void {
     this.#pageTransition.cancel();
-    const index = pages.itemOfBlock(position.blockId);
-    const item = pages.items[index];
-    const key = item === undefined ? undefined : itemKey(item);
-    const start: PageStart =
-      key === undefined
-        ? this.#firstStart(pages)
-        : this.#element(position.blockId)?.dataset["leaf"] !== undefined
-          ? { item: key, leaf: position.blockId, offset: position.offset }
-          : { item: key };
+    const start = this.#startFor(pages, position);
+    const lead = this.#chapter && chapterTitleLength(this.#chapter);
+    const target = this.#element(position.blockId);
+    const includeTitle =
+      lead &&
+      this.#chapter?.blocks[lead]?.id === position.blockId &&
+      target?.classList.contains("reading-arrangement");
     this.#nextPages.clear();
     this.#previousPages.clear();
-    this.#layoutPage(pages, pages.forward(start), "jump");
+    const state = pages.forward(includeTitle ? this.#firstStart(pages) : start);
+    this.#layoutPage(
+      pages,
+      includeTitle && target?.classList.contains("off-page") ? pages.forward(start) : state,
+      "jump",
+    );
     const top = this.topPosition();
     if (top !== undefined) this.#report(top);
     if (flash !== undefined) {
@@ -828,6 +843,24 @@ export class DocumentSurface {
     const pages = this.#pages;
     if (pages === undefined) return;
     let start = previous && this.#carryStart(pages, previous.start, oldLeaf, oldText, committed);
+    if (
+      source?.arrangement &&
+      patchView.composed.patches.get(source.arrangement.patchId)?.status === "off"
+    ) {
+      this.#hiddenPoint = source;
+    } else if (this.#hiddenPoint?.arrangement) {
+      const hidden = this.#hiddenPoint;
+      const status = patchView.composed.patches.get(this.#hiddenPoint.arrangement.patchId)?.status;
+      if (status !== "off") {
+        this.#hiddenPoint = undefined;
+        const restored = this.#displayPosition(hidden);
+        if (
+          restored.blockId !== hidden.blockId &&
+          (!hidden.chapterId || hidden.chapterId === chapter.id)
+        )
+          start = this.#startFor(pages, restored);
+      }
+    }
     if (start === undefined) {
       // The text before the start changed, as in a rewrite of its block: its source position
       // finds the line again.
@@ -850,6 +883,9 @@ export class DocumentSurface {
       }
     }
     this.#layoutPage(pages, refilled, "refill");
+    // A guide can appear on the open page without a jump, even at the same source offset.
+    if (this.#pageSource && (source?.arrangement || this.#pageSource.arrangement))
+      this.#report(this.#pageSource);
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     for (const element of pages.shown) {
       const key = itemKey(element);
@@ -931,14 +967,44 @@ export class DocumentSurface {
     const item = pages.items[pages.itemOfBlock(position.blockId)];
     const key = item === undefined ? undefined : itemKey(item);
     if (key === undefined) return this.#firstStart(pages);
-    return this.#element(position.blockId)?.dataset["leaf"] !== undefined
-      ? { item: key, leaf: position.blockId, offset: position.offset }
+    const target = this.#element(position.blockId);
+    // A destination heading immediately above a transferred section is not its source.
+    // A direct jump must preserve the moved heading as the saved reading position.
+    const moved = target?.dataset["sectionSource"] !== undefined && position.offset === 0;
+    return target?.dataset["leaf"] !== undefined
+      ? {
+          item: key,
+          leaf: position.blockId,
+          offset: position.offset,
+          ...(moved && { exact: true }),
+        }
       : { item: key };
   }
 
-  #displayPosition(position: ViewPosition): ViewPosition | undefined {
+  #displayPosition(position: ViewPosition): ViewPosition {
     if (this.#patchView === undefined) return position;
-    const mapped = toDisplayPosition(this.#patchView.composed, position);
+    const { composed } = this.#patchView;
+    const at = position.arrangement;
+    if (at) {
+      const state = composed.patches.get(at.patchId);
+      const item = arrangementId(at.patchId);
+      const leaf = item + "." + String(at.point);
+      const text = this.#leafText.get(leaf);
+      if (
+        (state?.status === "arranged" || state?.status === "attached") &&
+        state.blockId === position.blockId &&
+        text !== undefined &&
+        at.offset <= text.length
+      ) {
+        // Include the controls and goal when the saved page started at the first point.
+        return { blockId: at.point === 0 && at.offset === 0 ? item : leaf, offset: at.offset };
+      }
+    }
+    if (position.citation) {
+      const match = resolveAnchor(this.#patchView.source, this.#patchView.layer, position.citation);
+      if (match.ok) position = { blockId: position.blockId, offset: match.value.start };
+    }
+    const mapped = toDisplayPosition(composed, position);
     return mapped.ok ? mapped.value : position;
   }
 
@@ -1662,6 +1728,7 @@ export class DocumentSurface {
     const focus = placeholder ? undefined : this.#focusElement(bounds);
     const focused = focus?.element;
     const focusId = focused?.dataset["block"];
+    const focusSource = focusId && this.#sourcePosition(focusId, 0);
     // The offset the focused block is held at. When it is already the anchor, its target offset is
     // kept rather than measured again, because the scroll offset moves in whole pixels and errors
     // of successive corrections would add up.
@@ -1733,7 +1800,12 @@ export class DocumentSurface {
       const rect = opened.getBoundingClientRect();
       this.#setScroll(container.scrollTop + rect.top - viewportTop + chapterFraction * rect.height);
     } else this.#setScroll(scrollTop);
-    const nextFocus = focusId === undefined ? undefined : this.#element(focusId);
+    const projectedFocus = focusSource && this.#displayPosition(focusSource);
+    const nextFocus =
+      focusId === undefined
+        ? undefined
+        : (this.#element(focusId) ??
+          (projectedFocus ? this.#element(projectedFocus.blockId) : undefined));
     if (nextFocus !== undefined && offset !== undefined) {
       this.#anchor = { element: nextFocus, top: offset };
       this.#keepAnchor();
@@ -1903,8 +1975,7 @@ export class DocumentSurface {
   }
 
   screenOffset(position: ViewPosition): number | undefined {
-    const mapped = this.#patchView && toDisplayPosition(this.#patchView.composed, position);
-    if (mapped?.ok) position = mapped.value;
+    position = this.#displayPosition(position);
     const element = this.#element(position.blockId);
     return (
       element &&
@@ -1958,11 +2029,7 @@ export class DocumentSurface {
 
   /** Scrolls so that the position is at the top of the view. Returns false for an unknown block. */
   scrollTo(position: ViewPosition, options: ScrollTargetOptions = {}): boolean {
-    if (this.#patchView !== undefined) {
-      const mapped = toDisplayPosition(this.#patchView.composed, position);
-      if (mapped.ok) position = mapped.value;
-    }
-    return this.#scrollToDisplay(position, options);
+    return this.#scrollToDisplay(this.#displayPosition(position), options);
   }
 
   /** Places a displayed leaf and offset at the top of the view. */
@@ -2083,7 +2150,18 @@ export class DocumentSurface {
       view.composed,
       patchId === undefined ? { kind: "text", blockId, offset } : { kind: "patchContent", patchId },
     );
-    return mapped.ok ? mapped.value : { blockId, offset };
+    if (!mapped.ok) return { blockId, offset };
+    if (patchId && inserted.classList.contains("reading-arrangement")) {
+      const item = arrangementId(patchId);
+      const point = blockId === item ? 0 : Number(blockId.slice(item.length + 1));
+      if (
+        (blockId === item || blockId.startsWith(item + ".")) &&
+        Number.isSafeInteger(point) &&
+        point >= 0
+      )
+        return { ...mapped.value, arrangement: { patchId, point, offset } };
+    }
+    return mapped.value;
   }
 
   /** Notes the block the reader presses in, or whose patch controls the reader presses. */
@@ -2292,7 +2370,10 @@ export class DocumentSurface {
       this.#lastReported === undefined ||
       position.chapterId !== this.#lastReported.chapterId ||
       position.blockId !== this.#lastReported.blockId ||
-      position.offset !== this.#lastReported.offset
+      position.offset !== this.#lastReported.offset ||
+      position.arrangement?.patchId !== this.#lastReported.arrangement?.patchId ||
+      position.arrangement?.point !== this.#lastReported.arrangement?.point ||
+      position.arrangement?.offset !== this.#lastReported.arrangement?.offset
     ) {
       this.#lastReported = position;
       this.#options.onPosition(position);
@@ -2314,18 +2395,25 @@ export class DocumentSurface {
   };
 
   readonly #onClick = (event: MouseEvent): void => {
-    this.#activeView =
-      this.#pages && event.target instanceof Element
-        ? (event.target.closest<HTMLElement>(".view-block[data-block]") ?? undefined)
-        : undefined;
-    const blocked = event.target instanceof Element ? readBlockedChip(event.target) : undefined;
+    const target = event.target instanceof Element ? event.target : undefined;
+    const exercise = target
+      ?.closest('button[aria-expanded="true"]')
+      ?.closest<HTMLElement>(".reading-exercise[data-block]");
+    this.#activeView = this.#pages
+      ? (exercise ?? target?.closest<HTMLElement>(".view-block[data-block]") ?? undefined)
+      : undefined;
+    if (exercise && !this.#pages) {
+      exercise.scrollIntoView({ block: "nearest" });
+      this.#captureAnchor();
+    }
+    const blocked = target ? readBlockedChip(target) : undefined;
     if (blocked !== undefined) {
       event.preventDefault();
       this.#options.onBlocked?.(blocked);
       return;
     }
-    const link = event.target instanceof Element ? event.target.closest("a") : null;
-    if (link === null) {
+    const link = target?.closest("a");
+    if (!link) {
       return;
     }
     event.preventDefault();

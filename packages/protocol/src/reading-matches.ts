@@ -51,6 +51,18 @@ export function annotationText(patch: Patch): string | undefined {
       return [patch.term, patch.short, blocksText(patch.body)].join("\n");
     case "rewrite":
       return inlineText(patch.replacement);
+    case "exercise":
+      return [patch.question, patch.answer].join("\n");
+    case "detail":
+    case "trace":
+    case "overview":
+    case "argument":
+    case "guide":
+      return patch.points.map(({ text }) => text).join("\n");
+    case "layout":
+      return [patch.name, ...patch.groups.map((group) => group.name)].filter(Boolean).join("\n");
+    case "reorder":
+      return [patch.anchor, ...patch.following].map(({ quote }) => quote).join("\n");
     case "highlight":
       return undefined;
   }

@@ -25,6 +25,10 @@ A selection inside a rewritten block works the same way. Its result anchors to t
 
 Explaining a selection is common in AI reading tools. This product adds accumulation to it: a term that has been explained carries a light marker when it appears again, and the agent remembers what the reader did not know and adjusts the depth of later explanations.
 
+**Trace concept** follows a selected term through the available book in source order, even after the reader moves chapters. The note distinguishes a first discussion from an explicit definition, then links examples, distinctions and qualifications to their passages. In fiction, the reading position limits the search. The note can show where the reader paused or asked a question. A question opens its existing conversation.
+
+**Analyze argument** starts from a selection or from the chapter and section controls in **Reading plan**. A numbered outline links each step to its evidence. The small numbers after a step lead to earlier steps that it uses or answers. An inferred premise or possible gap is labeled as an interpretation. The reader can open the corresponding note beside the evidence and return to the step. On a narrow screen, the step number at the cited sentence opens the note. **Hide** switches off the outline and its notes together.
+
 ### 2. Standing rewrite rules
 
 The reader defines a transformation once, and it applies to every matching block. Examples are "show every code example in Rust", "add a gloss the first time a technical term appears", "follow each English paragraph with a Chinese translation", and "replace the project names and configuration values in examples with mine".
@@ -52,7 +56,7 @@ Permanent glosses and full translation make a difficult text readable at once, b
 - As the term recurs and the reader passes it without dwelling on it or opening the note, the gloss shrinks to a faint marker and eventually stops appearing.
 - Passages whose vocabulary and structure fall within the reader's demonstrated level stay untouched.
 
-Fading relies on the same reading-behavior signals as [proactive intervention](#7-proactive-intervention).
+**Reduce hints as terms become familiar** is on by default for glosses. A pass counts when a gloss leaves the screen after at least two seconds in view without being opened. A term passed once or twice gets a small marker that still opens the full explanation. Three passes suppress the hint. Opening an explanation resets the count. A saved gloss reflects this history when the reader reopens the book. Pinned explanations remain visible. Alongside rules offer a separate option to skip passages that the reader can likely follow unaided.
 
 ### 3. Reorganization around a reading goal
 
@@ -60,11 +64,25 @@ The reader arrives with a question, such as "I only need to know how to configur
 
 The answer and its evidence share one view, and the reader verifies the answer by reading the highlighted source. The links in the answer behave as [location links](#location-links). The main risk is collapsing content the reader needed. Collapsed sections therefore stay visible as summaries and expand with one action.
 
+Open **Reading plan** from the reader tools or **Folio**. For a book with several chapters, choose **This chapter**, **Choose chapters** or **Whole document**. The chapter picker follows the displayed order. Select the endpoints for a continuous range, choose a named group, or check individual titles. The count and checked titles show which chapters will be included. Search narrows the list without changing the selection. **Select matches** and **Clear matches** affect only the titles that match the search. **Selected only** lists your choices, including those outside the search. When you skip chapters, the end of the range reads **Nonconsecutive**.
+
+For a selection of chapters or the whole book, choose **Summarize** to put a single cited overview above the text. **Analyze argument** follows the reasoning across chapters. Both actions keep the original text open and work without a written goal. **Practice what I’ve read** uses only the part of the selection up to the current reading position. In fiction the service also respects the reading limit in the original book.
+
+To plan a route through the chosen material, enter a goal and choose **Organize reading**. Choose **Read first passage** to jump to the first supporting passage, then **Back** to resume the guide. Select a numbered reference to preview the original words without leaving the guide. When a claim spans paragraphs, each paragraph has a separate link. Distinct claims may cite the same passage. Choose **Edit goal** in an empty form to restore the goal, chapter choices, time and reading lens. If someone has deleted the lens, choose a different lens or clear the selection to keep the wording. The form keeps unsent changes while the book is open. After a failed request, **Edit** returns to the form and **Retry** repeats the submitted request. The guide stays in place while you edit. **Close guide** switches off that goal's answer, highlights, folds and moves together. Undo restores the group. A new chapter goal replaces an overlapping goal while leaving independent chapter guides in place.
+
+Set **Reading time** to limit the estimated time for original text. A duration in the goal can prefill this field. The reader can edit or clear it. **Reading route** lists the recommended order, a reason for each stop and any background needed. **Read excerpt** opens the original with the key passage marked. **Read in book** goes to that point in the document, with controls to move between stops or return to the guide. A moved passage shows both the current chapter and its source chapter. Reopening the route in the same tab offers to resume at the last passage you visited, even after a page reload. The remaining time includes that passage. Estimates cover the original text alone. The guide retains references omitted from a short route.
+
+Drag a handle, use its arrow keys or choose the arrows beside a chapter or section. Chapters can include image pages. Sections move with all their subsections. **Move to chapter** places a section at the end of its destination. It can then move among the receiving chapter’s sections. Its original chapter appears under the heading. To return a section, select its original chapter from the same menu. Chapter requests include sections moved into the chapter and omit those moved out. A moved section also has its own controls. Moving a subsection independently changes what its parent covers, even if you put them both in the same chapter. Results for the earlier contents stay in **Patches**. Restoring the same arrangement brings it back if it is still enabled.
+
+**Group chapters** brings the selected chapters together in their current relative order. **Save order** stores the group labels, placements and order under a name. Selecting a saved order applies it in one undoable change. Later edits leave that saved copy intact.
+
+A guide opens at the first selected chapter with text. When you select nonconsecutive chapters, the guide can reorder them only within their existing positions. The other chapters stay in place. When the guide draws on several chapters, the default order follows the first citation of each chapter. You can ask to keep the existing order. **Folded** marks chapters the guide has shortened. Choose **Show original** on a fold to open the complete passage, or choose **Summary** to request a separate summary with citations. **Restore reading order** resets the order and keeps the current levels of detail. These controls work without a model call.
+
 ### 4. Adjustable level of detail
 
 Each section or paragraph switches between a summary, the original, and an expanded version. The expanded version adds background, examples, and intermediate derivation steps, which suits textbooks and papers. The summary suits long-winded business books and blog posts. The original is always the middle level. The other levels are cached after generation and marked as agent-generated.
 
-Hovering or tapping in the gutter beside a paragraph or a section heading reveals a three-state control: `Summary`, `Original`, `Expanded`. The reader switches states with it, and the block or section updates in place without opening a conversation.
+Hover or tap in the margin beside a paragraph or a heading, or open the detail menu on a selection. Choose **Summary**, **Original** or **Expanded**. The same controls in **Reading plan** apply to the active chapter and its sections. Generating a level can take several model calls for a long text. Returning to the original and switching to a cached level are saved with the book. The refresh control requests a new summary or expansion for that unit. Undo restores the previous result. Opening a nested section also opens any enclosing summaries that would hide it. In an earlier edition or offline copy, **Show original** temporarily reveals the source and **Restore saved view** brings the summaries back.
 
 ### 5. Conversations anchored to a location
 
@@ -82,7 +100,7 @@ Select a passage, a table value, a formula or part of a code listing. Choose **E
 | A claim and its limits | A side-by-side comparison with links to the relevant passages. |
 | A formula | A graph with parameters the reader can vary, or a derivation using the original notation. |
 | Two versions of a function | A line-by-line comparison showing the change that matters. |
-| A process with several decisions | A sequence of steps or a checklist. |
+| A process with several decisions | A sequence of steps, a checklist or an interactive diagram. Select a node to follow incoming and outgoing connections or inspect its source. |
 
 When a note includes a JavaScript example, read or edit it and choose **Run code**. The example runs locally with the displayed numeric inputs. It can print values and calculate a result. It cannot use the network, file system or reader page. Imports, timers and asynchronous tasks are unavailable. You can stop a running example or restore its initial code. On a phone, run an example while connected to the computer before trying it offline. The phone may need to fetch the runtime again after an update or cache eviction.
 
@@ -94,13 +112,17 @@ A completed view can be used while the answer continues. Changing a slider, answ
 
 The agent acts on signals from reading behavior: a long dwell time, repeated re-reading, a selection with no action, and fast skipping. It intervenes at one of two levels: a small marker in the margin, or an explanation generated in advance and shown on a click.
 
-This is the one pattern in which the reader has not addressed the agent, so the agent makes no unprompted change to the text itself. The level follows the reader's [budget mode](#budget-mode). In the high-budget mode the agent goes as far as prepared explanations. In the low-budget mode it places margin markers only by default, and the switches of that mode let the reader add prepared explanations or drop the markers. The reader can also switch proactive intervention off altogether. Misjudged interventions lead readers to switch the feature off, so this pattern follows the earlier ones once they are stable.
+A suggestion stays in the margin until the reader acts on it. Choose **Explain** on a marker or **Keep explanation** on a prepared answer to add it to the page. A prepared answer that the reader keeps is pinned. Dismiss the suggestion to leave the text untouched.
+
+**Offer reading help** in Settings controls this feature in both [budget modes](#budget-mode). High budget prepares explanations. Low budget shows markers by default and has separate switches for markers and prepared explanations. Both levels can send text and context to the selected provider and incur charges. Leaving the book or disabling suggestions cancels work that is still pending.
 
 ### 8. Testing and output
 
-Active recall is one part of this pattern. The agent generates exercises from what the reader has read and from the places where the reader asked for help, and schedules them for spaced repetition. The reader can also restate a passage in their own words, and the agent points out where the restatement departs from the source.
+Select a passage and choose **Study selection**. Write a restatement and choose **Check against source**. The reader's wording becomes a margin note and the feedback appears beside it. Both changes can be undone together. If the check fails, choose **Edit** to return to the selected passage and revise your wording. Closing the book discards any unsent text.
 
-The other part is export. The material accumulated during reading is compiled into a set of notes. The reader's own notes and the agent results the reader has [pinned](architecture.md#provenance) form the main output. Unpinned rewrites are left out unless the reader chooses to include them. Recall gives learning-oriented readers a reason to return, and export gives every reader something to keep after finishing.
+**Practice this passage** makes recall questions on a selection. **Practice this chapter** in **Folio › Study** uses material up to the visible reading position, taking account of prior pauses and questions. Each exercise links back to its passage. Reveal the answer and rate your recall. A miss schedules another try in ten minutes. Consecutive successful reviews are spaced one day, three days, then twice the previous interval up to a year. The review schedule lists due questions first.
+
+Open **Folio › Patches › Export notes** to save or copy Markdown grouped by source chapter. The export includes personal notes, highlights and [pinned results](architecture.md#provenance) with their original passages. You can leave out highlights or include unpinned rewrites. Interactive material is represented as text, including diagram relationships and chart values.
 
 ### Later patterns
 
@@ -116,6 +138,8 @@ A reading lens is a reusable combination of standing rewrite rules, a reading go
 - An **environment lens** adapts a technical guide to the reader's operating system, package manager, runtime version, and directory layout.
 - A **role or goal lens** reorganizes a design document around operational risk, security boundaries, or migration steps.
 - A **guided study lens** sets rules for a textbook or paper: expand derivations, recall prerequisites, and add glosses calibrated to the learner's background.
+
+In **Reading plan**, write a goal and choose **Save as lens**. Name the lens and choose which profile entries and active rules to carry over. The lens references those entries, so edits take effect the next time it is used and deleted profile text is never copied into a lens. In another book, select the lens, review its instructions, choose the scope and select **Apply lens**. When you apply a lens to a set of chapters or a chapter with transferred sections, its rules follow the passages selected at that time. Rearranging sections later cannot add other passages to those rules. Closing a guide or deleting a lens leaves the applied rules available in **Rules**, where they can be paused or removed.
 
 The patches a lens produces for one document belong to that document's patch layer. [Shared patch layers](architecture.md#shared-patch-layers) explains how an exported layer differs from a lens.
 
@@ -142,17 +166,23 @@ Typing an instruction interrupts reading. Frequent operations therefore use dire
 
 ### Voice interaction
 
+Live voice is a beta feature and may cost more than you expect. The first-use dialog and the voice settings both say so before a call starts. The provider can charge for connected time even while the microphone is muted, and the reading agent's model use can add to the bill.
+
 Choose your voice model and set **Speak replies** in **Settings** under **Models & Credentials** on macOS or **Models & Privacy** elsewhere. The initial choice is GPT-Live 1.2 when OpenAI is configured and Gemini Live 1 when only Google is configured. Margent remembers both preferences across books and restarts on this device. On a phone or tablet, each paired computer has its own preferences.
 
-Show the reading tools and choose **Live voice**, or select a passage and choose **Ask about selection by voice**. The first time, check the provider and model, then choose **Start voice** to request microphone access. Once you grant access, either action starts a call directly. A brief message near the bottom of the page shows the connection status. When it says **Live voice is on**, you can speak. The message shrinks into the voice indicator in the lower-right margin. Opening a book or changing a setting leaves the microphone off.
+Show the reading tools and choose **Live voice (Beta)**, or select a passage and choose **Ask about selection by voice**. The first time, check the provider and model, then choose **Start voice** to request microphone access. Once you grant access, either action starts a call directly. A brief message near the bottom of the page shows the connection status. When it says **Live voice is on**, you can speak. The message shrinks into the voice indicator in the lower-right margin. Opening a book or changing a setting leaves the microphone off.
 
 GPT-Live 1.2 lets you speak while listening. Gemini Live 1 uses pauses to take turns and supports interruptions. Both keep listening while the reading agent works. Ask about a passage, follow up on the explanation or ask the agent to mark a sentence. In paginated view you can also ask to turn a page. A small indicator in the lower-right margin shows the current voice state. Its waveform responds to microphone input. A book indicates agent work, a speaker indicates playback, and a crossed-out microphone means input is muted.
 
 Tap the indicator to see the current status and available controls. Tap outside the menu or press Escape to return to reading. The page keeps its place throughout the call. The book's chat holds the reading agent's saved answers.
 
+The menu shows elapsed time and an estimated US dollar total once the first usage update arrives. The estimate includes reported reading costs. Voice ends after two minutes without reader speech or use of the voice controls. Muting the microphone leaves the call open until you end it or a limit applies.
+
+Every 15 minutes or each time the estimated cost reaches another whole US dollar, a brief reminder appears beside the voice indicator. It shows the call duration and the estimated cost so far. Tap the phone icon to hang up immediately. If you keep reading or talking, the reminder disappears after five seconds. Providers may report additional charges later, so check their billing records for the final amount.
+
 Interrupt a reply to stop hearing it. Use **Cancel reading task** to stop outstanding requests. An explicit correction can replace unfinished work. Changes that have already reached the page remain available to undo.
 
-Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. Connected time can still incur charges, including when muted. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.
+Muting the microphone stops sending device audio for this call. Silencing replies keeps written responses available. Changing **Speak replies** in the indicator menu or in Settings takes effect immediately and carries over to the next call. A new voice model takes effect on the next call. **End voice** releases the microphone and ends the provider session. Leaving the reader or losing the connection also ends the session. If a call stops unexpectedly, select the alert in the margin for the reason and recovery options. Reconnecting never starts recording.
 
 If a credential or reading model becomes unavailable, Margent keeps your choice and explains what needs attention. Choose **Voice settings** to switch models or configure **Model Providers** on your computer. Live voice requires a connected desktop and the current document version. See [Voice](architecture.md#voice) for the audio paths, storage and tool behavior.
 
