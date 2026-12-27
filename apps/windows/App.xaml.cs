@@ -7,7 +7,7 @@ namespace Margent;
 public partial class App : Application
 {
     private AppInstance? _instance;
-    private MainWindow? _window;
+    private DesktopSession? _session;
 
     public App()
     {
@@ -44,10 +44,10 @@ public partial class App : Application
         Trace.WriteLine("Creating the reader window.", "Margent");
         try
         {
-            _window = new MainWindow(dataFolder);
-            _instance.Activated += (_, _) => _window.DispatcherQueue.TryEnqueue(_window.BringToFront);
-            _window.Activate();
-            await _window.StartAsync();
+            _session = new DesktopSession(dataFolder);
+            var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            _instance.Activated += (_, _) => dispatcher.TryEnqueue(_session.BringToFront);
+            _session.OpenWindow();
         }
         catch (Exception error)
         {

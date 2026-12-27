@@ -9,6 +9,7 @@ internal sealed class HostingTrayIcon(
     DispatcherQueue dispatcher,
     Func<WindowsStrings> strings,
     Action open,
+    Action phones,
     Action quit) : IDisposable
 {
     private const uint CallbackMessage = 0x8000 + 31;
@@ -19,6 +20,7 @@ internal sealed class HostingTrayIcon(
     private const uint IconId = 1;
     private const uint OpenCommand = 1;
     private const uint QuitCommand = 2;
+    private const uint PhonesCommand = 3;
     private readonly uint _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     private SubclassProc? _subclass;
     private nint _icon;
@@ -115,6 +117,8 @@ internal sealed class HostingTrayIcon(
         {
             var labels = strings();
             AppendMenu(menu, 0, OpenCommand, labels.TrayOpen);
+            AppendMenu(menu, 0, PhonesCommand, labels.TrayPhones);
+            AppendMenu(menu, 0x800, 0, "");
             AppendMenu(menu, 0, QuitCommand, labels.TrayQuit);
             SetMenuDefaultItem(menu, OpenCommand, false);
 
@@ -152,6 +156,7 @@ internal sealed class HostingTrayIcon(
         }
 
         if (choice == OpenCommand) open();
+        else if (choice == PhonesCommand) phones();
         else if (choice == QuitCommand) quit();
         else if (_installed)
         {

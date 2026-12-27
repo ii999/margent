@@ -21,6 +21,12 @@ public sealed partial class LibraryPane : UserControl
     private readonly Dictionary<string, Task<byte[]?>> _inFlightCovers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task<byte[]?>> _inFlightRasterizations = new(StringComparer.Ordinal);
     private readonly ObservableCollection<LibraryNotice> _noticeItems = [];
+    private LibraryNotice[] _notices = [];
+    private bool _showSetup;
+    private bool _fullScreen;
+    private AvailableUpdate? _update;
+    private const int ReleaseNotice = -1;
+    private const int SetupNotice = -2;
     private int _coverCacheGeneration;
     private bool _applying;
     private (string Filter, string Search, string Sort)? _lastQuery;
@@ -74,6 +80,9 @@ public sealed partial class LibraryPane : UserControl
     internal UIElement TitleBarDragElement => DragRegion;
 
     internal event Action<object>? ActionRequested;
+    internal event Action<string>? WindowCommandRequested;
+    internal event Action<string>? DismissUpdateRequested;
+    internal event Action? DismissWelcomeRequested;
     internal event Action<string, string>? PreferenceRequested;
     internal Func<string, Task<byte[]?>>? GetCoverAsync { get; set; }
     internal Func<string, int, int, Task<byte[]?>>? RasterizeCoverAsync { get; set; }
@@ -150,6 +159,8 @@ public sealed partial class LibraryPane : UserControl
 
     internal string SearchQuery => Search.Text.Trim();
 
+    internal void FocusHeader() => FindPassagesButton.Focus(FocusState.Programmatic);
+
     internal void FocusSearch()
     {
         Search.Focus(FocusState.Programmatic);
@@ -197,6 +208,10 @@ public sealed partial class LibraryPane : UserControl
 
         ToolTipService.SetToolTip(SettingsButton, strings.SettingsTooltip);
         AutomationProperties.SetName(SettingsButton, strings.Settings);
+        ToolTipService.SetToolTip(MoreActionsButton, strings.MoreActions);
+        AutomationProperties.SetName(MoreActionsButton, strings.MoreActions);
+        ShowFullScreenState(_fullScreen);
+        RefreshNotices();
 
         FilterAllButton.Content = strings.FilterAll;
         FilterBooksButton.Content = strings.FilterBooks;
@@ -261,13 +276,14 @@ public sealed partial class LibraryPane : UserControl
             CountBadge.Visibility = !state.EmptyLibrary && !state.CanRetry && (targetRows.Length > 0 || state.Message.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
             CountText.Text = _strings.ItemCount(targetRows.Length);
 
-            SyncNotices(state.Notices.Select(notice => notice with { DismissLabel = _strings.Dismiss }).ToArray());
+            _showSetup = state.ShowSetup;
+            _notices = state.Notices;
+            RefreshNotices();
 
             Tiles.Visibility = state.Layout == "grid" && state.Message.Length == 0
                 ? Visibility.Visible : Visibility.Collapsed;
             Rows.Visibility = state.Layout == "list" && state.Message.Length == 0
                 ? Visibility.Visible : Visibility.Collapsed;
-            NoticeScroll.Visibility = _noticeItems.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             FitTiles();
             var query = (state.Filter, state.Search, state.Sort);
@@ -340,8 +356,29 @@ public sealed partial class LibraryPane : UserControl
         }
     }
 
-    private void SyncNotices(LibraryNotice[] next)
+    internal void ShowFullScreenState(bool fullScreen)
     {
+        _fullScreen = fullScreen;
+        WindowMenuItems.Populate(WindowMenu, _strings, command => WindowCommandRequested?.Invoke(command), fullScreen);
+    }
+
+    internal void ShowUpdate(AvailableUpdate? update)
+    {
+        _update = update;
+        RefreshNotices();
+    }
+
+    private void RefreshNotices()
+    {
+        var next = new List<LibraryNotice>();
+        if (_update is { } update)
+            next.Add(new(ReleaseNotice, _strings.ReleaseNotice(update.Version, update.Current), true)
+                { ActionLabel = _strings.ViewRelease, DismissLabel = _strings.Dismiss });
+        if (_showSetup)
+            next.Add(new(SetupNotice, _strings.SetupHint, true)
+                { ActionLabel = _strings.SetupModels, DismissLabel = _strings.Dismiss });
+        next.AddRange(_notices.Select(notice => notice with { DismissLabel = _strings.Dismiss }));
+        NoticeScroll.Visibility = next.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (_noticeItems.SequenceEqual(next))
         {
             return;
@@ -769,8 +806,17 @@ public sealed partial class LibraryPane : UserControl
     {
         if (sender is Button { Tag: int id })
         {
-            ActionRequested?.Invoke(new { type = "dismissImport", id });
+            if (id == ReleaseNotice && _update is { } update) DismissUpdateRequested?.Invoke(update.Version);
+            else if (id == SetupNotice) DismissWelcomeRequested?.Invoke();
+            else ActionRequested?.Invoke(new { type = "dismissImport", id });
         }
+    }
+
+    private void NoticeAction(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: int id }) return;
+        if (id == ReleaseNotice && _update is { } update) ReaderHost.OpenExternal(update.Url);
+        else if (id == SetupNotice) WindowCommandRequested?.Invoke("models");
     }
 
     private void RetryLibrary(object sender, RoutedEventArgs args) =>

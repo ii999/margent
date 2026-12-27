@@ -9,10 +9,11 @@
 // service log says why.
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { entryExists, isNotFound } from "../library/files.js";
 import type { Log } from "../transport.js";
@@ -38,10 +39,17 @@ import {
 import { newSweepMarker, type SandboxSweep } from "./sweep.js";
 import { PathScrubber, trimText } from "./text.js";
 import {
+  createWindowsWorkspace,
+  IsolationUnavailable,
+  ownsWindowsWorkspace,
+  WindowsSandbox,
+} from "./windows.js";
+import {
   defaultSearchPath,
   ToolchainCatalog,
   type Toolchain,
   type ToolchainKind,
+  type ToolchainCatalogOptions,
 } from "./toolchains.js";
 import type { Verification } from "@margent/document";
 
@@ -88,6 +96,8 @@ export interface VerifierOptions {
    * step. Without it nothing runs and listings stay unverified.
    */
   readonly sandboxSweep: string | undefined;
+  /** Native LPAC supervisor beside the installed Windows service. Never run a tool without it. */
+  readonly windowsSandbox?: string | undefined;
   /**
    * Folders that no toolchain directory may contain, such as the library and the installation's
    * data folder. The home directory is always one.
@@ -121,6 +131,8 @@ export class Verifier {
   readonly #home: string;
   readonly #protectedFolders: readonly string[];
   readonly #toolchains: ToolchainCatalog;
+  readonly #windowsHelper: string | undefined;
+  readonly #catalog: ToolchainCatalogOptions;
   readonly #slots = new Slots(CONCURRENT_VERIFICATIONS);
   readonly #logged = new Set<ToolchainKind>();
   /** Workspaces of this service that could not be removed, tried again after each verification. */
@@ -139,11 +151,18 @@ export class Verifier {
         return folder;
       }
     });
-    this.#toolchains = new ToolchainCatalog({
+    this.#windowsHelper = process.platform === "win32" ? options.windowsSandbox : undefined;
+    const toolPath = process.env["MARGENT_TOOL_PATH"] ?? process.env["PATH"] ?? "";
+    this.#catalog = {
       node: options.node ?? process.execPath,
       typeScriptCompiler: options.typeScriptCompiler,
-      searchPath: options.searchPath ?? defaultSearchPath(process.env["PATH"], this.#home),
-    });
+      searchPath:
+        options.searchPath ??
+        (this.#windowsHelper
+          ? toolPath.split(delimiter)
+          : defaultSearchPath(process.env["PATH"], this.#home)),
+    };
+    this.#toolchains = new ToolchainCatalog(this.#catalog);
   }
 
   /**
@@ -167,18 +186,26 @@ export class Verifier {
   }
 
   async #verify(language: LanguageSpec, request: VerifyRequest): Promise<VerifyResult> {
-    if (!(await this.#sandboxAvailable())) {
-      return unverified("noToolchain");
-    }
-    const toolchain = await this.#toolchain(language.toolchain);
-    if (toolchain === undefined) {
+    if (!this.#windowsHelper && !(await this.#sandboxAvailable())) {
       return unverified("noToolchain");
     }
 
-    const workspace = await createWorkspace();
+    let workspace: Workspace | undefined;
     try {
+      workspace = await createWorkspace(this.#windowsHelper);
       const { temporaryDirectory, profile, marker } = workspace;
-      const scrubber = new PathScrubber(temporaryDirectory, this.#home);
+      const windows = this.#windowsHelper
+        ? new WindowsSandbox(this.#windowsHelper, workspace.root, request.signal)
+        : undefined;
+      const toolchain = windows
+        ? await windows.prepare(language.toolchain, this.#catalog, [
+            this.#home,
+            ...this.#protectedFolders,
+          ])
+        : await this.#toolchain(language.toolchain);
+      if (toolchain === undefined) return unverified("noToolchain");
+      const scrubber = new PathScrubber(windows ? workspace.root : temporaryDirectory, this.#home);
+      request.signal?.throwIfAborted();
       await writeFile(join(temporaryDirectory, language.sourceFile), request.code);
       if (toolchain.kind === "typescript") {
         await writeFile(
@@ -189,32 +216,34 @@ export class Verifier {
       if (toolchain.kind === "go") {
         await mkdir(join(temporaryDirectory, "go-tmp"));
       }
-      await writeFile(
-        profile,
-        buildProfile({
-          temporaryDirectory,
-          roots: toolchain.roots,
-          links: toolchain.links,
-          marker,
-        }),
-      );
-      const sweep = this.#sweep(marker);
-      const env = environment(toolchain, temporaryDirectory);
+      if (!windows) {
+        await writeFile(
+          profile,
+          buildProfile({
+            temporaryDirectory,
+            roots: toolchain.roots,
+            links: toolchain.links,
+            marker,
+          }),
+        );
+      }
 
       let passed: VerificationLevel = "syntax";
       let first = true;
       for (const step of planSteps(toolchain, request.runnable, temporaryDirectory)) {
-        const result = await runSandboxed({
-          sandboxExec: this.#sandboxExec,
-          executable: step.executable,
-          args: step.args,
-          cwd: temporaryDirectory,
-          env,
-          profile,
-          sweep,
-          limits: limitsOf(step),
-          signal: request.signal,
-        });
+        const result = windows
+          ? await windows.run(step, limitsOf(step))
+          : await runSandboxed({
+              sandboxExec: this.#sandboxExec,
+              executable: step.executable,
+              args: step.args,
+              cwd: temporaryDirectory,
+              env: environment(toolchain, temporaryDirectory),
+              profile,
+              sweep: this.#sweep(marker),
+              limits: limitsOf(step),
+              signal: request.signal,
+            });
         if (result.termination.kind === "aborted") {
           request.signal?.throwIfAborted();
           throw new Error("A verification step was aborted without an aborted signal.");
@@ -222,7 +251,7 @@ export class Verifier {
         // Every step of a verification runs under the same profile, so only the first can find
         // it refused. A later step's stderr is the listing's own and may imitate a refusal. The
         // log never carries a step's output.
-        if (first && isSandboxRefusal(result)) {
+        if (!windows && first && isSandboxRefusal(result)) {
           this.#log(
             `verification sandbox refused the profile for ${toolchain.kind} (sandbox-exec ${describeTermination(result)})`,
           );
@@ -238,8 +267,12 @@ export class Verifier {
       return {
         verification: { state: "verified", level: passed, toolchain: toolchain.name },
       };
+    } catch (error) {
+      if (!(error instanceof IsolationUnavailable)) throw error;
+      this.#log(`Windows verification unavailable for ${language.toolchain}: ${error.message}`);
+      return unverified("noToolchain");
     } finally {
-      if (!(await this.#removeWorkspace(workspace.root))) {
+      if (workspace && !(await this.#removeWorkspace(workspace.root))) {
         this.#keptWorkspaces.set(workspace.root, request.onKeptWorkspaceRemoved);
         request.onWorkspaceKept?.();
       }
@@ -345,8 +378,7 @@ export class Verifier {
    * sweep goes on.
    */
   async removeAbandonedWorkspaces(): Promise<void> {
-    // Only macOS runs the sandbox-exec verifier that creates these workspaces.
-    if (process.platform !== "darwin") return;
+    if (process.platform !== "darwin" && this.#windowsHelper === undefined) return;
     const folder = await workspaceFolder({ create: false });
     if (folder === undefined) return;
     for (const entry of await readdir(folder, { withFileTypes: true })) {
@@ -354,7 +386,9 @@ export class Verifier {
       if (owner === undefined || !entry.isDirectory()) continue;
       const pid = Number(owner);
       if (pid > PID_LIMIT || !hasEnded(pid)) continue;
-      await this.#removeWorkspace(join(folder, entry.name));
+      const root = join(folder, entry.name);
+      if (this.#windowsHelper && !(await ownsWindowsWorkspace(this.#windowsHelper, root))) continue;
+      await this.#removeWorkspace(root);
     }
   }
 
@@ -401,8 +435,9 @@ export class Verifier {
         throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" });
       }
       try {
-        await rm(root, { recursive: true, force: true });
-      } catch {
+        await rm(root, { recursive: true, force: true, maxRetries: this.#windowsHelper ? 3 : 0 });
+      } catch (error) {
+        if (this.#windowsHelper) throw error;
         // A step may have left directories without write or search permission, or a tree deeper
         // than a path can name. The system tools walk the tree without building whole paths and
         // without following symbolic links, which may point anywhere. No process of the
@@ -456,7 +491,8 @@ async function workspaceFolder(options: { readonly create: boolean }): Promise<s
     if (!options.create && isNotFound(error)) return undefined;
     throw error;
   }
-  if (!entry.isDirectory() || entry.uid !== process.getuid?.()) {
+  // On Windows the supervisor verifies ownership and rejects reparse points before setup.
+  if (!entry.isDirectory() || (process.platform !== "win32" && entry.uid !== process.getuid?.())) {
     throw new Error(
       `${folder} is not a folder of this user, so it holds no verification workspace.`,
     );
@@ -474,12 +510,23 @@ interface Workspace {
   readonly marker: string;
 }
 
-async function createWorkspace(): Promise<Workspace> {
-  const folder = await workspaceFolder({ create: true });
-  if (folder === undefined) throw new Error("The verification workspace folder was not created.");
-  const root = await mkdtemp(join(folder, `${String(process.pid)}-`));
+async function createWorkspace(windowsHelper?: string): Promise<Workspace> {
+  const prefix = `${String(process.pid)}-`;
+  let root: string;
+  if (windowsHelper) {
+    root = join(
+      await realpath(tmpdir()),
+      WORKSPACE_FOLDER,
+      prefix + randomBytes(3).toString("hex"),
+    );
+    await createWindowsWorkspace(windowsHelper, root);
+  } else {
+    const folder = await workspaceFolder({ create: true });
+    if (folder === undefined) throw new Error("The verification workspace folder was not created.");
+    root = await mkdtemp(join(folder, prefix));
+  }
   const temporaryDirectory = join(root, "work");
-  await mkdir(temporaryDirectory);
+  if (!windowsHelper) await mkdir(temporaryDirectory);
   return { root, temporaryDirectory, profile: join(root, "profile.sb"), marker: newSweepMarker() };
 }
 
@@ -557,6 +604,8 @@ function limitMessage(step: PlannedStep, limit: StepLimit): string {
       return `${STEP_NAMES[step.level]} was ended because its output exceeded the limit of ${String(limits.outputBytes / 1024)} KiB.`;
     case "memory":
       return `${STEP_NAMES[step.level]} was ended because its memory use exceeded the limit of ${String(limits.memoryBytes / 1024 ** 3)} GiB.`;
+    case "writes":
+      return `${STEP_NAMES[step.level]} was ended because its writes exceeded the limit of ${String(limits.fileBytes / 1024 ** 2)} MiB.`;
   }
 }
 

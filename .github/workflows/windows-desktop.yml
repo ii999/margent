@@ -25,14 +25,29 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
+      - run: corepack enable
       - name: Install workspace dependencies
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Build the x64 installer
         run: ./apps/windows/BuildSupport/installer.ps1
       - name: Verify the shared service
         run: node scripts/verify-service.mjs
+      - name: Install Chromium for Windows reading checks
+        run: pnpm --filter @margent/web exec playwright install chromium
+      - name: Exercise Windows passage actions against the built service
+        run: |
+          $env:MARGENT_TEST_RUNTIME = (Resolve-Path 'apps/windows/build/Release/runtime').Path
+          node packages/web/verify-windows-reading.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node packages/web/verify-windows-reading.mjs --zh-Hans
+      - name: Verify Windows controls and mobile settings
+        run: pnpm --filter @margent/web run test:layout --browser chromium windows-chrome.spec.ts windows-phones.spec.ts
+      - name: Check isolated listings with the installed runtime payload
+        run: |
+          $env:MARGENT_TEST_RUNTIME = (Resolve-Path 'apps/windows/build/Release/runtime').Path
+          pnpm exec vitest run packages/service/src/verify/windows.test.ts
+      - name: Verify desktop accounts, contents and update handling
+        run: dotnet run --project apps/windows/Tests/WindowsChecks.csproj -c Release
       - uses: actions/upload-artifact@v4
         with:
           name: margent-windows-x64

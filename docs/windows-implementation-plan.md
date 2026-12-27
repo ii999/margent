@@ -6,11 +6,11 @@ The first Windows release targets Windows 11 x64 and provides the features avail
 
 | Owner | Responsibilities |
 | --- | --- |
-| Windows shell in `apps/windows` (C#, XAML, WinUI 3) | Owns the window, title bar, library, import and save pickers, navigation, table of contents, search, document toolbar, conversation panel, patch and version panels, settings, and provider consent dialogs. It also owns single-instance activation, device preferences, credential storage, update checks, WebView2, and the lifetime of the local service. |
-| Reader in WebView2 (`packages/web`) | The shared document surface lays out text, images and formulas, paginates, resolves selections, and displays annotations and reversible patches. Windows uses **Fluent UI React v9** (`@fluentui/react-components`) for controls attached to a passage, including the selection toolbar, explanation popover, annotation buttons, and note editor. The DOM owns their position as the reader scrolls, selects text, or changes the type size. |
+| Windows shell in `apps/windows` (C#, XAML, WinUI 3) | Owns windows, title bars, library controls, import and save pickers, contents, document toolbar, appearance, page controls and provider dialogs. Manages activation, device preferences, credential storage, updates, WebView2, mobile hosting and the local service. |
+| Reader in WebView2 (`packages/web`) | The shared React controls and [Windows styles](../packages/web/src/windows.css) provide passage actions, note editing, search, Folio, conversations and settings. The document surface owns text, image and formula layout, pagination, selection and reversible patches. |
 | Shared TypeScript core | `packages/document` owns the document model, anchors, and patch composition. `packages/protocol` defines the service interface. `packages/service` owns import, storage, search, versions, conversations, memory, rules, verification results, measurements, and policy decisions. The Windows build supplies platform-specific implementations where the service needs OS facilities. |
 
-The distinction matters when an action spans the window and the page. For an explanation, the selection toolbar in the page captures the source anchor. The shared service handles the request, and the web popover displays the answer at that anchor. Opening the conversation from that popover transfers its identity to the native panel. Following a citation there sends a navigation command back to the page. Each command has one visible control at its point of use, and both surfaces observe the same service records. A passage location travels across the bridge as a document anchor, independent of screen coordinates.
+The selection toolbar captures the source anchor and the reader's intent. The shared service processes the request and the reader displays the resulting change near the passage. Conversation is optional. A citation reveals the source through its document anchor, independent of screen coordinates. Both surfaces observe the same service records.
 
 Use the existing shell commands and state in `packages/web/src/shell.ts` as the starting point for the WebView2 bridge. Scope native actions to messages from the application's main frame at the current local service origin. Deliver preferences and navigation after the page is ready, including after a service restart. Windows-specific controls and theme setup belong at the Windows presentation entry point so that macOS can continue to host the same document surface with its own controls. [Shell interface](../packages/web/src/shell.ts) · [Document surface](../packages/web/src/surface/) · [Microsoft Fluent libraries for React and Windows](https://fluent2.microsoft.design/get-started/develop)
 
@@ -24,7 +24,7 @@ The Windows shell owns persisted appearance choices and observes Windows persona
 | Interface accent and annotation color | Resolve the chosen accent preset or Windows system accent in the shell. Also resolve the agent color, which can follow the interface accent or use its own preset. Map these values to native resources and the corresponding semantic color roles in the web theme, including foregrounds and interaction states. |
 | Windows contrast themes | Give the active Windows contrast theme precedence on both surfaces. Let the web controls honor forced colors and use system colors for custom document controls. Keep the reader's saved palette for when the contrast theme is turned off. Preserve visible focus and distinguish source, reader, and agent contributions with labels or shapes as well as color. |
 
-In the Windows web entry point, configure `FluentProvider` with the resolved light or dark theme and its color overrides. Apply the same semantic values to DOM-rendered annotations and ensure that open popovers receive theme updates. Keep document font metrics explicit so an inherited control style cannot move an anchor. Check adjacent WinUI and web controls in the running application for type size, icon size, spacing, focus visibility, and contrast. [Existing device preferences](../apps/macos/Margent/DevicePreferences.swift) · [Fluent design tokens](https://fluent2.microsoft.design/design-tokens)
+The Windows web entry point maps resolved light and dark palettes to CSS variables. Apply the same values to annotations and open popovers. Keep document font metrics explicit so inherited control styles cannot move an anchor. Check adjacent WinUI and web controls for type size, icon size, spacing, focus visibility and contrast. [Existing device preferences](../apps/macos/Margent/DevicePreferences.swift) · [Fluent design tokens](https://fluent2.microsoft.design/design-tokens)
 
 ## Implementation phases
 
@@ -36,7 +36,7 @@ Phase 3 delivers an internal reading preview. Phases 4 through 6 complete featur
 
 **Windows work.** Map each operation to its Windows entry point, implementation owner, and expected result. Prepare Fluent layouts for the library, reader, and settings. Trace focus from the native toolbar into a passage action, through its popover, and back.
 
-**Acceptance.** Each baseline operation has a named Windows owner and a reproducible check. The three layouts show which controls use XAML and which use Fluent UI React. The selection-to-explanation and citation-to-passage flows can each be traced from user input to a visible result.
+**Acceptance.** Each baseline operation has a named Windows owner and a reproducible check. The three layouts show which controls use XAML and which use the shared reader. The selection-to-explanation and citation-to-passage flows can each be traced from user input to a visible result.
 
 Use the [Windows parity baseline](windows-parity-baseline.md) for the comparison revision, operation matrix, layouts, and test recipes.
 
@@ -60,7 +60,7 @@ Use the [Windows parity baseline](windows-parity-baseline.md) for the comparison
 
 **Reuse.** Use the shared search index, patch log, anchor resolution, version migration, and source removal operations. [Document model](../packages/document/) · [Service library](../packages/service/src/library/)
 
-**Windows work.** Connect native search, patch, rule, and version panels to the service. Implement passage actions, original-text inspection, and note editing in the Windows web reader. Support both keyboard and pointer access to comparison and restore focus to the passage when a popover closes.
+**Windows work.** Connect the native library and contents search and the shared search, patch, rule and version panels to the service. Implement passage actions, original-text inspection and note editing in the Windows reader. Support both keyboard and pointer access to comparison and restore focus to the passage when a popover closes.
 
 **Acceptance.** On separate copies of the same fixture library, both platforms find the same source passage, reader note, and pinned explanation. Highlight and annotate text, toggle and undo a patch, and compare a rewrite to its original. After reimporting a changed source, confirm a migrated patch, manually re-anchor a detached patch, and open the old version read-only. Confirm removal in a disposable library and verify that its source and history disappear.
 
@@ -70,7 +70,7 @@ Test the shared file format with two installations that have distinct writer IDs
 
 **Reuse.** Keep model calls, streaming, citation checking, reader memory, standing rules, budget controls, import scanning, output checks, and usage reporting in the service. Reuse the meanings and translations of the macOS settings. [Agent](../packages/service/src/agent/) · [Settings](../apps/macos/Margent/SettingsTabs.swift)
 
-**Windows work.** Implement onboarding, native conversations, and the General, Models, Memory, Safety, and Insights settings. Keep keys in the Windows user's credential store. The shell sends credentials to the service over standard input and owns consent for providers and custom endpoint origins. Connect passage-anchored answers to the native conversation and its return path.
+**Windows work.** Provide onboarding, conversations and the General, Mobile, Models, Memory, Safety and Insights settings. Keep API keys in Windows Credential Manager and encrypt subscription records for the current Windows user. The shell sends credentials to the service over standard input and owns consent for providers and custom endpoint origins. Readers can follow citations in both the document and conversations.
 
 **Acceptance.** With a configured provider, select a passage, stream an answer, follow a citation, pin the answer, and find it after restart. Change a custom endpoint's origin and verify that sending content requires renewed consent. Check that the page, logs, and command line contain no key. Exercise a budget change, a standing rewrite rule, memory editing, untrusted source scanning, and gated links or images. Export measurements through the native save dialog and verify that the report omits document names and text.
 

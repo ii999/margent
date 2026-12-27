@@ -14,7 +14,7 @@ const TRIMMED_MARKER = "\n[trimmed]";
 
 /** Replaces absolute paths that must not leave the verification with short placeholders. */
 export class PathScrubber {
-  readonly #replacements: readonly (readonly [string, string])[];
+  readonly #replacements: readonly (readonly [string | RegExp, string])[];
 
   /**
    * @param temporaryDirectory canonical path of the verification's temporary directory
@@ -30,7 +30,16 @@ export class PathScrubber {
     }
     // Longer paths first, so that the temporary directory is not replaced as part of the home
     // directory when one lies inside the other.
-    this.#replacements = replacements.sort((a, b) => b[0].length - a[0].length);
+    this.#replacements = replacements
+      .sort((a, b) => b[0].length - a[0].length)
+      .map(([path, placeholder]) => {
+        // Compilers may change drive and directory casing in a diagnostic. Treat the
+        // directory as a literal even when a Windows user name contains metacharacters.
+        const match = /^(?:[a-z]:[\\/]|[\\/]{2})/iu.test(path)
+          ? new RegExp(path.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu")
+          : path;
+        return [match, placeholder];
+      });
   }
 
   scrub(text: string): string {
@@ -45,6 +54,7 @@ export class PathScrubber {
 /** A canonical path and, for one under /private, the alias through /var, /tmp, or /etc. */
 function pathForms(path: string): string[] {
   const forms = [path];
+  if (path.includes("\\")) forms.push(path.replaceAll("\\", "/"), path.replaceAll("\\", "\\\\"));
   const alias = /^\/private(\/(?:var|tmp|etc)(?:\/.*)?)$/u.exec(path)?.[1];
   if (alias !== undefined) {
     forms.push(alias);

@@ -2,14 +2,20 @@
 
 ## Building the desktop preview
 
-Use Windows 11 x64, the .NET 10 SDK or newer, the Windows SDK, and the Evergreen WebView2 Runtime. Install the workspace's pinned pnpm version and use x64 Node.js. From the repository root in PowerShell:
+Use Windows 11 x64, the .NET 10 SDK, Visual Studio with the WinUI and MSVC x64 C++ tools, a Windows 11 SDK and the Evergreen WebView2 Runtime. Install the workspace's pinned pnpm version and use x64 Node.js. Run the following from the repository root in PowerShell.
 
 ```powershell
 pnpm install --frozen-lockfile
 ./apps/windows/BuildSupport/build.ps1
 ```
 
-This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private copy of Node.js and the shared reader in `apps/windows/build/Debug`. WinUI hosts the library, import controls, chapter outline, reading toolbar, and page controls. The shared WebView2 surface renders the document and handles passage actions.
+This stages `Margent.exe`, the Windows App SDK and .NET runtimes, the shared reader and service, Node.js, the TypeScript compiler and `margent-verify.exe` in `apps/windows/build/Debug`. WinUI hosts the library, import controls, chapter outline, reading toolbar, page controls and credential dialogs. WebView2 renders the document, passage actions, Folio, conversations and settings.
+
+### Models and accounts
+
+Choose **Set up a model** in the library or **Models & Credentials** in the window menu. Sign in with a subscription or add an API key, then select the provider and model together. A saved choice that becomes unavailable remains visible. Check **Sign-in required** for accounts that need attention. Review the provider warning before signing in. The subscription flow can offer browser sign-in, a device code or a manual response depending on the provider. Canceling a replacement keeps the previous account.
+
+The native dialog stores API keys in Windows Credential Manager and protects subscription records with current-user DPAPI in the installation's data folder. A change of endpoint origin requires fresh consent. Credentials and refreshes travel over the child process's standard streams. The reader sees provider status and model choices. Use an isolated account for manual login tests.
 
 ### Checking the desktop preview
 
@@ -22,9 +28,34 @@ This stages `Margent.exe`, the Windows App SDK and .NET runtimes, and a private 
    ```
 
 2. Wait for the library to open. Launch the same EXE again with the same environment, while the first window is minimized. Confirm the original window is restored and the second process exits. The log should contain one active service PID and an assigned loopback port. A request from PowerShell to that port without a cookie must return HTTP 403.
-3. Import a Markdown fixture from a path with spaces and Chinese characters and an EPUB from the [import corpus](../packages/service/corpus/README.md). Exercise **Books** and **Documents**, search by title, change the sort order, and switch between **Grid** and **List**. Check a Markdown folder and a web page through their respective native import entries.
+3. Import a Markdown fixture from a path with spaces and Chinese characters and an EPUB from the [import corpus](../packages/service/corpus/README.md). Exercise **Books** and **Documents**, search by title, change the sort order, and switch between **Grid** and **List**. Check a Markdown folder and a web page through their respective native import entries. In **Settings › General**, check that **Show in File Explorer** locates the library shown beside it.
 4. Open the EPUB, navigate from **Contents**, switch between **Scroll** and **Pages**, and use the page buttons. Open the mixed Chinese and English Markdown fixture, change its typeface and size in **Appearance**, and resize the window. Select **Dark** and jump to a heading. After the position is saved, stop only the service PID in the log. Confirm a new PID and an authenticated events connection, the same passage reopens, and the dark appearance is restored.
-5. Close the window with Alt+F4 and check that the last logged service PID has exited. Relaunch and reopen the same document to verify the saved passage. Preserve the log and let the Debug profile sit separately from your installed library. Release builds store data in `%LOCALAPPDATA%\Margent`.
+5. Open a second window with Ctrl+N. Both windows should share the service, provider list and preferences. Close one with Ctrl+W, confirm reading still works in the other, then quit with Ctrl+Q. Check that the last logged service PID has exited. Relaunch and reopen the same document to verify the saved passage. Keep the Debug profile separate from your installed library. Release builds store data in `%LOCALAPPDATA%\Margent`.
+
+### Checking reading and account behavior
+
+Build the desktop first. Point the checks at `Release/runtime` to test the exact payload used by the installer. The following commands use the Debug payload.
+
+```powershell
+dotnet run --project apps/windows/Tests/WindowsChecks.csproj -c Release
+pnpm --filter @margent/web exec playwright install chromium
+$env:MARGENT_TEST_RUNTIME = (Resolve-Path 'apps/windows/build/Debug/runtime').Path
+node packages/web/verify-windows-reading.mjs .dev/reading/en
+node packages/web/verify-windows-reading.mjs --zh-Hans .dev/reading/zh
+pnpm --filter @margent/web run test:layout --browser chromium windows-chrome.spec.ts windows-phones.spec.ts
+pnpm exec vitest run packages/service/src/verify/windows.test.ts
+Remove-Item Env:MARGENT_TEST_RUNTIME
+```
+
+The desktop checks cover disposable encrypted accounts, refresh and cancellation, endpoint changes, the hierarchical outline and release notices. The reading checks start the built service and a Chromium reader with a Windows bridge fixture. A pointer selection in Rust RFC 2094 drives **Explain** and **Background**, with no typed question. A loopback fixture returns one interactive explanation and one short note. The checks verify the anchor, prompt context, quote, undo, redo and persistence. The optional directory argument saves screenshots. Use the [native checks](windows-parity-baseline.md#drive) to exercise WebView2 and WinUI together.
+
+### Checking code listings
+
+The build supplies JavaScript and TypeScript. Other listings use compatible local tools. For full coverage, make CPython, Go, Rust (stable MSVC), Swift for Windows, and a native `shfmt.exe` available in the test shell. C and C++ use MSVC and the Windows SDK. Swift and Rust also need the native linker. Shell checks parse POSIX syntax only. Check the test output for missing optional tools before reporting coverage.
+
+The [Windows helper](../apps/windows/Verifier/Verifier.cpp) runs a check with a private working directory and read-only tool copies in a less privileged [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). A [job object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) groups its processes for resource limits and cancellation. If the helper or toolchain cannot start in isolation, the listing stays unverified. The integration checks use a temporary private file and a loopback listener to test isolation. They also exercise timeouts, cancellation and cleanup.
+
+Go starts each listing with an empty build cache. The verifier limits Go to two parallel build commands to keep standard library imports within the memory budget. Some Windows Server hosts deny the compiler driver access to `NUL`. When the same failure occurs while building `unicode/utf8` without the listing, compilation stays unverified. The separate `gofmt` check can still report syntax errors. Leave the device permissions unchanged.
 
 ### Checking mobile access
 

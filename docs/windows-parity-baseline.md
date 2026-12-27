@@ -1,9 +1,14 @@
 ---
-sync_commit: 0b8305f65a290300f7d58d5e54318dc41ecd60ae
+sync_commit: a65bff7b83aec3c7b1b71edc1bd6e75705274f9b
+comparison_commit: 0304805439e86716e8a93cbf2ce872797a4cd2bb
 covered_paths:
   - apps/macos/
+  - apps/windows/
+  - packages/web/src/
   - packages/web/tests/
+  - packages/web/verify-windows-reading.mjs
   - packages/service/corpus/
+  - packages/service/src/verify/
   - scripts/verify-service.mjs
 state_stores:
   - Installation preferences and provider consent
@@ -13,16 +18,16 @@ state_stores:
 
 # Windows desktop parity baseline
 
-Compare against the macOS build at `0b8305f65a290300f7d58d5e54318dc41ecd60ae`. The matrix comes from that revision's [macOS shell](../apps/macos/README.md), [menus](../apps/macos/Margent/MainMenu.swift), [feature history](../CHANGELOG.md), [import corpus](../packages/service/corpus/README.md), and [reader scenarios](../packages/web/tests/). The Windows entries describe release targets. Record observed results separately for each platform and build.
+Compare the Windows build at `a65bff7` with the macOS source at `0304805`. Use the [macOS menus](../apps/macos/Margent/MainMenu.swift), [settings](../apps/macos/Margent/SettingsTabs.swift), [feature history](../CHANGELOG.md), [import corpus](../packages/service/corpus/README.md) and [reader scenarios](../packages/web/tests/). The matrix defines expected behavior. The evidence section distinguishes observed results from remaining release checks.
 
 ## Launch
 
 Build the comparison revision using the macOS shell's Debug instructions. Set `MARGENT_DATA_FOLDER` to a new absolute temporary directory and launch the executable inside the app bundle from that terminal. Use a disposable macOS account for checks that modify device preferences or credentials. Use a disposable standard-user Windows account or VM for the installed Windows run.
 
-On Windows, run the shared cold check from the repository root. The script starts its own service with a fresh launch secret, waits for the listening event, and uses a temporary library.
+On Windows, follow [the isolated Debug launch](windows-development.md#checking-the-desktop-preview). The shared cold check starts its own service with a temporary library. Build the desktop before using the [staged reading and verification checks](windows-development.md#checking-reading-and-account-behavior).
 
 ```powershell
-pnpm build
+./apps/windows/BuildSupport/build.ps1
 node scripts/verify-service.mjs
 ```
 
@@ -36,39 +41,59 @@ Use a new fixture or a copy of a corpus file for each run that changes source da
 
 | Operation | macOS entry point | Windows owner and entry point | Observable result |
 | --- | --- | --- | --- |
-| Launch, reactivate, minimize, maximize, close | Finder or Dock, Window menu, ⌘M, ⌘W, ⌘Q | WinUI, Start menu and system title bar, Alt+F4 | Start twice, restore the original window, close it, and confirm its service exits. |
-| About, update checks | Application → About, Document → Check for Updates | WinUI, Settings → General and About | Compare app version, act on a newer release notice, and exercise the automatic check toggle. |
-| Import a file, folder, or URL | File menu, ⌘I for files | WinUI, library Import menu and system pickers, Ctrl+I for files | Use corpus files for EPUB, AZW3, MOBI/AZW, Markdown and text, a Markdown folder, and a web fixture. Use a local path containing spaces and Chinese text. Confirm protected books are refused. |
-| Library display and navigation | View → Library Display, library search and groups, Document → Back to Library | WinUI, library toolbar and Back button | Switch list and grid, change size and sort, filter and search, then open and return from a result. Check the current library after relaunch. |
-| Contents and reading controls | View → Contents (⇧⌘O), scroll/page controls, ⌘+ and ⌘− | WinUI, reader toolbar and contents pane, Ctrl+Shift+O and Ctrl+Plus/Minus | Open a heading, switch reading mode, turn a page, change text size, and resize on mixed Chinese and English content. Reopen at the same passage. |
-| Find and command palette | Edit → Find (⌘F), View → Command Palette (⌘K) | WinUI, reader search and command palette, Ctrl+F and Ctrl+K | Search within the current document and navigate between hits. Run a reader command from the palette. |
-| Editing shortcuts | Edit menu, ⌘Z, ⇧⌘Z, ⌘X/C/V/A | WinUI and web controls, focused editor, Ctrl+Z/Y/X/C/V/A | Repeat in a text field and then undo and redo an annotation while focus is in the reading surface. |
-| Reading appearance | View → Appearance and Settings | WinUI Settings and web document styling | Try Light, Sepia, Dark and OLED, adjust typography, then change system accent and contrast while a passage popover is open. Confirm the passage and selection stay in place. |
-| Highlight, note, and original | Selection toolbar, patch markers, original-text action | Fluent UI React, passage toolbar, markers and note editor | Add a highlight and a note, inspect a rewrite's original, close the popover with Escape, and verify focus returns to the passage. |
-| Patches, versions and removal | View → Folio (⌘/), library item menu | WinUI, Patches and Versions panes and library item menu | Toggle and undo a patch. Reimport a modified fixture, review migration, re-anchor a detached patch, and open an older version. Remove the source from the disposable library and verify after restart. |
-| Passage explanation and citation | Selection toolbar and conversation panel, ⌘J | Fluent UI React passage actions and WinUI conversation pane, Ctrl+J | Follow the round trip below, pin the explanation, and reopen it after restart. |
-| Models and consent | Application → Model Providers, Settings → Models | WinUI, Settings → Models and OS credential store | Configure a consenting test provider. Change a custom endpoint's origin and confirm sending waits for new consent. |
-| Rules, memory, budget and insights | Folio → Rules, Settings → Memory, Safety and Insights | WinUI, rules pane and settings tabs | Exercise a standing rewrite rule, edit memory, adjust the budget, and export measurements. Reopen settings to check persistence and confirm report privacy. |
-| Import and output checks | Import warnings, link and image gates, verification state on code | Service policy, WinUI import status and web passage controls | Import a fixture with untrusted content, exercise reviewed links and images, and inspect valid, invalid, and unavailable toolchain results. |
+| Launch and manage windows | Finder or Dock, ⌘N, ⌘M, ⌘W, ⌘Q | Start menu, system title bar, Ctrl+N, Ctrl+W, Alt+F4, Ctrl+Q | A second launch activates the app. New windows share a service. Close one, continue in another, then quit. |
+| About, releases and source updates | Application → About, Document → Check for Updates | Window menu → About, Settings → General, reader menu → Check for source updates | Compare version, dismiss a new release and exercise the automatic check toggle. Check a changed local source separately. |
+| Import a file, folder or URL | File menu, ⌘I for files | Library Import menu, system pickers, Ctrl+I | Use DRM-free EPUB, AZW3, MOBI/AZW, Markdown, plain text, a Markdown folder and a web fixture. Try paths with spaces and Chinese text. Check protected book refusal. |
+| Library and navigation | View → Library Display, library search and groups, Back to Library | Library toolbar, Back, Alt+Left | Switch list and grid, resize, sort, filter and search, then open and return from a result. Recheck after relaunch. |
+| Contents and reading | View → Contents (⇧⌘O), scroll/page controls, ⌘+ and ⌘− | Title or Ctrl+Shift+O, Ctrl+Plus/Minus, F6, F11 | Expand nested folders, search a heading or path, jump to it and switch modes. Check a two-page spread with tools both visible and hidden. Resize and reopen at the same passage. |
+| Find and palette | Edit → Find (⌘F), View → Command Palette (⌘K) | Ctrl+F and Ctrl+K | Search the current document or library and move between hits. Run a command from the palette. |
+| Editing | Edit menu, ⌘Z, ⇧⌘Z, ⌘X/C/V/A | Ctrl+Z/Y, Ctrl+Shift+Z, Ctrl+X/C/V/A | Exercise a text field. Return to the document and undo and redo an annotation. |
+| Appearance | View → Appearance and Settings | Reading toolbar → Appearance, Ctrl+, | Check Light, Sepia, Dark and OLED, interface accent, agent color, inserted blocks, margin notes and typography. Changing contrast must preserve the selection. |
+| Annotations and original | Selection toolbar, markers and original action | Selection toolbar, markers and note editor | Highlight and annotate text. Inspect a rewrite's original and dismiss the popover. Check focus. |
+| Patches, versions and removal | View → Folio (⌘/), library item menu | Ctrl+/, Folio, library item menu | Toggle and undo a patch. Reimport, review migration, re-anchor and open an older version. Check removal after restart. |
+| Reading actions and discussion | Selection toolbar, ⌘J | Selection toolbar, Ctrl+J for optional conversation | Perform the passage round trip below. Check a citation returns to the correct paragraph. |
+| Models and consent | Model Providers, Settings → Models & Credentials | Models & Credentials, native account and endpoint dialogs | Try a subscription, an API key and a custom endpoint. Keep an explicit choice across a disconnect. Changing the endpoint origin requires fresh consent. |
+| Rules, memory, budget and insights | Folio → Rules, Settings | Folio → Rules, Settings, native pickers | Exercise a rule, add several writing files and folders, edit memory, change the budget and export measurements. Check persistence and report privacy. |
+| Voice and mobile | Live voice, Mobile settings | Live voice, Settings → Mobile, notification area | Test microphone consent and ending a call. Pair over LAN and HTTPS, close all windows while hosting, reopen, revoke and quit. |
+| Input and output checks | Import warnings, link and image gates, code verification | Import status, shared passage controls and Windows verification helper | Exercise untrusted content, reviewed links and images, valid and invalid listings, and unavailable tools. |
 
 ### Library, reader, and settings layout
 
-| Screen | WinUI XAML | Fluent UI React in WebView2 |
+| Screen | WinUI XAML | Shared reader in WebView2 |
 | --- | --- | --- |
-| Library | Title bar, Import, search and filter, sort and layout, source tiles or list rows, item menu | The WebView2 reader is inactive. |
-| Reader | Title bar and toolbar above the document, contents pane on the left, conversation or folio pane on the right | Passage selection toolbar, explanation popover, patch markers and note editor over the shared document surface. |
-| Settings | General, Models, Memory, Safety and Insights tabs, consent dialogs and the export picker | The document continues to use the current theme and typography snapshot when visible. |
+| Library | Title bar, notices, import, search, filters, sort, grid or list, item menu | Library data and actions, dialogs and detailed search |
+| Reader | Toolbar, hierarchical contents, appearance choices and page controls | Document, selection, reversible additions, note editor, search, conversations, Folio and versions |
+| Settings | Account consent and credentials, file, folder and export dialogs | Windows-styled settings tabs, model choice, voice preferences, mobile, memory, safety and insights |
 
 ### Passage round trip
 
-1. Open a fixture chapter with a known sentence. Move focus from the native toolbar into the reading surface with Tab. Use the keyboard to select the sentence and reach **Explain** in the passage toolbar.
-2. Activate **Explain**. The page sends the source anchor to the shared service and renders its streamed answer in a popover at that anchor. Tab to **Open conversation** and activate it.
-3. The shell opens the native conversation at the same conversation ID and moves focus into the pane. Activate a source citation. The shell sends its document anchor to the reader, which reveals that passage and moves focus to it.
-4. Reopen the explanation and use Escape. Verify focus returns to the passage. Tab back to the native toolbar and confirm focus remains visible at each boundary. Repeat with the pointer and at 150% scaling.
+1. Open [Rust RFC 2094](../packages/service/corpus/markdown/rust-rfc-2094-nll.md). Select “these are lifetimes that are based on the control-flow graph” across its wrapped lines. Choose **Explain** directly from the selection. Let the agent choose how to present the answer.
+2. Check the original remains readable and the addition is visibly distinct. Follow the source reference and check the exact passage. If the answer contains an interaction, use it and make sure the controls fit the column.
+3. Undo and redo the change, then undo again. Select the same passage and choose **Background**. Reopen the document to check persistence. Try the flow using the keyboard and at multiple display scales.
+4. Separately open a conversation with Ctrl+J and follow a citation back to the source. Dismiss overlays with Escape and return to the native toolbar. Verify focus remains visible.
 
 ## Evidence
 
-Record the matrix row, input fixture, platform and SHA, visible outcome, and relevant service log lines. Verify persistent changes with an independent reopen or read-back. The shared Windows smoke check covers loopback authorization, import, resume and removal across service restarts, and clean shutdown. Use the [Windows development checks](windows-development.md) for the Chromium and WebKit commands. Native UI observations require a run on the corresponding OS.
+### After integrating paginated notes
+
+On December 24, 2026, a clean checkout of `a65bff7` produced an unsigned Windows x64 installer with a matching SHA-256 checksum. The packaged service and all 65 reader files matched the independent workspace build.
+
+- All 232 Chromium cases passed, including the 17 new pagination cases from `0304805`. Both English and Simplified Chinese selection checks passed against the packaged runtime with loopback responses.
+- The native Windows checks, service smoke test, type checking and lint passed. The workspace suite passed 787 tests and skipped 72. This run had no usable Go, Swift or POSIX shell tool in the sandbox.
+- On Windows WebKit, 33 of 34 targeted cases passed, including all 12 Windows-specific cases. The page-turn test for the continuation mark on a divided note failed. A clean checkout of `0304805` reproduced the same failure in three out of three runs.
+
+### Before integrating paginated notes
+
+The December 23–24, 2026 development runs used the Windows working tree based on `61d9726c`, Windows 11 x64 build 26300, WebView2 159.0.4402.78 and a disposable profile. Margent reported version 0.1.0.
+
+- In the WinUI Debug build at 200% scaling, opening and closing a second window preserved the first window and service. Restarting the test service recovered the passage. A local test release could be dismissed. The nested mdBook folder search found headings under different paths. The Rust selection showed an interactive explanation and a short background note, with a return to the original and working undo and redo. The reading controls left both pages readable. Responses came from a loopback fixture.
+- The staged Release reader and service checks used English and Simplified Chinese, a real source import and a loopback model. The [reading script](../packages/web/verify-windows-reading.mjs) checks both intents, source context, layout, interaction, undo, redo and reload. The shared service check passed authorization, import, resume, removal and shutdown.
+- The [Windows checks](../apps/windows/Tests/Program.cs) exercised account storage, refresh and reconnect warnings, endpoint consent, contents and release handling. The workspace test suite passed 785 tests and skipped 69. All 13 [Windows verification tests](../packages/service/src/verify/windows.test.ts) passed with the bundled runtime and additional local tools for Python, Rust, Go, C, C++, Swift and POSIX shell syntax.
+- **Show in File Explorer** opened the disposable library's parent directory. The desktop observation session expired before confirming the selected item. The bridge tests checked that the command carries no path and that an error permits retry.
+- All 215 Chromium layout cases passed. Both engines passed the 12 Windows-specific control and mobile settings scenarios. Ten other Windows WebKit failures in pagination, selection, gesture timing and audio also reproduced on the unmodified comparison revision. WebKit on Windows does not establish macOS behavior.
+- The unsigned x64 installer matched its generated SHA-256 file. The installer compiler log included all 714 expected payload files. The 183 runtime files in Debug and Release had identical hashes. The service bundle and all 65 reader files matched their build outputs.
+
+Still to qualify on release hardware are side-by-side macOS behavior, live provider authentication and responses, microphone and physical phone use, Narrator, contrast and additional DPI settings, and signed installation, upgrade and removal on a clean VM. Record the fixture, build, visible outcome and relevant redacted log lines for each check.
 
 ## Cleanup
 

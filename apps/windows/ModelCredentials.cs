@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 namespace Margent;
 
-internal sealed record OfferedProvider(string Id, string Name);
+internal sealed record OfferedProvider(string Id, string Name, bool Subscription = false);
 
 internal sealed record EndpointModel(string Id, int ContextWindow, int MaxTokens);
 
@@ -175,9 +175,12 @@ internal sealed class ModelCredentialsStore
     private readonly string _settingsFile;
     private readonly string _targetPrefix;
     private readonly object _gate = new();
+    private readonly SubscriptionAccounts _accounts;
+    private readonly HashSet<string> _unreadable = new(StringComparer.Ordinal);
 
     private sealed class StoredProviderSettings
     {
+        public Guid? SubscriptionDevice { get; set; }
         public List<string> AgreedProviders { get; set; } = [];
         public List<ModelEndpoint> Endpoints { get; set; } = [];
         public Dictionary<string, string> AgreedOrigins { get; set; } = new(StringComparer.Ordinal);
@@ -187,6 +190,7 @@ internal sealed class ModelCredentialsStore
     public ModelCredentialsStore(string dataFolder)
     {
         _settingsFile = Path.Combine(dataFolder, "model-providers.json");
+        _accounts = new SubscriptionAccounts(dataFolder);
         var defaultFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Margent");
         var isDefault = string.Equals(
@@ -196,6 +200,51 @@ internal sealed class ModelCredentialsStore
         _targetPrefix = isDefault
             ? "Margent/model/"
             : $"Margent-{AppPaths.InstanceKey(dataFolder)[8..16]}/model/";
+    }
+
+    public Guid SubscriptionDevice
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var settings = LoadSettingsLocked();
+                if (settings.SubscriptionDevice is { } id) return id;
+                var device = Guid.NewGuid();
+                settings.SubscriptionDevice = device;
+                WriteSettingsLocked(settings);
+                return device;
+            }
+        }
+    }
+
+    private static bool IsPlan(string id) => id.StartsWith("plan-", StringComparison.Ordinal);
+    private static bool IsBuiltIn(string id) => ProviderIdRegex.IsMatch(id) && !ModelEndpoint.IsValidId(id);
+
+    public bool AccountUnavailable(string provider)
+    {
+        lock (_gate) return _unreadable.Contains(provider);
+    }
+
+    public bool SaveSubscription(string provider, string credential, Guid? replacing = null)
+    {
+        if (!IsBuiltIn(provider) || !IsPlan(provider)) return false;
+        lock (_gate)
+        {
+            var settings = LoadSettingsLocked();
+            var agreed = settings.AgreedProviders.Contains(provider, StringComparer.Ordinal);
+            if (!agreed && replacing is not null) return false;
+            void RecordAgreement()
+            {
+                if (agreed) return;
+                settings.AgreedProviders.Add(provider);
+                settings.AgreedProviders.Sort(StringComparer.Ordinal);
+                WriteSettingsLocked(settings);
+            }
+            if (!_accounts.Save(provider, credential, replacing, RecordAgreement)) return false;
+            _unreadable.Remove(provider);
+            return true;
+        }
     }
 
     public IReadOnlyList<ModelEndpoint> GetEndpoints()
@@ -211,7 +260,7 @@ internal sealed class ModelCredentialsStore
         lock (_gate)
         {
             return new HashSet<string>(
-                LoadSettingsLocked().AgreedProviders.Where(id => ProviderIdRegex.IsMatch(id)),
+                LoadSettingsLocked().AgreedProviders.Where(IsBuiltIn),
                 StringComparer.Ordinal);
         }
     }
@@ -221,16 +270,19 @@ internal sealed class ModelCredentialsStore
         GetAgreedBuiltInProviders()
             .Where(id => offered.All(provider => provider.Id != id) && HasBuiltInCredential(id))
             .Order(StringComparer.Ordinal)
-            .Select(id => new OfferedProvider(id, id == "zai" ? "Z.AI" : id))
+            .Select(id => new OfferedProvider(id, id == "zai" ? "Z.AI" : id, IsPlan(id)))
             .ToArray();
 
     public bool HasBuiltInCredential(string providerId)
     {
-        if (!ProviderIdRegex.IsMatch(providerId))
+        if (!IsBuiltIn(providerId))
         {
             return false;
         }
-        return WindowsVault.Has(_targetPrefix + providerId);
+        lock (_gate)
+        {
+            return IsPlan(providerId) ? _accounts.Has(providerId) : WindowsVault.Has(_targetPrefix + providerId);
+        }
     }
 
     public bool HasEndpointCredential(string endpointId)
@@ -274,7 +326,7 @@ internal sealed class ModelCredentialsStore
     public void SaveBuiltInKey(string providerId, string key)
     {
         var trimmed = key.Trim();
-        if (!ProviderIdRegex.IsMatch(providerId) || trimmed.Length is 0 or > MaximumKeyLength)
+        if (!IsBuiltIn(providerId) || IsPlan(providerId) || trimmed.Length is 0 or > MaximumKeyLength)
         {
             throw new ArgumentException("The API key or provider identifier is invalid.");
         }
@@ -293,13 +345,18 @@ internal sealed class ModelCredentialsStore
 
     public void RemoveBuiltInKey(string providerId)
     {
-        if (!ProviderIdRegex.IsMatch(providerId))
+        if (!IsBuiltIn(providerId))
         {
             return;
         }
         lock (_gate)
         {
-            WindowsVault.Delete(_targetPrefix + providerId);
+            if (IsPlan(providerId))
+            {
+                _accounts.Remove(providerId);
+                _unreadable.Remove(providerId);
+            }
+            else WindowsVault.Delete(_targetPrefix + providerId);
         }
     }
 
@@ -326,6 +383,11 @@ internal sealed class ModelCredentialsStore
             }
 
             var previous = existingIndex >= 0 ? settings.Endpoints[existingIndex] : null;
+            if (trimmedKey is null && (previous is null || !string.Equals(previous.Origin, endpoint.Origin, StringComparison.Ordinal)))
+            {
+                // Another window can replace or remove this endpoint while its editor is open.
+                throw new InvalidOperationException("A new origin requires its own key.");
+            }
             var previousAccount = ResolveKeyAccount(settings, endpoint.Id);
             var nextAccount = previousAccount;
             string? oldAccountToDelete = null;
@@ -402,12 +464,15 @@ internal sealed class ModelCredentialsStore
 
     public object BuildServiceHandover()
     {
-        StoredProviderSettings settings;
+        // Keep the origin, consent and secret on the same revision, even during token rotation.
         lock (_gate)
         {
-            settings = LoadSettingsLocked();
+            return BuildHandoverLocked(LoadSettingsLocked());
         }
+    }
 
+    private object BuildHandoverLocked(StoredProviderSettings settings)
+    {
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
         var validEndpoints = new List<ModelEndpoint>();
         foreach (var endpoint in settings.Endpoints)
@@ -419,7 +484,7 @@ internal sealed class ModelCredentialsStore
         }
 
         var agreed = new HashSet<string>(
-            settings.AgreedProviders.Where(id => ProviderIdRegex.IsMatch(id)),
+            settings.AgreedProviders.Where(IsBuiltIn),
             StringComparer.Ordinal);
 
         foreach (var endpoint in validEndpoints)
@@ -434,8 +499,23 @@ internal sealed class ModelCredentialsStore
 
         var endpointSet = new HashSet<string>(validEndpoints.Select(e => e.Id), StringComparer.Ordinal);
         var credentials = new Dictionary<string, string>(StringComparer.Ordinal);
+        _unreadable.Clear();
         foreach (var providerId in agreed)
         {
+            if (IsPlan(providerId))
+            {
+                try
+                {
+                    if (_accounts.Read(providerId) is { } subscription) credentials[providerId] = subscription;
+                }
+                catch (Exception error) when (error is CryptographicException or InvalidDataException
+                    or IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+                {
+                    _unreadable.Add(providerId);
+                    Trace.WriteLine("A saved subscription could not be opened.", "Margent credentials");
+                }
+                continue;
+            }
             var account = endpointSet.Contains(providerId)
                 ? ResolveKeyAccount(settings, providerId)
                 : providerId;

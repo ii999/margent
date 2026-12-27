@@ -24,6 +24,18 @@ internal sealed class WindowsStrings
 
     // App & status
     public string AppName => "Margent";
+    public string About => IsChinese ? "关于 Margent" : "About Margent";
+    public string NewWindow => IsChinese ? "新建窗口" : "New window";
+    public string CheckDocumentUpdates => IsChinese ? "检查原文更新" : "Check for source updates";
+    public string ToggleTools => IsChinese ? "显示或隐藏阅读工具" : "Show or hide reading tools";
+    public string SetupModels => IsChinese ? "设置模型" : "Set up a model";
+    public string SetupHint => IsChinese
+        ? "登录订阅或添加 API 密钥，即可选中文字获取解释和背景。"
+        : "Sign in or add an API key to explain a selection or get background as you read.";
+    public string ReleaseNotice(string version, string current) => IsChinese
+        ? $"Margent {version} 已发布。当前版本为 {current}。"
+        : $"Margent {version} is available. You’re using {current}.";
+    public string ViewRelease => IsChinese ? "查看新版" : "View release";
     public string Starting => IsChinese ? "正在启动 Margent…" : "Starting Margent…";
     public string StartingSubtitle => IsChinese ? "正在准备本地阅读服务与书库" : "Preparing your local reading service and library";
     public string Reconnecting => IsChinese ? "正在重新连接阅读器…" : "Reconnecting to the reader…";
@@ -63,12 +75,17 @@ internal sealed class WindowsStrings
 
     // Notification area
     public string TrayOpen => IsChinese ? "打开 Margent" : "Open Margent";
+    public string TrayPhones => IsChinese ? "移动设备" : "Mobile access";
     public string TrayQuit => IsChinese ? "退出 Margent" : "Quit Margent";
 
     public string SearchLibraryPlaceholder => IsChinese ? "搜索书名、作者或来源…" : "Search title, author, or origin…";
     public string ClearSearch => IsChinese ? "清除搜索" : "Clear search";
     public string ResetFilters => IsChinese ? "显示全部" : "Show all sources";
     public string FilterContents => IsChinese ? "搜索章节或标题" : "Search chapters and headings";
+    public string FilterFiles => IsChinese ? "搜索文件、路径或标题" : "Search files, paths, and headings";
+    public string NoFiles => IsChinese ? "没有匹配的文件" : "No matching files";
+    public string ExpandFolders => IsChinese ? "展开所有文件夹" : "Expand all folders";
+    public string CollapseFolders => IsChinese ? "折叠所有文件夹" : "Collapse all folders";
     public string NoSections => IsChinese ? "没有匹配的章节或标题" : "No matching sections";
     public string FilterSources => IsChinese ? "筛选来源" : "Filter sources";
     public string FilterAll => IsChinese ? "全部" : "All sources";
@@ -107,6 +124,19 @@ internal sealed class WindowsStrings
     public string GoBackTooltip => IsChinese ? "返回上一位置 (Alt+←)" : "Return to previous passage (Alt+Left)";
     public string Contents => IsChinese ? "目录" : "Contents";
     public string Files => IsChinese ? "文件目录" : "Files";
+    public string AccentColor => IsChinese ? "界面强调色" : "Accent color";
+    public string AgentColor => IsChinese ? "智能体批注色" : "Agent annotations";
+    public string ColorName(string choice) => choice switch
+    {
+        "system" => IsChinese ? "跟随系统" : "System",
+        "match" => IsChinese ? "跟随强调色" : "Match accent",
+        "teal" => IsChinese ? "青黛" : "Teal",
+        "cobalt" => IsChinese ? "墨蓝" : "Cobalt",
+        "forest" => IsChinese ? "松绿" : "Forest",
+        "indigo" => IsChinese ? "靛紫" : "Indigo",
+        "plum" => IsChinese ? "绛梅" : "Plum",
+        _ => IsChinese ? "石墨" : "Graphite",
+    };
     public string ContentsTooltip => IsChinese ? "目录 (Ctrl+Shift+O)" : "Contents (Ctrl+Shift+O)";
     public string ReadingMode => IsChinese ? "阅读视图" : "Reading mode";
     public string ModeScroll => IsChinese ? "滚动" : "Scroll";
@@ -170,14 +200,56 @@ internal sealed class WindowsStrings
     public string PageTurnSlide => IsChinese ? "滑动" : "Slide";
     public string PageTurnCover => IsChinese ? "覆盖" : "Cover";
     public string MoreTypographyHeader => IsChinese ? "更多排版细节" : "Spacing & page turn";
+    public string InsertedBlocks => IsChinese ? "插入内容" : "Inserted blocks";
+    public string MarginNotes => IsChinese ? "旁注" : "Margin notes";
+    public string StyleRule => IsChinese ? "竖线" : "Rule";
+    public string StyleSheet => IsChinese ? "底色" : "Sheet";
+    public string StyleIndented => IsChinese ? "缩进" : "Indented";
+    public string StyleCard => IsChinese ? "卡片" : "Card";
+    public string StylePlain => IsChinese ? "纯文本" : "Plain";
 
     // AI Model Credentials & Custom Endpoints
-    public string ProvidersDialogTitle => IsChinese ? "模型提供商与 API 密钥" : "Model Providers & API Keys";
+    public string ProvidersDialogTitle => IsChinese ? "模型与凭据" : "Models & Credentials";
     public string CredentialsChangeFailed => IsChinese ? "无法保存模型提供商设置" : "Margent could not save the model provider settings";
     public string ProvidersDialogSubtitle => IsChinese
-        ? "密钥加密保存在当前 Windows 用户的凭据管理器中，仅通过本地进程管道传递给阅读服务。"
-        : "API keys are encrypted in your Windows Credential Manager and never exposed to web pages or logs.";
-    public string BuiltInProvidersHeader => IsChinese ? "内置提供商" : "Built-in providers";
+        ? "订阅凭据和 API 密钥由 Windows 为当前用户加密，仅通过本地进程管道传递给阅读服务。"
+        : "Windows protects subscription credentials and API keys for your account. They reach the reading service through a private pipe.";
+    public string BuiltInProvidersHeader => IsChinese ? "API 密钥" : "API keys";
+    public string Subscriptions => IsChinese ? "订阅登录" : "Subscriptions";
+    public string SignIn => IsChinese ? "登录" : "Sign in";
+    public string SignInAgain => IsChinese ? "重新登录" : "Sign in again";
+    public string SignOut => IsChinese ? "退出登录" : "Sign out";
+    public string SignedIn => IsChinese ? "已登录" : "Signed in";
+    public string SignedOut => IsChinese ? "未登录" : "Signed out";
+    public string SignInRequired => IsChinese ? "需要重新登录" : "Sign in again to reconnect";
+    public string SignInWith(string name) => IsChinese ? $"登录 {name}" : $"Sign in to {name}";
+    public string PlanPrivacy => IsChinese
+        ? "请在浏览器中登录。Windows 会为当前用户加密保存凭据。使用量计入订阅额度，退出登录仅移除本机授权。"
+        : "Sign in through your browser. Windows encrypts the saved credentials for your account. Usage counts toward your plan. Signing out removes access on this PC and keeps your subscription active.";
+    public string AgreeAndContinue => IsChinese ? "同意并继续" : "Agree and continue";
+    public string Next => IsChinese ? "继续" : "Continue";
+    public string OpenBrowser => IsChinese ? "在浏览器中打开" : "Open browser";
+    public string ChooseSignIn => IsChinese ? "选择登录方式" : "Choose how to sign in";
+    public string UseDeviceCode => IsChinese ? "使用设备代码" : "Use device code";
+    public string EnterpriseDomain => IsChinese ? "企业域名（个人账户请留空）" : "Enterprise domain (leave blank for personal accounts)";
+    public string WaitingForSignIn => IsChinese ? "正在等待登录…" : "Waiting for sign-in…";
+    public string SavingAccount => IsChinese ? "正在保存账户…" : "Saving account…";
+    public string BrowserHelp => IsChinese ? "请在浏览器中完成登录，然后返回 Margent。" : "Finish signing in through your browser, then return to Margent.";
+    public string ManualCode => IsChinese ? "如果未自动返回，请粘贴重定向网址或授权码" : "If you aren’t returned automatically, paste the redirect URL or authorization code";
+    public string Submit => IsChinese ? "提交" : "Submit";
+    public string DeviceCodeHelp(string host) => IsChinese ? $"打开 {host}，输入下方的一次性代码。" : $"Open {host} and enter this one-time code.";
+    public string CopyCode => IsChinese ? "复制代码" : "Copy code";
+    public string Copied => IsChinese ? "已复制" : "Copied";
+    public string SignInError(string? reason) => reason switch
+    {
+        "port" => IsChinese ? "登录端口 1455 正在使用中。请关闭其他登录窗口后重试。" : "Sign-in port 1455 is busy. Close other sign-in windows and retry.",
+        "expired" => IsChinese ? "登录已过期，请重试。" : "Sign-in expired. Please retry.",
+        "save" => IsChinese ? "无法保存订阅凭据。请检查 Windows 账户和存储空间。" : "Could not save subscription credentials. Check your Windows account and storage.",
+        "disconnected" => IsChinese ? "阅读服务已断开。请在重新连接后重试。" : "The reading service disconnected. Retry when it reconnects.",
+        "busy" => IsChinese ? "请先完成另一窗口中的登录。" : "Finish signing in in the other window first.",
+        "browser" => IsChinese ? "无法打开浏览器，请重试。" : "Could not open your browser. Try again.",
+        _ => IsChinese ? "无法完成登录，请重试。" : "Could not complete sign-in. Please try again.",
+    };
     public string CustomEndpointsHeader => IsChinese ? "OpenAI 兼容端点" : "OpenAI-compatible endpoints";
     public string NoCustomEndpoints => IsChinese
         ? "尚未添加自定义端点。可接入 DeepSeek、OpenRouter、硅基流动，或本机运行的 Ollama / LM Studio。"
@@ -233,6 +305,18 @@ internal sealed class WindowsStrings
     public string ProviderRiskTitle => IsChinese ? "使用风险" : "Usage risk";
     public string? ProviderRisk(string providerId) => providerId switch
     {
+        "plan-openai-codex" => IsChinese
+            ? "登录时会使用 Codex 的客户端 ID。OpenAI 未明确授权 Margent 使用该 ID，可能会限制你使用 Codex。"
+            : "This sign-in uses the Codex client ID. OpenAI hasn’t confirmed that Margent can use this ID and may restrict access.",
+        "plan-github-copilot" => IsChinese
+            ? "登录时，GitHub 收到的客户端标识是 VS Code。GitHub 可能因此限制你使用 Copilot。"
+            : "This sign-in identifies Margent as VS Code. GitHub may restrict your Copilot access as a result.",
+        "plan-xai" => IsChinese
+            ? "登录时会申请 Grok 命令行工具的权限。在 Margent 中使用这些权限可能导致订阅访问受限。"
+            : "This sign-in requests permissions for the Grok command-line tool. xAI may restrict access if you use those permissions in Margent.",
+        "plan-kimi-coding" => IsChinese
+            ? "Kimi 未明确授权 Margent 使用这种登录方式。Kimi Code 仅限个人交互使用，自动扫描或批量改写可能导致账户受限。"
+            : "Kimi hasn’t confirmed this sign-in method for Margent. Kimi Code is for personal, interactive use only. Automatic scans and batch rewrites may lead to usage restrictions.",
         "kimi-coding" => IsChinese
             ? "Kimi Code 仅限个人交互使用，自动扫描或批量改写可能导致账户受限。"
             : "Kimi Code is for personal, interactive use only. Automatic scans and batch rewrites may lead to usage restrictions.",
@@ -245,8 +329,8 @@ internal sealed class WindowsStrings
     public string NoticeTitle(string target) =>
         IsChinese ? $"向 {target} 发送阅读内容的隐私说明" : $"Sending reading content to {target}";
     public string NoticeBody(string target) => IsChinese
-        ? $"当你使用释义、改写、规则、导入扫描或聊天时，Margent 会将所选段落、相关上下文及你的读者档案直接发送至 {target}。请确认你信任该服务商并接受其数据处理条款。"
-        : $"When you run explanations, rewrites, rules, scans, or chats, Margent sends selected passages, surrounding context, and your reader profile directly to {target}. Confirm that you trust this provider and accept its terms.";
+        ? $"书库保存在本机。解释、改写、规则、扫描和问答可能会将整本书的内容、选段、输入或说出的指令，以及相关的笔记、读者档案和阅读历史发给 {target}。\n\n提供商会按其条款和隐私政策处理内容。Margent 没有自己的服务器，不会收到这些内容。请确认你有权这样使用导入的文档。"
+        : $"Your library stays on this PC. Explanations, rewrites, rules, scans and discussions may send {target} the whole document, selections, typed or spoken instructions, and relevant notes, reader profile and reading history.\n\nThe provider’s terms and privacy policy apply. Margent has no server of its own and receives none of this content. Make sure you have the right to use your documents this way.";
     public string EndpointNoticeTarget(string name, string host) =>
         IsChinese ? $"{name}（{host}）" : $"{name} ({host})";
     public string EndpointModelsSummary(int count) =>

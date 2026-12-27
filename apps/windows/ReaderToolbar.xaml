@@ -113,6 +113,17 @@
                         </Grid>
                     </StackPanel>
 
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="AccentLabel" Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <StackPanel x:Name="AccentRow" Orientation="Horizontal" Spacing="9" Tag="accent"
+                                    AutomationProperties.LabeledBy="{Binding ElementName=AccentLabel}" />
+                        <TextBlock x:Name="AgentColorLabel" Style="{StaticResource CaptionTextBlockStyle}"
+                                   Margin="0,4,0,0" Foreground="{StaticResource MargentSecondaryInkBrush}" />
+                        <StackPanel x:Name="AgentColorRow" Orientation="Horizontal" Spacing="9" Tag="agentColor"
+                                    AutomationProperties.LabeledBy="{Binding ElementName=AgentColorLabel}" />
+                    </StackPanel>
+
                     <!-- Text Size Stepper -->
                     <Grid ColumnSpacing="8" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
@@ -343,6 +354,35 @@
                                 </ComboBox>
                             </Grid>
 
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="136" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="InsertedStyleLabel" VerticalAlignment="Center" FontSize="12.5" />
+                                <ComboBox x:Name="InsertedStyleBox" Grid.Column="1" Tag="insertedBlockStyle"
+                                          AutomationProperties.LabeledBy="{Binding ElementName=InsertedStyleLabel}"
+                                          CornerRadius="6" SelectionChanged="ChangePreference" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem x:Name="InsertedRule" Tag="rule" />
+                                    <ComboBoxItem x:Name="InsertedSheet" Tag="sheet" />
+                                    <ComboBoxItem x:Name="InsertedIndented" Tag="indented" />
+                                </ComboBox>
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="136" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="MarginStyleLabel" VerticalAlignment="Center" FontSize="12.5" />
+                                <ComboBox x:Name="MarginStyleBox" Grid.Column="1" Tag="marginNoteStyle"
+                                          AutomationProperties.LabeledBy="{Binding ElementName=MarginStyleLabel}"
+                                          CornerRadius="6" SelectionChanged="ChangePreference" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem x:Name="MarginRule" Tag="rule" />
+                                    <ComboBoxItem x:Name="MarginCard" Tag="card" />
+                                    <ComboBoxItem x:Name="MarginPlain" Tag="plain" />
+                                </ComboBox>
+                            </Grid>
+
                             <StackPanel x:Name="SpreadRow" Spacing="4">
                                 <CheckBox x:Name="TwoPage" Tag="toggleSpread" Click="RunAction" />
                                 <TextBlock x:Name="SpreadHint" TextWrapping="Wrap" FontSize="12"
@@ -437,15 +477,17 @@
         <!-- Center Zone: Window Titlebar Drag Region + Centered Document Title -->
         <Grid Grid.Column="1" MinWidth="48">
             <Border x:Name="DragRegion" Background="Transparent" />
-            <StackPanel x:Name="CenterStack" IsHitTestVisible="False" VerticalAlignment="Center"
-                        HorizontalAlignment="Center" MaxWidth="420" Padding="6,0">
-                <TextBlock x:Name="Title" Text="Reader" FontSize="14" FontWeight="SemiBold"
-                           MaxLines="1" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                           AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock x:Name="Authors" FontSize="12" TextAlignment="Center"
-                           Foreground="{StaticResource MargentSecondaryInkBrush}"
-                           MaxLines="1" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-            </StackPanel>
+            <Button x:Name="LocationButton" Click="ToggleContents" Background="Transparent" BorderThickness="0"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Padding="6,1" CornerRadius="6">
+                <StackPanel x:Name="CenterStack" MaxWidth="420">
+                    <TextBlock x:Name="Title" Text="Reader" FontSize="14" FontWeight="SemiBold"
+                               MaxLines="1" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                               AutomationProperties.HeadingLevel="Level1" />
+                    <TextBlock x:Name="Authors" FontSize="12" TextAlignment="Center"
+                               Foreground="{StaticResource MargentSecondaryInkBrush}"
+                               MaxLines="1" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                </StackPanel>
+            </Button>
         </Grid>
 
         <!-- Right Zone: Detached Warning, Folio (Patches/Rules/Versions), Chat, Find & Commands -->
@@ -525,20 +567,24 @@
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
             </StackPanel>
-            <Button x:Name="MoreTools" Visibility="Collapsed"
+            <Button x:Name="MoreTools"
                     Style="{StaticResource MargentToolbarIconButtonStyle}">
                 <FontIcon Glyph="&#xE712;" FontSize="16" />
                 <Button.Flyout>
-                    <MenuFlyout Placement="BottomEdgeAlignedRight"
+                    <MenuFlyout x:Name="MoreMenu" Placement="BottomEdgeAlignedRight"
                                 MenuFlyoutPresenterStyle="{StaticResource MargentMenuFlyoutPresenterStyle}">
                         <MenuFlyoutItem x:Name="MorePatches" Tag="patches" Click="OpenFolio" />
                         <MenuFlyoutItem x:Name="MoreRules" Tag="rules" Click="OpenFolio" />
                         <MenuFlyoutItem x:Name="MoreVersions" Tag="versions" Click="OpenFolio" />
-                        <MenuFlyoutSeparator />
+                        <MenuFlyoutSeparator x:Name="MoreFolioDivider" />
                         <MenuFlyoutItem x:Name="MoreVoice" Click="ToggleVoice" />
                         <MenuFlyoutItem x:Name="MoreFullScreen" Click="ToggleFullScreen" />
                         <MenuFlyoutItem x:Name="MoreCommands" Tag="openCommandPalette" Click="RunAction" />
                         <MenuFlyoutItem x:Name="MoreSettings" Tag="openLibrarySettings" Click="RunAction" />
+                        <MenuFlyoutSeparator x:Name="MoreToolsDivider" />
+                        <MenuFlyoutItem x:Name="MoreToggleTools" Tag="toggleReaderTools" Click="RunAction"
+                                        KeyboardAcceleratorTextOverride="F6" />
+                        <MenuFlyoutItem x:Name="MoreSourceUpdate" Tag="checkForUpdates" Click="RunAction" />
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>

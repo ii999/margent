@@ -16,7 +16,7 @@ internal sealed class ReaderPreferences
     private readonly string _file;
     private readonly string _windowFile;
     private readonly UISettings _system = new();
-    private readonly ThemeSettings _theme;
+    private ThemeSettings _theme;
     private JsonObject _values;
 
     public ReaderPreferences(string dataFolder, Microsoft.UI.WindowId windowId)
@@ -36,10 +36,32 @@ internal sealed class ReaderPreferences
         _values.Remove("systemAccent");
         _theme = ThemeSettings.CreateForWindowId(windowId);
         _system.ColorValuesChanged += (_, _) => SystemChanged?.Invoke();
-        _theme.Changed += (_, _) => SystemChanged?.Invoke();
+        _theme.Changed += OnThemeChanged;
     }
 
+    public void ObserveWindow(Microsoft.UI.WindowId windowId)
+    {
+        _theme.Changed -= OnThemeChanged;
+        _theme = ThemeSettings.CreateForWindowId(windowId);
+        _theme.Changed += OnThemeChanged;
+    }
+
+    private void OnThemeChanged(ThemeSettings sender, object args) => SystemChanged?.Invoke();
+
     public event Action? SystemChanged;
+
+    public bool CheckForUpdates => _values["updateCheck"] is not JsonValue value
+        || !value.TryGetValue<bool>(out var check) || check;
+
+    public string? DismissedUpdate => _values["dismissedUpdate"] is JsonValue value
+        && value.TryGetValue<string>(out var version) ? version : null;
+
+    public void DismissUpdate(string version)
+    {
+        var next = _values.DeepClone().AsObject();
+        next["dismissedUpdate"] = version;
+        Save(next);
+    }
 
     public bool VoiceAuthorized =>
         _values["voiceAuthorized"] is JsonValue value && value.TryGetValue<bool>(out var granted) && granted;
@@ -88,6 +110,7 @@ internal sealed class ReaderPreferences
     public JsonObject Snapshot()
     {
         var snapshot = _values.DeepClone().AsObject();
+        snapshot.Remove("dismissedUpdate");
         snapshot["accent"] ??= "system";
         snapshot["systemAccent"] = new JsonObject
         {
@@ -102,17 +125,22 @@ internal sealed class ReaderPreferences
         var next = _values.DeepClone().AsObject();
         foreach (var item in changes.EnumerateObject())
         {
-            if (item.Name != "systemAccent")
+            if (item.Name is not ("systemAccent" or "dismissedUpdate"))
             {
                 next[item.Name] = JsonNode.Parse(item.Value.GetRawText());
             }
         }
         if (JsonNode.DeepEquals(next, _values)) return false;
+        Save(next);
+        return true;
+    }
+
+    private void Save(JsonObject next)
+    {
         var pending = _file + ".tmp";
         File.WriteAllText(pending, next.ToJsonString());
         File.Move(pending, _file, overwrite: true);
         _values = next;
-        return true;
     }
 
     public SavedWindowBounds? LoadWindowBounds()

@@ -17,20 +17,14 @@ namespace Margent;
 
 public sealed partial class MainWindow : Window
 {
-    private const int Attempts = 3;
     private static readonly JsonSerializerOptions ChromeJson = new(JsonSerializerDefaults.Web);
-    private readonly string _dataFolder;
-    private readonly CancellationTokenSource _shutdown = new();
-    private Task _run = Task.CompletedTask;
+    private readonly DesktopSession _session;
+    private readonly SavedWindowBounds? _cascadeBounds;
     private ReaderHost? _host;
     private ReaderPreferences? _preferences;
-    private ModelCredentialsStore? _credentialsStore;
     private CredentialsDialog? _credentialsDialog;
-    private readonly SemaphoreSlim _phoneRequests = new(1, 1);
-    private readonly PhoneSettingsBridge _phoneSettings = new();
-    private MobileAccessClient? _mobileClient;
-    private bool _mobileHosting;
     private bool _checkingClose;
+    private int _connectionGeneration;
     private readonly HostingTrayIcon _tray;
     private WindowsStrings _strings = WindowsStrings.ForLanguage("system");
     private bool _closing;
@@ -40,9 +34,8 @@ public sealed partial class MainWindow : Window
     private Control? _dialogOpener;
     private bool _connected;
     private string? _outlineJson;
-    private string? _activeChapter;
-    private OutlineEntry[] _outline = [];
-    private int _chapterCount;
+    private ReadingOutline _outline = new([], null, false);
+    private OutlineEntry? _firstMatch;
     private bool _canGoBack;
     private bool _readOnly;
     private string _viewMode = "scroll";
@@ -62,9 +55,20 @@ public sealed partial class MainWindow : Window
     private RectInt32 _lastNormalBounds;
     private UIElement? _activeDragElement;
 
-    public MainWindow(string dataFolder)
+    internal MainWindow(DesktopSession session, MainWindow? previous)
     {
+        _session = session;
+        if (previous?.AppWindow is { } prior)
+        {
+            var offset = (int)Math.Round(28 * (previous.Root.XamlRoot?.RasterizationScale ?? 1));
+            _cascadeBounds = new(prior.Position.X + offset, prior.Position.Y + offset,
+                prior.Size.Width, prior.Size.Height, false);
+        }
         InitializeComponent();
+        // The empty library and a just-dismissed banner can leave no child to bubble KeyDown.
+        RegisterWindowAccelerator(VirtualKey.N, "newWindow");
+        RegisterWindowAccelerator(VirtualKey.W, "closeWindow");
+        RegisterWindowAccelerator(VirtualKey.Q, "quit");
         OutlineScrollBar.Attach(Outline);
         ReadingArea.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty,
             (_, _) =>
@@ -76,7 +80,6 @@ public sealed partial class MainWindow : Window
                     Reader.Focus(FocusState.Programmatic);
                 }
             });
-        _dataFolder = dataFolder;
 
         _sideSheetCleanupTimer = DispatcherQueue.CreateTimer();
         _sideSheetCleanupTimer.Interval = TimeSpan.FromMilliseconds(170);
@@ -104,13 +107,17 @@ public sealed partial class MainWindow : Window
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Margent.ico"));
         _tray = new HostingTrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this),
-            DispatcherQueue, () => _strings, BringToFront, () => _ = QuitAsync());
+            DispatcherQueue, () => _strings, session.BringToFront, session.OpenMobileSettings, () => _ = session.QuitAsync());
         ConfigureCustomTitleBar();
         ApplyLocalization(_strings);
 
         Library.ActionRequested += action => _host?.SendAction(action);
+        Library.WindowCommandRequested += WindowCommand;
+        Library.DismissUpdateRequested += session.DismissUpdate;
+        Library.DismissWelcomeRequested += () => _host?.ChangePreferences(JsonSerializer.SerializeToElement(new { welcomeClosed = true }));
         Library.PreferenceRequested += ChangePreference;
         Toolbar.ActionRequested += SendReadingAction;
+        Toolbar.WindowCommandRequested += WindowCommand;
         Toolbar.VoiceRequested += active =>
         {
             if (_screen != "reader" || !_readerReady) return;
@@ -130,6 +137,18 @@ public sealed partial class MainWindow : Window
             UpdateTitleBarInsets();
             UpdateActiveTitleBar();
         };
+    }
+
+    private void RegisterWindowAccelerator(VirtualKey key, string command)
+    {
+        var accelerator = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Control };
+        accelerator.Invoked += (_, args) =>
+        {
+            if (Reader.IsTabStop && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), Reader)) return;
+            args.Handled = true;
+            WindowCommand(command);
+        };
+        Root.KeyboardAccelerators.Add(accelerator);
     }
 
     private void ConfigureCustomTitleBar()
@@ -154,14 +173,14 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumWidth = (int)Math.Round(680 * scale);
             presenter.PreferredMinimumHeight = (int)Math.Round(500 * scale);
 
-            if (_preferences?.LoadWindowBounds() is { } saved)
+            if ((_cascadeBounds ?? _preferences?.LoadWindowBounds()) is { } saved)
             {
                 var display = DisplayArea.GetFromRect(
                     new RectInt32(saved.X, saved.Y, saved.Width, saved.Height),
                     DisplayAreaFallback.Primary);
                 var work = display.WorkArea;
-                var width = Math.Clamp(saved.Width, (int)Math.Round(680 * scale), work.Width);
-                var height = Math.Clamp(saved.Height, (int)Math.Round(500 * scale), work.Height);
+                var width = Math.Clamp(saved.Width, Math.Min(work.Width, (int)Math.Round(680 * scale)), work.Width);
+                var height = Math.Clamp(saved.Height, Math.Min(work.Height, (int)Math.Round(500 * scale)), work.Height);
                 var x = Math.Clamp(saved.X, work.X, Math.Max(work.X, work.X + work.Width - width));
                 var y = Math.Clamp(saved.Y, work.Y, Math.Max(work.Y, work.Y + work.Height - height));
                 _lastNormalBounds = new RectInt32(x, y, width, height);
@@ -230,11 +249,29 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public async Task StartAsync()
+    internal void Configure(ReaderPreferences preferences)
     {
-        _run = RunAsync(_shutdown.Token);
-        await _run;
+        _preferences = preferences;
+        ApplyAppearance();
+        RefreshUpdate();
     }
+
+    internal void RefreshPreferences(bool sendToPage)
+    {
+        ApplyAppearance();
+        if (sendToPage) _host?.SendPreferences();
+    }
+
+    internal void RefreshUpdate()
+    {
+        Library.ShowUpdate(_session.Update);
+        _host?.SendUpdate();
+    }
+
+    internal bool SetTrayVisible(bool visible) => _tray.SetVisible(visible);
+
+    internal void OpenSettings(string section) =>
+        SendReadingAction(new { type = "openLibrarySettings", section }, focusReader: true);
 
     public void BringToFront()
     {
@@ -247,109 +284,51 @@ public sealed partial class MainWindow : Window
         Activate();
     }
 
-    private async Task RunAsync(CancellationToken stopping)
+    internal async Task ConnectAsync(ServiceProcess child, CancellationToken stopping)
     {
-        if (_host is null)
+        if (_closing) return;
+        var generation = ++_connectionGeneration;
+        ShowStatus(_host is null ? _strings.Starting : _strings.Reconnecting);
+        try
         {
-            ShowStatus(_strings.Starting);
-            try
+            if (_host is null)
             {
-                Directory.CreateDirectory(_dataFolder);
-                var preferences = new ReaderPreferences(_dataFolder, AppWindow.Id);
-                var credentialsStore = new ModelCredentialsStore(_dataFolder);
-                _preferences = preferences;
-                _credentialsStore = credentialsStore;
-                ApplyAppearance();
-                var host = new ReaderHost(Reader, AppWindow, preferences);
-                await host.InitializeAsync(_dataFolder);
-                if (stopping.IsCancellationRequested)
-                {
-                    return;
-                }
+                var host = new ReaderHost(Reader, AppWindow, _session);
+                await host.InitializeAsync(_session.DataFolder);
+                if (_closing || stopping.IsCancellationRequested || generation != _connectionGeneration) return;
                 _host = host;
                 Library.GetCoverAsync = host.GetCoverAsync;
                 Library.RasterizeCoverAsync = host.RasterizeCoverAsync;
-                host.PreferencesChanged += ApplyAppearance;
+                host.PreferencesChanged += () => _session.PreferencesChanged(this);
                 host.ChromeChanged += ApplyChrome;
                 host.ContentsRequested += ToggleContents;
                 host.FullScreenRequested += exitOnly => SetFullScreen(!exitOnly && !FullScreen);
                 host.CredentialsRequested += OpenCredentialsDialog;
-                host.PhoneSettingsRequested = HandlePhoneSettingsAsync;
-                preferences.SystemChanged += () => DispatcherQueue.TryEnqueue(() =>
-                {
-                    ApplyAppearance();
-                    host.SendPreferences();
-                });
-                ApplyAppearance();
+                host.PhoneSettingsRequested = message => _checkingClose ? Task.FromResult<object?>(null)
+                    : _session.PhoneSettingsAsync(message);
+                host.WindowCommandRequested += WindowCommand;
             }
-            catch (Exception error) when (error.HResult == unchecked((int)0x80070002))
-            {
-                ShowStatus(_strings.WebView2Missing, failed: true);
-                return;
-            }
-            catch (Exception error)
-            {
-                Trace.WriteLine(error, "Margent");
-                ShowStatus(_strings.OpenFailed, failed: true);
-                return;
-            }
+            Library.ClearCoverCache();
+            await _host.ConnectAsync(child, stopping);
+            if (_closing || stopping.IsCancellationRequested || generation != _connectionGeneration) return;
+            ApplyAppearance();
+            _host.SendPreferences();
+            ShowReader();
         }
-
-        var reconnecting = false;
-        string? failure = null;
-        for (var attempt = 0; attempt < Attempts && !stopping.IsCancellationRequested; attempt++)
+        catch (Exception error)
         {
-            ShowStatus(reconnecting ? _strings.Reconnecting : _strings.Starting);
-            try
-            {
-                if (attempt > 0)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), stopping);
-                }
-                var initialHandover = _credentialsStore!.BuildServiceHandover();
-                await using var child = await ServiceProcess.StartAsync(_dataFolder, initialHandover, stopping);
-                var mobile = new MobileAccessClient(child);
-                _mobileClient = mobile;
-                mobile.HostingChanged += enabled => UpdateMobileHosting(mobile, enabled);
-                try
-                {
-                    Trace.WriteLine($"Started service PID {child.Id} at {child.Origin}", "Margent");
-                    var mobileReady = RefreshMobileHostingAsync(mobile, stopping);
-                    Library.ClearCoverCache();
-                    await _host!.ConnectAsync(child, stopping);
-                    await mobileReady;
-                    ShowReader();
-                    var lifetime = Stopwatch.StartNew();
-                    await child.WaitForExitAsync(stopping);
-                    if (lifetime.Elapsed >= TimeSpan.FromSeconds(10))
-                    {
-                        attempt = -1;
-                    }
-                    reconnecting = true;
-                    failure = _strings.ServiceStoppedRepeatedly;
-                }
-                finally
-                {
-                    _phoneSettings.ClearCode();
-                    _mobileClient = null;
-                    _host!.Disconnect();
-                }
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception error)
-            {
-                Trace.WriteLine(error, "Margent");
-                failure = error is InvalidOperationException ? error.Message : _strings.ServiceStartFailed;
-            }
+            if (_closing || stopping.IsCancellationRequested || generation != _connectionGeneration) return;
+            Trace.WriteLine(error, "Margent reader");
+            ShowStatus(error.HResult == unchecked((int)0x80070002) ? _strings.WebView2Missing : _strings.OpenFailed,
+                failed: true);
         }
+    }
 
-        if (!stopping.IsCancellationRequested)
-        {
-            ShowStatus(failure ?? _strings.ServiceStartFailed, failed: true);
-        }
+    internal async Task DisconnectAsync(bool restarting)
+    {
+        _connectionGeneration++;
+        if (restarting && !_closing) ShowStatus(_strings.Reconnecting);
+        if (_host is not null) await _host.DisconnectAsync(restarting);
     }
 
     private void ApplyLocalization(WindowsStrings strings)
@@ -357,11 +336,7 @@ public sealed partial class MainWindow : Window
         _strings = strings;
         Library.ApplyLocalization(strings);
         Toolbar.ApplyLocalization(strings);
-        OutlineSearch.PlaceholderText = strings.FilterContents;
-        AutomationProperties.SetName(OutlineSearch, strings.FilterContents);
-        NoSections.Text = strings.NoSections;
-        ContentsPaneTitle.Text = strings.Contents;
-        AutomationProperties.SetName(Outline, strings.Contents);
+        UpdateOutlineLabels();
         ToolTipService.SetToolTip(CloseContentsButton, strings.Close);
         AutomationProperties.SetName(CloseContentsButton, strings.Close);
         ToolTipService.SetToolTip(PreviousPage, strings.PreviousPage);
@@ -449,7 +424,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenCredentialsDialog(string? provider)
     {
-        if (_closing || _credentialsStore is null || _host is null || Root.XamlRoot is null)
+        if (_closing || _host is null || Root.XamlRoot is null)
         {
             return;
         }
@@ -458,50 +433,38 @@ public sealed partial class MainWindow : Window
             () => Root.ActualTheme,
             () => _preferences?.HighContrast == true,
             () => _strings,
-            _credentialsStore,
+            _session.Credentials,
             () => _host.OfferedProviders,
-            () => _host.PushCredentialsAsync(_credentialsStore.BuildServiceHandover()));
+            () => _host.Login,
+            () => _host.PushCredentialsAsync(_session.Credentials.BuildServiceHandover()));
         _ = _credentialsDialog.ShowAsync(provider);
     }
 
-    private async Task<object?> HandlePhoneSettingsAsync(JsonElement message)
+    private void WindowCommand(string command)
     {
-        if (_closing || _checkingClose || _mobileClient is not { } client) return null;
-        await _phoneRequests.WaitAsync();
-        try
+        if (_closing || _checkingClose || !_connected) return;
+        switch (command)
         {
-            if (_closing || _checkingClose || !ReferenceEquals(client, _mobileClient)) return null;
-            return await _phoneSettings.HandleAsync(client, message);
-        }
-        finally
-        {
-            _phoneRequests.Release();
+            case "newWindow": _session.OpenWindow(); break;
+            case "closeWindow": _ = _session.CloseAsync(this); break;
+            case "quit": _ = _session.QuitAsync(); break;
+            case "models": OpenSettings("models"); break;
+            case "about": _ = ShowAboutAsync(); break;
+            case "fullScreen": SetFullScreen(!FullScreen); break;
         }
     }
 
-    private void UpdateMobileHosting(MobileAccessClient client, bool enabled)
+    private async Task ShowAboutAsync()
     {
-        if (_closing || !ReferenceEquals(client, _mobileClient)) return;
-        _mobileHosting = enabled;
-        if (!_tray.SetVisible(enabled))
+        var dialog = new ContentDialog
         {
-            Trace.WriteLine("Could not show the notification-area icon.", "Margent");
-        }
-        if (!enabled && !AppWindow.IsVisible) BringToFront();
-    }
-
-    private static async Task RefreshMobileHostingAsync(MobileAccessClient client, CancellationToken stopping)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        deadline.CancelAfter(TimeSpan.FromSeconds(2));
-        try
-        {
-            await client.GetStatusAsync(deadline.Token);
-        }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException)
-        {
-            Trace.WriteLine(error.GetType().Name, "Margent mobile access status");
-        }
+            XamlRoot = Root.XamlRoot,
+            Title = _strings.About,
+            Content = $"Margent {UpdateCheck.ApplicationVersion} · Windows x64",
+            CloseButtonText = _strings.Close,
+        };
+        WindowsPalette.StyleDialog(dialog, Root.ActualTheme, _preferences?.HighContrast == true);
+        await dialog.ShowAsync();
     }
 
     private void ResetTypography()
@@ -542,7 +505,7 @@ public sealed partial class MainWindow : Window
         {
             case "library" when message.Deserialize<LibraryChrome>(ChromeJson) is { } library:
                 _readerRevealTimer.Stop();
-                SetFullScreen(false);
+                if (_screen == "reader") SetFullScreen(false);
                 _readerReady = false;
                 _readerRevealFallbackElapsed = false;
                 var enteringLibrary = _screen != "library";
@@ -564,9 +527,9 @@ public sealed partial class MainWindow : Window
                 {
                     Reader.Focus(FocusState.Programmatic);
                 }
-                if (closingDialog)
+                if (_connected && !_showLibraryDialog && (enteringLibrary || closingDialog))
                 {
-                    _dialogOpener?.Focus(FocusState.Programmatic);
+                    if (_dialogOpener?.Focus(FocusState.Programmatic) != true) Library.FocusHeader();
                     _dialogOpener = null;
                 }
                 break;
@@ -599,12 +562,9 @@ public sealed partial class MainWindow : Window
                 Title = string.IsNullOrWhiteSpace(reading.Title)
                     ? _strings.AppName
                     : $"{reading.Title} — {_strings.AppName}";
-                ContentsPaneTitle.Text = reading.IsFileSet ? _strings.Files : _strings.Contents;
-                AutomationProperties.SetName(Outline, ContentsPaneTitle.Text);
-                ToolTipService.SetToolTip(PageContents, ContentsPaneTitle.Text);
                 UpdateOutline(reading);
-                PageContents.IsHitTestVisible = PageContents.IsTabStop = _outline.Length > 0;
-                Toolbar.Apply(reading, _outline.Length > 0);
+                PageContents.IsHitTestVisible = PageContents.IsTabStop = _outline.Count > 0;
+                Toolbar.Apply(reading, _outline);
                 var page = reading.Ready ? reading.Page : null;
                 PageLabel.Text = page?.Label ?? "";
                 AutomationProperties.SetName(PageContents, $"{PageLabel.Text} · {ContentsPaneTitle.Text}");
@@ -618,23 +578,22 @@ public sealed partial class MainWindow : Window
 
     private void SetFullScreen(bool enabled)
     {
-        if (_screen != "reader" || enabled == FullScreen) return;
+        if (_screen is not ("reader" or "library") || enabled == FullScreen) return;
         if (enabled)
         {
             _windowedPresenter = AppWindow.Presenter;
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-            if (_toolsVisible) _host?.SendAction(new { type = "toggleReaderTools" });
+            if (_screen == "reader" && _toolsVisible) _host?.SendAction(new { type = "toggleReaderTools" });
         }
         else if (_windowedPresenter is { } presenter)
         {
             AppWindow.SetPresenter(presenter);
             _windowedPresenter = null;
         }
-        Grid.SetRow(ReadingArea, FullScreen ? 0 : 1);
-        Grid.SetRowSpan(ReadingArea, FullScreen ? 2 : 1);
+        Library.ShowFullScreenState(FullScreen);
         Toolbar.ShowFullScreenState(FullScreen);
         RefreshChrome();
-        Reader.Focus(FocusState.Programmatic);
+        if (_screen == "reader") Reader.Focus(FocusState.Programmatic);
     }
 
     private void SetPaginationVisible(bool visible)
@@ -646,62 +605,83 @@ public sealed partial class MainWindow : Window
     private void UpdateOutline(ReadingChrome reading)
     {
         var json = reading.Chapters.GetRawText();
-        var changed = json != _outlineJson;
-        if (changed)
-        {
-            var chapters = reading.Chapters.Deserialize<ReadingChapter[]>(ChromeJson) ?? [];
-            _chapterCount = chapters.Length;
-            var entries = new List<OutlineEntry>();
-            foreach (var chapter in chapters)
-            {
-                var showChapter = chapters.Length > 1 || chapter.Headings.Length == 0;
-                if (showChapter)
-                {
-                    entries.Add(new OutlineEntry(chapter.Id, null, chapter.Title, chapter.Path ?? "", 0, IsChapter: true));
-                }
-                var firstHeading = chapter.Headings.FirstOrDefault();
-                var start = showChapter && firstHeading is not null &&
-                    string.Equals(firstHeading.Text.Trim(), chapter.Title.Trim(), StringComparison.OrdinalIgnoreCase)
-                    ? 1 : 0;
-                foreach (var heading in chapter.Headings.Skip(start))
-                {
-                    var depth = Math.Clamp(heading.Level - (chapters.Length > 1 ? 0 : 1), 0, 3);
-                    entries.Add(new OutlineEntry(chapter.Id, heading.BlockId, heading.Text, "", depth, IsChapter: !showChapter && depth == 0));
-                }
-            }
-            _outline = entries.ToArray();
-            OutlineSearch.Visibility = _outline.Length > 4 ? Visibility.Visible : Visibility.Collapsed;
-            OutlineSearch.Text = "";
-            ApplyOutlineFilter();
-            _outlineJson = json;
-            if (_outline.Length == 0)
-            {
-                ReadingArea.IsPaneOpen = false;
-            }
-        }
-        if (changed || reading.ChapterId != _activeChapter)
-        {
-            _activeChapter = reading.ChapterId;
-            Outline.SelectedItem = Outline.Items.OfType<OutlineEntry>().FirstOrDefault(entry => entry.ChapterId == _activeChapter);
-        }
+        if (json == _outlineJson && reading.ChapterId == _outline.Active) return;
+        var chapters = reading.Chapters.Deserialize<ReadingChapter[]>(ChromeJson) ?? [];
+        _outline = new(chapters, reading.ChapterId, reading.IsFileSet);
+        if (json != _outlineJson) OutlineSearch.Text = "";
+        _outlineJson = json;
+        ApplyOutlineFilter();
+        if (_outline.Count == 0) ReadingArea.IsPaneOpen = false;
+    }
+
+    private void UpdateOutlineLabels()
+    {
+        var files = _outline.FileMode;
+        ContentsPaneTitle.Text = files ? _strings.Files : _strings.Contents;
+        AutomationProperties.SetName(Outline, ContentsPaneTitle.Text);
+        ToolTipService.SetToolTip(PageContents, ContentsPaneTitle.Text);
+        OutlineSearch.PlaceholderText = files ? _strings.FilterFiles : _strings.FilterContents;
+        AutomationProperties.SetName(OutlineSearch, OutlineSearch.PlaceholderText);
+        NoSections.Text = files ? _strings.NoFiles : _strings.NoSections;
+        var toggle = _outline.AllExpanded ? _strings.CollapseFolders : _strings.ExpandFolders;
+        ToggleFoldersIcon.Glyph = _outline.AllExpanded ? "\uE70E" : "\uE70D";
+        ToolTipService.SetToolTip(ToggleFoldersButton, toggle);
+        AutomationProperties.SetName(ToggleFoldersButton, toggle);
+    }
+
+    private void ToggleFolders(object sender, RoutedEventArgs args)
+    {
+        _outline.ToggleAll();
+        ApplyOutlineFilter();
     }
 
     private void FilterOutline(object sender, TextChangedEventArgs args) => ApplyOutlineFilter();
 
-    private void ApplyOutlineFilter()
+    private void ApplyOutlineFilter(string? focusFolder = null)
     {
+        UpdateOutlineLabels();
         var query = OutlineSearch.Text.Trim();
-        var matches = query.Length == 0 ? _outline : _outline.Where(entry =>
-            entry.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-            entry.Detail.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-        ChapterCountText.Visibility = query.Length > 0 || _chapterCount > 1 ? Visibility.Visible : Visibility.Collapsed;
-        ChapterCountText.Text = (query.Length > 0 ? matches.Length : _chapterCount).ToString();
-        Outline.ItemsSource = matches;
-        NoSections.Visibility = matches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Outline.SelectedItem = matches.FirstOrDefault(entry => entry.ChapterId == _activeChapter);
-        if (matches.Length > 0 && ReadingArea.IsPaneOpen)
+        var (rows, matches, firstMatch) = _outline.Filter(query);
+        _firstMatch = firstMatch;
+        ToggleFoldersButton.Visibility = _outline.HasFolders && query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ChapterCountText.Text = query.Length == 0 ? _outline.Count.ToString() : $"{matches} / {_outline.Count}";
+        ChapterCountText.Visibility = _outline.FileMode || _outline.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        NoSections.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Outline.ItemsSource = rows;
+        var current = rows.FirstOrDefault(row => row.Current && row.Folder is null)
+            ?? rows.LastOrDefault(row => row.Current);
+        var target = focusFolder is null ? current : rows.FirstOrDefault(row => row.Folder == focusFolder);
+        Outline.SelectedItem = target;
+        if (!ReadingArea.IsPaneOpen || rows.Count == 0) return;
+        Outline.ScrollIntoView(query.Length == 0 ? target ?? rows[0] : rows[0]);
+        if (focusFolder is not null && target is not null)
         {
-            Outline.ScrollIntoView(query.Length == 0 ? Outline.SelectedItem ?? matches[0] : matches[0]);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReadingArea.IsPaneOpen && Outline.ContainerFromItem(target) is ListViewItem item)
+                    item.Focus(FocusState.Keyboard);
+            });
+        }
+    }
+
+    private void OutlineKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is not (VirtualKey.Left or VirtualKey.Right) || OutlineSearch.Text.Trim().Length != 0
+            || Outline.SelectedItem is not OutlineEntry row) return;
+        if (row.Folder is not null && row.Expanded == (args.Key == VirtualKey.Left))
+        {
+            NavigateToEntry(row);
+            args.Handled = true;
+        }
+        else if (args.Key == VirtualKey.Left && row.Depth > 0)
+        {
+            var parent = Outline.Items.Take(Outline.SelectedIndex).OfType<OutlineEntry>()
+                .LastOrDefault(entry => entry.Depth < row.Depth && entry.BlockId is null);
+            if (parent is null) return;
+            Outline.SelectedItem = parent;
+            Outline.ScrollIntoView(parent);
+            (Outline.ContainerFromItem(parent) as ListViewItem)?.Focus(FocusState.Keyboard);
+            args.Handled = true;
         }
     }
 
@@ -712,7 +692,7 @@ public sealed partial class MainWindow : Window
             OutlineSearch.Text = "";
             args.Handled = true;
         }
-        else if (args.Key == VirtualKey.Enter && Outline.Items.Count > 0 && Outline.Items[0] is OutlineEntry entry)
+        else if (args.Key == VirtualKey.Enter && OutlineSearch.Text.Trim().Length > 0 && _firstMatch is { } entry)
         {
             NavigateToEntry(entry);
             args.Handled = true;
@@ -745,6 +725,9 @@ public sealed partial class MainWindow : Window
         bool enteringLibrary = false)
     {
         var animate = _preferences?.AnimationsEnabled ?? true;
+        var immersive = FullScreen && _screen == "reader";
+        Grid.SetRow(ReadingArea, immersive ? 0 : 1);
+        Grid.SetRowSpan(ReadingArea, immersive ? 2 : 1);
         var waitingForReaderLoad = _screen == "reader" && !_readerReady && !_readerRevealFallbackElapsed;
 
         Library.Visibility = (_screen == "library" || waitingForReaderLoad)
@@ -883,18 +866,16 @@ public sealed partial class MainWindow : Window
 
     private void ToggleContents()
     {
-        if (!_connected || _screen != "reader" || _outline.Length == 0)
+        if (!_connected || _screen != "reader" || _outline.Count == 0)
         {
             return;
         }
         ReadingArea.IsPaneOpen = !ReadingArea.IsPaneOpen;
         if (ReadingArea.IsPaneOpen)
         {
+            _outline.ResetExpansion();
             OutlineSearch.Text = "";
-            if (Outline.SelectedItem is { } entry)
-            {
-                Outline.ScrollIntoView(entry);
-            }
+            ApplyOutlineFilter();
             Outline.Focus(FocusState.Programmatic);
         }
         else
@@ -913,6 +894,13 @@ public sealed partial class MainWindow : Window
 
     private void NavigateToEntry(OutlineEntry entry)
     {
+        if (entry.Folder is { } path)
+        {
+            if (OutlineSearch.Text.Trim().Length != 0) return;
+            _outline.Toggle(path);
+            ApplyOutlineFilter(path);
+            return;
+        }
         ReadingArea.IsPaneOpen = false;
         SendReadingAction(new { type = "openChapter", chapterId = entry.ChapterId, blockId = entry.BlockId }, true);
     }
@@ -936,7 +924,7 @@ public sealed partial class MainWindow : Window
 
         // WebView2 handles its own DOM shortcuts when focused; only bridge shortcuts when native XAML holds focus.
         var focused = FocusManager.GetFocusedElement(Root.XamlRoot);
-        if (ReferenceEquals(focused, Reader))
+        if (Reader.IsTabStop && ReferenceEquals(focused, Reader))
         {
             return;
         }
@@ -947,6 +935,14 @@ public sealed partial class MainWindow : Window
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (ctrl && !alt && !shift && args.Key is VirtualKey.N or VirtualKey.W or VirtualKey.Q)
+        {
+            if (!args.KeyStatus.WasKeyDown)
+                WindowCommand(args.Key switch { VirtualKey.N => "newWindow", VirtualKey.W => "closeWindow", _ => "quit" });
+            args.Handled = true;
+            return;
+        }
 
         if (args.Key == VirtualKey.Escape)
         {
@@ -987,9 +983,25 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_screen == "library" && !_showLibraryDialog && ctrl && !alt && !shift && args.Key == VirtualKey.E)
+        if (_screen == "library" && !_showLibraryDialog && ctrl && !shift
+            && ((!alt && args.Key == VirtualKey.E) || (alt && args.Key == VirtualKey.F)))
         {
             Library.FocusSearch();
+            args.Handled = true;
+            return;
+        }
+
+        if (_screen == "library" && !_showLibraryDialog && ctrl && !alt && !shift && args.Key == VirtualKey.I)
+        {
+            if (!args.KeyStatus.WasKeyDown) _host?.SendAction(new { type = "import", kind = "file" });
+            args.Handled = true;
+            return;
+        }
+
+        if (!ctrl && !alt && !shift && (args.Key == VirtualKey.F11
+            || (args.Key == VirtualKey.Escape && FullScreen && (_screen == "library" || !_readerOverlayOpen))))
+        {
+            if (!args.KeyStatus.WasKeyDown) SetFullScreen(!FullScreen);
             args.Handled = true;
             return;
         }
@@ -999,9 +1011,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!ctrl && !alt && !shift && (args.Key == VirtualKey.F11 || (args.Key == VirtualKey.Escape && FullScreen && !_readerOverlayOpen)))
+        if (ctrl && !alt && !_readOnly && focused is not (TextBox or PasswordBox or RichEditBox)
+            && (args.Key == VirtualKey.Z || (!shift && args.Key == VirtualKey.Y)))
         {
-            if (!args.KeyStatus.WasKeyDown) SetFullScreen(!FullScreen);
+            _host?.ChangeHistory(shift || args.Key == VirtualKey.Y);
+            args.Handled = true;
+        }
+        else if (ctrl && !alt && shift && args.Key == VirtualKey.O)
+        {
+            if (!args.KeyStatus.WasKeyDown) ToggleContents();
+            args.Handled = true;
+        }
+        else if (ctrl && !alt && !shift && args.Key == (VirtualKey)191)
+        {
+            if (!args.KeyStatus.WasKeyDown) SendReadingAction(new { type = "openFolio", tab = "patches" }, true);
             args.Handled = true;
         }
         else if (!ctrl && !alt && !shift && args.Key == VirtualKey.F6)
@@ -1057,7 +1080,7 @@ public sealed partial class MainWindow : Window
         RefreshChrome();
     }
 
-    private void ShowStatus(string message, bool failed = false)
+    internal void ShowStatus(string message, bool failed = false)
     {
         _connected = false;
         _screen = null;
@@ -1075,67 +1098,50 @@ public sealed partial class MainWindow : Window
         Reader.IsTabStop = false;
     }
 
-    private async void Retry(object sender, RoutedEventArgs args) => await StartAsync();
+    private void Retry(object sender, RoutedEventArgs args) => _session.Retry(this);
 
     private async void HandleClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         args.Cancel = true;
-        if (_closing || _checkingClose)
-        {
-            return;
-        }
+        if (_closing || _checkingClose) return;
         _checkingClose = true;
-        try
-        {
-            // Let an in-flight change settle before deciding whether to keep hosting in the tray.
-            await _phoneRequests.WaitAsync();
-            _phoneRequests.Release();
-            if (_closing) return;
-            if (_mobileClient is { } mobile) await RefreshMobileHostingAsync(mobile, _shutdown.Token);
-            if (_closing) return;
-            // Without a running service there is nothing to host, so closing quits.
-            if (_mobileClient is not null && _mobileHosting && _tray.SetVisible(true))
-            {
-                SaveCurrentWindowBounds();
-                AppWindow.Hide();
-                return;
-            }
-            await QuitAsync();
-        }
-        finally
-        {
-            _checkingClose = false;
-        }
+        try { await _session.CloseAsync(this); }
+        finally { _checkingClose = false; }
     }
 
-    private async Task QuitAsync()
+    internal void HideForHosting()
+    {
+        SaveCurrentWindowBounds();
+        _host?.SendAction(new { type = "stopVoice" });
+        AppWindow.Hide();
+    }
+
+    internal async Task PrepareToCloseAsync()
     {
         if (_closing) return;
         _closing = true;
+        _connectionGeneration++;
         _tray.Dispose();
-        SaveCurrentWindowBounds();
+        _readerRevealTimer.Stop();
+        _sideSheetCleanupTimer.Stop();
         try
         {
-            if (_host is not null)
-            {
-                await _host.SavePositionAsync();
-            }
+            if (_host is not null) await _host.SavePositionAsync();
         }
         catch (Exception error)
         {
             Trace.WriteLine(error, "Margent");
         }
-        finally
-        {
-            _shutdown.Cancel();
-            await _run;
-            Reader.Close();
-            AppWindow.Closing -= HandleClosing;
-            Close();
-        }
     }
 
-    private void SaveCurrentWindowBounds()
+    internal void FinishClose()
+    {
+        Reader.Close();
+        AppWindow.Closing -= HandleClosing;
+        Close();
+    }
+
+    internal void SaveCurrentWindowBounds()
     {
         if (_preferences is null)
         {

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 
 namespace Margent;
 
@@ -11,6 +12,8 @@ public sealed partial class ReaderToolbar : UserControl
     private static readonly IReadOnlyDictionary<string, string> Defaults = new Dictionary<string, string>
     {
         ["theme"] = "light",
+        ["accent"] = "system",
+        ["agentColor"] = "teal",
         ["fontFamily"] = "serif",
         ["contentWidth"] = "standard",
         ["lineHeight"] = "standard",
@@ -18,6 +21,8 @@ public sealed partial class ReaderToolbar : UserControl
         ["letterSpacing"] = "normal",
         ["textAlign"] = "start",
         ["pageTurnAnimation"] = "none",
+        ["insertedBlockStyle"] = "rule",
+        ["marginNoteStyle"] = "rule",
     };
 
     private bool _applying;
@@ -31,11 +36,14 @@ public sealed partial class ReaderToolbar : UserControl
     {
         InitializeComponent();
         AppearanceScrollBar.Attach(AppearanceScroll);
+        AddColors(AccentRow, "system");
+        AddColors(AgentColorRow, "match");
     }
 
     internal UIElement TitleBarDragElement => DragRegion;
 
     internal event Action<object, bool>? ActionRequested;
+    internal event Action<string>? WindowCommandRequested;
     internal event Action<string, string>? PreferenceRequested;
     internal event Action? ResetTypographyRequested;
     internal event Action? ContentsRequested;
@@ -43,6 +51,7 @@ public sealed partial class ReaderToolbar : UserControl
     internal event Action<bool>? VoiceRequested;
     private bool _voiceActive;
     private bool _fullScreen;
+    private bool _readOnly;
 
     private void ToggleVoice(object sender, RoutedEventArgs args) => VoiceRequested?.Invoke(_voiceActive);
 
@@ -117,6 +126,9 @@ public sealed partial class ReaderToolbar : UserControl
         MoreVersions.Text = strings.Versions;
         MoreCommands.Text = strings.CommandPalette;
         MoreSettings.Text = strings.Settings;
+        MoreToggleTools.Text = strings.ToggleTools;
+        MoreSourceUpdate.Text = strings.CheckDocumentUpdates;
+        WindowMenuItems.Populate(MoreMenu, strings, command => WindowCommandRequested?.Invoke(command));
         TwoPage.Content = strings.TwoPage;
         SpreadHint.Text = strings.NeedsLandscape;
         ShowVoiceState(_voiceActive);
@@ -124,6 +136,14 @@ public sealed partial class ReaderToolbar : UserControl
 
         // Appearance flyout
         AppearanceTitle.Text = strings.Appearance;
+        AccentLabel.Text = strings.AccentColor;
+        AgentColorLabel.Text = strings.AgentColor;
+        foreach (var button in AccentRow.Children.Concat(AgentColorRow.Children).OfType<SegmentPillButton>())
+        {
+            var label = strings.ColorName((string)button.Tag);
+            ToolTipService.SetToolTip(button, label);
+            AutomationProperties.SetName(button, label);
+        }
         ResetButton.Content = strings.ResetTypography;
         ThemeHeaderLabel.Text = strings.ThemeHeader;
         ThemeLightText.Text = strings.ThemeLight;
@@ -172,30 +192,45 @@ public sealed partial class ReaderToolbar : UserControl
         LetterWideItem.Content = strings.LetterWide;
 
         PageTurnLabel.Text = strings.PageTurnHeader;
+        InsertedStyleLabel.Text = strings.InsertedBlocks;
+        MarginStyleLabel.Text = strings.MarginNotes;
+        InsertedRule.Content = MarginRule.Content = strings.StyleRule;
+        InsertedSheet.Content = strings.StyleSheet;
+        InsertedIndented.Content = strings.StyleIndented;
+        MarginCard.Content = strings.StyleCard;
+        MarginPlain.Content = strings.StylePlain;
         TurnNoneItem.Content = strings.PageTurnNone;
         TurnFadeItem.Content = strings.PageTurnFade;
         TurnSlideItem.Content = strings.PageTurnSlide;
         TurnCoverItem.Content = strings.PageTurnCover;
     }
 
-    internal void Apply(ReadingChrome state, bool hasContents)
+    internal void Apply(ReadingChrome state, ReadingOutline outline)
     {
         _view = state.View;
         _ready = state.Ready;
         if (_voiceActive != state.VoiceActive) ShowVoiceState(state.VoiceActive);
 
-        Title.Text = string.IsNullOrEmpty(state.Title) ? _strings.ReaderFallbackTitle : state.Title;
-        ToolTipService.SetToolTip(DragRegion, Title.Text);
-        Authors.Text = string.Join(", ", state.Authors);
+        var document = string.IsNullOrEmpty(state.Title) ? _strings.ReaderFallbackTitle : state.Title;
+        var chapter = outline.Count > 1 ? outline.Location : null;
+        Title.Text = chapter?.Title ?? document;
+        var location = chapter is null ? document :
+            $"{document} · {chapter.Path ?? chapter.Title} · {outline.ActiveIndex + 1} / {outline.Count}";
+        ToolTipService.SetToolTip(LocationButton, location);
+        LocationButton.IsEnabled = outline.Count > 0;
+        Authors.Text = chapter is null ? string.Join(", ", state.Authors) : document;
         _hasAuthors = Authors.Text.Length > 0;
+        _readOnly = state.ReadOnly;
+        MoreSourceUpdate.IsEnabled = state.Ready;
         UpdateCompactLayout();
 
         Back.Visibility = state.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
         Back.IsEnabled = state.CanGoBack;
 
-        Contents.IsEnabled = hasContents;
+        Contents.IsEnabled = outline.Count > 0;
         ContentsIcon.Glyph = state.IsFileSet ? "\uE8B7" : "\uE8FD";
         var contentsLabel = state.IsFileSet ? _strings.Files : _strings.Contents;
+        AutomationProperties.SetName(LocationButton, $"{contentsLabel} · {Title.Text}");
         AutomationProperties.SetName(Contents, contentsLabel);
         ToolTipService.SetToolTip(Contents, state.IsFileSet ? contentsLabel : _strings.ContentsTooltip);
 
@@ -232,7 +267,6 @@ public sealed partial class ReaderToolbar : UserControl
 
         MorePatches.Text = state.PatchCount > 0 ? $"{_strings.Patches} ({state.PatchCount})" : _strings.Patches;
         MoreRules.Text = state.RuleCount > 0 ? $"{_strings.Rules} ({state.RuleCount})" : _strings.Rules;
-        MoreRules.Visibility = state.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
         PatchesDot.Visibility = state.PatchCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         RulesButton.Visibility = state.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -242,6 +276,43 @@ public sealed partial class ReaderToolbar : UserControl
         Conversation.Visibility = state.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
         Conversation.IsEnabled = state.Ready && !state.ReadOnly;
         Conversation.IsChecked = state.ChatOpen;
+    }
+
+    private void AddColors(StackPanel row, string first)
+    {
+        foreach (var value in new[] { first, "teal", "cobalt", "forest", "indigo", "plum", "graphite" })
+        {
+            var swatch = new SegmentPillButton
+            {
+                Tag = value,
+                Style = (Style)Application.Current.Resources["MargentToolbarToggleButtonStyle"],
+                Width = 36, Height = 36, Padding = new Thickness(3), CornerRadius = new CornerRadius(8),
+                Content = new Border
+                {
+                    Width = 24, Height = 24, CornerRadius = new CornerRadius(12),
+                    Child = new FontIcon { Glyph = "\uE73E", FontSize = 12 },
+                },
+            };
+            swatch.Click += SelectSegmentPreference;
+            row.Children.Add(swatch);
+        }
+    }
+
+    private static void SyncColors(StackPanel row, string selected, string theme, string accent, JsonObject system)
+    {
+        var light = WindowsPalette.ParseHex(system["light"]!.GetValue<string>());
+        var dark = WindowsPalette.ParseHex(system["dark"]!.GetValue<string>());
+        foreach (var button in row.Children.OfType<SegmentPillButton>())
+        {
+            var value = (string)button.Tag;
+            var palette = WindowsPalette.Resolve(theme, value == "match" ? accent : value, light, dark);
+            var circle = (Border)button.Content;
+            circle.Background = new SolidColorBrush(palette.Accent);
+            var check = (FontIcon)circle.Child;
+            check.Foreground = new SolidColorBrush(palette.AccentForeground);
+            check.Visibility = selected == value ? Visibility.Visible : Visibility.Collapsed;
+            button.IsChecked = selected == value;
+        }
     }
 
     internal void ApplyPreferences(JsonObject snapshot)
@@ -254,6 +325,13 @@ public sealed partial class ReaderToolbar : UserControl
                     ? choice : Defaults[key];
 
             SyncToggleGroup(ThemeGrid, GetChoice("theme"));
+            if (snapshot["systemAccent"] is JsonObject system)
+            {
+                var theme = GetChoice("theme");
+                var accent = GetChoice("accent");
+                SyncColors(AccentRow, accent, theme, accent, system);
+                SyncColors(AgentColorRow, GetChoice("agentColor"), theme, accent, system);
+            }
 
             var activeFont = GetChoice("fontFamily");
             SyncToggleGroup(FontGrid, activeFont);
@@ -261,8 +339,8 @@ public sealed partial class ReaderToolbar : UserControl
             var size = snapshot["textSize"] is JsonValue number && number.TryGetValue<int>(out var pixels)
                 ? pixels : 18;
             TextSizeValue.Text = $"{size} px";
-            SmallerTextButton.IsEnabled = size > 13;
-            LargerTextButton.IsEnabled = size < 30;
+            SmallerTextButton.IsEnabled = size > 14;
+            LargerTextButton.IsEnabled = size < 32;
 
             var width = GetChoice("contentWidth");
             var line = GetChoice("lineHeight");
@@ -278,6 +356,8 @@ public sealed partial class ReaderToolbar : UserControl
             LibraryPane.SelectTag(ParagraphSpacingBox, para);
             LibraryPane.SelectTag(LetterSpacingBox, letter);
             LibraryPane.SelectTag(PageTurnBox, turn);
+            LibraryPane.SelectTag(InsertedStyleBox, GetChoice("insertedBlockStyle"));
+            LibraryPane.SelectTag(MarginStyleBox, GetChoice("marginNoteStyle"));
 
             var isDefaultTypography =
                 activeFont == "serif"
@@ -317,7 +397,11 @@ public sealed partial class ReaderToolbar : UserControl
         var veryCompact = _toolbarWidth > 0 && _toolbarWidth < 770;
 
         FolioGroup.Visibility = ToolsGroup.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        MoreTools.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        var overflow = compact ? Visibility.Visible : Visibility.Collapsed;
+        MorePatches.Visibility = MoreVersions.Visibility = MoreFolioDivider.Visibility = overflow;
+        MoreRules.Visibility = _readOnly ? Visibility.Collapsed : overflow;
+        MoreVoice.Visibility = MoreFullScreen.Visibility = MoreCommands.Visibility = overflow;
+        MoreSettings.Visibility = MoreToolsDivider.Visibility = overflow;
         Mode.Visibility = veryCompact ? Visibility.Collapsed : Visibility.Visible;
         LibraryButtonText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ModeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;

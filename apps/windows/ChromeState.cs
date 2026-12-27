@@ -23,12 +23,14 @@ public sealed record LibraryRow(string Id, string Title, string Detail, string K
 public sealed record LibraryNotice(int Id, string Text, bool CanDismiss)
 {
     public string DismissLabel { get; init; } = "";
+    public string ActionLabel { get; init; } = "";
+    public Visibility ActionVisibility => ActionLabel.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility DismissVisibility => CanDismiss ? Visibility.Visible : Visibility.Collapsed;
 }
 
 internal sealed record LibraryChrome(
     bool ShowWebDialog, bool SettingsOpen, string Filter, string Search, string Layout, string Size, string Sort,
-    LibraryRow[] Rows, string Message, bool CanRetry, bool EmptyLibrary, LibraryNotice[] Notices);
+    LibraryRow[] Rows, string Message, bool CanRetry, bool EmptyLibrary, LibraryNotice[] Notices, bool ShowSetup = false);
 
 internal sealed record ReadingChrome(
     string Title, string[] Authors, string? ChapterId, bool Ready, bool ReadOnly,
@@ -38,16 +40,18 @@ internal sealed record ReadingChrome(
     bool TwoPage = false, bool CanSpread = false, bool VoiceActive = false);
 
 internal sealed record ReadingPage(string Label, bool CanTurnBack, bool CanTurnForward);
-internal sealed record ReadingChapter(string Id, string Title, string? Path, ReadingHeading[] Headings);
-internal sealed record ReadingHeading(string BlockId, int Level, string Text);
 
-public sealed record OutlineEntry(string ChapterId, string? BlockId, string Title, string Detail, int Depth, bool IsChapter)
+public sealed partial record OutlineEntry
 {
-    public Thickness Indent => new(Depth * 14, 0, 0, 0);
+    public Thickness Indent => new(Math.Min(Depth, 8) * 14, 0, 0, 0);
     public Visibility DetailVisibility => Detail.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-    public double TitleOpacity => IsChapter ? 1.0 : 0.86;
-    public Windows.UI.Text.FontWeight TitleWeight => IsChapter
+    public Visibility IconVisibility => Folder is not null || File ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CountVisibility => Folder is null ? Visibility.Collapsed : Visibility.Visible;
+    public string Icon => Folder is null ? "\uE8A5" : Expanded ? "\uE70D" : "\uE76C";
+    public string CountText => FileCount.ToString();
+    public double TitleOpacity => BlockId is null ? 1.0 : 0.86;
+    public Windows.UI.Text.FontWeight TitleWeight => Current || Folder is not null
         ? Microsoft.UI.Text.FontWeights.SemiBold
         : Microsoft.UI.Text.FontWeights.Normal;
-    public double FontSize => IsChapter ? 13.5 : 13.0;
+    public double FontSize => BlockId is null ? 13.5 : 13.0;
 }

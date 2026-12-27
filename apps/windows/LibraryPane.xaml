@@ -170,6 +170,13 @@
                         AutomationProperties.Name="Settings">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
+                <Button x:Name="MoreActionsButton" Style="{StaticResource MargentToolbarIconButtonStyle}">
+                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="WindowMenu" Placement="BottomEdgeAlignedRight"
+                                    MenuFlyoutPresenterStyle="{StaticResource MargentMenuFlyoutPresenterStyle}" />
+                    </Button.Flyout>
+                </Button>
             </StackPanel>
         </Grid>
 
@@ -273,13 +280,17 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE946;" FontSize="14" VerticalAlignment="Center"
                                               Foreground="{StaticResource MargentAccentBrush}" />
                                     <TextBlock Grid.Column="1" Text="{x:Bind Text}" TextWrapping="Wrap"
                                                VerticalAlignment="Center" FontSize="13"
                                                AutomationProperties.LiveSetting="Polite" />
-                                    <Button Grid.Column="2" Content="{x:Bind DismissLabel}" Visibility="{x:Bind DismissVisibility}"
+                                    <Button Grid.Column="2" Content="{x:Bind ActionLabel}" Visibility="{x:Bind ActionVisibility}"
+                                            CornerRadius="6" Padding="12,4" FontSize="12.5"
+                                            Tag="{x:Bind Id}" Click="NoticeAction" />
+                                    <Button Grid.Column="3" Content="{x:Bind DismissLabel}" Visibility="{x:Bind DismissVisibility}"
                                             CornerRadius="6" Padding="10,4" FontSize="12"
                                             Tag="{x:Bind Id}" Click="DismissNotice" />
                                 </Grid>
