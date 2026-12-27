@@ -41,10 +41,10 @@ export function readingOutline(
     const order = view.headingOrder.get(id);
     const label = view.chapterGroups?.get(id);
     const base = label ? { ...chapter, group: label } : chapter;
+    const movable = chapter.headings.filter((heading) => !heading.nested);
     if (
       !order ||
-      (order.length === chapter.headings.length &&
-        order.every((key, i) => chapter.headings[i]?.blockId === key))
+      (order.length === movable.length && order.every((key, i) => movable[i]?.blockId === key))
     )
       return [base];
     const blockIds = [

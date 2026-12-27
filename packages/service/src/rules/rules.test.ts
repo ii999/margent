@@ -520,12 +520,16 @@ describe("the scheduler", () => {
     handlers.readingWindow(view(last, setup), connection);
     await settle();
     expect(await modifiedBlocks(rule.id)).toEqual([last, setup].sort());
+    // Following a citation opens the summary only in this window.
+    handlers.readingWindow(view(hidden, hidden), connection);
+    await settle();
+    expect(await modifiedBlocks(rule.id)).toEqual([last, setup, hidden].sort());
     await handlers.setBudget(
       {},
       { mode: "high", lowBudget: { importScan: false, rulesAhead: false } },
     );
     await settle();
-    expect(await modifiedBlocks(rule.id)).toEqual([usage, last, setup].sort());
+    expect(await modifiedBlocks(rule.id)).toEqual([usage, last, setup, hidden].sort());
   });
 
   it("processes a preview without any window, in the low-budget mode", async () => {

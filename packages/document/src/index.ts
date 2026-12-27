@@ -175,6 +175,7 @@ export {
   arrangementBlock,
   arrangementId,
   isGuideFold,
+  unfoldedReadingOrder,
   visibleReadingOrder,
   arrangedSource,
   type Arrangement,

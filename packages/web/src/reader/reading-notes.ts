@@ -17,7 +17,7 @@ function literal(text: string): string {
     .replace(/&/gu, "&amp;")
     .replace(/\r\n?/gu, "\n")
     .replace(/[\\`*_{}[\]<>#!|~]/gu, "\\$&")
-    .replace(/^(\s*)([-+=]|[0-9]+[.)])(?=\s|$)/gmu, "$1\\$2");
+    .replace(/^(\s*[0-9]*)([-+=.)])(?=\s|$)/gmu, "$1\\$2");
 }
 const quoted = (text: string) => "> " + literal(text).replaceAll("\n", "\n> ");
 

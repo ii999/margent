@@ -246,7 +246,10 @@ test("self assessment survives a restart and notes export includes only the requ
     pinned: false,
     enabled: true,
     operation: "marginNote",
-    note: [paragraph("memo-text", "Check this against the next chapter.")],
+    note: [
+      paragraph("memo-text", "Check this against the next chapter."),
+      paragraph("memo-list", "1. Compare the editions."),
+    ],
   };
   const rewrite: Patch = {
     id: "rewrite",
@@ -312,6 +315,7 @@ test("self assessment survives a restart and notes export includes only the requ
   };
   const markdown = await save();
   expect(markdown).toContain("Check this against the next chapter.");
+  expect(markdown).toContain("\n1\\. Compare the editions.");
   expect(markdown).toContain("Mill asks what power");
   expect(markdown).toContain("Will → Compare → Civil liberty");
   expect(markdown).toContain("\\!\\[Untrusted image\\]");

@@ -304,7 +304,8 @@ export class LiveSession implements LivePeer {
     if (this.#state !== "open" || (!fragment && !interim)) return;
     if (speaker === "reader") {
       if (fragment.trim()) this.#quiet = false;
-      if (!this.#muted && !interim && fragment.trim()) this.#requests.clear();
+      // A tool call can arrive before the final transcript of the speech that caused it.
+      if (!this.#muted && fragment.trim()) this.#requests.clear();
       if (!interim)
         this.#recentSpeech = ((newSegment ? "" : this.#recentSpeech) + fragment).slice(-8000);
     }

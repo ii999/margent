@@ -712,6 +712,20 @@ export function arrangedSource(
   };
 }
 
+/** Every source ID in the arranged order, including text behind summaries. A reader can open a
+ * fold in one window, or stand at a summary, while the shared layer still hides its source. */
+export function unfoldedReadingOrder(
+  source: SourceVersion,
+  layer: PatchLayer,
+  index = indexLeafBlocks(source),
+): string[] {
+  return visibleReadingOrder(
+    source,
+    { patches: layer.patches.filter((patch) => patch.operation !== "detail") },
+    index,
+  );
+}
+
 /** Source IDs in the order a reader encounters them, without rendering rewrites or agent text. */
 export function visibleReadingOrder(
   source: SourceVersion,

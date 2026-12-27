@@ -5,6 +5,7 @@ import {
   sameRange,
   guideProfile,
   resolveAnchor,
+  unfoldedReadingOrder,
   visibleReadingOrder,
   type Patch,
   type PatchLayer,
@@ -96,10 +97,14 @@ export async function runReadingTask(
     request.position?.blockId,
   );
   if (intent.kind === "practice" && !selection) {
-    const order = visibleReadingOrder(source, current.layer, leaves);
+    // The position can be at a summary, whose source is hidden. Practice still covers visible text.
+    const order = unfoldedReadingOrder(source, current.layer, leaves);
+    const visible = new Set(visibleReadingOrder(source, current.layer, leaves));
     const last = request.position ? order.indexOf(request.position.blockId) : -1;
     if (last < 0) return failed("scope");
-    readable = new Set(order.slice(0, last + 1).filter((id) => readable.has(id)));
+    readable = new Set(
+      order.slice(0, last + 1).filter((id) => visible.has(id) && readable.has(id)),
+    );
   }
   const flagged = new Set(
     (await library.flagged(sourceId, versionId)).map(({ blockId }) => blockId),

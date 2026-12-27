@@ -1091,6 +1091,60 @@ it("checks a restatement beside the selection and limits chapter recall to mater
     ]),
   );
 });
+it("limits practice to visible text already read when the reader is at a collapsed passage", async () => {
+  const chapterId = (await library.source(sourceId, versionId)).chapters[0]?.id ?? "";
+  const [blockId = "", folded = ""] = blockIds;
+  const anchor = { blockId: folded, quote: "Capital moved abroad" };
+  const collapsed = await parts.documents.commit(sourceId, {
+    versionId,
+    transactionId: "collapse",
+    transaction: {
+      operations: [
+        {
+          type: "add",
+          patch: {
+            id: "collapsed",
+            kind: "arrangement",
+            operation: "detail",
+            scope: "paragraph",
+            level: "summary",
+            author: "agent",
+            trigger: { kind: "readerAction" },
+            enabled: true,
+            pinned: false,
+            createdAt: 1,
+            anchor,
+            points: [{ text: "Investors looked elsewhere.", reference: anchor }],
+          },
+        },
+      ],
+    },
+  });
+  expect(collapsed.status).toBe(200);
+  const point = { blockId, quote: "ledger was balanced", text: "The accounts balanced." };
+  const calls: string[] = [];
+  agent.script([
+    (request) => {
+      calls.push(JSON.stringify(request));
+      return fauxAssistantMessage(
+        fauxText(JSON.stringify({ points: [{ ...point, question: "How did the ledger stand?" }] })),
+      );
+    },
+  ]);
+  const result = await parts.operations.read(
+    sourceId,
+    {
+      versionId,
+      transactionId: "practice",
+      readerLanguage: "en",
+      position: { chapterId, blockId: folded, offset: 0 },
+      intent: { kind: "practice", chapterId },
+    },
+    parts.rules,
+  );
+  expect(result).toMatchObject({ body: { kind: "applied" } });
+  expect(calls[0]).not.toContain("Capital moved abroad");
+});
 it("keeps offers out of the layer and honors persisted assistance settings without another model call when off", async () => {
   const blockId = blockIds[0] ?? "";
   const chapterId = (await library.source(sourceId, versionId)).chapters[0]?.id ?? "";

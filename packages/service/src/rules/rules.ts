@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   indexLeafBlocks,
   leavesOf,
+  unfoldedReadingOrder,
   visibleReadingOrder,
   type Block,
   type IndexedBlock,
@@ -155,6 +156,15 @@ interface ItemState {
   readonly key?: string;
 }
 
+interface ReadingOrder {
+  readonly ids: readonly string[];
+  readonly index: ReadonlyMap<string, number>;
+}
+
+function readingOrder(ids: readonly string[]): ReadingOrder {
+  return { ids, index: new Map(ids.map((id, index) => [id, index])) };
+}
+
 /** What one pass of the scheduler knows about a source. */
 interface Snapshot {
   readonly sourceId: string;
@@ -167,9 +177,10 @@ interface Snapshot {
   readonly rules: readonly Rule[];
   readonly positions: ReadonlyMap<string, number>;
   readonly leaves: ReadonlyMap<string, IndexedBlock>;
-  /** The visible source leaves in the order the reader encounters them. */
-  readonly order: readonly string[];
-  readonly index: ReadonlyMap<string, number>;
+  /** The source leaves shown by the shared layer, in the order the reader encounters them. */
+  readonly visible: ReadingOrder;
+  /** The same order with every fold open, for a window whose reader opened one locally. */
+  readonly unfolded: ReadingOrder;
   readonly candidates: ReadonlyMap<string, ReadonlySet<string>>;
   /** The patches of each rule and block. */
   readonly patches: ReadonlyMap<string, readonly Patch[]>;
@@ -625,11 +636,11 @@ export class Rules {
     if (snapshot?.versionId !== session.versionId) return;
     // A window that subscribed again meanwhile, such as to a new version, has a new session.
     if (this.#sessions.get(sessionKey(session.connection, session.sourceId)) !== session) return;
-    const first = snapshot.index.get(message.view.first);
-    const last = snapshot.index.get(message.view.last);
-    if (first === undefined || last === undefined || !snapshot.index.has(message.ahead)) return;
+    const place = locateWindow(snapshot, message);
+    if (place === undefined) return;
+    const { order, first, last } = place;
     session.view = message;
-    for (const blockId of snapshot.order.slice(first, Math.max(first, last) + 1)) {
+    for (const blockId of order.ids.slice(first, Math.max(first, last) + 1)) {
       if (session.seen.has(blockId)) continue;
       session.seen.add(blockId);
       const rules = snapshot.rules.filter(
@@ -767,24 +778,28 @@ export class Rules {
   ): { rule: Rule; items: BatchItem[] } | undefined {
     const view = session.view;
     if (view?.versionId !== snapshot.versionId || this.#calls.size >= CONCURRENT_CALLS) return;
-    const first = snapshot.index.get(view.view.first);
-    const last = snapshot.index.get(view.view.last);
-    const ahead = snapshot.index.get(view.ahead);
-    if (first === undefined || last === undefined || ahead === undefined) return;
+    const place = locateWindow(snapshot, view);
+    if (place === undefined) return;
+    const { order, first, last, ahead } = place;
     const end = Math.max(first, last, ahead);
     const zones: number[][] = [range(first, end)];
     const { budget } = this.#options.installation.settings;
     if (budget.mode === "high" || budget.lowBudget.rulesAhead) {
-      zones.push(range(end + 1, snapshot.order.length - 1), range(first - 1, 0));
+      // Text that stays folded outside this window waits until a reader opens it.
+      const shown = (index: number) => snapshot.visible.index.has(order.ids[index] ?? "");
+      zones.push(
+        range(end + 1, order.ids.length - 1).filter(shown),
+        range(first - 1, 0).filter(shown),
+      );
     }
     for (const zone of zones) {
       for (const [position, index] of zone.entries()) {
-        const blockId = snapshot.order[index];
+        const blockId = order.ids[index];
         if (blockId === undefined) continue;
         for (const rule of snapshot.rules) {
           if (!this.#isItem(snapshot, rule, blockId)) continue;
           if (!this.#ready(snapshot, rule, blockId) || !this.#hasCapacity(rule)) continue;
-          return { rule, items: this.#batch(snapshot, rule, zone.slice(position)) };
+          return { rule, items: this.#batch(snapshot, rule, order, zone.slice(position)) };
         }
       }
     }
@@ -792,7 +807,12 @@ export class Rules {
   }
 
   /** Consecutive ready items of a rule along `indexes`, staying within chapter and token limits. */
-  #batch(snapshot: Snapshot, rule: Rule, indexes: readonly number[]): BatchItem[] {
+  #batch(
+    snapshot: Snapshot,
+    rule: Rule,
+    order: ReadingOrder,
+    indexes: readonly number[],
+  ): BatchItem[] {
     const items: BatchItem[] = [];
     let tokens = estimateTokens("<batch>\n</batch>");
     let chapterId: string | undefined;
@@ -805,7 +825,7 @@ export class Rules {
         ? BATCH_TOKENS
         : ruleBatchTokens(snapshot.model.contextWindow, tokenBudget, snapshot.model.maxTokens);
     for (const index of indexes) {
-      const blockId = snapshot.order[index];
+      const blockId = order.ids[index];
       if (blockId === undefined || !this.#isItem(snapshot, rule, blockId)) continue;
       const leafChapter = snapshot.leaves.get(blockId)?.chapterId;
       if (chapterId !== undefined && leafChapter !== chapterId) break;
@@ -926,7 +946,11 @@ export class Rules {
     const source = await library.source(sourceId, current.versionId);
     const rules = ruleSet.rules.filter((rule) => rule.versionId === current.versionId);
     const leaves = indexLeafBlocks(source);
-    const order = visibleReadingOrder(source, current.layer, leaves);
+    const visible = readingOrder(visibleReadingOrder(source, current.layer, leaves));
+    const unfolded =
+      visible.ids.length === leaves.size
+        ? visible
+        : readingOrder(unfoldedReadingOrder(source, current.layer, leaves));
     const patches = new Map<string, Patch[]>();
     for (const patch of current.layer.patches) {
       const ruleId = ruleOf(patch);
@@ -946,8 +970,8 @@ export class Rules {
       rules,
       positions: new Map(rules.map((rule, index) => [rule.id, index])),
       leaves,
-      order,
-      index: new Map(order.map((id, index) => [id, index])),
+      visible,
+      unfolded,
       candidates: new Map(
         rules.map((rule) => [
           rule.id,
@@ -2071,6 +2095,18 @@ export class Rules {
   #now(): number {
     return (this.#options.now ?? Date.now)();
   }
+}
+
+/** Where a window's view lies. A reader can open a fold in one window that the shared layer keeps. */
+function locateWindow(snapshot: Snapshot, window: Pick<ReadingWindow, "view" | "ahead">) {
+  for (const order of [snapshot.visible, snapshot.unfolded]) {
+    const first = order.index.get(window.view.first);
+    const last = order.index.get(window.view.last);
+    const ahead = order.index.get(window.ahead);
+    if (first !== undefined && last !== undefined && ahead !== undefined)
+      return { order, first, last, ahead };
+  }
+  return undefined;
 }
 
 function checkScope(

@@ -1265,6 +1265,19 @@ it("ends the call when recording usage fails", async () => {
   expect(logs).toContain("Could not record realtime voice usage");
 });
 
+it("allows a repeated question when its final transcript follows the tool call", async () => {
+  agent.script([fauxAssistantMessage("A metal."), fauxAssistantMessage("A metal.")]);
+  await liveReady("gemini-live-1");
+  delegate("gemini-live-1", 1, "What is mercury?");
+  await waitFor("result");
+  emit({ serverContent: { interimInputTranscription: { text: "What is" } } });
+  delegate("gemini-live-1", 2, "What is mercury?");
+  await vi.waitFor(() => {
+    expect(reply.filter((e) => e.type === "result")).toHaveLength(2);
+  });
+  expect(reply.some((e) => e.type === "error")).toBe(false);
+});
+
 it("allows an intentional repeat but blocks reissued work with a new ID and no new speech", async () => {
   agent.script([fauxAssistantMessage("A metal."), fauxAssistantMessage("A metal.")]);
   await liveReady("gemini-live-1");
