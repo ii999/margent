@@ -1,7 +1,15 @@
-import { chapterTransfers, guideIncludes, rangeMatches, sameRange } from "./reading-range.js";
+import {
+  chapterTransfers,
+  guideIncludes,
+  rangeMatches,
+  sameRange,
+  sameOmissions,
+  sectionMatches,
+  type ChapterTransfers,
+} from "./reading-range.js";
 import { activeLayout, applyLayout } from "./layout.js";
-import { chapterAnchor, leavesOf, sectionsOf } from "./structure.js";
-import type { Chapter, SourceVersion } from "./model.js";
+import { leavesOf, sectionsOf, sectionBody } from "./structure.js";
+import { indexLeafBlocks, type SourceVersion } from "./model.js";
 import type {
   DetailPatch,
   DetailScope,
@@ -42,37 +50,57 @@ export function chooseDetail(
   layer: PatchLayer,
   target: DetailTarget,
   chosen?: DetailPatch,
-  chapter?: Chapter,
-  chapterStart?: string,
+  context?: {
+    source: SourceVersion;
+    original?: (id: string) => string | undefined;
+    transfers?: ChapterTransfers | undefined;
+  },
 ): Transaction {
   const matches = detailsFor(layer, target);
+  const index = context && !context.original ? indexLeafBlocks(context.source) : undefined;
+  const original = context?.original ?? ((id: string) => index?.get(id)?.chapterId);
+  const transfers = context?.transfers;
+  const applies = (patch: DetailPatch) => {
+    if (!context)
+      return (
+        !chosen ||
+        (sameOmissions(patch.omittedSections, chosen.omittedSections) &&
+          (!patch.range || !chosen.range || sameRange(patch.range, chosen.range)))
+      );
+    if (patch.range) return rangeMatches(patch.range, original, transfers);
+    return (
+      !patch.omittedSections ||
+      sectionMatches(patch.anchor.blockId, patch.omittedSections, transfers)
+    );
+  };
   const operations = switchPatches(
-    matches.filter(
-      (patch) =>
-        patch.id !== chosen?.id &&
-        (!chosen || !patch.range || !chosen.range || sameRange(patch.range, chosen.range)),
-    ),
+    matches.filter((patch) => patch.id !== chosen?.id && applies(patch)),
     false,
   );
-  // Selecting a nested level opens just its collapsed ancestors in the same undo step.
-  if (chapter && target.scope !== "chapter") {
-    const first = chapterStart ?? chapterAnchor(chapter)?.blockId;
-    const tree = sectionsOf(chapter);
-    const location = chapter.blocks.findIndex((block) => {
-      for (const leaf of leavesOf([block])) if (leaf.id === target.blockId) return true;
+  // Opening a descendant only affects the folds that contain it in the current layout.
+  if (context && target.scope !== "chapter") {
+    const owner = original(target.blockId);
+    const display = transfers?.owners.get(target.blockId) ?? owner;
+    const chapter = context.source.chapters.find((c) => c.id === owner);
+    const tree = chapter && sectionsOf(chapter);
+    const covering = layer.patches.filter((patch) => {
+      if (
+        patch.operation !== "detail" ||
+        !patch.enabled ||
+        patch.level !== "summary" ||
+        !applies(patch)
+      )
+        return false;
+      const id = patch.anchor.blockId;
+      if (patch.scope === "chapter") return original(id) === display;
+      if (patch.scope !== "section" || target.blockId === id) return false;
+      const section = tree?.byHeading.get(id);
+      if (!chapter || !section) return false;
+      const body = sectionBody(chapter.blocks, section, new Set(transfers?.omissions.get(id)));
+      for (const leaf of leavesOf(body)) if (leaf.id === target.blockId) return true;
       return false;
     });
-    if (location >= 0) {
-      const covering = layer.patches.filter((patch) => {
-        if (patch.operation !== "detail" || !patch.enabled || patch.level !== "summary")
-          return false;
-        if (patch.scope === "chapter") return patch.anchor.blockId === first;
-        if (patch.scope !== "section" || target.blockId === patch.anchor.blockId) return false;
-        const section = tree.byHeading.get(patch.anchor.blockId);
-        return section !== undefined && section.start <= location && location < section.end;
-      });
-      operations.push(...switchPatches(covering, false));
-    }
+    operations.push(...switchPatches(covering, false));
   }
   if (chosen) {
     if (matches.some((patch) => patch.id === chosen.id))
@@ -115,11 +143,8 @@ export function arrangementTime(layer: PatchLayer, now: number): number {
 export function toggleReadingPatch(layer: PatchLayer, patch: Patch): Transaction {
   if (patch.operation === "layout" && !patch.enabled) return applyLayout(layer, patch);
   if (patch.operation === "detail") {
-    return chooseDetail(
-      layer,
-      { scope: patch.scope, blockId: patch.anchor.blockId },
-      patch.enabled ? undefined : patch,
-    );
+    if (patch.enabled) return { operations: switchPatches([patch], false) };
+    return chooseDetail(layer, { scope: patch.scope, blockId: patch.anchor.blockId }, patch);
   }
   if (patch.operation === "guide" && patch.trigger.kind === "goal") {
     const group = goalPatches(layer, patch.trigger.goalId);

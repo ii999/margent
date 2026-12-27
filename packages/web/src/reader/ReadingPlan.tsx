@@ -12,13 +12,13 @@ import { ReadingRoute } from "./ReadingRoute.js";
 import { suggestedMinutes } from "./reading-time.js";
 import { PlanOrder } from "./PlanOrder.js";
 import { Lenses } from "./Lenses.js";
-import type { OutlineChapter, ReadingLens, Rule } from "@margent/protocol";
+import type { OutlineChapter, Rule } from "@margent/protocol";
 import { useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { SegmentedControl } from "../components/ui/segmented.js";
 import { useT } from "../i18n/i18n.js";
 import "./reading-plan.css";
-import { chapterTarget, type ReadingPlan } from "./useReadingPlan.js";
+import { chapterTarget, type ReadingPlan, type PlanDraft } from "./useReadingPlan.js";
 
 function scopeLabel(label: string, short: string) {
   if (label === short) return label;
@@ -57,12 +57,11 @@ export function PlanPanel({
   const t = useT();
   const { session } = plan;
   const input = useRef<HTMLTextAreaElement>(null);
-  const [requestedScope, setScope] = useState<GuidePatch["scope"]>();
-  const [picked, setPicked] = useState<Set<string>>();
-  const [goal, setGoal] = useState("");
-  const [time, setTime] = useState<string>();
+  const [draft, setDraft] = useState<PlanDraft>(
+    () => plan.drafts.plans.get(chapter.id) ?? { goal: "" },
+  );
+  const { goal, time, picked, lensId, scope: requestedScope } = draft;
   const minutes = time === undefined ? suggestedMinutes(goal) : Number(time);
-  const [lens, setLens] = useState<ReadingLens>();
   const original = (id: string) => plan.originalChapterOf.get(id);
   const active = session.layer.patches.findLast(
     (patch): patch is GuidePatch =>
@@ -107,6 +106,11 @@ export function PlanPanel({
     .map((c) => c.id);
   const hasText = scope === "chapter" ? !!target : chapterIds.length > 0;
   const busy = !!plan.pending;
+  const edit = (changes: Partial<PlanDraft>) => {
+    const next = { ...draft, scope, picked: selected, ...changes };
+    plan.drafts.plans.set(chapter.id, next);
+    setDraft(next);
+  };
   return (
     <div className="reading-plan grid min-w-0 grid-cols-1 content-start gap-5 text-[13px]">
       <form
@@ -119,7 +123,7 @@ export function PlanPanel({
               ...(scope === "chapters" ? { scope, chapterIds } : { scope, chapterId: chapter.id }),
               goal: goal.trim(),
               ...(minutes && { minutes }),
-              ...(lens && { lensId: lens.id }),
+              ...(lensId && { lensId }),
             });
         }}
       >
@@ -143,7 +147,9 @@ export function PlanPanel({
                   label: scopeLabel(t("reading.document"), t("range.documentShort")),
                 },
               ]}
-              onValueChange={setScope}
+              onValueChange={(scope) => {
+                edit({ scope });
+              }}
             />
           )}
         </div>
@@ -151,7 +157,9 @@ export function PlanPanel({
           <ChapterPicker
             chapters={readable}
             selected={selected}
-            change={setPicked}
+            change={(picked) => {
+              edit({ picked });
+            }}
             initiallyOpen={!saved || requestedScope === "chapters"}
           />
         )}
@@ -196,7 +204,7 @@ export function PlanPanel({
           rows={2}
           maxLength={4000}
           onChange={(event) => {
-            setGoal(event.target.value);
+            edit({ goal: event.target.value });
           }}
           placeholder={t("reading.goalHint")}
           className="w-full min-w-0 resize-y rounded-xl border border-line-strong bg-paper px-3 py-2 text-[15px] text-ink placeholder:text-ink3 focus-visible:outline-2 focus-visible:outline-accent"
@@ -214,7 +222,7 @@ export function PlanPanel({
             placeholder={t("path.noLimit")}
             value={time ?? minutes ?? ""}
             onChange={(event) => {
-              setTime(event.target.value);
+              edit({ time: event.target.value });
             }}
           />
           {t("path.minutes")}
@@ -227,15 +235,14 @@ export function PlanPanel({
               className="ml-auto"
               disabled={!hasText || !goal.trim() || busy}
             >
-              {t(lens ? "lens.apply" : "reading.organize")}
+              {t(lensId ? "lens.apply" : "reading.organize")}
             </Button>
           }
           goal={goal}
-          selected={lens}
+          selectedId={lensId}
           rules={rules.filter((rule) => rule.scope.kind !== "block" && rule.state === "active")}
           choose={(next) => {
-            setLens(next);
-            if (next) setGoal(next.goal);
+            edit({ lensId: next?.id, ...(next && { goal: next.goal }) });
           }}
         />
       </form>
@@ -262,14 +269,20 @@ export function PlanPanel({
             <Button
               size="sm"
               variant="ghost"
-              disabled={busy || !!goal.trim()}
+              disabled={busy || (!!goal.trim() && goal !== active.goal)}
               onClick={() => {
-                setScope(active.scope);
-                if (active.range) setPicked(rangeChapters(active.range, original));
-                setGoal(active.goal);
-                setTime(
-                  active.path?.minutes === undefined ? undefined : String(active.path.minutes),
-                );
+                // An open draft may already contain this wording and a newer time or scope.
+                if (!goal.trim())
+                  edit({
+                    scope: active.scope,
+                    picked: active.range ? rangeChapters(active.range, original) : undefined,
+                    goal: active.goal,
+                    lensId: active.lensId,
+                    time:
+                      active.path?.minutes === suggestedMinutes(active.goal)
+                        ? undefined
+                        : String(active.path?.minutes ?? ""),
+                  });
                 input.current?.focus();
               }}
             >
@@ -290,6 +303,8 @@ export function PlanPanel({
           key={active.id}
           guide={active}
           originalChapterOf={plan.originalChapterOf}
+          chapterOf={plan.chapterOf}
+          lastStop={plan.lastStop}
           chapters={chapters}
           readChapter={readChapter}
           requested={requestedRoute === active.id}

@@ -1,10 +1,10 @@
 import {
   arrangementId,
-  arrangedSource,
   chapterAnchor,
   chooseDetail,
   detailsFor,
   isGuideFold,
+  type Anchor,
   type DetailPatch,
   type GuidePatch,
   type Chapter,
@@ -12,12 +12,7 @@ import {
   type DetailTarget,
   type SourceVersion,
 } from "@margent/document";
-import type {
-  DetailChoice,
-  ReadingIntent,
-  SourcePosition,
-  OutlineChapter,
-} from "@margent/protocol";
+import type { DetailChoice, ReadingIntent, SourcePosition } from "@margent/protocol";
 import { ArrowLeftIcon, ArrowRightIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, ServiceError } from "../api.js";
@@ -26,7 +21,35 @@ import { GlassPill } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import type { Connection } from "../connection.js";
 import type { LayerSession } from "../layer-session.js";
+import { routeProgress } from "./route-progress.js";
 import type { ViewPosition } from "../surface/surface.js";
+
+export interface PlanDraft {
+  readonly goal: string;
+  readonly time?: string | undefined;
+  readonly scope?: GuidePatch["scope"] | undefined;
+  readonly picked?: ReadonlySet<string> | undefined;
+  readonly lensId?: string | undefined;
+}
+
+interface StudyDraft {
+  readonly chapterId: string;
+  readonly selection: Anchor;
+  readonly text: string;
+}
+
+interface ReadingSubmission {
+  readonly intent: ReadingIntent;
+  readonly chapterId: string | undefined;
+  readonly draft: PlanDraft | undefined;
+  readonly study: StudyDraft | undefined;
+}
+
+/** Forms outlive a Folio tab, never the open edition. */
+class ReadingDrafts {
+  plans = new Map<string, PlanDraft>();
+  study: StudyDraft | undefined;
+}
 
 export function useReadingPlan({
   session,
@@ -38,9 +61,10 @@ export function useReadingPlan({
   openChapter,
   chapterOf,
   originalChapterOf,
-  outline,
   composed,
   resetReveal,
+  chapterId,
+  reopen,
   close,
   readOnly,
 }: {
@@ -53,13 +77,16 @@ export function useReadingPlan({
   openChapter: (chapter: string, position?: ViewPosition, flash?: boolean) => void;
   chapterOf: ReadonlyMap<string, string>;
   originalChapterOf: ReadonlyMap<string, string>;
-  outline: readonly OutlineChapter[] | undefined;
   composed: ComposedDocument | undefined;
   resetReveal: () => void;
+  chapterId: string | undefined;
+  reopen: (selection?: Anchor) => void;
   close: () => void;
   readOnly: boolean;
 }) {
   const t = useT();
+  const route = useMemo(() => routeProgress(sourceId, source?.id), [sourceId, source?.id]);
+  const drafts = useMemo(() => new ReadingDrafts(), [session, source?.id, readOnly]);
   const headings = useMemo(
     () =>
       new Set(
@@ -80,7 +107,10 @@ export function useReadingPlan({
   const [progress, setProgress] = useState<{ completed: number; total: number }>();
   const [pending, setPending] = useState<ReadingIntent>();
   const current = useRef<AbortController | undefined>(undefined);
-  const [error, setError] = useState<{ message: string; retry?: ReadingIntent }>();
+  const [error, setError] = useState<{
+    message: string;
+    retry?: ReadingSubmission;
+  }>();
   const [pathPosition, setPathPosition] = useState<{ guideId: string; step: number }>();
   const [destination, setDestination] = useState<{ id: string; blockId: string }>();
   const cancel = () => {
@@ -141,8 +171,9 @@ export function useReadingPlan({
       else openChapter(id, { blockId, offset: 0 });
     }
   }, [destination, session, session.layer, chapterOf, openChapter, source, composed]);
-  const run = async (intent: ReadingIntent): Promise<boolean> => {
+  const submit = async (submission: ReadingSubmission): Promise<boolean> => {
     if (readOnly || !source || !session.ready || current.current) return false;
+    const { intent, chapterId: origin, draft, study } = submission;
     const controller = new AbortController();
     const transactionId = crypto.randomUUID();
     current.current = controller;
@@ -188,10 +219,24 @@ export function useReadingPlan({
               (intent.kind === "trace" || intent.kind === "argument" || intent.kind === "overview")
                 ? t(`${intent.kind}.noEvidence`)
                 : t(`reading.error.${reason}`),
-            retry: intent,
+            retry: submission,
           });
         return false;
       }
+      // Retrying a failed request must not discard newer edits made in the meantime.
+      if (
+        origin &&
+        draft &&
+        drafts.plans.get(origin) === draft &&
+        (intent.kind === "guide" ||
+          ("chapterIds" in intent &&
+            intent.kind !== "practice" &&
+            !draft.goal &&
+            !draft.time &&
+            !draft.lensId))
+      )
+        drafts.plans.delete(origin);
+      if (intent.kind === "restate" && drafts.study === study) drafts.study = undefined;
       setDestination({ id: response.patchId, blockId: response.anchor.blockId });
       return true;
     } catch (cause) {
@@ -214,7 +259,7 @@ export function useReadingPlan({
                   ),
                 })
               : t("reading.error.failed"),
-          retry: intent,
+          retry: submission,
         });
       return false;
     } finally {
@@ -225,6 +270,13 @@ export function useReadingPlan({
       }
     }
   };
+  const run = (intent: ReadingIntent) =>
+    submit({
+      intent,
+      chapterId,
+      draft: chapterId ? drafts.plans.get(chapterId) : undefined,
+      study: drafts.study,
+    });
   const choose = (target: DetailTarget, level: DetailChoice) => {
     if (readOnly || current.current) return;
     const cached = detailsFor(session.layer, target).findLast(
@@ -241,20 +293,15 @@ export function useReadingPlan({
     }
     resetReveal();
     close();
-    const id = chapterOf.get(target.blockId);
-    const owner = source?.chapters.find((entry) => entry.id === id);
-    const projected =
-      source && composed?.transfers && target.scope !== "chapter"
-        ? arrangedSource(source, session.layer, undefined, false, outline).chapters.find(
-            (c) => c.id === id,
-          )
-        : owner;
     const transaction = chooseDetail(
       session.layer,
       target,
       cached,
-      projected,
-      owner && chapterAnchor(owner)?.blockId,
+      source && {
+        source,
+        original: (id) => originalChapterOf.get(id),
+        transfers: composed?.transfers,
+      },
     );
     if (transaction.operations.length)
       void session.change(transaction).then((ok) => {
@@ -269,7 +316,7 @@ export function useReadingPlan({
         p.id === pathPosition.guideId &&
         p.enabled &&
         !p.previousVersion &&
-        !composed?.inactiveRanges?.has(p.id),
+        composed?.patches.get(p.id)?.status === "arranged",
     );
   const visit = (guide: GuidePatch, i: number) => {
     const step = guide.path?.steps[i];
@@ -280,6 +327,7 @@ export function useReadingPlan({
       return;
     }
     close();
+    route.visit(guide, i);
     setPathPosition({ guideId: guide.id, step: i });
     openChapter(owner, { blockId: citation.blockId, offset: 0, citation }, true);
   };
@@ -337,10 +385,22 @@ export function useReadingPlan({
       </Button>
     </GlassPill>
   );
+  const retry = error?.retry;
+  const revise =
+    retry &&
+    (retry.intent.kind === "guide" ||
+      "chapterIds" in retry.intent ||
+      retry.intent.kind === "restate")
+      ? () => {
+          setError(undefined);
+          if (retry.chapterId && retry.chapterId !== chapterId) openChapter(retry.chapterId);
+          reopen(retry.intent.kind === "restate" ? retry.intent.selection : undefined);
+        }
+      : undefined;
   const report = (pending ?? error) && (
     <GlassPill
       interactive
-      className="pointer-events-auto max-w-[min(480px,92vw)] gap-2 px-3 py-1.5 text-[13px]"
+      className="reading-request pointer-events-auto max-w-[min(520px,92vw)] flex-wrap justify-center gap-1.5 px-3 py-1.5 text-[13px]"
     >
       {pending ? (
         <>
@@ -372,29 +432,39 @@ export function useReadingPlan({
       ) : (
         error && (
           <>
-            <span role="alert" className="min-w-0 whitespace-normal">
+            <span
+              role="alert"
+              className="min-w-0 flex-auto whitespace-normal [overflow-wrap:anywhere]"
+            >
               {error.message}
             </span>
-            {error.retry && (
+            <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+              {revise && (
+                <Button size="sm" variant="ghost" onClick={revise}>
+                  {t("reading.revise")}
+                </Button>
+              )}
+              {retry && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    void submit(retry);
+                  }}
+                >
+                  {t("reading.retry")}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  if (error.retry) void run(error.retry);
+                  setError(undefined);
                 }}
               >
-                {t("reading.retry")}
+                {t("action.close")}
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setError(undefined);
-              }}
-            >
-              {t("action.close")}
-            </Button>
+            </div>
           </>
         )
       )}
@@ -402,6 +472,7 @@ export function useReadingPlan({
   );
   return {
     headings,
+    drafts,
     currentLevel: (target: DetailTarget): DetailChoice | undefined => {
       const detail = activeDetails.get(target.scope + ":" + target.blockId);
       if (!detail) return "original";
@@ -414,6 +485,8 @@ export function useReadingPlan({
     routeControls,
     report,
     session,
+    chapterOf,
+    lastStop: route.last,
     originalChapterOf,
     inactive: (id: string) => composed?.inactiveRanges?.has(id) ?? false,
     detached: (id: string) => composed?.patches.get(id)?.status === "detached",

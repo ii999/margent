@@ -87,7 +87,7 @@ const guideSchema = Type.Object({
   fold: folds,
 });
 const guide = Compile(guideSchema);
-const overview = Compile(
+const singleSentence = Compile(
   Type.Object(
     {
       points: Type.Array(
@@ -254,13 +254,15 @@ function resolveGuide(
   allowed: Set<number>,
   fold: Fold[],
   intent: StructureIntent,
-): Draft | undefined {
+  focus: ReadonlySet<number>,
+): Draft | "missingSelection" | undefined {
   const analysis = intent.kind === "trace" || intent.kind === "argument";
   if (intent.kind !== "guide" && (answer.first?.length || answer.fold?.length)) return;
   const seeds: RouteSeed[] = [];
   const points: Draft["points"] = [];
   const claims = new Set<string>();
   const cited = new Set<Unit>();
+  let citedSelection = focus.size === 0;
   for (const point of answer.points) {
     // Carbon sometimes returns an explicit "12 through 14" span in the source field.
     const [source, end] =
@@ -285,6 +287,7 @@ function resolveGuide(
     for (let id = source; id <= through; id++) {
       const passage = index.passages.get(id);
       if (!passage || !allowed.has(id)) return;
+      if (focus.has(id)) citedSelection = true;
       const { row, range, units } = passage;
       if (last && row !== last && index.previousParagraph.get(row.id) !== last.id) return;
       ranges.set(row, { start: ranges.get(row)?.start ?? range.start, end: range.end });
@@ -312,6 +315,7 @@ function resolveGuide(
       ...(continuation.length > 0 && { continuation }),
     });
   }
+  if (points.length && !citedSelection) return "missingSelection";
   if (intent.kind === "argument" || intent.kind === "overview") return { points };
   if (intent.kind === "trace") {
     // Use the author's order, even after the reader has moved a chapter or section.
@@ -380,7 +384,7 @@ function answerInstruction(intent: StructureIntent, language: string) {
     instruction,
     'Use direct prose. Avoid introductory labels, stock transitions, internal IDs and Markdown. Return {"points":[{"source":1,"text":"one claim supported by that numbered sentence"}]}. Cite a sentence again only when it supports a distinct part of the answer.',
     "Check each claim against its own citation, including every exception and qualification. Use precise contemporary wording for classifications, never adding an unsupported rank. Check the interpretation against the author's examples. Copy original technical and historical units of measure verbatim. Ordinary time words like years and days should be translated naturally. Never substitute a similar-looking unit or convert a quantity. Retain exact quantities, using unscaled decimal digits for large counts written in words. Check every place value and comparison against the citation. Never turn a qualitative likelihood into a numerical estimate. Keep the degree of certainty and who is making each claim clear.",
-    intent.kind === "overview"
+    intent.kind === "overview" || (intent.kind === "detail" && intent.level === "summary")
       ? 'Cite exactly one numbered sentence per point in "source". Omit "through". Narrow the point to what that sentence directly supports. Use a separate point with its own source number for a qualification in another passage.'
       : 'Each point must be supported by its citation. For consecutive sentences use two JSON integers as in {"source":12,"through":14,"text":"..."}. Use the smallest complete span. Keep to one paragraph where possible. A span may continue directly into adjacent prose, never across a heading, a chapter or a missing number.',
     ...(intent.kind === "argument"
@@ -437,16 +441,20 @@ export async function readStructure(options: {
     : "";
   const header = [goal, timing, focusText, boundary, memory].join("\n");
   const instruction = answerInstruction(intent, language);
-  const answerSchema = intent.kind === "overview" ? overview : guide;
+  const summary = intent.kind === "detail" && intent.level === "summary";
+  const answerSchema = intent.kind === "overview" || summary ? singleSentence : guide;
   const foldPrompt = intent.kind === "guide" ? foldInstruction : "";
   const bodyBudget = budget - estimateTokens([header, instruction, foldPrompt].join("\n")) - 128;
   if (bodyBudget < 128) return overflow;
   const index = indexPassages(source, layer, scope, bodyBudget);
   const selectedIds: number[] = [];
+  let rewritten = false;
   if ("selection" in intent) {
     const row = scope.rows.find((row) => row.id === scope.anchor.blockId);
     if (!row) return invalid;
     const match = matchQuote(row.text, scope.anchor);
+    rewritten = match.kind !== "found" && !!scope.anchor.transformId;
+    if (match.kind !== "found" && !rewritten) return invalid;
     for (const [n, passage] of index.passages) {
       if (passage.row !== row) continue;
       if (
@@ -457,9 +465,13 @@ export async function readStructure(options: {
       selectedIds.push(n);
     }
   }
-  const selectionHint = selectedIds.length
-    ? "The selection is in sentence(s) " + selectedIds.join(", ") + "."
-    : "";
+  const selectionHint = rewritten
+    ? "The reader selected rewritten wording. Use the corresponding original paragraph, sentence(s) " +
+      selectedIds.join(", ") +
+      ". Cite that original and distinguish it from the rewrite."
+    : selectedIds.length
+      ? "The selection is in sentence(s) " + selectedIds.join(", ") + "."
+      : "";
   const batches = readingBatches(
     index.rows,
     bodyBudget - estimateTokens(selectionHint),
@@ -475,40 +487,79 @@ export async function readStructure(options: {
         candidates.add(adjacent);
     }
   }
-  const finish = async (answer: Guide, allowed: Set<number>) => {
-    const draft = resolveGuide(index, answer, allowed, fold, intent);
+  const focus = new Set(selectedIds);
+  const finish = async (answer: Guide, allowed: Set<number>, material: string) => {
+    let draft = resolveGuide(index, answer, allowed, fold, intent, focus);
+    if (draft === "missingSelection") {
+      const correction =
+        "The previous answer omitted the selected passage. Cite at least one of the indicated selection sentences directly, or return an empty points array if the passage does not support the requested analysis.\n" +
+        material;
+      if (estimateTokens(correction) > budget) return overflow;
+      const reply = await complete(correction);
+      if (typeof reply !== "string") return reply;
+      const next = readJSON(reply);
+      if (!guide.Check(next)) return invalid;
+      draft = resolveGuide(index, next, allowed, fold, intent, focus);
+      if (draft === "missingSelection")
+        return { kind: "failed" as const, reason: "noEvidence" as const };
+    }
     if (!draft) return invalid;
+    // A longer synopsis can duplicate claims across multiple points. Recheck
+    // only its citations, without repeating the source scan.
+    const condense =
+      summary &&
+      (draft.points.length > 2 ||
+        draft.points.some((p) =>
+          isCjkLanguage(language) ? p.text.length > 110 : p.text.split(/\s+/u).length > 60,
+        ));
     if (
-      (intent.kind === "trace" ||
+      (condense ||
+        intent.kind === "trace" ||
         intent.kind === "argument" ||
         intent.kind === "overview" ||
-        (intent.kind === "guide" && intent.scope === "chapters")) &&
+        (intent.kind === "guide" &&
+          (intent.scope === "chapters" || scope.range?.transfers?.length))) &&
       draft.points.length
     ) {
-      const verified = await reviewAnalysis(draft, language, budget, complete, (reference) => {
-        const numbers = index.byBlock.get(reference.blockId);
-        const first = numbers?.[0];
-        const start = first && index.passages.get(first);
-        if (!start) return {};
-        const match = matchQuote(start.row.text, reference);
-        const previous =
-          match.kind === "found"
-            ? numbers.findLastIndex(
-                (n) => (index.passages.get(n)?.range.end ?? Infinity) <= match.range.start,
+      const verified = await reviewAnalysis(
+        draft,
+        language,
+        budget,
+        complete,
+        (reference) => {
+          const numbers = index.byBlock.get(reference.blockId);
+          const first = numbers?.[0];
+          const start = first && index.passages.get(first);
+          if (!start) return {};
+          const match = matchQuote(start.row.text, reference);
+          const selected =
+            match.kind === "found"
+              ? numbers.find((n) => (index.passages.get(n)?.range.end ?? 0) > match.range.start)
+              : undefined;
+          // An opening pronoun often refers to the end of the preceding paragraph.
+          // These sentences clarify the subject and are never themselves cited.
+          const before: string[] = [];
+          if (selected !== undefined) {
+            for (const n of [selected - 1, selected - 2]) {
+              const previous = index.passages.get(n);
+              if (
+                !previous ||
+                (previous.row !== start.row &&
+                  index.previousParagraph.get(start.row.id) !== previous.row.id)
               )
-            : -1;
-        const contextId = previous >= 0 && numbers[Math.max(0, previous - 1)];
-        const range = contextId && index.passages.get(contextId)?.range;
-        return {
-          headings: start.units.length
-            ? start.units.map((unit) => unit.title)
-            : [scope.titles.get(reference.blockId) ?? scope.chapter.title],
-          ...(range &&
-            match.kind === "found" && {
-              before: start.row.text.slice(range.start, match.range.start),
-            }),
-        };
-      });
+                break;
+              before.unshift(previous.row.text.slice(previous.range.start, previous.range.end));
+            }
+          }
+          return {
+            headings: start.units.length
+              ? start.units.map((u) => u.title)
+              : [scope.titles.get(reference.blockId) ?? scope.chapter.title],
+            ...(before.length && { before: before.join(" ") }),
+          };
+        },
+        intent.kind === "guide" ? { goal: intent.goal } : { condense },
+      );
       if ("kind" in verified) return verified;
       return checkQuantities(verified, budget, complete);
     }
@@ -547,13 +598,11 @@ export async function readStructure(options: {
     (intent.kind === "detail" || estimateTokens(first.prompt) <= 12_000)
   ) {
     const numbers = new Set([...first.passages.keys()].map(Number));
-    const result = await request<Guide>(
-      [instruction, foldPrompt, header, rows, first.prompt].join("\n"),
-      answerSchema,
-    );
+    const material = [instruction, foldPrompt, header, rows, first.prompt].join("\n");
+    const result = await request<Guide>(material, answerSchema);
     if ("kind" in result) return result;
     if (!collectFolds(result.data, numbers)) return invalid;
-    return finish(result.data, numbers);
+    return finish(result.data, numbers, material);
   }
   for (const [i, batch] of batches.entries()) {
     progress(i, batches.length);
@@ -620,7 +669,8 @@ export async function readStructure(options: {
   };
   const prompt = assemble(joined);
   const fits = estimateTokens(prompt) <= budget;
-  const result = await request<Guide>(fits ? prompt : assemble(candidates), answerSchema);
+  const material = fits ? prompt : assemble(candidates);
+  const result = await request<Guide>(material, answerSchema);
   if ("kind" in result) return result;
-  return finish(result.data, fits ? joined : candidates);
+  return finish(result.data, fits ? joined : candidates, material);
 }

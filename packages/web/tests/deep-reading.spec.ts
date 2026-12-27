@@ -211,9 +211,20 @@ test("a timed guide exposes the exact original, follows its route and keeps the 
   );
   await footer.getByRole("button", { name: "Back to guide" }).click();
   await expect(guide).toBeVisible();
+  await page.reload();
+  await guide.getByRole("button", { name: /Reading route/ }).click();
+  await expect(path.locator('li[aria-current="step"]')).toContainText("Return to Hume’s answer.");
+  await path.getByRole("button", { name: "Resume at passage 2" }).click();
+  await expect(page.locator('.doc [data-block="habit"]')).toBeVisible();
+  await expect(footer.getByRole("button", { name: "Next passage" })).toBeDisabled();
+  await footer.getByRole("button", { name: "Back to guide" }).click();
+  await expect(guide).toBeVisible();
   const panel = await plan(page);
   await panel.getByRole("button", { name: "Edit goal" }).click();
-  await expect(panel.getByRole("spinbutton", { name: "Reading time" })).toHaveValue("5");
+  const time = panel.getByRole("spinbutton", { name: "Reading time" });
+  await expect(time).toHaveValue("5");
+  await panel.getByLabel("Reading goal").fill("Spend ten minutes on experience.");
+  await expect(time).toHaveValue("10");
 });
 
 test("a concept trace restores its page on undo and opens the earlier question at an unloaded passage", async ({

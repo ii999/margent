@@ -97,6 +97,22 @@ export function chapterOrderAnchor(chapter: Chapter): OrderTarget | undefined {
   return undefined;
 }
 
+/** A moved descendant starts its own section, even when it has the same destination. */
+export function sectionBody(
+  blocks: readonly Block[],
+  { start, end }: Pick<Section, "start" | "end">,
+  omitted?: ReadonlySet<string>,
+): readonly Block[] {
+  const body = blocks.slice(start, end);
+  if (!omitted?.size) return body;
+  let skip: number | undefined;
+  return body.filter((block, i) => {
+    if (i > 0 && block.type === "heading" && (skip === undefined || block.level <= skip))
+      skip = omitted.has(block.id) ? block.level : undefined;
+    return skip === undefined;
+  });
+}
+
 /** Returns the actual source range for a structurally valid target. */
 export function unitBlocks(
   chapter: Chapter,

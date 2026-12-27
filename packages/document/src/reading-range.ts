@@ -7,6 +7,8 @@ type Owner = (id: string) => string | undefined;
 export interface ChapterTransfers {
   /** Only blocks whose displayed chapter differs from their source. */
   readonly owners: ReadonlyMap<string, string>;
+  /** Each ancestor loses the independently placed subtree, up to the nearest moved root. */
+  readonly omissions: ReadonlyMap<string, readonly string[]>;
   readonly headings: readonly { id: string; from: string; to: string }[];
 }
 
@@ -20,8 +22,9 @@ export function chapterTransfers(
   outline?: readonly ChapterOutline[],
 ): ChapterTransfers {
   const owners = new Map<string, string>();
+  const omissions = new Map<string, string[]>();
   const headings: { id: string; from: string; to: string }[] = [];
-  if (!layout?.moves.length) return { owners, headings };
+  if (!layout?.moves.length) return { owners, headings, omissions };
   const destinations = new Map<string, string>();
   const affected = new Set<string>();
   for (const move of layout.moves) {
@@ -51,7 +54,7 @@ export function chapterTransfers(
           if (h.text.trim()) titled.add(h.blockId);
         }
     }
-    const stack: { level: number; to: string }[] = [];
+    const stack: { id: string; level: number; to: string | undefined }[] = [];
     const ids = chapter
       ? Array.from(leavesOf(chapter.blocks), (leaf) => leaf.id)
       : "blockIds" in entry
@@ -61,8 +64,18 @@ export function chapterTransfers(
       const level = levels.get(id);
       if (level !== undefined) {
         while ((stack.at(-1)?.level ?? 0) >= level) stack.pop();
-        const to = destinations.get(id);
-        if (to) stack.push({ level, to });
+        const destination = destinations.get(id);
+        if (destination) {
+          for (let i = stack.length - 1; i >= 0; i--) {
+            const parent = stack[i];
+            if (!parent) break;
+            const list = omissions.get(parent.id) ?? [];
+            list.push(id);
+            omissions.set(parent.id, list);
+            if (destinations.has(parent.id)) break;
+          }
+        }
+        stack.push({ id, level, to: destination ?? stack.at(-1)?.to });
       }
       const to = stack.at(-1)?.to;
       if (!to) continue;
@@ -70,7 +83,24 @@ export function chapterTransfers(
       if (titled.has(id)) headings.push({ id, from, to });
     }
   }
-  return { owners, headings };
+  return { owners, headings, omissions };
+}
+
+export function sectionMatches(
+  heading: string,
+  omitted: readonly Anchor[],
+  transfers?: ChapterTransfers,
+): boolean {
+  const actual = transfers?.omissions.get(heading) ?? [];
+  return actual.length === omitted.length && omitted.every((a, i) => a.blockId === actual[i]);
+}
+
+export function sameOmissions(a: readonly Anchor[] | undefined, b: readonly Anchor[] | undefined) {
+  const left = a ?? [],
+    right = b ?? [];
+  return (
+    left.length === right.length && left.every((anchor, i) => anchor.blockId === right[i]?.blockId)
+  );
 }
 
 export function rangeChapters(range: ReadingRange, original: Owner): Set<string> {

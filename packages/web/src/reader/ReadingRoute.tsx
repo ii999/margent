@@ -125,6 +125,8 @@ export function ReadingRoute({
   guide,
   chapters,
   originalChapterOf,
+  chapterOf,
+  lastStop,
   readChapter,
   onVisit,
   requested,
@@ -132,12 +134,15 @@ export function ReadingRoute({
   guide: GuidePatch;
   chapters: readonly OutlineChapter[];
   originalChapterOf: ReadonlyMap<string, string>;
+  chapterOf: ReadonlyMap<string, string>;
+  lastStop: (guide: GuidePatch) => number | undefined;
   readChapter: (id: string) => Promise<Chapter>;
   onVisit: (index: number) => void;
   requested: boolean;
 }) {
   const t = useT();
   const [expanded, setExpanded] = useState(requested);
+  const [resume] = useState(() => lastStop(guide));
   const [show, setShow] = useState<number>();
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -152,6 +157,11 @@ export function ReadingRoute({
   }, [requested]);
   const path = guide.path;
   if (!path || guide.previousVersion) return null;
+  const byId = new Map(chapters.map((c) => [c.id, c]));
+  const remaining =
+    resume === undefined
+      ? 0
+      : path.steps.slice(resume).reduce((total, step) => total + step.seconds, 0);
   return (
     <section className="plan-path grid min-w-0 grid-cols-1 gap-2" ref={root}>
       <button
@@ -165,6 +175,24 @@ export function ReadingRoute({
         <ChevronRightIcon className={expanded ? "size-4 rotate-90" : "size-4"} />
         {routeTitle(t, path)}
       </button>
+      {resume !== undefined && remaining > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onVisit(resume);
+            }}
+          >
+            {t("path.resume", { number: resume + 1 })}
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+          <span className="text-xs text-ink2">
+            {t("path.remaining", { duration: duration(t, remaining) })}
+          </span>
+        </div>
+      )}
       {expanded && (
         <>
           <p className="m-0 text-xs leading-relaxed text-ink2">
@@ -172,14 +200,16 @@ export function ReadingRoute({
           </p>
           <ol className="m-0 grid min-w-0 list-none divide-y divide-line p-0">
             {path.steps.map((step, i) => {
-              const id = originalChapterOf.get(step.from.blockId);
-              const chapter = chapters.find((c) => c.id === id);
+              const blockId = step.from.blockId;
+              const original = byId.get(originalChapterOf.get(blockId) ?? "");
+              const chapter = byId.get(chapterOf.get(blockId) ?? "");
               const claim = guide.points[step.point];
-              if (!chapter || !claim) return null;
+              if (!original || !chapter || !claim) return null;
               return (
                 <li
                   className="grid min-w-0 grid-cols-1 gap-2 py-3 [overflow-wrap:anywhere]"
                   key={i}
+                  aria-current={i === resume ? "step" : undefined}
                 >
                   <div className="flex items-baseline gap-2">
                     <span className="text-xs font-semibold text-accent tabular-nums">{i + 1}</span>
@@ -195,6 +225,11 @@ export function ReadingRoute({
                         : duration(t, step.seconds)}
                     </span>
                   </div>
+                  {chapter.id !== original.id && (
+                    <p className="m-0 text-xs text-ink2">
+                      {t("plan.origin", { title: original.title || t("reading.chapter") })}
+                    </p>
+                  )}
                   <p className="m-0 leading-relaxed">{step.why ?? claim.text}</p>
                   {step.prerequisite && (
                     <p className="m-0 text-xs leading-relaxed text-ink2">
@@ -228,7 +263,7 @@ export function ReadingRoute({
                     <SourceExcerpt
                       point={claim}
                       step={step}
-                      chapterId={chapter.id}
+                      chapterId={original.id}
                       readChapter={readChapter}
                     />
                   )}

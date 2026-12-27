@@ -774,3 +774,89 @@ test("the reader can move a text chapter ahead of an uncaptioned EPUB cover and 
   await plan(page);
   await expect.poll(labels).toEqual(["Image page", chapter.title]);
 });
+
+test("a failed restatement reopens with the same selection and editable text", async ({
+  page,
+  context,
+}) => {
+  await library(context, [], { chapter, kind: "markdown" });
+  const requests: ReadingRequest[] = [];
+  await page.route("**/api/sources/*/reading", async (route) => {
+    requests.push(route.request().postDataJSON() as ReadingRequest);
+    await route.fulfill({ json: { kind: "failed", reason: "provider" } });
+  });
+  await open(page);
+  await selectSubject(page);
+  await page.getByRole("button", { name: "Study selection" }).click();
+  const original = "Mill asks about the limits of free will.";
+  const field = page.getByLabel("Restate the passage in your own words");
+  await field.fill(original);
+  await page.getByRole("button", { name: "Check against source" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(field).toHaveValue(original);
+  await expect(page.getByRole("dialog").locator("blockquote")).toHaveText(opening);
+  const revised = "Mill examines how far society may exercise power over individuals.";
+  await field.fill(revised);
+  await page.getByRole("button", { name: "Check against source" }).click();
+  await expect(page.getByRole("alert")).toContainText("The model could not complete");
+  expect(requests.map((r) => r.intent)).toMatchObject(
+    [original, revised].map((text) => ({
+      kind: "restate",
+      text,
+      selection: { blockId: "subject", quote: opening },
+    })),
+  );
+});
+
+test("revealing an answer near the page foot keeps the question and rating controls in view", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 1100 });
+  const answer =
+    "Mill considers the power that society may legitimately exercise over an individual. He distinguishes civil or social liberty from the question of freedom of the will.";
+  const exercise: Patch = {
+    ...header("at-edge"),
+    kind: "annotation",
+    operation: "exercise",
+    anchor: summary.anchor,
+    question:
+      "Which kind of power does Mill consider, and how does he distinguish it from freedom of the will?",
+    answer,
+    attempts: 0,
+    intervalDays: 0,
+    dueAt: 1,
+  };
+  await library(context, [exercise], { chapter, kind: "epub" });
+  await open(page);
+  const card = page.locator('.doc[data-view=pages] [data-block="exercise:at-edge"]');
+  const openAnswer = card.getByRole("button", { name: "Show answer" });
+  await expect(openAnswer).toBeInViewport();
+  // Leave room for the question, but not for its answer. Measure with the actual reader font.
+  const height = await card.evaluate((el) => {
+    const sheet = el.closest(".doc");
+    if (!sheet) throw Error("The exercise needs a reading page.");
+    const room = Number.parseFloat(getComputedStyle(sheet).getPropertyValue("--page-height"));
+    return Math.ceil(
+      el.getBoundingClientRect().bottom +
+        innerHeight -
+        sheet.getBoundingClientRect().top -
+        room +
+        30,
+    );
+  });
+  const layout = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  await page.setViewportSize({ width: 390, height });
+  await layout();
+  await expect(openAnswer).toBeInViewport();
+  await openAnswer.click();
+  await layout();
+  const rating = card.getByRole("button", { name: "I remembered" });
+  await expect(rating).toBeInViewport({ ratio: 0.98 });
+  await expect(card.getByText(answer, { exact: true })).toBeInViewport({ ratio: 0.98 });
+  await rating.click();
+  await expect(card).toContainText("Next review");
+});

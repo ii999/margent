@@ -1116,5 +1116,16 @@
   "range.count.other": "{count} 章",
   "range.inactive": "此结果对应另一种小节安排。恢复当时的章节结构即可在书中查看。",
   "range.customShort": "自选章节",
-  "range.documentShort": "整篇文档"
+  "range.documentShort": "整篇文档",
+  "range.choose": "选择章节",
+  "range.individual": "非连续选章",
+  "range.review": "只看已选",
+  "range.emptyReview": "还未选章。关闭“只看已选”即可查看全部章节。",
+  "range.matches": "匹配 {total} 章，已选 {selected} 章",
+  "range.selectMatches": "全选匹配项",
+  "range.clearMatches": "取消匹配项",
+  "reading.revise": "修改",
+  "lens.missing": "原透镜已不存在。可选择其他透镜，或取消选择后继续使用当前目标。",
+  "path.resume": "从第 {number} 段继续",
+  "path.remaining": "含本段约需 {duration}"
 }

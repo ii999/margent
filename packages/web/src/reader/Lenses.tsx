@@ -13,14 +13,14 @@ function toggle(ids: readonly string[], id: string) {
 
 export function Lenses({
   goal,
-  selected,
+  selectedId,
   apply,
   rules,
   choose,
 }: {
   apply: ReactNode;
   goal: string;
-  selected: ReadingLens | undefined;
+  selectedId: string | undefined;
   rules: readonly Rule[];
   choose: (lens: ReadingLens | undefined) => void;
 }) {
@@ -94,6 +94,7 @@ export function Lenses({
       setBusy(false);
     }
   };
+  const selected = lenses.find((l) => l.id === selectedId);
   const included = profile.filter(({ id }) => selected?.profileIds.includes(id));
   return (
     <div className="grid min-w-0 gap-2">
@@ -113,7 +114,7 @@ export function Lenses({
             }}
           />
         )}
-        {!selected && !editing && (
+        {!selectedId && !editing && (
           <Button
             type="button"
             variant="ghost"
@@ -142,8 +143,23 @@ export function Lenses({
             {t("lens.delete")}
           </Button>
         )}
-        {!editing && !deleting && apply}
+        {!editing && !deleting && (!selectedId || selected) && apply}
       </div>
+      {selectedId && !selected && !busy && !error && (
+        <div role="status" className="flex flex-wrap items-center gap-1 text-xs text-ink2">
+          {t("lens.missing")}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              choose(undefined);
+            }}
+          >
+            {t("lens.clear")}
+          </Button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-warn">
           {t("lens.error")}

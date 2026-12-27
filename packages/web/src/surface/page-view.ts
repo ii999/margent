@@ -809,7 +809,12 @@ export function measureItem(item: HTMLElement, origin: number, pageHeight: numbe
   // explanation below the selected passage. Larger notes still flow across pages.
   if (item.classList.contains("inserted-block")) {
     const top = rect.top - origin;
-    atoms.push({ top, bottom: top + Math.min(rect.height, pageHeight * OPENING) });
+    // Keep a question with its revealed answer and rating controls whenever the page can fit them.
+    const opening =
+      item.classList.contains("reading-exercise") && rect.height <= pageHeight
+        ? rect.height
+        : Math.min(rect.height, pageHeight * OPENING);
+    atoms.push({ top, bottom: top + opening });
   }
   const rows = [...item.querySelectorAll("table")]
     .filter((table) => table.closest(`${OUTSIDE}, ${COMPARISON}, margent-reading-view`) === null)

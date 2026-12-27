@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Search a long chapter list, select or clear just the matches, and review your selected chapters together. Reopen a reading route in the same tab to continue from the last passage you visited.
 - Choose individual chapters, a continuous range or a named group for a cited overview, argument analysis, reading route, lens or recall questions. Chapters outside the selection keep their positions.
 - Chapter summaries, expansions, guides and argument analysis now follow moved sections. Results that cover different contents stay in Patches and can return with the earlier arrangement.
 - Drag chapters and sections, move a section into a different chapter, group chapters and save several reading orders. A refresh control regenerates an individual summary or expansion.
@@ -74,6 +75,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Section summaries and arguments now follow the parent’s remaining text when a subsection moves independently. Restoring a different layout keeps its own cached results.
+- If a reading plan or restatement fails, you can edit the draft without retyping it. Editing a guide also restores its reading lens and respects a time limit you cleared.
+- Concept traces and arguments about a selection now check for evidence at the selected passage. Long summaries can drop redundant points while keeping the source links.
 - Live voice ends after two minutes of inactivity or when the reader loses contact with the computer. Hanging up works during document synchronization. Margent stops the call if the voice model repeats an identical reading request under a new ID without fresh speech.
 - In paginated view, a tall chart, comparison or other generated view in a note is no longer cut at the page edge, and the page before it no longer holds a single line.
 - In paginated view, comparing a rewritten passage with the original continues across pages between lines. It no longer leaves a nearly empty page or cuts through a line at the page edge.

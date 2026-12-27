@@ -2637,7 +2637,11 @@ export function ReaderScreen({
     openChapter,
     chapterOf,
     originalChapterOf,
-    outline: document_?.chapters,
+    chapterId,
+    reopen: (selection) => {
+      setStudySelection(selection);
+      openFolio(selection ? "study" : "plan");
+    },
     composed,
     resetReveal: () => {
       setRevealed(undefined);
@@ -3229,9 +3233,7 @@ export function ReaderScreen({
             <StudyPanel
               plan={plan}
               chapterId={
-                studySelection
-                  ? (originalChapterOf.get(studySelection.blockId) ?? chapterId)
-                  : chapterId
+                studySelection ? (chapterOf.get(studySelection.blockId) ?? chapterId) : chapterId
               }
               selection={studySelection}
               clear={() => {
@@ -3250,6 +3252,7 @@ export function ReaderScreen({
         plan={
           activeChapter && (
             <PlanPanel
+              key={activeChapter.id}
               requestedRoute={requestedRoute}
               plan={plan}
               chapter={activeChapter}

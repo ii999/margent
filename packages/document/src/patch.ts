@@ -220,6 +220,7 @@ export interface ArgumentPatch extends PatchHeader {
   readonly kind: "annotation";
   readonly operation: "argument";
   readonly scope: "chapter" | "section" | "selection" | "chapters";
+  readonly omittedSections?: readonly Anchor[];
   readonly range?: ReadingRange;
   readonly previousVersion?: true;
   readonly points: readonly ArgumentPoint[];
@@ -238,6 +239,8 @@ export interface DetailPatch extends PatchHeader {
   readonly operation: "detail";
   readonly previousVersion?: true;
   readonly scope: DetailScope;
+  /** Descendant sections placed independently when the reader requested this level. */
+  readonly omittedSections?: readonly Anchor[];
   readonly range?: ReadingRange;
   readonly level: DetailLevel;
   readonly points: readonly ReadingPoint[];
@@ -306,6 +309,7 @@ export interface GuidePatch extends PatchHeader {
   readonly scope: "chapter" | "document" | "chapters";
   readonly range?: ReadingRange;
   readonly goal: string;
+  readonly lensId?: string;
   readonly path?: ReadingPath;
   readonly profileIds?: readonly string[];
   readonly points: readonly ReadingPoint[];

@@ -2374,18 +2374,25 @@ export class DocumentSurface {
   };
 
   readonly #onClick = (event: MouseEvent): void => {
-    this.#activeView =
-      this.#pages && event.target instanceof Element
-        ? (event.target.closest<HTMLElement>(".view-block[data-block]") ?? undefined)
-        : undefined;
-    const blocked = event.target instanceof Element ? readBlockedChip(event.target) : undefined;
+    const target = event.target instanceof Element ? event.target : undefined;
+    const exercise = target
+      ?.closest('button[aria-expanded="true"]')
+      ?.closest<HTMLElement>(".reading-exercise[data-block]");
+    this.#activeView = this.#pages
+      ? (exercise ?? target?.closest<HTMLElement>(".view-block[data-block]") ?? undefined)
+      : undefined;
+    if (exercise && !this.#pages) {
+      exercise.scrollIntoView({ block: "nearest" });
+      this.#captureAnchor();
+    }
+    const blocked = target ? readBlockedChip(target) : undefined;
     if (blocked !== undefined) {
       event.preventDefault();
       this.#options.onBlocked?.(blocked);
       return;
     }
-    const link = event.target instanceof Element ? event.target.closest("a") : null;
-    if (link === null) {
+    const link = target?.closest("a");
+    if (!link) {
       return;
     }
     event.preventDefault();

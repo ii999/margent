@@ -194,8 +194,9 @@ export function FolioDialog({
           }}
         >
           <div className="grid gap-3">
-            <DialogTitle className="max-[560px]:not-sr-only sr-only">{title}</DialogTitle>
+            <DialogTitle className="sr-only">{title}</DialogTitle>
             <ResponsiveTabBar
+              className="folio-tabs"
               ariaLabel={t("reader.folioTabs")}
               value={activeTab}
               onValueChange={onTabChange}

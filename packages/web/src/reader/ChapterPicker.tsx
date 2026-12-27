@@ -20,6 +20,7 @@ export function ChapterPicker({
   const t = useT();
   const [open, setOpen] = useState(initiallyOpen);
   const [query, setQuery] = useState("");
+  const [review, setReview] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const reveal = useRef(true);
   useLayoutEffect(() => {
@@ -37,11 +38,18 @@ export function ChapterPicker({
   const members = options.filter(({ value }) => selected.has(value));
   const first = members[0]?.value;
   const last = members.at(-1)?.value;
+  const continuous =
+    members.length < 2 ||
+    options.findLastIndex((o) => o.value === last) -
+      options.findIndex((o) => o.value === first) +
+      1 ===
+      members.length;
   const names = members.map((c) => c.label).join(" · ");
   const select = (items: readonly OutlineChapter[]) => {
     reveal.current = true;
     change(new Set(items.map((c) => c.id)));
     setQuery("");
+    setReview(false);
   };
   const interval = (from: string, to: string, changed: string) => {
     const start = chapters.findIndex((c) => c.id === from);
@@ -53,7 +61,32 @@ export function ChapterPicker({
   };
   const groups = new Set(chapters.flatMap((c) => c.group ?? []));
   const search = query.trim().toLocaleLowerCase();
-  const visible = options.filter((o) => o.label.toLocaleLowerCase().includes(search));
+  const visible = review
+    ? members
+    : options.filter((o) => o.label.toLocaleLowerCase().includes(search));
+  const checked = visible.filter((o) => selected.has(o.value)).length;
+  const changeVisible = (include: boolean) => {
+    const next = new Set(selected);
+    for (const { value } of visible) {
+      if (include) next.add(value);
+      else next.delete(value);
+    }
+    change(next);
+  };
+  const clearButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={!checked}
+      onClick={() => {
+        changeVisible(false);
+        if (review) setReview(false);
+      }}
+    >
+      {t(search ? "range.clearMatches" : "range.clear")}
+    </Button>
+  );
   return (
     <div className="chapter-picker min-w-0 rounded-xl border border-line">
       <button
@@ -104,7 +137,8 @@ export function ChapterPicker({
                 <PreferenceSelect
                   ariaLabel={t(`range.${which}`)}
                   fullWidth
-                  value={which === "from" ? first : last}
+                  value={which === "from" ? first : continuous ? last : undefined}
+                  placeholder={continuous ? t("range.choose") : t("range.individual")}
                   options={options}
                   onValueChange={(id) => {
                     if (which === "from") interval(id, last ?? id, id);
@@ -114,8 +148,8 @@ export function ChapterPicker({
               </div>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-1">
-            {chapters.length > 8 && (
+          {chapters.length > 8 && (
+            <div className="flex min-w-0 items-center gap-2">
               <input
                 type="search"
                 aria-label={t("range.filter")}
@@ -125,34 +159,50 @@ export function ChapterPicker({
                   if (e.key === "Enter") e.preventDefault();
                 }}
                 onChange={(e) => {
+                  setReview(false);
                   setQuery(e.target.value);
                 }}
-                className="h-8 min-w-0 flex-[1_1_6rem] rounded-lg border border-line-strong bg-paper px-2 text-sm"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-paper px-2 text-sm"
               />
-            )}
-            <Button
-              type="button"
-              className="ml-auto"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                select(chapters);
-              }}
-            >
-              {t("range.all")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={!members.length}
-              onClick={() => {
-                change(new Set());
-              }}
-            >
-              {t("range.clear")}
-            </Button>
-          </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={!members.length && !review}
+                aria-pressed={review}
+                onClick={() => {
+                  reveal.current = true;
+                  setQuery("");
+                  setReview(!review);
+                }}
+              >
+                {t("range.review")}
+              </Button>
+              {review && clearButton}
+            </div>
+          )}
+          {!review && (
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {search && (
+                <span role="status" className="flex-1 text-xs text-ink2">
+                  {t("range.matches", { selected: checked, total: visible.length })}
+                </span>
+              )}
+              <Button
+                type="button"
+                className="ml-auto"
+                size="sm"
+                variant="ghost"
+                disabled={checked === visible.length}
+                onClick={() => {
+                  changeVisible(true);
+                }}
+              >
+                {t(search ? "range.selectMatches" : "range.all")}
+              </Button>
+              {clearButton}
+            </div>
+          )}
           <div
             ref={list}
             role="group"
@@ -178,7 +228,11 @@ export function ChapterPicker({
                 <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{label}</span>
               </label>
             ))}
-            {!visible.length && <p className="m-0 py-2 text-ink2">{t("range.noMatches")}</p>}
+            {!visible.length && (
+              <p className="m-0 py-2 text-ink2">
+                {t(review ? "range.emptyReview" : "range.noMatches")}
+              </p>
+            )}
           </div>
         </div>
       )}

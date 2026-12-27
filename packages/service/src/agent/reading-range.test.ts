@@ -1,6 +1,7 @@
 import {
   applyTransaction,
   arrangementId,
+  chooseDetail,
   compose,
   emptyLayer,
   guideProfile,
@@ -184,7 +185,8 @@ it("restricts sources, routes, guide profiles and order changes to the selected 
     complete: (prompt) => {
       expect(prompt).not.toContain("An unrelated passage.");
       expect(prompt).not.toContain("Aside");
-      if (prompt.startsWith("Review each numbered point"))
+      if (prompt.startsWith("Review each numbered point")) {
+        expect(prompt).toContain(request.goal);
         return Promise.resolve(
           JSON.stringify({
             texts: [
@@ -193,6 +195,7 @@ it("restricts sources, routes, guide profiles and order changes to the selected 
             ],
           }),
         );
+      }
       const source = (text: string) =>
         Number(
           prompt
@@ -312,4 +315,77 @@ it("retains distinct overviews with overlapping selections across a version chan
   expect(overview.range.chapters.map((a) => a.blockId)).toEqual(["v2-Origins", "v2-Aside"]);
   expect(overview.points[0]?.reference.blockId).toBe("v2-An unrelated passage.");
   expect(compose(revised, projected.layer).patches.get(overview.id)?.status).toBe("attached");
+});
+
+it("keeps a parent summary and argument tied to their material when parent and child move independently", () => {
+  const apart: LayoutPatch = {
+    ...layout,
+    moves: layout.moves.map((move) => ({ ...move, destination: anchor("Response") })),
+  };
+  const together = { ...apart, moves: apart.moves.slice(0, 1) };
+  const initial = { patches: [apart] };
+  const target = { scope: "section", blockId: "The question" } as const;
+  const summary = { kind: "detail", ...target, level: "summary" } as const;
+  const scope = scopeOf(summary, initial);
+  expect([...scope.targets]).toEqual(["The question", "A first example."]);
+  const point = cited("A first example.");
+  const fold = planChange(book, initial, summary, scope, { points: [point] }, 3);
+  if (!fold) throw Error("Missing section summary.");
+  const argument = { kind: "argument", ...target } as const;
+  const analysis = planChange(
+    book,
+    initial,
+    argument,
+    scopeOf(argument, initial),
+    { points: [{ ...point, role: "claim", links: [] }] },
+    4,
+  );
+  if (!analysis) throw Error("Missing section argument.");
+  const both = apply(apply(initial, fold.transaction), analysis.transaction);
+  const revealed = compose(book, both, { reveal: "An objection." });
+  expect(revealed.hiddenBy.get("A first example.")).toBe(fold.patch.id);
+  expect(revealed.hiddenBy.has("An objection.")).toBe(false);
+  expect(revealed.inactiveRanges?.size ?? 0).toBe(0);
+  const inside = apply(both, {
+    operations: [{ type: "replace", expected: apart, patch: together }],
+  });
+  const restored = compose(book, inside);
+  expect(restored.inactiveRanges).toEqual(new Set([fold.patch.id, analysis.patch.id]));
+  expect(restored.hiddenBy.size).toBe(0);
+  expect(restored.patches.get(analysis.patch.id)?.status).toBe("off");
+  const replacement = planChange(
+    book,
+    inside,
+    summary,
+    scopeOf(summary, inside),
+    { points: [cited("An objection.")] },
+    5,
+  );
+  if (!replacement) throw Error("Missing replacement summary.");
+  const full = apply(inside, replacement.transaction);
+  expect(compose(book, full).hiddenBy.get("An objection.")).toBe(replacement.patch.id);
+  const original = apply(
+    full,
+    chooseDetail(full, target, undefined, { source: book, transfers: restored.transfers }),
+  );
+  expect(compose(book, original).hiddenBy.size).toBe(0);
+  const again = apply(original, {
+    operations: [{ type: "replace", expected: together, patch: apart }],
+  });
+  const returned = compose(book, again);
+  expect(returned.hiddenBy.get("A first example.")).toBe(fold.patch.id);
+  expect(returned.patches.get(analysis.patch.id)?.status).toBe("attached");
+  const next = {
+    ...book,
+    id: "v2",
+    chapters: book.chapters.map((chapter) => ({
+      ...chapter,
+      blocks: chapter.blocks.map((b) => ({ ...b, id: "new-" + b.id })),
+    })),
+  };
+  const carried = moveLayer(again, next);
+  const migrated = compose(next, carried.layer);
+  expect(migrated.inactiveRanges).toEqual(new Set([replacement.patch.id]));
+  expect(migrated.patches.get(analysis.patch.id)?.status).toBe("attached");
+  expect(migrated.hiddenBy.get("new-A first example.")).toBe(fold.patch.id);
 });

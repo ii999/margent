@@ -1115,6 +1115,17 @@
   "range.count.one": "{count} chapter",
   "range.count.other": "{count} chapters",
   "range.inactive": "This result covers a different arrangement of sections. Restore that arrangement to see it in the book.",
-  "range.customShort": "Choose…",
-  "range.documentShort": "Whole text"
+  "range.customShort": "Choose",
+  "range.documentShort": "Whole text",
+  "range.choose": "Select",
+  "range.individual": "Nonconsecutive",
+  "range.review": "Selected only",
+  "range.emptyReview": "No chapters selected. Turn off Selected only to see all titles.",
+  "range.matches": "{selected} of {total} matches selected",
+  "range.selectMatches": "Select matches",
+  "range.clearMatches": "Clear matches",
+  "reading.revise": "Edit",
+  "lens.missing": "This lens is no longer available. Choose another lens or clear the selection to keep the goal.",
+  "path.resume": "Resume at passage {number}",
+  "path.remaining": "About {duration} including this passage"
 }

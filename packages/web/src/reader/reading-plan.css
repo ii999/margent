@@ -1,6 +1,10 @@
 :root:not([data-windows-reader]) .margent-dialog-content.reading-folio {
   background: var(--glass-inner-glow), var(--surface);
 }
+.reading-folio .folio-tabs.preference-select {
+  width: calc(100% - 44px);
+  justify-self: start;
+}
 .reading-plan {
   container: reading-plan / inline-size;
 }
@@ -126,7 +130,9 @@
 }
 
 .route-passage {
-  border-inline-start: 2px solid var(--line-strong);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
   padding-inline: 14px;
   max-height: min(42dvh, 420px);
   overflow-y: auto;
@@ -142,6 +148,9 @@
   scroll-margin-block-start: 12px;
 }
 
+.plan-path [aria-current="step"] strong {
+  color: var(--accent);
+}
 .route-passage mark {
   background: var(--accent-tint);
   color: inherit;
@@ -248,9 +257,11 @@
   min-width: 0;
 }
 @media (pointer: coarse) {
-  .chapter-picker .margent-button,
-  .chapter-picker .preference-select,
-  .range-actions .margent-button {
+  .reading-plan button.margent-button,
+  .plan-path button,
+  .reading-path-controls .margent-button,
+  .reading-request .margent-button,
+  .chapter-picker .preference-select {
     min-height: 40px;
   }
   .chapter-checklist label {
@@ -277,5 +288,15 @@
   }
   .plan-scope .scope-label-short {
     display: inline;
+  }
+}
+
+@media (pointer: coarse) {
+  .reading-plan :is(input:not([type="checkbox"]), textarea),
+  #restatement {
+    font-size: 16px;
+  }
+  .reading-plan input[type="number"] {
+    min-height: 40px;
   }
 }

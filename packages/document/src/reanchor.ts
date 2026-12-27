@@ -187,6 +187,9 @@ export function moveLayer(layer: PatchLayer, target: SourceVersion): MovedLayer 
         ...patch,
         anchor,
         ...(patch.range && { range: relocateRange(patch.range) }),
+        ...(patch.omittedSections && {
+          omittedSections: patch.omittedSections.map(relocateReference),
+        }),
         points: patch.points.map(relocatePoint),
       };
     if (patch.operation === "trace")
@@ -234,6 +237,10 @@ export function moveLayer(layer: PatchLayer, target: SourceVersion): MovedLayer 
         ...patch,
         anchor: anchor.value,
         ...(patch.range && { range: relocateRange(patch.range) }),
+        ...(patch.operation === "detail" &&
+          patch.omittedSections && {
+            omittedSections: patch.omittedSections.map(relocateReference),
+          }),
         ...(patch.operation === "guide" &&
           patch.path && {
             path: {

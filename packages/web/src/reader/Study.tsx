@@ -81,7 +81,7 @@ function Review({
 export function StudyPanel({
   plan,
   chapterId,
-  selection,
+  selection: requested,
   clear,
   jump,
   detached,
@@ -94,7 +94,22 @@ export function StudyPanel({
   detached: ReadonlySet<string>;
 }) {
   const t = useT();
-  const [text, setText] = useState("");
+  const [selection, setSelection] = useState(
+    () =>
+      requested ??
+      (plan.drafts.study?.chapterId === chapterId ? plan.drafts.study.selection : undefined),
+  );
+  const [text, setText] = useState(() => {
+    const saved = plan.drafts.study;
+    return selection &&
+      saved?.selection.blockId === selection.blockId &&
+      saved.selection.quote === selection.quote &&
+      saved.selection.prefix === selection.prefix &&
+      saved.selection.suffix === selection.suffix &&
+      saved.selection.transformId === selection.transformId
+      ? saved.text
+      : "";
+  });
   const [now, setNow] = useState(Date.now);
   const cards = plan.session.layer.patches
     .filter(
@@ -137,7 +152,9 @@ export function StudyPanel({
             maxLength={20000}
             value={text}
             onChange={(event) => {
-              setText(event.target.value);
+              const text = event.target.value;
+              plan.drafts.study = text ? { chapterId, selection, text } : undefined;
+              setText(text);
             }}
             className="w-full min-w-0 resize-y rounded-xl border border-line-strong bg-paper px-3 py-2 text-[15px] text-ink"
           />
@@ -146,7 +163,15 @@ export function StudyPanel({
             <Button variant="prominent" type="submit" disabled={!text.trim() || !!plan.pending}>
               {t("study.check")}
             </Button>
-            <Button type="button" variant="ghost" onClick={clear}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                plan.drafts.study = undefined;
+                setSelection(undefined);
+                clear();
+              }}
+            >
               {t("study.close")}
             </Button>
           </div>

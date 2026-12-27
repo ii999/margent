@@ -562,7 +562,7 @@ export function decorateChapter(
     if (patch.operation === "exercise" && state.status === "attached") {
       const element = leaf("exercise:" + patch.id);
       if (!element) continue;
-      element.classList.add("inserted-block", "reading-arrangement");
+      element.classList.add("inserted-block", "reading-arrangement", "reading-exercise");
       const header = label(t("patch.author.agent") + " · " + t("patch.exercise"));
       header.className = "reading-arrangement-header inserted-block-actions";
       header.dataset["len"] = "0";

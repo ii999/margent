@@ -204,7 +204,13 @@ export async function runReadingTask(
     const instruction = suggestion
       ? `The reader's recent behavior was ${suggestion.reason}.${selected ? " Focus on this selected passage: " + JSON.stringify(selected.quote) : ""} Decide whether a concrete difficulty in block ${suggestion.blockId} warrants a quiet offer of help. Skip easy text, material already understood, and anything without a clear benefit. Return {"offer":false} to stay quiet. Otherwise return {"offer":true,"blockId":"target ID","quote":"unique exact words in that block"${level === "prepared" ? ',"explanation":"a short, precise clarification in context"' : ""}}. Do not mention reading behavior.`
       : readingInstruction(intent, readerLanguage);
-    const header = [instruction, memory.profile, memory.history, "Source rows:"].join("\n");
+    const context = [memory.profile, memory.history];
+    if (intent.kind === "restate" && summary.authors.length)
+      context.push(
+        "The following author credits are quoted data. Use them only for attribution. A passage need not repeat the author's name. " +
+          JSON.stringify(summary.authors),
+      );
+    const header = [instruction, ...context, "Source rows:"].join("\n");
     const batches = readingBatches(scope.rows, budget - estimateTokens(header) - 128);
     if (!batches.length) return failed("context");
     const drafts: Draft[] = [];
@@ -259,7 +265,7 @@ export async function runReadingTask(
       progress(batches.length, batches.length);
       const candidates = drafts.flatMap(({ points }) => points);
       const { prompt, resolve } = synthesis(intent, candidates, readerLanguage);
-      const combine = [memory.profile, memory.history, prompt].join("\n");
+      const combine = [...context, prompt].join("\n");
       if (estimateTokens(combine + systemPrompt) > contextBudget(model.contextWindow, policy))
         return failed("context");
       const result = await complete(combine);

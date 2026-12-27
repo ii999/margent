@@ -230,7 +230,7 @@ it("opens enclosing summaries in the same transaction as a nested detail and val
   const before = layer(folded, summary, reorder);
   const result = applyTransaction(
     before,
-    chooseDetail(before, { scope: "paragraph", blockId: "two" }, paragraph, chapter),
+    chooseDetail(before, { scope: "paragraph", blockId: "two" }, paragraph, { source }),
   );
   if (!result.ok) throw new Error("Nested detail did not apply.");
   const view = compose(source, result.value.layer);

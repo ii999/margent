@@ -3,6 +3,7 @@ import { Compile } from "typebox/compile";
 import { estimateTokens } from "./context.js";
 import {
   checkedPoint,
+  restatementInstruction,
   summaryInstruction,
   readJSON,
   type Answer,
@@ -158,7 +159,7 @@ export function synthesis(intent: PassageIntent, points: Point[], language: stri
     intent.kind === "practice"
       ? "Choose up to three different, useful recall questions and keep their original answers."
       : intent.kind === "restate"
-        ? "Give one coherent check of this restatement: " + JSON.stringify(intent.text)
+        ? restatementInstruction(intent)
         : intent.level === "expanded"
           ? "Explain the key intermediate steps and background in a logical order. Preserve the distinction between source material and explanation."
           : summaryInstruction(intent.scope, language);

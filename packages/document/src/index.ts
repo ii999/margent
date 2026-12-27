@@ -128,6 +128,7 @@ export {
   rangeMatches,
   captureRange,
   sameRange,
+  sameOmissions,
   guideIncludes,
   type ChapterTransfers,
 } from "./reading-range.js";
@@ -185,6 +186,7 @@ export {
   chapterTitleLength,
   leavesOf,
   sectionsOf,
+  sectionBody,
   unitBlocks,
   permute,
   reorderTargets,

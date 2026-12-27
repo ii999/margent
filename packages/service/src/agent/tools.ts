@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import {
   anchorText,
   blockAnchor,
-  chapterAnchor,
   arrangementTime,
   chooseDetail,
   compose,
@@ -406,14 +405,10 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
           layer,
         );
         if (!material) return { isError: true, text: "Choose the start of a fully readable unit." };
-        const { chapter, anchor, targets: members, range } = material;
-        const canonical = context.source.chapters.find((c) => c.id === chapter.id);
-        const start = canonical && chapterAnchor(canonical)?.blockId;
+        const { anchor, targets: members, range } = material;
+        const display = { source: context.source, transfers: material.transfers };
         if (level === "original")
-          return change(
-            chooseDetail(layer, target, undefined, chapter, start),
-            "Restored the original.",
-          );
+          return change(chooseDetail(layer, target, undefined, display), "Restored the original.");
         const supported = [];
         for (const point of points ?? []) {
           const located = await locate({ blockId: point.blockId, quote: point.quote });
@@ -436,10 +431,10 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
               scope,
               level,
               points: supported,
+              ...(material.omittedSections && { omittedSections: material.omittedSections }),
               ...(range && { range }),
             },
-            chapter,
-            start,
+            display,
           ),
           "Updated reading detail.",
         );

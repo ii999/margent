@@ -225,3 +225,78 @@ test("a chapter with newly moved material requests a fresh summary", async ({ pa
   await expect(page.locator('.doc [data-block="procedure"]')).toHaveCount(0);
   await expect(page.locator('.doc [data-block="arrangement:old"]')).toHaveCount(0);
 });
+
+test("filtering a long outline changes only matching chapters and a failed guide keeps the reader's choices", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  const extra = Array.from({ length: 8 }, (_, i) => ({
+    id: "extra" + String(i),
+    title: (i < 2 ? "Study" : "Survey") + " " + String(i),
+    blocks: [paragraph("extra-p" + String(i), "An independent observation.")],
+  }));
+  await library(context, [], { ...options, otherChapters: [...chapters.slice(1), ...extra] });
+  const requests: ReadingRequest[] = [];
+  await page.route("**/api/sources/*/reading", async (route) => {
+    requests.push(route.request().postDataJSON() as ReadingRequest);
+    await route.fulfill({ json: { kind: "failed", reason: "provider" } });
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  const panel = await openPlan(page);
+  await panel.getByRole("radio", { name: "Choose chapters" }).click();
+  const picker = panel.locator(".chapter-picker");
+  const search = picker.getByRole("searchbox");
+  await search.fill("absent");
+  await expect(picker).toContainText("No matching chapters.");
+  await expect(picker.getByRole("button", { name: "Select matches" })).toBeDisabled();
+  await search.fill("study");
+  await picker.getByRole("button", { name: "Select matches" }).click();
+  await expect(picker).toContainText("3 chapters selected");
+  await expect(picker).toContainText("2 of 2 matches selected");
+  await picker.getByRole("button", { name: "Clear matches" }).click();
+  await expect(picker).toContainText("1 chapter selected");
+  await picker.getByRole("button", { name: "Select matches" }).click();
+  await picker.getByRole("button", { name: "Selected only" }).click();
+  await expect(picker.getByRole("checkbox")).toHaveCount(3);
+  await picker.getByRole("checkbox", { name: "Study 0" }).click();
+  await expect(picker.getByRole("checkbox")).toHaveCount(2);
+  await expect(picker.getByRole("checkbox", { name: "Sources" })).toBeChecked();
+  await expect(picker.getByRole("combobox", { name: "Through chapter" })).toContainText(
+    "Nonconsecutive",
+  );
+  expect(await picker.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const goal = "Compare these results in ten minutes.";
+  await panel.getByLabel("Reading goal").fill(goal);
+  await expect(panel.getByRole("spinbutton")).toHaveValue("10");
+  await panel.getByRole("spinbutton").fill("7");
+  await panel.getByRole("button", { name: "Save as lens" }).click();
+  await panel.getByLabel("Lens name").fill("Compare findings");
+  await panel.getByRole("button", { name: "Save lens", exact: true }).click();
+  await panel.getByRole("button", { name: "Apply lens" }).click();
+  await expect(page.getByRole("alert")).toContainText("The model could not complete");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(panel.getByLabel("Reading goal")).toHaveValue(goal);
+  await expect(panel.getByRole("spinbutton")).toHaveValue("7");
+  await expect(panel.getByRole("combobox", { name: "Reading lenses" })).toContainText(
+    "Compare findings",
+  );
+  await expect(picker.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await panel.getByRole("spinbutton").clear();
+  await page.keyboard.press("Escape");
+  await openPlan(page);
+  await expect(panel.getByRole("spinbutton")).toHaveValue("");
+  await panel.getByRole("button", { name: "Apply lens" }).click();
+  await expect(page.getByRole("alert")).toContainText("The model could not complete");
+  const first = requests[0]?.intent;
+  expect(first).toMatchObject({
+    kind: "guide",
+    goal,
+    scope: "chapters",
+    chapterIds: ["a", "extra1"],
+    minutes: 7,
+    lensId: expect.any(String),
+  });
+  expect(requests[1]?.intent).toMatchObject({ kind: "guide", goal, chapterIds: ["a", "extra1"] });
+  expect(requests[1]?.intent).not.toHaveProperty("minutes");
+});

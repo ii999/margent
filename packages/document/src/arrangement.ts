@@ -2,6 +2,7 @@ import {
   chapterTransfers,
   rangeChapters,
   rangeMatches,
+  sectionMatches,
   type ChapterTransfers,
 } from "./reading-range.js";
 import { layoutTargets } from "./layout.js";
@@ -43,6 +44,7 @@ import {
   permute,
   reorderTargets,
   sectionsOf,
+  sectionBody,
   type Section,
 } from "./structure.js";
 
@@ -410,7 +412,11 @@ export function arrange({
       const section = tree?.byHeading.get(blockId);
       if (!section) return false;
       const members = new Set(
-        [...leavesOf(chapter.blocks.slice(section.start, section.end))].map(({ id }) => id),
+        [
+          ...leavesOf(
+            sectionBody(chapter.blocks, section, patch.omittedSections ? moved : undefined),
+          ),
+        ].map(({ id }) => id),
       );
       if (references.some((reference) => !members.has(reference.blockId))) return false;
     }
@@ -433,6 +439,14 @@ export function arrange({
     );
   }
   for (const patch of patches) {
+    if (patch.operation === "detail" && patch.omittedSections) {
+      if (patch.scope !== "section" || patch.omittedSections.some((a) => !resolves(a))) {
+        states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
+        continue;
+      }
+      if (!sectionMatches(patch.anchor.blockId, patch.omittedSections, transfers))
+        inactiveRanges.add(patch.id);
+    }
     if (!("range" in patch)) continue;
     if (
       patch.range.chapters.some((a) => !original(a.blockId)) ||
@@ -460,7 +474,7 @@ export function arrange({
     return entry?.blockIds.find((blockId) => !transfers?.owners.has(blockId));
   };
   for (const patch of patches) {
-    if (patch === layout) continue;
+    if (patch === layout || states.get(patch.id)?.status === "detached") continue;
     if (
       inactiveRanges.has(patch.id) ||
       (patch.trigger.kind === "goal" && inactiveGoals.has(patch.trigger.goalId))
@@ -550,7 +564,9 @@ export function arrange({
             ? [reveal, ...protectedByGuide.keys()].some(
                 (id) => id !== undefined && displayedOwner(id) === chapter.id && matches(id),
               )
-            : Array.from(leavesOf(body.slice(start, end))).some((leaf) => matches(leaf.id));
+            : Array.from(leavesOf(sectionBody(body, { start, end }, moved))).some((leaf) =>
+                matches(leaf.id),
+              );
         if (open) {
           states.set(detail.id, { status: "off" });
           detail = undefined;

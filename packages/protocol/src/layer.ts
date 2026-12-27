@@ -283,6 +283,7 @@ export const PatchSchema = Type.Unsafe<Patch>(
       ...header,
       kind: Type.Literal("annotation"),
       operation: Type.Literal("argument"),
+      omittedSections: Type.Optional(Type.Array(structuralTarget)),
       range: Type.Optional(readingRange),
       scope: Type.Union([
         Type.Literal("chapter"),
@@ -310,6 +311,7 @@ export const PatchSchema = Type.Unsafe<Patch>(
     object({
       ...arrangement,
       operation: Type.Literal("detail"),
+      omittedSections: Type.Optional(Type.Array(structuralTarget)),
       range: Type.Optional(readingRange),
       previousVersion: Type.Optional(Type.Literal(true)),
       scope: Type.Union([
@@ -361,6 +363,7 @@ export const PatchSchema = Type.Unsafe<Patch>(
       ]),
       range: Type.Optional(readingRange),
       goal: Type.String({ minLength: 1 }),
+      lensId: Type.Optional(Id),
       path: Type.Optional(
         object({
           minutes: Type.Optional(Type.Integer({ minimum: 1 })),

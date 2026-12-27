@@ -590,3 +590,136 @@ it("links a counterexample to the claim, replaces the analysis in one undo step 
   const cyclic = { points: draft.points.map((p, i) => (i === 1 ? { ...p, links: [3] } : p)) };
   expect(planChange(blue, emptyLayer, chapter, scope, cyclic, 6)).toBeUndefined();
 });
+
+it("condenses a summary to checked sentences without moving the surviving citations", async () => {
+  const summary = { kind: "detail", scope: "chapter", level: "summary", blockId: "cause" } as const;
+  const book: SourceVersion = {
+    id: "doubts",
+    chapters: [
+      {
+        id: "iv",
+        title: "Doubts",
+        blocks: [
+          paragraph("cause", "Consider cause and effect."),
+          paragraph(
+            "experience",
+            "We know this relation through experience. A first encounter is not enough.",
+          ),
+        ],
+      },
+    ],
+  };
+  const scope = readingScope(book, summary, new Set(indexLeafBlocks(book).keys()), new Set());
+  if (!scope) throw Error("Missing summary target.");
+  const read = (numbers: number[]) =>
+    readStructure({
+      source: book,
+      scope,
+      intent: summary,
+      layer: emptyLayer,
+      budget: 6000,
+      language: "en",
+      memory: "",
+      progress: () => undefined,
+      complete: (prompt) => {
+        if (prompt.startsWith("Review each")) {
+          expect(prompt).toContain('"before":"Consider cause and effect."');
+          return Promise.resolve(
+            JSON.stringify({
+              texts: numbers.map((number) => ({ number, text: "Checked point " + String(number) })),
+            }),
+          );
+        }
+        return Promise.resolve(
+          JSON.stringify({
+            points: [
+              { source: 2, text: "We learn through experience." },
+              { source: 2, text: "Experience is how we learn." },
+              { source: 3, text: "We need more than one encounter." },
+            ],
+          }),
+        );
+      },
+    });
+  const result = await read([3, 1]);
+  expect(result).toMatchObject({
+    points: [
+      {
+        text: "Checked point 1",
+        reference: { blockId: "experience", quote: "We know this relation through experience." },
+      },
+      {
+        text: "Checked point 3",
+        reference: { blockId: "experience", quote: "A first encounter is not enough." },
+      },
+    ],
+  });
+  for (const invalid of [
+    [1, 1],
+    [2, 4],
+  ]) {
+    expect(await read(invalid)).toEqual({ kind: "failed", reason: "invalidAnswer" });
+  }
+  expect(await read([])).toEqual({ kind: "failed", reason: "noEvidence" });
+});
+
+it("asks once for the selected sentence when the analysis only cites a nearby claim", async () => {
+  const book: SourceVersion = {
+    id: "terms",
+    chapters: [
+      {
+        id: "v",
+        title: "Habit",
+        blocks: [paragraph("habit", "Experience guides us. This principle is custom or habit.")],
+      },
+    ],
+  };
+  const selection = { blockId: "habit", quote: "custom" };
+  for (const intent of [
+    { kind: "trace", selection },
+    { kind: "argument", scope: "selection", selection },
+  ] as const) {
+    const scope = readingScope(book, intent, new Set(["habit"]), new Set());
+    if (!scope) throw Error("Missing reading selection.");
+    for (const fix of [true, false]) {
+      let attempts = 0;
+      const draft = await readStructure({
+        source: book,
+        scope,
+        intent,
+        layer: emptyLayer,
+        budget: 6000,
+        language: "en",
+        memory: "",
+        progress: () => undefined,
+        complete: (prompt) => {
+          if (prompt.startsWith("Review each"))
+            return Promise.resolve(
+              JSON.stringify({ texts: [{ number: 1, text: "Custom is another word for habit." }] }),
+            );
+          attempts++;
+          const correct = fix && attempts === 2;
+          return Promise.resolve(
+            JSON.stringify({
+              points: [
+                {
+                  source: correct ? 2 : 1,
+                  text: correct ? "Custom means habit." : "Experience guides us.",
+                  role: intent.kind === "trace" ? "definition" : "claim",
+                },
+              ],
+            }),
+          );
+        },
+      });
+      expect(attempts).toBe(2);
+      if (fix)
+        expect(draft).toMatchObject({
+          points: [
+            { reference: { blockId: "habit", quote: "This principle is custom or habit." } },
+          ],
+        });
+      else expect(draft).toEqual({ kind: "failed", reason: "noEvidence" });
+    }
+  }
+});

@@ -28,7 +28,7 @@ import {
   type PatchLayer,
 } from "./patch.js";
 import { chapterTitleLength } from "./structure.js";
-import { rangeChapters, rangeMatches } from "./reading-range.js";
+import { rangeChapters, rangeMatches, sectionMatches } from "./reading-range.js";
 import type { TextRange } from "./quote.js";
 
 export interface ComposeOptions {
@@ -212,6 +212,24 @@ export function compose(
     if (patch.trigger.kind === "goal" && projection?.inactiveGoals.has(patch.trigger.goalId)) {
       states.set(patch.id, { status: "off" });
       continue;
+    }
+    if (patch.operation === "argument" && patch.omittedSections) {
+      if (
+        patch.scope !== "section" ||
+        patch.omittedSections.some(
+          (a) =>
+            !owner(a.blockId) ||
+            (structure.blocks.has(a.blockId) && !resolveInStructure(structure, a).ok),
+        )
+      ) {
+        states.set(patch.id, { status: "detached", reason: { kind: "invalidArrangement" } });
+        continue;
+      }
+      if (!sectionMatches(patch.anchor.blockId, patch.omittedSections, projection?.transfers)) {
+        inactiveRanges.add(patch.id);
+        states.set(patch.id, { status: "off" });
+        continue;
+      }
     }
     if ("range" in patch) {
       const anchors = [...patch.range.chapters, ...(patch.range.transfers ?? [])];
