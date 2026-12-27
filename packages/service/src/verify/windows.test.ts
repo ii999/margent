@@ -300,7 +300,8 @@ describe.runIf(run)("isolated Windows code listings", () => {
             'const {existsSync} = require("node:fs");',
             // Wait for the actual child program, not just a successful CreateProcess.
             `const script = 'require("node:fs").writeFileSync("ready","1");setTimeout(()=>{},30000)';`,
-            'const p = spawn(process.execPath, ["--preserve-symlinks", "--preserve-symlinks-main", "-e", script], {stdio:"inherit"});',
+            // Node ends attached children when it exits on Windows. Only a detached child is left to sweep.
+            'const p = spawn(process.execPath, ["--preserve-symlinks", "--preserve-symlinks-main", "-e", script], {stdio:"inherit", detached:true});',
             "const timer = setInterval(() => {",
             '  if (!existsSync("ready")) return;',
             "  clearInterval(timer); console.log(p.pid); p.unref();",
