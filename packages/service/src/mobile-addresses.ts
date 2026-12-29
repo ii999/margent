@@ -20,6 +20,31 @@ export function automaticAddresses(windowsPrivate: readonly string[]): string[] 
   return addresses.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
 }
 
+/** How long the flags of unchanged addresses are taken to hold. */
+const STABLE_FOR_MS = 60_000;
+
+/**
+ * The stable IPv6 addresses that `ifconfig` last reported, for the addresses it was asked about.
+ * An enabled phone connection asks every two seconds, and each answer starts a process.
+ */
+let known:
+  { readonly assigned: string; readonly until: number; readonly stable: string[] } | undefined;
+
+async function stableOnMac(assigned: ReadonlySet<string>): Promise<string[]> {
+  const key = [...assigned].sort().join(" ");
+  const now = performance.now();
+  if (known?.assigned === key && now < known.until) return known.stable;
+  const { stdout } = await run("/sbin/ifconfig", ["-a"]);
+  const lines = stdout.split("\n");
+  const stable = lines
+    .filter((line) => !/\b(?:temporary|deprecated|tentative|duplicated)\b/u.test(line))
+    .flatMap((line) => /^\s*inet6\s+(\S+)/u.exec(line)?.[1] ?? []);
+  // A tentative address becomes usable within seconds without another address being assigned.
+  const settling = lines.some((line) => /\btentative\b/u.test(line));
+  known = settling ? undefined : { assigned: key, until: now + STABLE_FOR_MS, stable };
+  return stable;
+}
+
 /** Node exposes assigned addresses, but not the OS flags that distinguish a temporary IPv6 address. */
 export async function mobileAddresses(
   stableWindowsIPv6: readonly string[] = [],
@@ -35,11 +60,7 @@ export async function mobileAddresses(
   if (v6.size) {
     let stable: string[] = [];
     if (process.platform === "darwin") {
-      const { stdout } = await run("/sbin/ifconfig", ["-a"]);
-      stable = stdout
-        .split("\n")
-        .filter((line) => !/\b(?:temporary|deprecated|tentative|duplicated)\b/u.test(line))
-        .flatMap((line) => /^\s*inet6\s+(\S+)/u.exec(line)?.[1] ?? []);
+      stable = await stableOnMac(v6);
     } else if (process.platform === "linux") {
       const lines = (await readFile("/proc/net/if_inet6", "utf8")).trim().split("\n");
       for (const line of lines) {
