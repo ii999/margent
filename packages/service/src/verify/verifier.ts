@@ -137,7 +137,9 @@ export class Verifier {
   readonly #logged = new Set<ToolchainKind>();
   /** Workspaces of this service that could not be removed, tried again after each verification. */
   readonly #keptWorkspaces = new Map<string, (() => void) | undefined>();
-  #sandbox: Promise<boolean> | undefined;
+  #sandbox: Promise<string | undefined> | undefined;
+  /** Why the last probe failed, for the log. */
+  #sandboxProblem: string | undefined;
 
   constructor(options: VerifierOptions) {
     this.#log = options.log;
@@ -303,29 +305,37 @@ export class Verifier {
     return detection.found && covering === undefined ? detection.toolchain : undefined;
   }
 
-  /** Whether sandbox-exec applies a profile here, checked once with a program that does nothing. */
-  #sandboxAvailable(): Promise<boolean> {
-    this.#sandbox ??= this.#probeSandbox();
-    return this.#sandbox;
+  /**
+   * Whether sandbox-exec applies a profile here, checked with a program that does nothing. Only a
+   * success is remembered: a probe also fails while the computer briefly runs too many processes,
+   * so the next verification probes again. The log names a reason once until it changes.
+   */
+  async #sandboxAvailable(): Promise<boolean> {
+    const probe = (this.#sandbox ??= this.#probeSandbox());
+    const problem = await probe;
+    if (problem !== undefined && this.#sandbox === probe) {
+      this.#sandbox = undefined;
+      if (problem !== this.#sandboxProblem)
+        this.#log(`verification sandbox unavailable, listings stay unverified: ${problem}`);
+    }
+    this.#sandboxProblem = problem;
+    return problem === undefined;
   }
 
-  async #probeSandbox(): Promise<boolean> {
-    const unavailable = (reason: string): false => {
-      this.#log(`verification sandbox unavailable, listings stay unverified: ${reason}`);
-      return false;
-    };
+  /** Answers why the sandbox cannot be used, or undefined when it works. */
+  async #probeSandbox(): Promise<string | undefined> {
     try {
       await access(this.#sandboxExec, constants.X_OK);
     } catch {
-      return unavailable(`${this.#sandboxExec} is missing or not executable`);
+      return `${this.#sandboxExec} is missing or not executable`;
     }
     if (this.#sandboxSweep === undefined) {
-      return unavailable("the sandbox sweep helper is not installed");
+      return "the sandbox sweep helper is not installed";
     }
     try {
       await access(this.#sandboxSweep, constants.X_OK);
     } catch {
-      return unavailable(`${this.#sandboxSweep} is missing or not executable`);
+      return `${this.#sandboxSweep} is missing or not executable`;
     }
     const workspace = await createWorkspace();
     try {
@@ -344,19 +354,17 @@ export class Verifier {
       });
       if (result.termination.kind !== "exited" || result.termination.code !== 0) {
         const scrubber = new PathScrubber(temporaryDirectory, this.#home);
-        return unavailable(
+        return (
           firstLine(scrubber.scrub(result.stderr)) ||
-            `a program that starts a process ${describeTermination(result)}`,
+          `a program that starts a process ${describeTermination(result)}`
         );
       }
       if (result.sweptProcesses === 0) {
-        return unavailable("the sandbox sweep found no process left in the sandbox");
+        return "the sandbox sweep found no process left in the sandbox";
       }
-      return true;
+      return undefined;
     } catch (error) {
-      return unavailable(
-        `${this.#sandboxExec} could not run (${error instanceof Error ? error.message : String(error)})`,
-      );
+      return `${this.#sandboxExec} could not run (${error instanceof Error ? error.message : String(error)})`;
     } finally {
       if (!(await this.#removeWorkspace(workspace.root)))
         this.#keptWorkspaces.set(workspace.root, undefined);

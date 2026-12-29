@@ -236,6 +236,33 @@ describe("an unavailable sandbox", () => {
     },
   );
 
+  sandboxTest("verifies again once the sandbox works after a failed probe", async () => {
+    // Fails like a shell that may not start another process until the file `busy` is gone.
+    const busy = join(dir, "busy");
+    const recovering = join(dir, "recovering-sandbox-exec");
+    await writeFile(busy, "");
+    await writeFile(
+      recovering,
+      `#!/bin/sh\nif [ -e "${busy}" ]; then echo "/bin/sh: fork: Resource temporarily unavailable" >&2; exit 1; fi\nexec /usr/bin/sandbox-exec "$@"\n`,
+    );
+    await chmod(recovering, 0o755);
+    const messages: string[] = [];
+    const recovered = new Verifier({
+      log: (message) => messages.push(message),
+      sandboxSweep,
+      sandboxExec: recovering,
+    });
+    const verify = async () =>
+      (await recovered.verify({ language: "js", code: "1;\n", runnable: false })).verification;
+    expect(await verify()).toEqual({ state: "unverified", reason: "noToolchain" });
+    expect(await verify()).toEqual({ state: "unverified", reason: "noToolchain" });
+    expect(messages).toEqual([
+      "verification sandbox unavailable, listings stay unverified: /bin/sh: fork: Resource temporarily unavailable",
+    ]);
+    await rm(busy);
+    expect(await verify()).toMatchObject({ state: "verified", level: "syntax" });
+  });
+
   sandboxTest(
     "answers noToolchain and logs why when sandbox-exec refuses a step's profile",
     async () => {

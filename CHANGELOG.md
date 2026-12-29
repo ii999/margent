@@ -77,6 +77,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- On a Mac, code listings are verified again after the computer was briefly too busy to start the sandbox. Until now they stayed unverified until Margent restarted.
 - One book with damaged or missing files no longer keeps the whole library from opening. The library names the affected book, keeps the others available, and lets you try again or remove it.
 - A power failure soon after an import can no longer leave a book in the library with empty files.
 - Models of an OpenAI-compatible endpoint have room to think before they answer, so their explanations are no longer cut off. A model you add starts with a maximum output of 16,384 tokens. If answers from an endpoint you added earlier still stop early, raise its maximum output.
