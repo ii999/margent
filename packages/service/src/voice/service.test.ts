@@ -1262,7 +1262,9 @@ it("ends the call when recording usage fails", async () => {
   await vi.waitFor(() => {
     expect(provider.clients.size).toBe(0);
   });
-  expect(logs).toContain("Could not record realtime voice usage");
+  expect(logs).toContainEqual(
+    expect.stringContaining("usage of a live voice session was not recorded"),
+  );
 });
 
 it("allows a repeated question when its final transcript follows the tool call", async () => {

@@ -31,6 +31,7 @@ import {
   type MobileHostStatus,
   type MobilePairCode,
 } from "@margent/protocol";
+import { describeError, DiagnosticError } from "./diagnostics.js";
 import { readTextIfExists, syncFolder, writeFileAtomic } from "./library/files.js";
 import { mobileAddresses } from "./mobile-addresses.js";
 import { mobileTunnel } from "./mobile-tunnel.js";
@@ -151,6 +152,8 @@ export class MobileHost {
   #failures = new PairingFailures();
   #queue: Promise<void> = Promise.resolve();
   #problem: string | undefined;
+  /** The problem last logged, which the watch of the endpoint finds again every two seconds. */
+  #logged: string | undefined;
   #pin: string | undefined;
   #identity: MobileIdentity | undefined;
   #storageAvailable = true;
@@ -162,6 +165,15 @@ export class MobileHost {
     readonly dispatch: Dispatch,
   ) {
     this.#file = join(options.dataFolder, "mobile-access.toml");
+  }
+
+  /** Shows a problem in the mobile settings and logs its cause once until it changes or ends. */
+  #fail(problem: string, error: unknown): void {
+    this.#problem = problem;
+    const entry = `mobile access: ${problem} ${describeError(error)}`;
+    if (this.#logged === entry) return;
+    this.#logged = entry;
+    this.dispatch.log(entry);
   }
 
   #serial<T>(action: () => T | Promise<T>): Promise<T> {
@@ -187,7 +199,7 @@ export class MobileHost {
     } catch (error) {
       this.#state = next;
       this.#stop();
-      this.#problem = "Cannot commit mobile access settings.";
+      this.#fail("Cannot commit mobile access settings.", error);
       throw error;
     }
     this.#state = next;
@@ -207,7 +219,8 @@ export class MobileHost {
           await realpath(this.options.libraryFolder),
           await realpath(this.options.dataFolder),
         );
-        if (!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep)) throw new Error();
+        if (!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep))
+          throw new DiagnosticError("The data folder lies inside the library folder.");
       }
       const text = await readTextIfExists(this.#file);
       if (text !== undefined) {
@@ -217,25 +230,25 @@ export class MobileHost {
           (saved.enabled && !saved.endpoint) ||
           (saved.endpoint && !validEndpoint(saved.endpoint))
         )
-          throw new Error();
+          throw new DiagnosticError("The settings file does not have the expected content.");
         this.#state = saved;
       }
-    } catch {
+    } catch (error) {
       this.#storageAvailable = false;
-      this.#problem = "Cannot read mobile access settings.";
+      this.#fail("Cannot read mobile access settings.", error);
       return;
     }
     if (this.options.identity) {
       try {
         this.#useIdentity(this.options.identity);
-      } catch {
-        this.#problem = "Invalid desktop TLS identity.";
+      } catch (error) {
+        this.#fail("Invalid desktop TLS identity.", error);
       }
     }
     if (this.#state.enabled) {
       // A locked keychain must not hold up the desktop listener's readiness.
-      void this.#serial(() => this.#bind()).catch(() => {
-        this.#problem = "Cannot start mobile access.";
+      void this.#serial(() => this.#bind()).catch((error: unknown) => {
+        this.#fail("Cannot start mobile access.", error);
       });
     }
   }
@@ -289,10 +302,10 @@ export class MobileHost {
     if (!this.#identity) {
       try {
         const identity = await this.options.requestIdentity?.();
-        if (!identity) throw new Error();
+        if (!identity) throw new DiagnosticError("The desktop application supplied none.");
         this.#useIdentity(identity);
-      } catch {
-        this.#problem = "Desktop TLS identity is unavailable.";
+      } catch (error) {
+        this.#fail("Desktop TLS identity is unavailable.", error);
         return;
       }
     }
@@ -315,8 +328,8 @@ export class MobileHost {
             : assigned.includes(selected.address)
               ? selected.address
               : undefined;
-      } catch {
-        this.#problem = "Cannot inspect network addresses.";
+      } catch (error) {
+        this.#fail("Cannot inspect network addresses.", error);
       }
       if (this.#closed) return;
       const current = this.#listener(false);
@@ -324,6 +337,7 @@ export class MobileHost {
       if (!address) this.#problem ??= "Selected address is unavailable.";
       else if (!this.#listener(false)) await this.#listen({ address, port: selected.port });
     }
+    if (this.#problem === undefined) this.#logged = undefined;
     // Watch the configured endpoint even while offline. A settings change retires this timer.
     const timer = setTimeout(() => {
       void this.#serial(async () => {
@@ -364,8 +378,8 @@ export class MobileHost {
         }
         this.#admissions.set(req, active);
         const address = tunnel?.peers.get(req.socket)?.address ?? req.socket.remoteAddress ?? "";
-        void this.#handle(req, res, origin, active, address).catch(() => {
-          this.dispatch.log("mobile request failed");
+        void this.#handle(req, res, origin, active, address).catch((error: unknown) => {
+          this.dispatch.log(`mobile request failed: ${describeError(error)}`);
           if (!res.headersSent) mobileReply(res, 500, { error: "internal" });
           else res.destroy();
         });
@@ -402,18 +416,20 @@ export class MobileHost {
         const name = "Margent-" + nonce + "-" + hash(nonce + this.#pin).slice(0, 16);
         this.options.publish?.({ address: selected.address, port: selected.port, name });
       }
-      server.on("error", () => {
+      server.on("error", (error) => {
         if (this.#listeners.has(active)) {
           this.#disconnect(active);
-          this.#problem = "Mobile listener failed.";
+          this.#fail("Mobile listener failed.", error);
         }
       });
     } catch (error) {
       server?.close();
-      this.#problem =
+      this.#fail(
         (error as NodeJS.ErrnoException).code === "EADDRINUSE"
           ? "Selected port is already in use."
-          : "Cannot open the selected network endpoint.";
+          : "Cannot open the selected network endpoint.",
+        error,
+      );
     }
   }
   device(req: IncomingMessage) {
@@ -536,7 +552,10 @@ export class MobileHost {
       let problem = this.#problem;
       try {
         addresses = await this.#addresses();
-      } catch {
+      } catch (error) {
+        this.dispatch.log(
+          `mobile access: the network addresses could not be listed: ${describeError(error)}`,
+        );
         problem ??= "Cannot inspect network addresses.";
       }
       const localEndpoint = this.#listener(false)?.[1].endpoint;

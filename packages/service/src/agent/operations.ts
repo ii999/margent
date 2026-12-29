@@ -889,7 +889,10 @@ export class Operations {
       if (!effectiveUntrusted) {
         try {
           effectiveUntrusted = await this.#hasUntrustedOrigin(operation.profileOriginSourceIds);
-        } catch {
+        } catch (error) {
+          this.#options.log(
+            `the trust of a profile's origin could not be read, so it counts as untrusted: ${describeError(error)}`,
+          );
           effectiveUntrusted = true;
         }
       }
