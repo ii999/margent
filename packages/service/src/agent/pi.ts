@@ -1097,6 +1097,10 @@ async function complete(
  * pi's provider for an endpoint. An endpoint's prices are unknown, so its calls cost nothing in
  * the usage records. The request uses the parts of the Chat Completions API that servers which
  * imitate it accept most widely: the `system` role, `max_tokens`, and no `store` field.
+ *
+ * Every model counts as a reasoning model, whose reasoning uses up `max_tokens` before the answer
+ * starts, so each call asks for room for both. A model that does not reason leaves that room
+ * unused. No parameter about reasoning is sent, because some servers refuse a request that has one.
  */
 function endpointProvider(endpoint: Endpoint): Parameters<ModelRuntime["registerProvider"]>[1] {
   return {
@@ -1109,11 +1113,17 @@ function endpointProvider(endpoint: Endpoint): Parameters<ModelRuntime["register
       name: model.id,
       api: "openai-completions",
       input: ["text"],
-      reasoning: false,
+      reasoning: true,
       contextWindow: model.contextWindow,
       maxTokens: model.maxTokens,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      compat: { supportsStore: false, supportsDeveloperRole: false, maxTokensField: "max_tokens" },
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        thinkingFormat: "openai",
+        maxTokensField: "max_tokens",
+      },
     })),
   };
 }

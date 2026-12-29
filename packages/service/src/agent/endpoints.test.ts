@@ -164,10 +164,38 @@ describe("OpenAI-compatible endpoints", () => {
     const [request] = received;
     expect(request?.url).toBe("/v1/chat/completions");
     expect(request?.headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(request?.body).toMatchObject({ model: "qwen-reader", max_tokens: 500, stream: true });
+    expect(request?.body).toMatchObject({ model: "qwen-reader", stream: true });
     expect(request?.body).not.toHaveProperty("store");
     expect(request?.body).not.toHaveProperty("max_completion_tokens");
     expect((request?.body["messages"] as { role: string }[])[0]?.role).toBe("system");
+  });
+
+  it("leave a reasoning model room to reason before a short answer", async () => {
+    const credentials = new Credentials(OFFERED_PROVIDERS);
+    const runtime = await PiRuntime.create({ credentials });
+    credentials.replace({
+      keys: { [ID]: KEY },
+      agreed: [ID],
+      endpoints: [
+        {
+          ...endpoint(),
+          models: [
+            { id: "roomy", contextWindow: 128_000, maxTokens: 32_000 },
+            { id: "small", contextWindow: 32_000, maxTokens: 2000 },
+          ],
+        },
+      ],
+      refused: [],
+    });
+    await call(runtime, "roomy");
+    await call(runtime, "small");
+    const [roomy, small] = received.map((request) => request.body);
+    // The answer alone may take 500 tokens.
+    expect(roomy?.["max_tokens"]).toBeGreaterThan(8000);
+    // A model's own output limit still holds.
+    expect(small?.["max_tokens"]).toBe(2000);
+    // Servers that do not know the parameter may refuse the request.
+    expect(roomy).not.toHaveProperty("reasoning_effort");
   });
 
   it("follow a changed address and stop being callable once removed", async () => {
