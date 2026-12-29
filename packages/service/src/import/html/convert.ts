@@ -48,7 +48,8 @@ export type LinkResolution =
 
 /** The local asset that an image source was stored as, or why it could not be stored. */
 export type ImageOutcome =
-  { readonly ok: true; readonly asset: string } | { readonly ok: false; readonly reason: string };
+  | { readonly ok: true; readonly asset: string }
+  | { readonly ok: false; readonly reason: string; readonly localNetwork?: true };
 
 /** One chapter of a source as an HTML tree, with the input-specific resolution of references. */
 export interface HtmlDocument {
@@ -1507,12 +1508,16 @@ class DocumentConverter {
       return altText;
     }
     if (!outcome.ok) {
-      this.warn({
-        kind: "imageUnavailable",
-        document: this.document.key,
-        src,
-        reason: outcome.reason,
-      });
+      this.warn(
+        outcome.localNetwork === true
+          ? { kind: "imageOnLocalNetwork", document: this.document.key, src }
+          : {
+              kind: "imageUnavailable",
+              document: this.document.key,
+              src,
+              reason: outcome.reason,
+            },
+      );
       return altText;
     }
     const figure: Breakout = {

@@ -240,3 +240,28 @@ test("a removal answered for a chapter of an earlier load attempt still counts",
   await expect(page.getByText("“A fixed chapter” was removed from the library.")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#/");
 });
+
+test("the library names a document whose files are damaged, keeps the others, and removes it on request", async ({
+  page,
+  context,
+}) => {
+  const peer = await library(context, [], {
+    unreadable: [{ id: "damaged001", title: "field-notes.epub" }, { id: "damaged002" }],
+  });
+  await page.goto("/#/");
+  await expect(page.getByRole("listitem").filter({ hasText: "A fixed chapter" })).toBeVisible();
+  const notice = page.getByRole("region", { name: "2 documents can't be opened" });
+  await expect(notice).toContainText("Your other documents are not affected.");
+  await expect(notice.getByRole("listitem")).toContainText([
+    "field-notes.epub",
+    "Unknown document",
+  ]);
+
+  await notice.getByRole("button", { name: "Remove “field-notes.epub”…" }).click();
+  await page
+    .getByRole("dialog", { name: "Remove “field-notes.epub”?" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(page.getByRole("region", { name: "1 document can't be opened" })).toBeVisible();
+  expect(peer.removeRequests).toEqual(["damaged001"]);
+});

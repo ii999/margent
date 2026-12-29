@@ -3,6 +3,7 @@ import {
   type ImportInput,
   type ImportResponse,
   type SourceSummary,
+  type UnreadableDocument,
 } from "@margent/protocol";
 import {
   BookOpenIcon,
@@ -73,7 +74,7 @@ import {
   originLabel,
 } from "./describe.js";
 import { AddressDialog, PathDialog } from "./ImportDialogs.js";
-import { LibraryIntroduction, ReleaseNotice } from "./LibraryNotices.js";
+import { LibraryIntroduction, ReleaseNotice, UnreadableDocuments } from "./LibraryNotices.js";
 import "./shelf.css";
 import { SettingsDialog } from "./SettingsDialog.js";
 
@@ -91,6 +92,12 @@ interface CardFeedback {
   readonly kind: "status" | "error";
   readonly text: string;
 }
+
+/** What the removal of a document needs to know of it, also of one that cannot be read. */
+type RemovableDocument = Pick<SourceSummary, "id" | "title">;
+
+/** The Windows shelf's notice of unreadable documents, apart from the imports' positive IDs. */
+const UNREADABLE_NOTICE = -1;
 
 let nextOutcomeId = 1;
 
@@ -156,12 +163,13 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const t = useT();
   const { setNotice } = app;
   const [sources, setSources] = useState<SourceSummary[] | undefined>(undefined);
+  const [unreadable, setUnreadable] = useState<readonly UnreadableDocument[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [settingsSection, setSettingsSection] = useState<ComputerSettingsSection>();
   const [dialog, setDialog] = useState<"address" | "file" | "folder" | "settings" | undefined>();
   const [displayOpen, setDisplayOpen] = useState(false);
-  const [removing, setRemoving] = useState<SourceSummary | undefined>();
+  const [removing, setRemoving] = useState<RemovableDocument | undefined>();
   const [detailsId, setDetailsId] = useState<string>();
   const [feedback, setFeedback] = useState<CardFeedback | undefined>();
   const [filter, setFilter] = useState(() => place.current.filter);
@@ -182,6 +190,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
       (response) => {
         if (request !== libraryRequest.current) return;
         setSources(response?.sources ?? []);
+        setUnreadable(response?.unreadable ?? []);
         setRefreshing(false);
         setLoadFailed(false);
       },
@@ -192,6 +201,11 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
         }
       },
     );
+  }, []);
+
+  const forget = useCallback((id: string) => {
+    setSources((current) => current?.filter((entry) => entry.id !== id));
+    setUnreadable((current) => current.filter((entry) => entry.id !== id));
   }, []);
 
   const refresh = useCallback(() => {
@@ -312,7 +326,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   }, [app.connection, chooseAndImport, refresh, runImport, setNotice, sources]);
 
   const requestRemove = useCallback(
-    async (source: SourceSummary) => {
+    async (source: RemovableDocument) => {
       const titleChars = Array.from(source.title);
       const displayTitle =
         titleChars.length > 120 ? `${titleChars.slice(0, 119).join("")}…` : source.title;
@@ -329,16 +343,16 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
       if (!nativeChoice) return;
       try {
         await call("removeSource", { sourceId: source.id }, null);
-        setSources((current) => current?.filter((entry) => entry.id !== source.id));
+        forget(source.id);
       } catch (error) {
         if (isSourceRemoved(error) || (error instanceof ServiceError && error.status === 404)) {
-          setSources((current) => current?.filter((entry) => entry.id !== source.id));
+          forget(source.id);
         } else {
           app.setNotice(t("library.removeFailed"));
         }
       }
     },
-    [app, t],
+    [app, forget, t],
   );
 
   const visibleSources = useMemo(() => {
@@ -421,15 +435,28 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
       })),
       message: loadFailed
         ? t("library.loadFailed")
-        : sources?.length === 0
+        : sources?.length === 0 && unreadable.length === 0
           ? t("library.empty.title")
           : visibleSources?.length === 0
             ? t("library.noMatches")
             : "",
       canRetry: loadFailed,
-      emptyLibrary: !loadFailed && sources?.length === 0,
+      emptyLibrary: !loadFailed && sources?.length === 0 && unreadable.length === 0,
       notices: [
         ...(app.notice === undefined ? [] : [{ id: 0, text: app.notice, canDismiss: true }]),
+        ...(unreadable.length === 0
+          ? []
+          : [
+              {
+                id: UNREADABLE_NOTICE,
+                text: [
+                  t.plural("library.unreadable", unreadable.length),
+                  t("library.unreadable.advice"),
+                  ...unreadable.map(({ title }) => title ?? t("library.unreadable.untitled")),
+                ].join("\n"),
+                canDismiss: false,
+              },
+            ]),
         ...outcomes.map((outcome) => {
           const { text, warnings } = describeOutcome(t, outcome);
           return {
@@ -452,6 +479,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
     visibleSources,
     loadFailed,
     sources?.length,
+    unreadable,
     outcomes,
     app.notice,
     app.agent.status?.model,
@@ -474,6 +502,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
   const hasTopBanner =
     (!app.connection.mobileHost && app.connectionState !== "connected") ||
     app.notice !== undefined ||
+    unreadable.length > 0 ||
     outcomes.length > 0;
 
   return (
@@ -775,6 +804,16 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
               </div>
             </GlassPill>
           )}
+          {unreadable.length > 0 && !loadFailed && (
+            <UnreadableDocuments
+              documents={unreadable}
+              offline={app.offline}
+              onRetry={refresh}
+              onRemove={(entry) => {
+                void requestRemove(entry);
+              }}
+            />
+          )}
           {outcomes.length > 0 && (
             <ImportOutcomes
               outcomes={outcomes}
@@ -812,7 +851,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
         {!windows && loaded && !loadFailed && !app.offline && (
           <LibraryIntroduction
             app={app}
-            empty={sources.length === 0}
+            empty={sources.length === 0 && unreadable.length === 0}
             onImport={(kind) => {
               if (kind === "address") setDialog("address");
               else void chooseAndImport(kind);
@@ -964,7 +1003,7 @@ export function LibraryScreen({ app, place }: { app: AppContext; place: RefObjec
           }}
           onRemoved={() => {
             setRemoving(undefined);
-            setSources((current) => current?.filter((source) => source.id !== removing.id));
+            forget(removing.id);
           }}
         />
       )}
@@ -1206,7 +1245,7 @@ function RemoveSourceDialog({
   onClose,
   onRemoved,
 }: {
-  source: SourceSummary;
+  source: RemovableDocument;
   onClose: () => void;
   onRemoved: () => void;
 }) {

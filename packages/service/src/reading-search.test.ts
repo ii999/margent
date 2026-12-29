@@ -38,6 +38,23 @@ async function importPath(path: string) {
   return { sourceId: imported.source.id, versionId: imported.source.versionId };
 }
 
+it("passes over a source whose files are damaged when it searches the whole library", async () => {
+  const file = join(folder, "note.md");
+  await writeFile(file, "# Note\n\nA rare lemming.");
+  const intact = await importPath(file);
+  const undescribed = await importPath(file);
+  const unreadable = await importPath(file);
+  const version = (scope: typeof intact) =>
+    join(installation.settings.library, "sources", scope.sourceId, "versions", scope.versionId);
+  await writeFile(join(version(undescribed), "version.toml"), "");
+  await writeFile(join(version(unreadable), "document.json"), "");
+  // A library opened afresh has not kept the block trees that the imports read.
+  const storage = new FileStorage(installation.settings.library, installation.writerId);
+  const reopened = new Library({ storage, installation, clock: new HybridClock() });
+  const found = await new ReadingSearch(reopened, installation).find({ query: "lemming" });
+  expect(found?.results.map(({ sourceId }) => sourceId)).toEqual([intact.sourceId]);
+});
+
 it("locates every literal occurrence and searchable annotation at its passage across pages", async () => {
   const files = join(folder, "book");
   await mkdir(files);

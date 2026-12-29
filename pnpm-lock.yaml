@@ -290,6 +290,9 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+      undici:
+        specifier: 8.12.4
+        version: 8.12.4
       ws:
         specifier: 8.22.2
         version: 8.22.2

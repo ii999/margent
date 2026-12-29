@@ -22,6 +22,7 @@ import { Installation } from "../library/installation.js";
 import { fetchedAssets, Library } from "../library/library.js";
 import { createParts, createScriptedAgent, type ScriptedAgent } from "../testing/agent.js";
 import { startTransport, type Transport } from "../transport.js";
+import { GateInputs } from "./inputs.js";
 import { scanParts } from "./scan.js";
 
 const NOTE = "Ask Dr. Whitfield about the margin of error in the Lisbon survey before Friday.";
@@ -392,6 +393,15 @@ describe("the gate on agent output from an untrusted source", () => {
     );
     expect(after?.pinned).toBe(true);
     expect(json(after)).toContain('"blocked"');
+  });
+
+  it("allows nothing while a source in the context cannot be read", async () => {
+    const inputs = new GateInputs(library);
+    const version = join(installation.settings.library, "sources", sourceId, "versions", versionId);
+    await writeFile(join(version, "version.toml"), "");
+    await expect(inputs.inputs(new Set([sourceId]))).rejects.toThrow("version.toml");
+    // Another conversation, which has nothing from that source, is not affected.
+    await expect(inputs.inputs(new Set())).resolves.toBeDefined();
   });
 
   it("denies an action whose review fails", async () => {

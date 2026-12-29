@@ -76,11 +76,13 @@ import type {
   PatchRecord,
   RemovalsRead,
   ScanRecord,
+  SourceListing,
   SourceRecord,
   StampedConversationRecord,
   StoredFile,
   StoredSource,
   StoredVersion,
+  UnreadableSource,
   NewVersion,
   ServiceMeasurement,
   UsageRecord,
@@ -124,7 +126,7 @@ export interface LibraryOptions {
   readonly storage: LibraryStorage;
   readonly installation: Installation;
   readonly clock: HybridClock;
-  /** The network client for web pages and remote images. Defaults to the global `fetch`. */
+  /** Replaces the network client for web pages and remote images that an import chooses. */
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => number;
   /** Receives diagnostic lines, such as a history record that could not be written. */
@@ -154,6 +156,8 @@ export class Library {
   readonly #fetch: typeof globalThis.fetch | undefined;
   readonly #now: () => number;
   readonly #log: (message: string) => void;
+  /** Why each source that the last listing could not read is unreadable, as it was logged. */
+  #unreadableReasons: ReadonlyMap<string, string> = new Map();
   /** The writes of measurements in progress. */
   readonly #measuring = new Set<Promise<void>>();
   /**
@@ -280,7 +284,13 @@ export class Library {
    * loses the source's records. Returns false when the library has no such source.
    */
   async removeSource(sourceId: string): Promise<boolean> {
-    if ((await this.#readSource(sourceId)) === undefined) return false;
+    if (await this.#isRemoved(sourceId)) return false;
+    try {
+      if ((await this.#storage.readSource(sourceId)) === undefined) return false;
+    } catch (error) {
+      // A source whose files are damaged can still be removed.
+      this.#log(`source ${sourceId} cannot be read and is being removed: ${describeError(error)}`);
+    }
     await this.#storage.appendRemoval({ kind: "sourceRemoved", sourceId, ...this.#stamp() });
     await this.#sourceRemoved(sourceId);
     await this.#eraseRemoved(sourceId);
@@ -958,13 +968,65 @@ export class Library {
     return records.filter((record) => !record.voice || latest.get(record.voice.id) === record);
   }
 
+  /** The sources that can be read, the latest import first. */
   async list(): Promise<SourceSummary[]> {
+    return (await this.listing()).sources;
+  }
+
+  /**
+   * The sources of the library, the latest import first, and the sources on disk that cannot be
+   * read, which are left out of `sources`.
+   */
+  async listing(): Promise<{
+    readonly sources: SourceSummary[];
+    readonly unreadable: { readonly id: string; readonly title?: string }[];
+  }> {
+    const listed = await this.#listSources();
+    const unreadable = [...listed.unreadable];
+    const summaries = await Promise.all(
+      listed.sources.map(async (source) => {
+        try {
+          return await this.#summarize(source);
+        } catch (error) {
+          unreadable.push({ id: source.id, title: latestVersion(source).metadata.title, error });
+          return undefined;
+        }
+      }),
+    );
+    this.#reportUnreadable(unreadable);
+    return {
+      sources: summaries
+        .filter((summary) => summary !== undefined)
+        .filter(({ id }) => !this.#gone(id))
+        .sort((a, b) => b.importedAt - a.importedAt),
+      unreadable: unreadable
+        .filter(({ id }) => !this.#gone(id))
+        .map(({ id, title }) => ({ id, ...(title === undefined ? {} : { title }) })),
+    };
+  }
+
+  /** The stored sources without the removed ones. */
+  async #listSources(): Promise<SourceListing> {
     await this.#observeRemovals();
-    const sources = await this.#storage.listSources();
-    const summaries = await Promise.all(sources.map((source) => this.#summarize(source)));
-    return summaries
-      .filter(({ id }) => !this.#gone(id))
-      .sort((a, b) => b.importedAt - a.importedAt);
+    const listing = await this.#storage.listSources();
+    return {
+      sources: listing.sources.filter(({ id }) => !this.#gone(id)),
+      unreadable: listing.unreadable.filter(({ id }) => !this.#gone(id)),
+    };
+  }
+
+  /** Logs why sources cannot be read, once until the reason changes or the source can be read. */
+  #reportUnreadable(unreadable: readonly UnreadableSource[]): void {
+    const reasons = new Map<string, string>();
+    for (const { id, error } of unreadable) {
+      // A source removed during the read has lost its files on purpose.
+      if (this.#gone(id)) continue;
+      const reason = describeError(error);
+      reasons.set(id, reason);
+      if (this.#unreadableReasons.get(id) !== reason)
+        this.#log(`source ${id} cannot be read and is left out of the library: ${reason}`);
+    }
+    this.#unreadableReasons = reasons;
   }
 
   async import(input: ImportInput): Promise<ImportResponse> {
@@ -1154,6 +1216,7 @@ export class Library {
     if (binding !== undefined && "error" in binding)
       return { outcome: "failed", error: binding.error };
     const folder = binding?.folder;
+    const { trust } = await this.#trustOf(await this.#observeRecords(sourceId), latest);
     const load = (fetch: typeof globalThis.fetch | undefined) =>
       importSource(
         origin.kind === "path"
@@ -1163,6 +1226,7 @@ export class Library {
           versionId,
           importedAt: Math.max(this.#now(), latest.metadata.importedAt + 1),
           ownWriting: this.#installation.settings.ownWriting,
+          trusted: trust === "ownWriting",
           ...(fetch === undefined ? {} : { fetch }),
           // A Markdown set's text keeps coming from the folder it was bound to.
           ...(folder === undefined ? {} : { folder }),
@@ -1455,12 +1519,12 @@ export class Library {
     });
   }
 
-  /** The IDs of the sources in the library, with the ID of each one's latest version. */
+  /** The IDs of the sources that can be read, with the ID of each one's latest version. */
   async versions(): Promise<{ sourceId: string; versionId: string }[]> {
-    await this.#observeRemovals();
-    return (await this.#storage.listSources())
-      .filter(({ id }) => !this.#gone(id))
-      .map((source) => ({ sourceId: source.id, versionId: latestVersion(source).id }));
+    return (await this.#listSources()).sources.map((source) => ({
+      sourceId: source.id,
+      versionId: latestVersion(source).id,
+    }));
   }
 
   /**
@@ -1469,10 +1533,21 @@ export class Library {
    * loaded only when the searcher needs to index this immutable version.
    */
   async *searchableVersions(sourceId?: string, versionId?: string) {
-    await this.#observeRemovals();
+    // A search of the whole library passes over a source that cannot be read; a search of that
+    // source alone fails.
+    const passOver = <T>(id: string, read: () => Promise<T>): Promise<T | undefined> =>
+      sourceId !== undefined
+        ? read()
+        : read().catch((error: unknown) => {
+            this.#log(
+              `source ${id} cannot be read and is left out of a search: ${describeError(error)}`,
+            );
+            return undefined;
+          });
+    if (sourceId !== undefined) await this.#observeRemovals();
     const sources =
       sourceId === undefined
-        ? await this.#storage.listSources()
+        ? (await this.#listSources()).sources
         : [await this.#storage.readSource(sourceId)];
     for (const source of sources
       .filter((value) => value !== undefined)
@@ -1484,23 +1559,27 @@ export class Library {
           : source.versions.find((entry) => entry.id === versionId);
       if (version === undefined) continue;
       const readRecords = () => this.#observeRecords(source.id, { maintain: false });
-      let records = await readRecords();
-      if (
-        version.metadata.previous !== undefined &&
-        !records.some((record) => record.kind === "versionMoved" && record.versionId === version.id)
-      ) {
+      const records = await passOver(source.id, async () => {
+        const read = await readRecords();
+        if (
+          version.metadata.previous === undefined ||
+          read.some((record) => record.kind === "versionMoved" && record.versionId === version.id)
+        )
+          return read;
         // A source version can arrive before its patch records after an interrupted update.
         await this.settleVersion(source.id, version.id);
-        records = await readRecords();
-      }
-      if (this.#gone(source.id)) continue;
+        return readRecords();
+      });
+      if (records === undefined || this.#gone(source.id)) continue;
       yield {
         sourceId: source.id,
         versionId: version.id,
         title: version.metadata.title,
         layer: layerOf(records, version.id, this.#deletedConversations.get(source.id)),
         document: () =>
-          this.#liveRead(source.id, () => this.#version(source.id, version.id), undefined),
+          passOver(source.id, () =>
+            this.#liveRead(source.id, () => this.#version(source.id, version.id), undefined),
+          ),
       };
     }
   }

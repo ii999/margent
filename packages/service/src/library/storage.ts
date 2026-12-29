@@ -71,6 +71,19 @@ export interface StoredSource {
   readonly versions: readonly StoredVersion[];
 }
 
+/** A source on disk that cannot be read, such as one whose files are damaged or still arriving. */
+export interface UnreadableSource {
+  readonly id: string;
+  /** The title of its latest readable version, or the name of the file it was imported from. */
+  readonly title?: string;
+  readonly error: unknown;
+}
+
+export interface SourceListing {
+  readonly sources: readonly StoredSource[];
+  readonly unreadable: readonly UnreadableSource[];
+}
+
 /**
  * A change to a source, stored in the log of the writer that made it. The state of a source is
  * latest trust record and the latest state of each patch in `compareStamped` order. The records of
@@ -324,9 +337,17 @@ export interface LibraryStorage {
   ): Promise<void>;
   /** Creates the library's descriptive file if it is missing and checks its format otherwise. */
   initialize(): Promise<void>;
-  /** The sources of the library, without the removed ones. */
-  listSources(): Promise<StoredSource[]>;
-  /** A source, or undefined when it is missing or a removal record read so far names it. */
+  /**
+   * The sources of the library, without the removed ones. A source that cannot be read is listed
+   * as unreadable and does not keep the others from being read.
+   */
+  listSources(): Promise<SourceListing>;
+  /**
+   * A source, or undefined when it is missing or a removal record read so far names it.
+   *
+   * @throws when the description of any of its versions cannot be read, so that an earlier
+   *   version never stands in for a damaged later one
+   */
   readSource(sourceId: string): Promise<StoredSource | undefined>;
   /**
    * Sets the one receiver of every read of the removal logs, including the reads that listing

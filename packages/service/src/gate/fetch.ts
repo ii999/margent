@@ -3,6 +3,7 @@
 
 import { AssetStore } from "../import/assets.js";
 import { fetchBytes, type FetchLimits } from "../import/network.js";
+import { publicFetch } from "../import/public-fetch.js";
 import type { Documents } from "../documents.js";
 import { canonicalAddress } from "./material.js";
 
@@ -24,7 +25,7 @@ export class ImageFetcher {
     readonly fetch?: typeof globalThis.fetch;
   }) {
     this.#documents = options.documents;
-    this.#fetch = options.fetch ?? globalThis.fetch;
+    this.#fetch = options.fetch ?? publicFetch;
   }
 
   /**

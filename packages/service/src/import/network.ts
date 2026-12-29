@@ -1,6 +1,8 @@
 /** Bounded HTTP requests for web pages and remote images. */
 
 import type { Result } from "@margent/document";
+import type { LoadedImage } from "./assets.js";
+import { LocalNetworkError } from "./public-fetch.js";
 
 export interface Fetched {
   readonly bytes: Uint8Array;
@@ -17,6 +19,7 @@ export interface FetchLimits {
 
 export type FetchFailure =
   | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "localNetwork"; readonly reason: string }
   | { readonly kind: "tooLarge"; readonly limitBytes: number };
 
 /** Identifies the product to servers in the form browsers use, which some servers require. */
@@ -51,6 +54,8 @@ export async function fetchBytes(
       signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
     });
   } catch (error) {
+    if (error instanceof Error && error.cause instanceof LocalNetworkError)
+      return { ok: false, error: { kind: "localNetwork", reason: error.cause.message } };
     return { ok: false, error: { kind: "failed", reason: describeError(error) } };
   }
   if (!response.ok) {
@@ -118,7 +123,7 @@ function describeError(error: unknown): string {
 export function remoteImage(
   fetchImpl: typeof globalThis.fetch,
   url: string,
-): () => Promise<Result<Uint8Array, string>> {
+): () => Promise<LoadedImage> {
   return async () => {
     const fetched = await fetchBytes(fetchImpl, url, IMAGE_LIMITS);
     if (fetched.ok) {
@@ -130,6 +135,7 @@ export function remoteImage(
         fetched.error.kind === "tooLarge"
           ? `larger than ${String(fetched.error.limitBytes)} bytes`
           : fetched.error.reason,
+      ...(fetched.error.kind === "localNetwork" ? { localNetwork: true } : {}),
     };
   };
 }

@@ -20,7 +20,13 @@ export interface ImportOptions {
    * at one of these paths, or inside one of these folders, is imported as trusted.
    */
   readonly ownWriting: readonly string[];
-  /** The network client for web pages and remote images. Defaults to the global `fetch`. */
+  /** Whether the reader marked the source itself, on an earlier import, as their own writing. */
+  readonly trusted?: boolean;
+  /**
+   * The network client for web pages and remote images. The default connects to the reader's
+   * computer and local network only for a page there that the reader opened and for the reader's
+   * own writing.
+   */
   readonly fetch?: typeof globalThis.fetch;
   /**
    * The resolved folder that a Markdown file set's text must come from, kept from the version

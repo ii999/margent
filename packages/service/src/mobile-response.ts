@@ -117,6 +117,7 @@ function warning(value: ImportWarning): ImportWarning {
   switch (value.kind) {
     case "imageUnavailable":
       return { kind: value.kind, document, src: fileName(value.src), reason: "Image unavailable." };
+    case "imageOnLocalNetwork":
     case "imageInTable":
       return { kind: value.kind, document, src: fileName(value.src) };
     case "unresolvedLink":
@@ -148,8 +149,20 @@ export function mobileResponse(name: RouteName, value: unknown): unknown {
       gate: { link: gate.link, image: gate.image },
     } satisfies MobileSettings;
   }
-  if (name === "library")
-    return { sources: (value as NonNullable<RouteResponse<"library">>).sources.map(source) };
+  if (name === "library") {
+    const { sources, unreadable } = value as NonNullable<RouteResponse<"library">>;
+    return {
+      sources: sources.map(source),
+      ...(unreadable === undefined
+        ? {}
+        : {
+            unreadable: unreadable.map(({ id, title }) => ({
+              id,
+              ...(title === undefined ? {} : { title }),
+            })),
+          }),
+    };
+  }
   if (name === "setSourceFiction")
     return { source: source((value as NonNullable<RouteResponse<"setSourceFiction">>).source) };
   if (name === "document" || name === "versionDocument") {

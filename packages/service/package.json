@@ -37,6 +37,7 @@
     "property-information": "7.2.0",
     "smol-toml": "1.9.1",
     "typebox": "1.4.7",
+    "undici": "8.12.4",
     "ws": "8.22.2",
     "xast-util-from-xml": "4.0.0",
     "xast-util-to-xml": "4.0.0",

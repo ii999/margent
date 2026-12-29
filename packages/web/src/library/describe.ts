@@ -82,6 +82,11 @@ export function describeWarning(t: Translator, warning: ImportWarning): string {
   switch (warning.kind) {
     case "imageUnavailable":
       return t("importWarning.imageUnavailable", { src: warning.src, document: warning.document });
+    case "imageOnLocalNetwork":
+      return t("importWarning.imageOnLocalNetwork", {
+        src: warning.src,
+        document: warning.document,
+      });
     case "imageInTable":
       return t("importWarning.imageInTable", { src: warning.src, document: warning.document });
     case "unresolvedLink":

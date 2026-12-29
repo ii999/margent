@@ -20,17 +20,7 @@
 // exception is the folder of a removed source, which every writer removes whole.
 
 import { createHash, randomBytes } from "node:crypto";
-import {
-  appendFile,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { SourceVersion } from "@margent/document";
 import {
@@ -54,7 +44,6 @@ import { parse, stringify, TomlDate, type TomlValue } from "smol-toml";
 import { Type, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import {
-  entryExists,
   isNotFound,
   parseFailure,
   readTextIfExists,
@@ -69,6 +58,7 @@ import type {
   MeasurementRecord,
   NewVersion,
   RemovalsRead,
+  SourceListing,
   SourceRecord,
   SourceRemoval,
   StampedConversationRecord,
@@ -78,6 +68,7 @@ import type {
   StoredFile,
   StoredPosition,
   StoredSource,
+  UnreadableSource,
   StoredVersion,
   UsageRecord,
   VersionMetadata,
@@ -97,6 +88,12 @@ import { DiagnosticError } from "../diagnostics.js";
 export const LIBRARY_FORMAT = 1;
 
 const RESTORING_PREFIX = ".restoring-";
+
+/** The name under which a web page's import keeps the page, which tells the reader nothing. */
+const WEB_PAGE_ORIGINAL = "page.html";
+
+/** How many files of a new version are written and synced at once. */
+const DURABLE_WRITES = 64;
 
 export class LibraryFormatError extends DiagnosticError {
   override readonly name = "LibraryFormatError";
@@ -439,19 +436,46 @@ export class FileStorage implements LibraryStorage {
     await this.#removeOwnPartialVersions();
   }
 
-  async listSources(): Promise<StoredSource[]> {
+  async listSources(): Promise<SourceListing> {
     await this.#loadRemovals();
     const sources: StoredSource[] = [];
+    const unreadable: UnreadableSource[] = [];
     for (const id of await listFolder(join(this.#root, "sources"))) {
       if (!ID_PATTERN.test(id) || this.#removed.has(id)) {
         continue;
       }
-      const source = await this.readSource(id);
-      if (source !== undefined) {
-        sources.push(source);
+      try {
+        const source = await this.readSource(id);
+        if (source !== undefined) {
+          sources.push(source);
+        }
+      } catch (error) {
+        const title = await this.#titleOfUnreadable(id);
+        unreadable.push({ id, ...(title === undefined ? {} : { title }), error });
       }
     }
-    return sources;
+    return { sources, unreadable };
+  }
+
+  /** What the reader may recognize an unreadable source by, from the files that can be read. */
+  async #titleOfUnreadable(sourceId: string): Promise<string | undefined> {
+    const folder = join(this.#sourceFolder(sourceId), "versions");
+    // The source is reported as unreadable with the error of its own read, so an error of this
+    // second look at its files only leaves out the title.
+    const versions = await listFolder(folder).catch(() => []);
+    let latest: VersionMetadata | undefined;
+    let original: string | undefined;
+    for (const id of versions) {
+      if (!ID_PATTERN.test(id)) continue;
+      const metadata = await readVersionMetadata(join(folder, id, "version.toml")).catch(
+        () => undefined,
+      );
+      if (metadata !== undefined && metadata.importedAt >= (latest?.importedAt ?? 0))
+        latest = metadata;
+      const [name, ...others] = await listFolder(join(folder, id, "original")).catch(() => []);
+      if (name !== undefined && name !== WEB_PAGE_ORIGINAL && others.length === 0) original = name;
+    }
+    return latest?.title ?? original;
   }
 
   async readSource(sourceId: string): Promise<StoredSource | undefined> {
@@ -544,25 +568,33 @@ export class FileStorage implements LibraryStorage {
 
   /**
    * Reads every writer's removal log again where it changed, notes the removed sources, finds the
-   * removed sources whose folder is on disk, and passes the read to the observer. A source whose
-   * folder cannot be looked up counts as on disk, so that the observer's erasure tries it, and so
-   * does one with a write running under its folder, which may create the folder again before the
-   * erasure that waits for it.
+   * removed sources whose folder is on disk, and passes the read to the observer. When the folders
+   * cannot be listed, every removed source counts as on disk, so that the observer's erasure tries
+   * it, and so does one with a write running under its folder, which may create the folder again
+   * before the erasure that waits for it.
+   *
+   * Nearly every read of the library runs this and removal records are never pruned, so one
+   * listing of the folders answers for all removed sources.
    */
   async #loadRemovals(): Promise<readonly SourceRemoval[]> {
     const { records, ownLogFailure } = await this.#readRemovalLogs();
     const lingering: string[] = [];
     const unprobed: { sourceId: string; error: unknown }[] = [];
-    for (const sourceId of this.#removed) {
-      if (this.#sourceWrites.has(sourceId)) {
-        lingering.push(sourceId);
-        continue;
-      }
+    if (this.#removed.size > 0) {
+      let present: ReadonlySet<string> | undefined;
+      let failure: unknown;
       try {
-        if (await entryExists(this.#sourceFolder(sourceId))) lingering.push(sourceId);
+        present = new Set(await listFolder(join(this.#root, "sources")));
       } catch (error) {
-        lingering.push(sourceId);
-        unprobed.push({ sourceId, error });
+        failure = error;
+      }
+      for (const sourceId of this.#removed) {
+        if (this.#sourceWrites.has(sourceId) || present?.has(sourceId) === true) {
+          lingering.push(sourceId);
+        } else if (present === undefined) {
+          lingering.push(sourceId);
+          unprobed.push({ sourceId, error: failure });
+        }
       }
     }
     await this.#removalObserver?.({ records, lingering, unprobed, ownLogFailure });
@@ -682,10 +714,14 @@ export class FileStorage implements LibraryStorage {
       await rm(partial, { recursive: true, force: true });
       try {
         await mkdir(partial, { recursive: true });
-        await writeFile(join(partial, "version.toml"), versionToml(version.metadata));
-        await writeFile(join(partial, "document.json"), JSON.stringify(version.document));
-        await writeFiles(join(partial, "assets"), version.assets);
-        await writeFiles(join(partial, "original"), version.originals);
+        // Everything reaches the disk before the rename. Without that, a power failure soon after
+        // an import could leave a version in place whose files are empty.
+        await writeFilesDurably(partial, [
+          { path: "version.toml", bytes: Buffer.from(versionToml(version.metadata)) },
+          { path: "document.json", bytes: Buffer.from(JSON.stringify(version.document)) },
+          ...version.assets.map(({ path, bytes }) => ({ path: `assets/${path}`, bytes })),
+          ...version.originals.map(({ path, bytes }) => ({ path: `original/${path}`, bytes })),
+        ]);
         await rename(partial, join(versions, versionId));
       } catch (error) {
         await rm(partial, { recursive: true, force: true });
@@ -1647,17 +1683,41 @@ async function listFolder(folder: string): Promise<string[]> {
   }
 }
 
-async function writeFiles(folder: string, files: readonly StoredFile[]): Promise<void> {
-  await mkdir(folder, { recursive: true });
-  for (const file of files) {
+/**
+ * Writes the files of a new version under `root` and waits until they and the folders that name
+ * them are durable on disk. The `assets` and `original` folders exist even when they are empty.
+ */
+async function writeFilesDurably(root: string, files: readonly StoredFile[]): Promise<void> {
+  const folders = new Set([root, join(root, "assets"), join(root, "original")]);
+  const targets = files.map((file) => {
     const segments = file.path.split("/");
     if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
       throw new LibraryFormatError(`A stored file has an invalid relative path: ${file.path}`);
     }
-    const target = join(folder, ...segments);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, file.bytes);
-  }
+    for (let depth = 1; depth < segments.length; depth += 1)
+      folders.add(join(root, ...segments.slice(0, depth)));
+    return { path: join(root, ...segments), bytes: file.bytes };
+  });
+  for (const folder of folders) await mkdir(folder, { recursive: true });
+  // An illustrated book has hundreds of images. Writing them side by side takes less than half the
+  // time of syncing one after another.
+  const waiting = targets.values();
+  const outcomes = await Promise.allSettled(
+    Array.from({ length: DURABLE_WRITES }, async () => {
+      for (const { path, bytes } of waiting) {
+        const handle = await open(path, "w");
+        try {
+          await handle.writeFile(bytes);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+      }
+    }),
+  );
+  // Every write has ended here, so none puts a file into a folder that the caller clears away.
+  for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
+  for (const folder of folders) await syncFolder(folder);
 }
 
 function versionToml(metadata: VersionMetadata): string {

@@ -133,6 +133,12 @@ export const ImportWarning = Type.Union([
     src: Type.String(),
     reason: Type.String(),
   }),
+  /** An image that was not fetched because its address leads to this computer or its network. */
+  Type.Object({
+    kind: Type.Literal("imageOnLocalNetwork"),
+    document: Type.String(),
+    src: Type.String(),
+  }),
   Type.Object({ kind: Type.Literal("imageInTable"), document: Type.String(), src: Type.String() }),
   Type.Object({
     kind: Type.Literal("unresolvedLink"),
@@ -194,7 +200,19 @@ export const ImportError = Type.Union([
 ]);
 export type ImportError = Static<typeof ImportError>;
 
-export const LibraryResponse = Type.Object({ sources: Type.Array(SourceSummary) });
+/** A document in the library whose files are damaged or still arriving from synchronization. */
+export const UnreadableDocument = Type.Object({
+  id: Id,
+  /** Its title or the name of the file it was imported from, when either can still be read. */
+  title: Type.Optional(Type.String()),
+});
+export type UnreadableDocument = Static<typeof UnreadableDocument>;
+
+export const LibraryResponse = Type.Object({
+  sources: Type.Array(SourceSummary),
+  /** The documents that cannot be read, which `sources` leaves out. Absent when there are none. */
+  unreadable: Type.Optional(Type.Array(UnreadableDocument)),
+});
 
 /** One version of a source. */
 export const VersionSummary = Type.Object({
