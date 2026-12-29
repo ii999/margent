@@ -20,18 +20,6 @@ internal sealed partial class CredentialsDialog
         new("google", "Google"),
     ];
 
-    private sealed record EndpointPreset(string Label, string Name, string BaseUrl, string ModelId, int Context, int MaxOut, string DefaultLocalKey = "");
-
-    private static readonly EndpointPreset[] Presets =
-    [
-        new("DeepSeek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
-        new("OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
-        new("SiliconFlow", "SiliconFlow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V4.1-Flash", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
-        // A quarter of the context leaves the rest for the text that the model reads.
-        new("Ollama", "Ollama (Local)", "http://127.0.0.1:11434/v1", "qwen2.5:14b", 32_768, 8_192, "ollama"),
-        new("LM Studio", "LM Studio (Local)", "http://127.0.0.1:1234/v1", "local-model", 32_768, 8_192, "lm-studio"),
-    ];
-
     private readonly XamlRoot _xamlRoot;
     private readonly Func<ElementTheme> _theme;
     private readonly Func<bool> _highContrast;
@@ -446,54 +434,6 @@ internal sealed partial class CredentialsDialog
 
         var modelsStack = new StackPanel { Spacing = 6 };
         var modelRows = new List<ModelRowInputs>();
-
-        // Quick preset buttons when creating a new endpoint
-        if (existing is null)
-        {
-            var presetSection = new StackPanel { Spacing = 6 };
-            presetSection.Children.Add(new TextBlock
-            {
-                Text = s.QuickPresetsLabel,
-                FontSize = 12,
-                Opacity = 0.72,
-            });
-            var presetGrid = new StackPanel { Spacing = 6 };
-            StackPanel? currentRow = null;
-            for (var index = 0; index < Presets.Length; index++)
-            {
-                if (index % 3 == 0)
-                {
-                    currentRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                    presetGrid.Children.Add(currentRow);
-                }
-                var preset = Presets[index];
-                var chip = new Button
-                {
-                    Content = preset.Label,
-                    Padding = new Thickness(10, 4, 10, 4),
-                    CornerRadius = new CornerRadius(6),
-                    FontSize = 12,
-                };
-                chip.Click += (_, _) =>
-                {
-                    nameBox.Text = preset.Name;
-                    urlBox.Text = preset.BaseUrl;
-                    if (modelRows.Count > 0)
-                    {
-                        modelRows[0].IdBox.Text = preset.ModelId;
-                        modelRows[0].ContextBox.Text = preset.Context.ToString(CultureInfo.InvariantCulture);
-                        modelRows[0].MaxOutBox.Text = preset.MaxOut.ToString(CultureInfo.InvariantCulture);
-                    }
-                    if (!string.IsNullOrEmpty(preset.DefaultLocalKey) && string.IsNullOrWhiteSpace(keyBox.Password))
-                    {
-                        keyBox.Password = preset.DefaultLocalKey;
-                    }
-                };
-                currentRow!.Children.Add(chip);
-            }
-            presetSection.Children.Add(presetGrid);
-            root.Children.Add(presetSection);
-        }
 
         root.Children.Add(nameBox);
         root.Children.Add(urlBox);

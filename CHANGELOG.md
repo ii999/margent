@@ -74,15 +74,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Removed
 
+- The Windows quick presets for custom endpoints. Endpoints you already added stay as they are, and you can add any service by its address. If you added DeepSeek with the model `deepseek-chat`, which DeepSeek has discontinued, change it to `deepseek-flash`.
 - Z.AI is no longer offered, because its API key access in the embedded pi uses endpoints meant for coding tools. A saved Z.AI key stays on your computer until you remove it in the model provider settings.
 
 ### Fixed
 
-- On Windows, the quick presets for DeepSeek and SiliconFlow fill in models that these services currently offer, and every preset leaves the model more room to think before it answers. If you added DeepSeek with the model `deepseek-chat`, change it to `deepseek-flash`.
 - On a Mac, code listings are verified again after the computer was briefly too busy to start the sandbox. Until now they stayed unverified until Margent restarted.
 - One book with damaged or missing files no longer keeps the whole library from opening. The library names the affected book, keeps the others available, and lets you try again or remove it.
 - A power failure soon after an import can no longer leave a book in the library with empty files.
-- Models of an OpenAI-compatible endpoint have room to think before they answer, so their explanations are no longer cut off. A model you add starts with a maximum output of 16,384 tokens, or 8,192 with the Windows presets for Ollama and LM Studio. If answers from an endpoint you added earlier still stop early, raise its maximum output.
+- Models of an OpenAI-compatible endpoint have room to think before they answer, so their explanations are no longer cut off. A model you add starts with a maximum output of 16,384 tokens. If answers from an endpoint you added earlier still stop early, raise its maximum output.
 - Images in imported documents and in agent answers can no longer make Margent send requests to your computer or local network. Your own writing, and pages of your network that you open by address, still show such images.
 - Opening the library and reading stay fast after you have removed many books.
 - When a scan for hidden instructions stops partway, the passages it had flagged stay marked. Starting the scan again continues from where it stopped.

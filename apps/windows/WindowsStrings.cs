@@ -252,7 +252,7 @@ internal sealed class WindowsStrings
     };
     public string CustomEndpointsHeader => IsChinese ? "OpenAI 兼容端点" : "OpenAI-compatible endpoints";
     public string NoCustomEndpoints => IsChinese
-        ? "尚未添加自定义端点。可接入 DeepSeek、OpenRouter、硅基流动，或本机运行的 Ollama / LM Studio。"
+        ? "尚未添加自定义端点。可接入 DeepSeek、OpenRouter，或本机运行的 Ollama / LM Studio。"
         : "No custom endpoints added yet. Connect DeepSeek, OpenRouter, or local Ollama / LM Studio.";
     public string HasApiKey => IsChinese ? "已添加 API 密钥" : "API key saved";
     public string RetiredProvider => IsChinese
@@ -283,7 +283,6 @@ internal sealed class WindowsStrings
 
     public string AddEndpointTitle => IsChinese ? "添加 OpenAI 兼容端点" : "Add OpenAI-Compatible Endpoint";
     public string EditEndpointTitle(string name) => IsChinese ? $"编辑端点：{name}" : $"Edit Endpoint: {name}";
-    public string QuickPresetsLabel => IsChinese ? "快速填入预设" : "Quick presets";
     public string EndpointNameHeader => IsChinese ? "显示名称" : "Display name";
     public string EndpointNamePlaceholder => IsChinese ? "例如：DeepSeek / Ollama 本地" : "e.g. DeepSeek or Local Ollama";
     public string EndpointBaseUrlHeader => IsChinese ? "接口基础地址 (Base URL)" : "Base URL";
