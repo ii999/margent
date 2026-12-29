@@ -1483,10 +1483,13 @@ export class Library {
       : undefined;
   }
 
-  /** The passages of a source version that its latest complete scan flagged. */
+  /**
+   * The passages of a source version that its latest scan flagged, also when that scan failed
+   * before the end of the document.
+   */
   async flagged(sourceId: string, versionId: string): Promise<FlaggedPassage[]> {
     const scan = latestScan(await this.#observeRecords(sourceId), versionId);
-    return scan?.outcome === "complete" ? scan.flagged.map((passage) => ({ ...passage })) : [];
+    return scan?.flagged.map((passage) => ({ ...passage })) ?? [];
   }
 
   /** Marks the scan of a source version as running or ended, for the scan status. */
@@ -2133,7 +2136,7 @@ export class Library {
       case "complete":
         return { state: "complete", flagged: scan.flagged.length };
       case "failed":
-        return { state: "failed" };
+        return { state: "failed", flagged: scan.flagged.length };
       case "skipped":
         return { state: "notScanned", reason: scan.reason ?? "notRun" };
     }

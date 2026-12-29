@@ -121,7 +121,7 @@ export function describeScanStatus(t: Translator, scan: ScanStatus): string | un
         ? t("scan.complete.clean")
         : t.plural("scan.complete.flagged", scan.flagged);
     case "failed":
-      return t("scan.failed");
+      return scan.flagged === 0 ? t("scan.failed") : t.plural("scan.failed.flagged", scan.flagged);
     case "notScanned":
       return t(`scan.notScanned.${scan.reason}`);
   }

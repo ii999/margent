@@ -9,6 +9,7 @@ import { blockText, indexLeafBlocks, type SourceVersion } from "@margent/documen
 import type { SharedMessage } from "@margent/protocol";
 import type { AgentSettings } from "../agent/agent.js";
 import { renderLeaf } from "../agent/context.js";
+import { describeError } from "../diagnostics.js";
 import { scannerMaxAnswerTokens, scannerReasoning } from "../agent/policy.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import type { Installation } from "../library/installation.js";
@@ -51,6 +52,14 @@ export class Scanner {
   readonly #controller = new AbortController();
   /** The last decision about each source version's scan, by `source/version`. */
   readonly #decisions = new Map<string, Promise<unknown>>();
+  /**
+   * How far a scan that failed got, by `source/version`, so that starting it again in this run of
+   * the service reads only the parts that remain. `limit` is the part size the count refers to.
+   */
+  readonly #progress = new Map<
+    string,
+    { readonly limit: number; readonly parts: number; readonly flagged: readonly FlaggedRecord[] }
+  >();
 
   constructor(options: ScannerOptions) {
     this.#options = options;
@@ -58,6 +67,8 @@ export class Scanner {
       for (const [key, controller] of this.#controllers) {
         if (key.startsWith(`${sourceId}/`)) controller.abort();
       }
+      for (const key of this.#progress.keys())
+        if (key.startsWith(`${sourceId}/`)) this.#progress.delete(key);
     });
   }
 
@@ -145,10 +156,8 @@ export class Scanner {
     const signal = AbortSignal.any([this.#controller.signal, controller.signal]);
     const run = this.#scan(sourceId, version, model, signal)
       .catch((error: unknown) => {
-        this.#options.log(
-          `the scan of a source failed: ${error instanceof Error ? error.name : "error"}`,
-        );
-        return library.recordScan(sourceId, version, { outcome: "failed", flagged: [] });
+        this.#options.log(`the scan of a source failed: ${describeError(error)}`);
+        return this.#recordFailure(sourceId, version);
       })
       .finally(() => {
         library.setScanning(sourceId, version, false);
@@ -183,8 +192,13 @@ export class Scanner {
       MAX_PART_CHARACTERS,
       Math.floor(model.contextWindow * PART_SHARE * CHARACTERS_PER_TOKEN),
     );
-    const flagged: FlaggedRecord[] = [];
-    for (const part of scanParts(source, limit)) {
+    const key = `${sourceId}/${versionId}`;
+    const earlier = this.#progress.get(key);
+    const resumed = earlier?.limit === limit ? earlier : undefined;
+    const flagged: FlaggedRecord[] = [...(resumed?.flagged ?? [])];
+    const parts = scanParts(source, limit);
+    for (const [index, part] of parts.entries()) {
+      if (index < (resumed?.parts ?? 0)) continue;
       const completion = await runtime.complete({
         model,
         systemPrompt: SCAN_SYSTEM_PROMPT,
@@ -206,7 +220,10 @@ export class Scanner {
       }
       const answer = completion.kind === "completed" ? parseFlagged(completion.text) : undefined;
       if (answer === undefined) {
-        await library.recordScan(sourceId, versionId, { outcome: "failed", flagged: [] });
+        this.#options.log(
+          `the scan of a source stopped at part ${String(index + 1)} of ${String(parts.length)}: ${completion.kind === "completed" ? "the answer was not a list of passages" : `the model call was ${completion.kind}`}`,
+        );
+        await this.#recordFailure(sourceId, versionId);
         return;
       }
       // Entries are kept only for blocks of the part, once each, so the part bounds them.
@@ -223,8 +240,23 @@ export class Scanner {
             : { blockId: entry.blockId },
         );
       }
+      if (!library.isSourceRemoved(sourceId))
+        this.#progress.set(key, { limit, parts: index + 1, flagged: [...flagged] });
     }
     await library.recordScan(sourceId, versionId, { outcome: "complete", flagged });
+    this.#progress.delete(key);
+  }
+
+  /**
+   * Records a scan that did not reach the end of the document. The passages that it or an earlier
+   * scan flagged stay flagged, because the parts it did not read say nothing about them.
+   */
+  async #recordFailure(sourceId: string, versionId: string): Promise<void> {
+    const { library } = this.#options;
+    const flagged = [...(this.#progress.get(`${sourceId}/${versionId}`)?.flagged ?? [])];
+    for (const passage of await library.flagged(sourceId, versionId))
+      if (!flagged.some(({ blockId }) => blockId === passage.blockId)) flagged.push(passage);
+    await library.recordScan(sourceId, versionId, { outcome: "failed", flagged });
   }
 }
 

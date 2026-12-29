@@ -66,7 +66,7 @@ function source(value: SourceSummary): MobileSourceSummary {
     fiction,
     fictionBasis,
     scan:
-      scan.state === "complete"
+      scan.state === "complete" || scan.state === "failed"
         ? { state: scan.state, flagged: scan.flagged }
         : scan.state === "notScanned"
           ? { state: scan.state, reason: scan.reason }

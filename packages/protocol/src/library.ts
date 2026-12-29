@@ -75,7 +75,8 @@ export const ScanStatus = Type.Union([
   Type.Object({ state: Type.Literal("notNeeded") }),
   Type.Object({ state: Type.Literal("running") }),
   Type.Object({ state: Type.Literal("complete"), flagged: Type.Integer({ minimum: 0 }) }),
-  Type.Object({ state: Type.Literal("failed") }),
+  /** A scan that ended before the end of the document, with the passages flagged until then. */
+  Type.Object({ state: Type.Literal("failed"), flagged: Type.Integer({ minimum: 0 }) }),
   Type.Object({
     state: Type.Literal("notScanned"),
     reason: Type.Union([

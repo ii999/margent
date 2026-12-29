@@ -652,6 +652,8 @@
   "scan.complete.flagged.one": "{count} flagged passage",
   "scan.complete.flagged.other": "{count} flagged passages",
   "scan.failed": "Scan failed",
+  "scan.failed.flagged.one": "Scan unfinished · {count} flagged passage so far",
+  "scan.failed.flagged.other": "Scan unfinished · {count} flagged passages so far",
   "scan.notScanned.budget": "Not scanned · off in low-budget mode",
   "scan.notScanned.noCredential": "Not scanned · no model configured",
   "scan.notScanned.notRun": "Not scanned · imported before scanning existed",

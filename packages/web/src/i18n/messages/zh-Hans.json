@@ -652,6 +652,8 @@
   "scan.complete.flagged.one": "{count} 处标记段落",
   "scan.complete.flagged.other": "{count} 处标记段落",
   "scan.failed": "扫描失败",
+  "scan.failed.flagged.one": "扫描未完成 · 目前有 {count} 处标记段落",
+  "scan.failed.flagged.other": "扫描未完成 · 目前有 {count} 处标记段落",
   "scan.notScanned.budget": "未扫描 · 低预算模式下已关闭",
   "scan.notScanned.noCredential": "未扫描 · 尚未配置模型",
   "scan.notScanned.notRun": "未扫描 · 在扫描功能出现前导入",
