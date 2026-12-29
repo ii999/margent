@@ -146,8 +146,15 @@ const modelDefinitions = {
 
 /** Inline content of the block model. The TypeScript type is the document package's `Inline`. */
 export const InlineSchema = Type.Unsafe<Inline>(Type.Cyclic(modelDefinitions, "Inline"));
+const cyclicBlock = Type.Cyclic(modelDefinitions, "Block");
 /** A block of the block model. The TypeScript type is the document package's `Block`. */
-export const BlockSchema = Type.Unsafe<Block>(Type.Cyclic(modelDefinitions, "Block"));
+export const BlockSchema = Type.Unsafe<Block>(cyclicBlock);
+/**
+ * The block model's definitions by name, for `Compile(BLOCK_MODEL, schema)`. A schema that holds
+ * patches repeats these definitions many times, and without this argument the compiler searches
+ * the whole schema for each reference to one of them, which takes over half a second.
+ */
+export const BLOCK_MODEL: Record<string, TSchema> = cyclicBlock.$defs;
 /** A block that a patch inserts. The TypeScript type is the document package's `InsertedBlock`. */
 export const InsertedBlockSchema = Type.Unsafe<InsertedBlock>(
   Type.Cyclic(modelDefinitions, "InsertedBlock"),

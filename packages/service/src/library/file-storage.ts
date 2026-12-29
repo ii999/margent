@@ -24,6 +24,7 @@ import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat } from "no
 import { dirname, join, sep } from "node:path";
 import type { SourceVersion } from "@margent/document";
 import {
+  BLOCK_MODEL,
   Action,
   ArrangementPosition,
   AssetName,
@@ -207,6 +208,7 @@ const MeasurementLine = Compile(
 );
 const conversationId = Compile(ConversationId);
 const conversationLine = Compile(
+  BLOCK_MODEL,
   Type.Union(
     ConversationRecord.anyOf.map((record) =>
       Type.Object({ ...record.properties, ...Stamp }, { additionalProperties: false }),
@@ -280,6 +282,7 @@ interface ConversationLog {
 }
 
 const RecordLine = Compile(
+  BLOCK_MODEL,
   Type.Union([
     Type.Object({
       ...Stamp,

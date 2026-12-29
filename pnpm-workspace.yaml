@@ -6,6 +6,12 @@ allowBuilds:
   esbuild: true
   koffi: false
   protobufjs: false
+overrides:
+  # The versions that these packages ask for have known vulnerabilities. Remove an entry once
+  # its parent accepts the version itself.
+  "htmlparser2@10>domutils": 4.1.2
+  "micromark-extension-math>katex": 0.19.1
+  "@earendil-works/pi-coding-agent>semver": 7.8.6
 minimumReleaseAgeExclude:
   - prettier@3.10.1
   - "@earendil-works/pi-agent-core@1.11.0"

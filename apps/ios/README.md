@@ -27,6 +27,17 @@ Then select the iPhone in Xcode and run the `Margent` scheme. The application ic
 
 To pair without a camera, open **Settings › Mobile** on the computer and show a code. Choose **Copy pairing code** on Windows or **Copy code** on the Mac. Transfer the complete text privately to the iPhone or simulator clipboard. You can use Universal Clipboard on a Mac and iPhone. Tap **Paste** on the welcome screen or in **Computers**. The scanner also offers **Paste**. The code works once and expires after two minutes.
 
+## Tests
+
+The tests in [`Tests`](Tests) cover pairing codes, the pinned connection, the Keychain items, the offline cache and the transport between the reader and the computer. They run inside the application on a simulator and talk to an HTTPS server that the tests start on the loopback interface, so they need no Margent desktop:
+
+```sh
+xcodebuild -project apps/ios/Margent.xcodeproj -scheme Margent -configuration Debug \
+  -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath apps/ios/build/DerivedData test
+```
+
+The relay through an HTTPS domain, the event stream, discovery and the interface have no automated tests here.
+
 ## Reading offline
 
 Update both apps and connect to your paired computer once. Margent saves books you open and the five most recent additions automatically. You can reopen downloaded chapters after a restart, search saved content, turn pages and change appearance. The phone saves your place locally, then syncs it when the computer reconnects. Agent actions, edits and computer settings resume automatically.

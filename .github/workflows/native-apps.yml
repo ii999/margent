@@ -59,11 +59,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - name: Build for the simulator
+      # The simulator's Keychain refuses an unsigned application, so the build signs ad hoc.
+      - name: Build and test in the simulator
         run: >-
           xcodebuild -project apps/ios/Margent.xcodeproj -scheme Margent -configuration Debug
-          -destination 'generic/platform=iOS Simulator' -derivedDataPath apps/ios/build/DerivedData
-          CODE_SIGNING_ALLOWED=NO build
+          -destination 'platform=iOS Simulator,name=iPhone 17e' -derivedDataPath apps/ios/build/DerivedData
+          -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
 
   android:
     name: Android

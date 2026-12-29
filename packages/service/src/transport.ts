@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import {
   ASSET_PATH,
+  BLOCK_MODEL,
   MOBILE_ADMIN_PATH,
   MOBILE_REVOKED_CLOSE,
   AssetName,
@@ -95,7 +96,7 @@ const compiledRoutes: readonly CompiledRoute[] = Object.entries(routes).map(([na
   method: route.method,
   pattern: route.path.split("/"),
   params: Compile(route.params as TSchema),
-  body: Compile(route.body as TSchema),
+  body: Compile(BLOCK_MODEL, route.body as TSchema),
 }));
 
 const AssetParams = Compile(Type.Object({ sourceId: Id, versionId: Id, name: AssetName }));

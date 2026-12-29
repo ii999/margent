@@ -62,6 +62,21 @@ it.runIf(process.platform !== "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
+  "probes again after the sandbox workspace could not be created",
+  async () => {
+    const verifier = new Verifier({ log: () => undefined, sandboxSweep: await testSandboxSweep() });
+    const verify = () => verifier.verify({ language: "js", code: "1;\n", runnable: false });
+    fault.temporaryMissing = true;
+    try {
+      await expect(verify()).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      fault.temporaryMissing = false;
+    }
+    expect((await verify()).verification).toMatchObject({ state: "verified", level: "syntax" });
+  },
+);
+
+it.runIf(process.platform === "darwin")(
   "retries a failed workspace lookup",
   async () => {
     const logged: string[] = [];
