@@ -1,6 +1,7 @@
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import {
+  BLOCK_MODEL,
   ConversationRecord,
   ConversationResponse,
   ErrorResponse,
@@ -36,7 +37,7 @@ const agent = {
 
 describe("conversation protocol", () => {
   it("validates the passage annotation and excludes messages from the patch", () => {
-    const schema = Compile(PatchSchema);
+    const schema = Compile(BLOCK_MODEL, PatchSchema);
     const patch = {
       id: "patch-1",
       kind: "annotation",
@@ -129,8 +130,8 @@ describe("conversation protocol", () => {
   });
 
   it("validates message shapes in conversations and their logs", () => {
-    const response = Compile(ConversationResponse);
-    const storage = Compile(ConversationRecord);
+    const response = Compile(BLOCK_MODEL, ConversationResponse);
+    const storage = Compile(BLOCK_MODEL, ConversationRecord);
     const header = { id: conversationId, scope: "passage", patchId: "patch-1" };
     const reply = { ...agent, createdAt: 2 };
     expect(
@@ -186,7 +187,7 @@ describe("conversation protocol", () => {
   });
 
   it("accepts conversation events on the server connection", () => {
-    const schema = Compile(ServerMessage);
+    const schema = Compile(BLOCK_MODEL, ServerMessage);
     const answer = { conversationId, messageId: agent.id };
     expect(schema.Check({ type: "conversationChanged", sourceId, conversationId })).toBe(true);
     const output = { type: "conversationOutput", ...answer, offset: 0, text: "Alpha" };

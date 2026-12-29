@@ -2,6 +2,7 @@ import type { SourceVersion } from "@margent/document";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import {
+  BLOCK_MODEL,
   ClientMessage,
   CreateRuleRequest,
   ErrorResponse,
@@ -143,7 +144,7 @@ describe("rule protocol", () => {
   });
 
   it("carries gloss patches, rewritten listings with verification, and gloss history", () => {
-    const patch = Compile(PatchSchema);
+    const patch = Compile(BLOCK_MODEL, PatchSchema);
     const header = {
       id: "patch-1",
       anchor: { blockId: "k1", quote: "print(1)" },
@@ -203,7 +204,7 @@ describe("rule protocol", () => {
   });
 
   it("carries rule events, reading windows, routes, and rejections", () => {
-    const server = Compile(ServerMessage);
+    const server = Compile(BLOCK_MODEL, ServerMessage);
     expect(server.Check({ type: "rulesChanged", sourceId })).toBe(true);
     expect(server.Check({ type: "ruleApplying", sourceId, ruleId, blockIds: ["p1"] })).toBe(true);
     expect(server.Check({ type: "ruleApplying", sourceId, ruleId, blockIds: [] })).toBe(false);

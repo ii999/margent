@@ -1,6 +1,7 @@
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import {
+  BLOCK_MODEL,
   ErrorResponse,
   HistoryRecord,
   PauseRequest,
@@ -81,9 +82,9 @@ describe("reader memory protocol", () => {
   });
 
   it("carries the memory event and rejections", () => {
-    expect(Compile(ServerMessage).Check({ type: "readerMemoryChanged", part: "history" })).toBe(
-      true,
-    );
+    expect(
+      Compile(BLOCK_MODEL, ServerMessage).Check({ type: "readerMemoryChanged", part: "history" }),
+    ).toBe(true);
     expect(Compile(ErrorResponse).Check({ error: "profileFull" })).toBe(true);
     expect(Compile(ErrorResponse).Check({ error: "blockNotFound" })).toBe(true);
     expect(pathOf(routes.deleteProfileEntry.path, { entryId })).toBe(

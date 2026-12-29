@@ -63,6 +63,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- Margent starts noticeably faster, because its local service is ready in about a third of the time.
 - On macOS, Margent encrypts API keys and the mobile pairing key together on your Mac. The first launch may prompt you to allow access to each existing Keychain item during migration. Afterward, Margent needs access to just one encryption key. Paired phones keep their connection settings.
 - Reading notes follow the text column. Select a numbered citation to see the original passage or choose **Show quotations** to read the supporting words inline. Charts, adjustable examples and comparisons adapt to the available space and text size.
 - **View selection** highlights the original words beside a reading note, preserving equations and code indentation. Adjustable plots can open at the worked example and show the initial curve as you change parameters.

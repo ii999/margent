@@ -3,11 +3,11 @@ import fc from "fast-check";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import { sourceAndLayerArb, sourceArb } from "../../document/src/testing/arbitraries.js";
-import { BlockSchema, PatchSchema, SubmitTransactionRequest } from "./layer.js";
+import { BLOCK_MODEL, BlockSchema, PatchSchema, SubmitTransactionRequest } from "./layer.js";
 
-const block = Compile(BlockSchema);
-const patch = Compile(PatchSchema);
-const submission = Compile(SubmitTransactionRequest);
+const block = Compile(BLOCK_MODEL, BlockSchema);
+const patch = Compile(BLOCK_MODEL, PatchSchema);
+const submission = Compile(BLOCK_MODEL, SubmitTransactionRequest);
 
 const highlight: Patch = {
   id: "p1",
