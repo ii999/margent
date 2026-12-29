@@ -306,20 +306,22 @@ export class Verifier {
   }
 
   /**
-   * Whether sandbox-exec applies a profile here, checked with a program that does nothing. Only a
-   * success is remembered: a probe also fails while the computer briefly runs too many processes,
-   * so the next verification probes again. The log names a reason once until it changes.
+   * Concurrent verifications share a probe. Only a successful probe stays cached, so the next
+   * verification can retry if the sandbox was busy or workspace setup threw an error.
    */
   async #sandboxAvailable(): Promise<boolean> {
     const probe = (this.#sandbox ??= this.#probeSandbox());
-    const problem = await probe;
-    if (problem !== undefined && this.#sandbox === probe) {
-      this.#sandbox = undefined;
-      if (problem !== this.#sandboxProblem)
+    let available = false;
+    try {
+      const problem = await probe;
+      available = problem === undefined;
+      if (problem !== undefined && problem !== this.#sandboxProblem)
         this.#log(`verification sandbox unavailable, listings stay unverified: ${problem}`);
+      this.#sandboxProblem = problem;
+      return available;
+    } finally {
+      if (!available && this.#sandbox === probe) this.#sandbox = undefined;
     }
-    this.#sandboxProblem = problem;
-    return problem === undefined;
   }
 
   /** Answers why the sandbox cannot be used, or undefined when it works. */
