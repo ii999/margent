@@ -2918,8 +2918,7 @@ it("stops consecutive rejected annotations after two retries and allows a fresh 
   const { messageId, conversationId } = await start("Insert a note about mercury.", passage);
   await parts.conversations.settled();
   expect(agent.calls()).toBe(3);
-  expect(ended(messageId)).toMatchObject({ kind: "failed", reason: "provider" });
-  expect(JSON.stringify(ended(messageId))).toContain("annotation could not be applied");
+  expect(ended(messageId)).toMatchObject({ kind: "failed", reason: "annotationRejected" });
   expect(
     (await library.loadLayer(sourceId, versionId)).patches.filter(
       (p) => p.operation === "insertBlocks",

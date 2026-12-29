@@ -135,6 +135,7 @@
   "chat.error.anchorUnresolved": "The passage has changed. Select it again to ask a question.",
   "chat.error.noCredential": "Set up a model provider in Settings to chat.",
   "chat.error.notFound": "This conversation or passage is no longer available.",
+  "chat.error.annotationRejected": "The annotation could not be applied after repeated checks. Select the passage again or ask to see the content in chat.",
   "chat.error.answer": "The agent could not finish its answer. Send a reply to try again.",
   "chat.error.provider": "The model provider did not finish the answer: {message} Send a reply to try again.",
   "app.name": "Margent",

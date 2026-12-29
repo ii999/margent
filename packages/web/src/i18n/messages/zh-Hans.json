@@ -135,6 +135,7 @@
   "chat.error.anchorUnresolved": "段落已变更。请重新选择后提问。",
   "chat.error.noCredential": "请在设置中配置模型提供商后再开始对话。",
   "chat.error.notFound": "此对话或段落已不可用。",
+  "chat.error.annotationRejected": "多次核对后仍无法写入这条批注。请重新选择原文，或让助手先在对话中展示内容。",
   "chat.error.answer": "助手未能完成回答。请发送回复以重试。",
   "chat.error.provider": "模型提供商未能完成回答：{message} 请发送回复以重试。",
   "app.name": "Margent",

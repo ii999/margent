@@ -48,6 +48,7 @@ export function chatError(t: Translator, error: unknown) {
 /** The text that reports an answer that failed, with the provider's reason when it gave one. */
 function failureText(t: Translator, outcome: Extract<ConversationOutcome, { kind: "failed" }>) {
   if (outcome.reason === "noCredential") return t("chat.error.noCredential");
+  if (outcome.reason === "annotationRejected") return t("chat.error.annotationRejected");
   if (outcome.reason === "provider" && outcome.message)
     return t("chat.error.provider", { message: outcome.message });
   return t("chat.error.answer");

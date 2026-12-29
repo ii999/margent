@@ -45,6 +45,7 @@ import {
 import type { Credentials } from "./credentials.js";
 import type { Listings } from "./listings.js";
 import type { Operations } from "./operations.js";
+import { readerText } from "./reader-text.js";
 import { createViewPreview } from "./reading-views.js";
 import { MAX_REPAIR_ATTEMPTS, repairReadingAnswer, showRepairProgress } from "./answer-repair.js";
 import { historyBody, answerBlocks } from "./output.js";
@@ -1031,11 +1032,11 @@ export class Conversations {
           if (!event.result.isError) annotationFailures = 0;
           else if (++annotationFailures > MAX_REPAIR_ATTEMPTS) annotationLimit.abort();
           else {
-            const step = String(annotationFailures) + "/" + String(MAX_REPAIR_ATTEMPTS);
             showProgress(
-              /^zh(?:-|$)/iu.test(prepared.readerLanguage ?? "")
-                ? "批注未写入，正在核对原文和格式（" + step + "）…"
-                : "Annotation not applied. Checking the source and format (" + step + ")…",
+              readerText(prepared.readerLanguage, "checkingAnnotation", {
+                attempt: annotationFailures,
+                limit: MAX_REPAIR_ATTEMPTS,
+              }),
             );
           }
         } else if (event.type === "compacted") {
@@ -1191,11 +1192,8 @@ export class Conversations {
     } catch (error) {
       if (signal.aborted) return { kind: "cancelled" };
       if (annotationLimit.signal.aborted) {
-        const message = /^zh(?:-|$)/iu.test(prepared.readerLanguage ?? "")
-          ? "多次核对后仍无法写入这条批注。请重新选择原文，或让助手先在对话中展示内容。"
-          : "The annotation could not be applied after repeated checks. Select the passage again or ask to see the content in chat.";
         this.#options.log("Stopped repeated invalid annotation requests.");
-        return { kind: "failed", reason: "provider", message };
+        return { kind: "failed", reason: "annotationRejected" };
       }
       if (error instanceof MissingCredentialError)
         return { kind: "failed", reason: "noCredential" };

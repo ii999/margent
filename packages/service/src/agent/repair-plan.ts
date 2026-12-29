@@ -1,5 +1,6 @@
 import type { ActivityRequest, ReadingViewRequest } from "@margent/protocol";
 import { sourceExcerpt, type AnswerEvidence } from "./evidence.js";
+import { readerText } from "./reader-text.js";
 import { sourceLinks, viewFences, type ViewFence } from "./reading-views.js";
 
 /** A model can propose a literal for a named block or a replacement for one bad view.
@@ -90,9 +91,7 @@ export function readingRepairPlan(markdown: string, evidence: AnswerEvidence) {
   const issues: RepairIssue[] = [];
   const edits: Edit[] = [];
   const failures = new Map<RepairIssue, string>();
-  const warning = /^zh(?:-|$)/iu.test(evidence.language ?? "")
-    ? "〔引文未能与原文匹配〕"
-    : "[Quotation could not be matched to the source]";
+  const warning = readerText(evidence.language, "quoteUnmatched");
   function issue(
     kind: "quote" | "view",
     field: string,

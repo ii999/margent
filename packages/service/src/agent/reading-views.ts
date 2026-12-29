@@ -19,36 +19,19 @@ import { toString } from "mdast-util-to-string";
 import { gfm } from "micromark-extension-gfm";
 import { Compile } from "typebox/compile";
 import { sourceExcerpt, type AnswerEvidence } from "./evidence.js";
+import { readerText, type ReaderText } from "./reader-text.js";
 
 const request = Compile(ReadingViewRequest);
 type Failure = "format" | "source" | "range" | "expression" | "columns" | "values" | "size";
 
-const messages: Record<Failure, readonly [string, string]> = {
-  range: [
-    "Use unique ASCII parameter names. Each starting value and the plot’s initialX must fall within the corresponding limits.",
-    "参数名应以英文字母开头且互不重复。请检查参数初始值和横坐标起点是否在各自范围内。",
-  ],
-  expression: [
-    "The formula could not be plotted. Ask for a simpler expression.",
-    "无法绘制这个公式，请使用更简单的表达式。",
-  ],
-  format: [
-    "The interactive view is missing data or contains unsupported fields. Ask for this view again.",
-    "交互内容缺少数据或含有不支持的字段，请重新生成这一项。",
-  ],
-  source: [
-    "The view needs a matching passage, table or listing from the readable text.",
-    "无法核对这项内容引用的原文、表格或代码。请重新选择对应段落。",
-  ],
-  columns: ["The selected columns do not match the source table.", "所选列与原表不匹配。"],
-  values: [
-    "The selected columns need numeric values in consistent units.",
-    "所选列需要使用单位一致的数值。",
-  ],
-  size: [
-    "This view is too large. Ask for fewer columns or a shorter passage.",
-    "内容过大，请减少列数或缩短引文。",
-  ],
+const messages: Readonly<Record<Failure, ReaderText>> = {
+  format: "viewFormat",
+  source: "viewSource",
+  range: "viewRange",
+  expression: "viewExpression",
+  columns: "viewColumns",
+  values: "viewValues",
+  size: "viewSize",
 };
 
 /** Return the exact Markdown ranges, including links that use reference definitions. */
@@ -349,7 +332,6 @@ export function prepareReadingViews(text: string, prefix: string, evidence: Answ
   const entries = viewFences(text, prefix, evidence);
   const nested = hasNestedFence(text);
   if (!entries.length && !nested) return undefined;
-  const chinese = /^zh(?:-|$)/iu.test(evidence.language ?? "");
   const replacements = new Map<string, Block>();
   const parts: string[] = [];
   let cursor = 0;
@@ -360,14 +342,14 @@ export function prepareReadingViews(text: string, prefix: string, evidence: Answ
   for (const [index, { offset, end, result }] of entries.entries()) {
     const id = `${prefix}.view-${String(index)}`;
     if (typeof result === "string") {
-      issue ??= `View ${String(index + 1)}: ${messages[result][0]}`;
+      issue ??= `View ${String(index + 1)}: ${readerText("en", messages[result])}`;
     }
     const block: Block =
       typeof result === "string"
         ? {
             type: "paragraph",
             id,
-            content: [{ type: "text", text: messages[result][chinese ? 1 : 0] }],
+            content: [{ type: "text", text: readerText(evidence.language, messages[result]) }],
           }
         : result;
     if (block.type === "readingView" && hasQuotation(block.view)) quoted = true;
@@ -390,7 +372,7 @@ export function prepareReadingViews(text: string, prefix: string, evidence: Answ
       resolved ?? {
         type: "paragraph",
         id: block.id,
-        content: [{ type: "text", text: messages.format[chinese ? 1 : 0] }],
+        content: [{ type: "text", text: readerText(evidence.language, messages.format) }],
       }
     );
   };
