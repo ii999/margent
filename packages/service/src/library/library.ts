@@ -19,7 +19,6 @@ import {
   type SourceVersion,
 } from "@margent/document";
 import {
-  FetchedName,
   type ChapterResponse,
   type LensInput,
   type ReadingLens,
@@ -29,7 +28,6 @@ import {
   type FlaggedPassage,
   type ImportInput,
   type ImportResponse,
-  type InputKind,
   outlineOf,
   type ScanStatus,
   type SourcePosition,
@@ -40,15 +38,8 @@ import {
   type MeasurementEvent,
   type VersionSummary,
 } from "@margent/protocol";
-import { Compile } from "typebox/compile";
 import { describeError, DiagnosticError } from "../diagnostics.js";
-import { assetDigest } from "../import/assets.js";
-import {
-  extractCoverFromOriginal,
-  importSource,
-  trustOfPath,
-  type Asset,
-} from "../import/index.js";
+import { importSource, trustOfPath } from "../import/index.js";
 import {
   compareTimestamps,
   compareStamped,
@@ -58,8 +49,10 @@ import {
   type Timestamp,
 } from "./clock.js";
 import { conversationOf, type StoredConversation } from "./conversation-records.js";
+import { FetchedImages, fetchedAssets } from "./fetched-images.js";
 import { measurementKey, newId } from "./ids.js";
 import type { Installation } from "./installation.js";
+import { LegacyCovers } from "./legacy-covers.js";
 import { ReaderMemory, type ReaderMemorySnapshot } from "./reader-memory.js";
 import type { HistoryErasure } from "./memory-records.js";
 import {
@@ -79,7 +72,6 @@ import type {
   SourceListing,
   SourceRecord,
   StampedConversationRecord,
-  StoredFile,
   StoredSource,
   StoredVersion,
   UnreadableSource,
@@ -89,6 +81,7 @@ import type {
   VersionMetadata,
 } from "./storage.js";
 import { SourceRemovedError } from "./storage.js";
+import { presentState, renameVersion, sameFiles } from "./version-compare.js";
 import { planMove, type PlannedMove } from "./version-move.js";
 
 /** A new version of a source whose origin changed, before it is written. */
@@ -109,8 +102,6 @@ import type { CallUsage } from "../agent/runtime.js";
 
 /** The number of block trees kept in memory for the documents that are being read. */
 const OPEN_VERSIONS = 4;
-const DELETED_FETCHED_BYTES = 256 * 1024 * 1024;
-const LEGACY_COVER_CACHE_BYTES = 32 * 1024 * 1024;
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -120,7 +111,6 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   avif: "image/avif",
   svg: "image/svg+xml",
 };
-const fetchedName = Compile(FetchedName);
 
 export interface LibraryOptions {
   readonly storage: LibraryStorage;
@@ -181,22 +171,8 @@ export class Library {
   readonly #versions = new Map<string, Promise<SourceVersion>>();
   /** The source versions whose scan is running, by `source/version`. */
   readonly #scanning = new Set<string>();
-  /** Images deleted from disk whose bytes may still be needed by undo or redo, most recent last. */
-  readonly #deletedFetched = new Map<string, Uint8Array>();
-  #deletedFetchedBytes = 0;
-  /** Cover asset names extracted from originals of legacy e-book versions, by `source/version`. */
-  readonly #legacyCoverNames = new Map<string, string | null>();
-  /** Extracted cover assets of legacy e-book versions, most recent last, capped in memory. */
-  readonly #legacyCoverBytes = new Map<string, Asset>();
-  #legacyCoverCacheBytes = 0;
-  /** In-flight legacy cover extractions, by `source/version`. */
-  readonly #legacyCoverLoads = new Map<string, Promise<Asset | undefined>>();
-  /** The end of the queue that runs legacy cover extractions one at a time. */
-  #legacyCoverQueue: Promise<void> = Promise.resolve();
-  /** Newly fetched files that have yet to appear in a committed patch. */
-  readonly #provisionalFetched = new Set<string>();
-  /** Committed stages and removed references whose files may still be staged, by source. */
-  readonly #committedStaged = new Map<string, Set<string>>();
+  readonly #fetchedImages: FetchedImages;
+  readonly #legacyCovers: LegacyCovers;
   readonly #startingPassages = new Set<string>();
   readonly #deletedConversations = new Map<string, Map<string, ObservedDeletion>>();
   /** The latest record read or written of each patch, by source and `version\0patch`. */
@@ -223,6 +199,17 @@ export class Library {
       options.installation,
       options.log,
     );
+    this.#fetchedImages = new FetchedImages(
+      options.storage,
+      options.installation.writerId,
+      (sourceId, read) => this.#committedFetched(sourceId, read),
+    );
+    this.#legacyCovers = new LegacyCovers({
+      originals: (sourceId, versionId) =>
+        this.#liveRead(sourceId, () => this.#storage.readOriginals(sourceId, versionId), undefined),
+      gone: (sourceId) => this.#gone(sourceId),
+      log: this.#log,
+    });
     options.storage.setRemovalObserver((read) => this.#removalsRead(read));
   }
 
@@ -373,27 +360,10 @@ export class Library {
     const prefix = `${sourceId}/`;
     for (const key of this.#versions.keys()) if (key.startsWith(prefix)) this.#versions.delete(key);
     for (const key of this.#scanning) if (key.startsWith(prefix)) this.#scanning.delete(key);
-    for (const [key, bytes] of this.#deletedFetched) {
-      if (!key.startsWith(prefix)) continue;
-      this.#deletedFetched.delete(key);
-      this.#deletedFetchedBytes -= bytes.byteLength;
-    }
-    for (const key of this.#legacyCoverNames.keys()) {
-      if (key.startsWith(prefix)) this.#legacyCoverNames.delete(key);
-    }
-    for (const [key, asset] of this.#legacyCoverBytes) {
-      if (!key.startsWith(prefix)) continue;
-      this.#legacyCoverBytes.delete(key);
-      this.#legacyCoverCacheBytes -= asset.bytes.byteLength;
-    }
-    for (const key of this.#legacyCoverLoads.keys()) {
-      if (key.startsWith(prefix)) this.#legacyCoverLoads.delete(key);
-    }
-    for (const key of this.#provisionalFetched)
-      if (key.startsWith(prefix)) this.#provisionalFetched.delete(key);
+    this.#fetchedImages.forget(sourceId);
+    this.#legacyCovers.forget(sourceId);
     for (const key of this.#conversationStamps.keys())
       if (key.startsWith(prefix)) this.#conversationStamps.delete(key);
-    this.#committedStaged.delete(sourceId);
     this.#deletedConversations.delete(sourceId);
     this.#patchStamps.delete(sourceId);
   }
@@ -788,7 +758,8 @@ export class Library {
       ]);
     } else await this.#storage.appendRecord(sourceId, record);
     this.#notePatchStamps(sourceId, record);
-    if (removedReferences.length > 0) this.#rememberCommittedStages(sourceId, removedReferences);
+    if (removedReferences.length > 0)
+      this.#fetchedImages.rememberCommittedStages(sourceId, removedReferences);
   }
 
   /** The latest state of every patch the reader authored in any version of a source. */
@@ -1590,19 +1561,12 @@ export class Library {
   /** Stores an image fetched for agent output in a source; `name` is derived from its content. */
   async storeFetched(sourceId: string, name: string, bytes: Uint8Array): Promise<string> {
     this.#assertPresent(sourceId);
-    const asset = `${this.#installation.writerId}/${name}`;
-    if (await this.#storage.writeFetched(sourceId, name, bytes)) {
-      this.#provisionalFetched.add(`${sourceId}/${asset}`);
-    }
-    return asset;
+    return this.#fetchedImages.store(sourceId, name, bytes);
   }
 
   /** Records that these patches committed their fetched images. */
   trackCommittedFetched(sourceId: string, patches: Iterable<Patch>): void {
-    for (const patch of patches) {
-      for (const asset of fetchedAssets(patch))
-        this.#provisionalFetched.delete(`${sourceId}/${asset}`);
-    }
+    this.#fetchedImages.trackCommitted(sourceId, patches);
   }
 
   async fetched(
@@ -1616,28 +1580,10 @@ export class Library {
     }
     const bytes = await this.#liveRead(
       sourceId,
-      () => this.#readFetched(sourceId, writer, name),
+      () => this.#fetchedImages.read(sourceId, writer, name),
       undefined,
     );
     return bytes === undefined ? undefined : { bytes, mediaType };
-  }
-
-  async #readFetched(
-    sourceId: string,
-    writer: string,
-    name: string,
-  ): Promise<Uint8Array | undefined> {
-    const bytes = await this.#storage.readFetched(sourceId, writer, name);
-    if (bytes !== undefined) return bytes;
-    const staged = await this.#storage.readStagedFetched(sourceId, writer, name);
-    if (staged !== undefined) {
-      // Serving reads the records without the log maintenance that writes, so that a failing
-      // write elsewhere in the source cannot hide a committed image.
-      const committed = await this.#committedFetched(sourceId, { maintain: false });
-      return committed.has(`${writer}/${name}`) ? staged : undefined;
-    }
-    // The atomic rename may have moved the file between the two reads.
-    return this.#storage.readFetched(sourceId, writer, name);
   }
 
   /** Stages missing files of this writer from memory for patches being added or replaced. */
@@ -1647,181 +1593,24 @@ export class Library {
     staged: Set<string>,
   ): Promise<{ operationIndex: number; asset: string } | undefined> {
     this.#assertPresent(sourceId);
-    const prefix = `${this.#installation.writerId}/`;
-    const assets = new Map<string, number>();
-    for (const { patch, operationIndex } of changes) {
-      for (const asset of fetchedAssets(patch)) {
-        if (asset.startsWith(prefix) && !assets.has(asset)) assets.set(asset, operationIndex);
-      }
-    }
-    if (assets.size === 0) return undefined;
-    const { published, staged: staging } = await this.#storage.listFetched(sourceId);
-    const present = new Set(published);
-    const pending = new Set(staging);
-    let committed: ReadonlySet<string> | undefined;
-    const restore = new Map<string, Uint8Array>();
-    for (const [asset, operationIndex] of assets) {
-      const name = asset.slice(prefix.length);
-      if (!fetchedName.Check(name)) return { operationIndex, asset };
-      if (present.has(name)) continue;
-      if (pending.has(name)) {
-        committed ??= await this.#committedFetched(sourceId);
-        if (committed.has(asset)) continue;
-        // A stage that a stored patch referred to keeps its bytes until cleanup moves them to
-        // memory, so a restore before that cleanup takes them from the stage.
-        if (this.#committedStaged.get(sourceId)?.has(name) === true) {
-          const bytes = await this.#storage.readStagedFetched(
-            sourceId,
-            this.#installation.writerId,
-            name,
-          );
-          if (bytes !== undefined && name.startsWith(`${assetDigest(bytes)}.`)) {
-            staged.add(name);
-            continue;
-          }
-        }
-      }
-      const bytes = this.#deletedFetched.get(`${sourceId}/${asset}`);
-      if (bytes === undefined || !name.startsWith(`${assetDigest(bytes)}.`)) {
-        return { operationIndex, asset };
-      }
-      restore.set(name, bytes);
-    }
-    for (const [name, bytes] of restore) {
-      staged.add(name);
-      await this.#storage.stageFetched(sourceId, name, bytes);
-    }
-    return undefined;
+    return this.#fetchedImages.stageRestored(sourceId, changes, staged);
   }
 
   /** Publishes stages created by a transaction whose patch record has been stored. */
-  async publishRestoredFetched(sourceId: string, staged: ReadonlySet<string>): Promise<void> {
-    if (staged.size === 0) return;
-    const remembered = this.#rememberCommittedStages(sourceId, staged);
-    for (const name of staged) {
-      await this.#storage.publishFetched(sourceId, name);
-      remembered.delete(name);
-    }
-    if (remembered.size === 0) this.#committedStaged.delete(sourceId);
-  }
-
-  #rememberCommittedStages(sourceId: string, names: Iterable<string>): Set<string> {
-    const remembered = this.#committedStaged.get(sourceId) ?? new Set<string>();
-    for (const name of names) remembered.add(name);
-    this.#committedStaged.set(sourceId, remembered);
-    return remembered;
+  publishRestoredFetched(sourceId: string, staged: ReadonlySet<string>): Promise<void> {
+    return this.#fetchedImages.publishRestored(sourceId, staged);
   }
 
   /** Discards stages left by failed submissions while preserving earlier committed restores. */
   async discardUncommittedStagedFetched(sourceId: string): Promise<void> {
     if (this.#gone(sourceId)) return;
-    const { staged } = await this.#storage.listFetched(sourceId);
-    if (staged.length === 0) {
-      this.#committedStaged.delete(sourceId);
-      return;
-    }
-    await this.#reconcileStagedFetched(sourceId, staged, await this.#committedFetched(sourceId));
+    await this.#fetchedImages.discardUncommittedStages(sourceId);
   }
 
-  /**
-   * Finishes committed restores and removes fetched images that no stored patch or kept popover
-   * refers to. A staged image needs a stored patch reference to reach its final path.
-   */
+  /** Finishes committed restores and removes the images that nothing stored or `kept` refers to. */
   async removeUnusedFetched(sourceId: string, kept: ReadonlySet<string>): Promise<void> {
     if (await this.#isRemoved(sourceId)) return;
-    const { published, staged } = await this.#storage.listFetched(sourceId);
-    if (staged.length === 0) this.#committedStaged.delete(sourceId);
-    if (published.length === 0 && staged.length === 0) return;
-    const committed = await this.#committedFetched(sourceId);
-    // A stage that cannot be finished or removed does not keep unrelated images on disk.
-    const failures: unknown[] = [];
-    if (staged.length > 0) {
-      try {
-        await this.#reconcileStagedFetched(sourceId, staged, committed, new Set(published));
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    const writer = this.#installation.writerId;
-    for (const name of published) {
-      const asset = `${writer}/${name}`;
-      if (committed.has(asset) || kept.has(asset)) continue;
-      const key = `${sourceId}/${asset}`;
-      try {
-        const bytes = this.#provisionalFetched.has(key)
-          ? undefined
-          : await this.#storage.readFetched(sourceId, writer, name);
-        await this.#storage.deleteFetched(sourceId, name);
-        if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
-        this.#provisionalFetched.delete(key);
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1) {
-      throw new DiagnosticError(
-        `Image cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
-        { cause: new AggregateError(failures) },
-      );
-    }
-  }
-
-  /** With a published inventory, also finishes restores whose final file is missing. */
-  async #reconcileStagedFetched(
-    sourceId: string,
-    staged: readonly string[],
-    committed: ReadonlySet<string>,
-    published?: ReadonlySet<string>,
-  ): Promise<void> {
-    const writer = this.#installation.writerId;
-    const remembered = this.#committedStaged.get(sourceId);
-    const pending = new Set<string>();
-    const failures: unknown[] = [];
-    for (const name of staged) {
-      const asset = `${writer}/${name}`;
-      const key = `${sourceId}/${asset}`;
-      const referenced = fetchedName.Check(name) && committed.has(asset);
-      const wasCommitted = referenced || remembered?.has(name) === true;
-      try {
-        if (referenced) {
-          if (published === undefined || published.has(name)) pending.add(name);
-          else await this.#storage.publishFetched(sourceId, name);
-        } else {
-          const bytes = wasCommitted
-            ? await this.#storage.readStagedFetched(sourceId, writer, name)
-            : undefined;
-          await this.#storage.deleteStagedFetched(sourceId, name);
-          if (bytes !== undefined) this.#keepDeletedFetched(key, bytes);
-        }
-      } catch (error) {
-        if (wasCommitted) pending.add(name);
-        failures.push(error);
-      }
-    }
-    if (pending.size === 0) this.#committedStaged.delete(sourceId);
-    else this.#committedStaged.set(sourceId, pending);
-    if (failures.length > 0) {
-      throw new DiagnosticError(
-        `Image staging cleanup failed for source ${sourceId}: ${failures.map(describeError).join("; ")}`,
-        { cause: new AggregateError(failures) },
-      );
-    }
-  }
-
-  #keepDeletedFetched(key: string, bytes: Uint8Array): void {
-    const previous = this.#deletedFetched.get(key);
-    if (previous !== undefined) {
-      this.#deletedFetched.delete(key);
-      this.#deletedFetchedBytes -= previous.byteLength;
-    }
-    this.#deletedFetched.set(key, bytes);
-    this.#deletedFetchedBytes += bytes.byteLength;
-    for (const [oldest, value] of this.#deletedFetched) {
-      if (this.#deletedFetchedBytes <= DELETED_FETCHED_BYTES) break;
-      this.#deletedFetched.delete(oldest);
-      this.#deletedFetchedBytes -= value.byteLength;
-    }
+    await this.#fetchedImages.removeUnused(sourceId, kept);
   }
 
   async #committedFetched(
@@ -1959,7 +1748,14 @@ export class Library {
     if (bytes !== undefined) {
       return { bytes, mediaType };
     }
-    return this.#legacyCoverAsset(sourceId, versionId, name);
+    const cover = await this.#legacyCovers.asset(sourceId, versionId, name, async () =>
+      (await this.#readSource(sourceId))?.versions.find(({ id }) => id === versionId),
+    );
+    return this.#live(
+      sourceId,
+      cover && { bytes: cover.bytes, mediaType: cover.mediaType },
+      undefined,
+    );
   }
 
   async #summarize(
@@ -1974,7 +1770,7 @@ export class Library {
       .filter((record) => record.kind === "fiction")
       .sort(compareStamped)
       .at(-1)?.fiction;
-    const cover = metadata.cover ?? (await this.#legacyCoverName(source.id, version));
+    const cover = metadata.cover ?? (await this.#legacyCovers.name(source.id, version));
     return {
       id: source.id,
       versionId: version.id,
@@ -1994,131 +1790,6 @@ export class Library {
       scan: this.#scanStatus(source.id, version.id, trust, records),
       ...(cover === undefined ? {} : { cover }),
     };
-  }
-
-  async #legacyCoverName(sourceId: string, version: StoredVersion): Promise<string | undefined> {
-    if (!hasBookCoverFormat(version.metadata.kind)) {
-      return undefined;
-    }
-    const key = `${sourceId}/${version.id}`;
-    const known = this.#legacyCoverNames.get(key);
-    if (known !== undefined) {
-      return known ?? undefined;
-    }
-    const loaded = await this.#loadLegacyCover(sourceId, version);
-    return loaded?.name;
-  }
-
-  async #legacyCoverAsset(
-    sourceId: string,
-    versionId: string,
-    name: string,
-  ): Promise<{ bytes: Uint8Array; mediaType: string } | undefined> {
-    const key = `${sourceId}/${versionId}`;
-    const cached = this.#legacyCoverBytes.get(key);
-    if (cached !== undefined) {
-      if (cached.name !== name) return undefined;
-      this.#legacyCoverBytes.delete(key);
-      this.#legacyCoverBytes.set(key, cached);
-      return this.#live(sourceId, { bytes: cached.bytes, mediaType: cached.mediaType }, undefined);
-    }
-    const knownName = this.#legacyCoverNames.get(key);
-    if (knownName !== undefined && knownName !== name) {
-      return undefined;
-    }
-    const source = await this.#readSource(sourceId);
-    const version = source?.versions.find((candidate) => candidate.id === versionId);
-    if (
-      version === undefined ||
-      version.metadata.cover !== undefined ||
-      !hasBookCoverFormat(version.metadata.kind)
-    ) {
-      return undefined;
-    }
-    const loaded = await this.#loadLegacyCover(sourceId, version);
-    if (loaded?.name !== name) {
-      return undefined;
-    }
-    return this.#live(sourceId, { bytes: loaded.bytes, mediaType: loaded.mediaType }, undefined);
-  }
-
-  #loadLegacyCover(sourceId: string, version: StoredVersion): Promise<Asset | undefined> {
-    const key = `${sourceId}/${version.id}`;
-    const running = this.#legacyCoverLoads.get(key);
-    if (running !== undefined) {
-      return running;
-    }
-    // Extractions run one at a time: a library listing summarizes every source at once, and each
-    // extraction holds a whole original e-book in memory while it parses it synchronously.
-    const task = this.#legacyCoverQueue
-      .then(async (): Promise<Asset | undefined> => {
-        if (this.#gone(sourceId)) {
-          return undefined;
-        }
-        let originals: StoredFile[] | undefined;
-        try {
-          originals = await this.#liveRead(
-            sourceId,
-            () => this.#storage.readOriginals(sourceId, version.id),
-            undefined,
-          );
-        } catch (error) {
-          if (this.#gone(sourceId)) {
-            return undefined;
-          }
-          // The miss is remembered so that later listings do not read the file again.
-          this.#log(
-            `the cover of ${sourceId}/${version.id} could not be read from its original file: ${describeError(error)}`,
-          );
-          this.#legacyCoverNames.set(key, null);
-          return undefined;
-        }
-        if (originals === undefined || this.#gone(sourceId)) {
-          return undefined;
-        }
-        const primary = originals[0];
-        const extracted =
-          primary === undefined
-            ? undefined
-            : extractCoverFromOriginal(version.metadata.kind, primary.bytes);
-        if (this.#gone(sourceId)) {
-          return undefined;
-        }
-        this.#legacyCoverNames.set(key, extracted?.name ?? null);
-        if (extracted !== undefined) {
-          this.#keepLegacyCover(key, extracted);
-        }
-        return extracted;
-      })
-      .finally(() => {
-        if (this.#legacyCoverLoads.get(key) === task) {
-          this.#legacyCoverLoads.delete(key);
-        }
-      });
-    this.#legacyCoverQueue = task.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.#legacyCoverLoads.set(key, task);
-    return task;
-  }
-
-  #keepLegacyCover(key: string, asset: Asset): void {
-    const previous = this.#legacyCoverBytes.get(key);
-    if (previous !== undefined) {
-      this.#legacyCoverBytes.delete(key);
-      this.#legacyCoverCacheBytes -= previous.bytes.byteLength;
-    }
-    if (asset.bytes.byteLength > LEGACY_COVER_CACHE_BYTES) {
-      return;
-    }
-    this.#legacyCoverBytes.set(key, asset);
-    this.#legacyCoverCacheBytes += asset.bytes.byteLength;
-    for (const [oldest, entry] of this.#legacyCoverBytes) {
-      if (this.#legacyCoverCacheBytes <= LEGACY_COVER_CACHE_BYTES) break;
-      this.#legacyCoverBytes.delete(oldest);
-      this.#legacyCoverCacheBytes -= entry.bytes.byteLength;
-    }
   }
 
   #scanStatus(
@@ -2256,36 +1927,6 @@ function latestScan(records: readonly SourceRecord[], versionId: string): ScanRe
     .at(-1);
 }
 
-/** The fetched images a patch refers to, as `<writer>/<name>`. */
-export function fetchedAssets(value: unknown): string[] {
-  const assets: string[] = [];
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      for (const item of node) visit(item);
-      return;
-    }
-    if (typeof node !== "object" || node === null) return;
-    const record = node as Record<string, unknown>;
-    if (
-      record["type"] === "figure" &&
-      record["blocked"] === undefined &&
-      typeof record["fetchedFrom"] === "string" &&
-      typeof record["asset"] === "string" &&
-      record["asset"] !== ""
-    ) {
-      assets.push(record["asset"]);
-    }
-    for (const child of Object.values(record)) visit(child);
-  };
-  visit(value);
-  return assets;
-}
-
-/** Whether a source kind can carry an embedded book cover in its original file. */
-function hasBookCoverFormat(kind: InputKind): boolean {
-  return kind === "epub" || kind === "azw3" || kind === "mobi";
-}
-
 /** Whether the service follows a version's origin for changes. */
 export function isObserved(metadata: VersionMetadata): boolean {
   return (
@@ -2295,103 +1936,6 @@ export function isObserved(metadata: VersionMetadata): boolean {
       metadata.kind === "plainText")
   );
 }
-
-function sameFiles(a: readonly StoredFile[], b: readonly StoredFile[]): boolean {
-  if (a.length !== b.length) return false;
-  const byPath = new Map(a.map((file) => [file.path, file.bytes]));
-  return b.every((file) => {
-    const bytes = byPath.get(file.path);
-    return bytes !== undefined && Buffer.from(bytes).equals(Buffer.from(file.bytes));
-  });
-}
-
-/**
- * A version's block tree with the IDs of version `from` renamed to those of version `to`. Chapter
- * and block IDs are the version's ID followed by a counter, so an unchanged document imported as
- * `to` equals the renamed tree.
- */
-function renameVersion(document: SourceVersion, from: string, to: string): SourceVersion {
-  const prefix = `${from}.`;
-  const renameId = (value: string): string =>
-    value === from ? to : value.startsWith(prefix) ? `${to}.${value.slice(prefix.length)}` : value;
-  const rename = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(rename);
-    if (typeof value === "object" && value !== null)
-      return Object.fromEntries(
-        Object.entries(value).map(([key, child]) => [
-          key,
-          typeof child === "string" && ID_FIELDS.has(key) ? renameId(child) : rename(child),
-        ]),
-      );
-    return value;
-  };
-  return rename(document) as SourceVersion;
-}
-
-/** The state of a version that records already give: its rules, results, entries, and patches. */
-function presentState(records: readonly SourceRecord[], versionId: string) {
-  const rules = new Set<string>();
-  const deletedRules = new Set<string>();
-  const results = new Set<string>();
-  const entries = new Set<string>();
-  const patches = new Set<string>();
-  for (const record of records) {
-    switch (record.kind) {
-      case "rule":
-        if (record.rule.versionId === versionId) rules.add(record.rule.id);
-        break;
-      case "ruleDeleted":
-        deletedRules.add(record.ruleId);
-        rules.add(record.ruleId);
-        break;
-      case "ruleResult":
-        if (record.versionId === versionId) results.add(`${record.ruleId}\u0000${record.blockId}`);
-        break;
-      case "ruleExcluded":
-        if (record.versionId === versionId)
-          results.add(`excluded\u0000${record.ruleId}\u0000${record.blockId}`);
-        break;
-      case "glossaryEntry":
-      case "ruleDecision":
-        if (record.versionId === versionId) entries.add(record.id);
-        break;
-      case "patches":
-        if (record.versionId === versionId)
-          for (const state of record.states) patches.add(state.patchId);
-        break;
-      default:
-        break;
-    }
-  }
-  return {
-    patches,
-    deletedRules,
-    has(record: UnstampedRuleRecord): boolean {
-      switch (record.kind) {
-        case "rule":
-          return rules.has(record.rule.id);
-        case "ruleResult":
-          return (
-            deletedRules.has(record.ruleId) ||
-            results.has(`${record.ruleId}\u0000${record.blockId}`)
-          );
-        case "ruleExcluded":
-          return (
-            deletedRules.has(record.ruleId) ||
-            results.has(`excluded\u0000${record.ruleId}\u0000${record.blockId}`)
-          );
-        case "glossaryEntry":
-        case "ruleDecision":
-          return deletedRules.has(record.ruleId) || entries.has(record.id);
-        default:
-          return false;
-      }
-    },
-  };
-}
-
-/** The fields of a block tree that hold a chapter, block, or footnote ID, or the version's ID. */
-const ID_FIELDS: ReadonlySet<string> = new Set(["id", "blockId", "chapterId", "footnoteId"]);
 
 function latestVersion(source: StoredSource): StoredVersion {
   const latest = source.versions.at(-1);

@@ -37,7 +37,8 @@ import type { HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
-import { fetchedAssets, type Library } from "../library/library.js";
+import { fetchedAssets } from "../library/fetched-images.js";
+import type { Library } from "../library/library.js";
 import {
   explanationDependencies,
   type ExplanationDependencies,
