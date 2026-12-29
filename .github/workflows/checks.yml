@@ -43,7 +43,9 @@ jobs:
           node-version: "24"
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # The runner is several times slower than a development machine, where tests that start the
+      # service or compile the protocol's schemas stay well below the default of five seconds.
+      - run: pnpm test --testTimeout=20000
       - run: pnpm build
 
   layout:
