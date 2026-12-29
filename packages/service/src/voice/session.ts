@@ -8,6 +8,7 @@ import type {
   VoiceStart,
 } from "@margent/protocol";
 import type { CallUsage } from "../agent/runtime.js";
+import { describeError } from "../diagnostics.js";
 import {
   configureSession,
   parseCall,
@@ -93,7 +94,10 @@ export class RealtimeSession {
             : Buffer.from(raw);
         const event = parseProviderEvent(bytes.toString("utf8"));
         if (event) this.#receive(event);
-      } catch {
+      } catch (error) {
+        this.#peer.log(
+          `a message of the voice provider could not be handled: ${describeError(error)}`,
+        );
         this.close("provider");
       }
     });
@@ -427,8 +431,10 @@ export class RealtimeSession {
           this.#speaker ? { answer: result.text } : { delivered_in_reader: true },
         );
       })
-      .catch(() => {
-        if (turn === this.#turn) this.close("agent");
+      .catch((error: unknown) => {
+        if (turn !== this.#turn) return;
+        this.#peer.log(`a spoken question was not answered: ${describeError(error)}`);
+        this.close("agent");
       });
   }
 

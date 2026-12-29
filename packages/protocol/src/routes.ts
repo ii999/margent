@@ -567,6 +567,76 @@ export const routes = {
 
 export type Routes = typeof routes;
 export type RouteName = keyof Routes;
+
+/**
+ * What a paired phone may do with a route: use it, use it for a web address only, or nothing.
+ * The desktop decides what counts as trusted and which checks run, and only it reads files by path.
+ */
+export type MobileAccess = "allowed" | "webAddress" | "desktopOnly";
+
+/** Every route states its access here, so that a new one cannot be open to phones by omission. */
+export const mobileAccess: Readonly<Record<RouteName, MobileAccess>> = {
+  listLenses: "allowed",
+  saveLens: "allowed",
+  deleteLens: "allowed",
+  readingTask: "allowed",
+  searchReading: "allowed",
+  library: "allowed",
+  importSource: "webAddress",
+  setSourceTrust: "desktopOnly",
+  setSourceFiction: "allowed",
+  document: "allowed",
+  removeSource: "allowed",
+  chapter: "allowed",
+  updateSource: "allowed",
+  versions: "allowed",
+  versionDocument: "allowed",
+  versionChapter: "allowed",
+  versionLayer: "allowed",
+  locate: "allowed",
+  setPosition: "allowed",
+  submitTransaction: "allowed",
+  startOperation: "allowed",
+  cancelOperation: "allowed",
+  pinPopover: "allowed",
+  dismissPopover: "allowed",
+  allowPatchItem: "allowed",
+  allowPopoverItem: "allowed",
+  listConversations: "allowed",
+  startConversation: "allowed",
+  getConversation: "allowed",
+  sendConversationMessage: "allowed",
+  cancelConversation: "allowed",
+  deleteConversation: "allowed",
+  allowConversationItem: "allowed",
+  scanSource: "allowed",
+  readerProfile: "allowed",
+  addProfileEntry: "allowed",
+  updateProfileEntry: "allowed",
+  deleteProfileEntry: "allowed",
+  readingHistory: "allowed",
+  deleteHistoryRecord: "allowed",
+  clearHistory: "allowed",
+  explainedTerms: "allowed",
+  reportPause: "allowed",
+  reportGloss: "allowed",
+  listRules: "allowed",
+  createRule: "allowed",
+  updateRule: "allowed",
+  deleteRule: "allowed",
+  retryRule: "allowed",
+  agent: "allowed",
+  setModel: "allowed",
+  settings: "allowed",
+  setOwnWriting: "desktopOnly",
+  setBudget: "allowed",
+  setGate: "desktopOnly",
+  reportMeasurements: "allowed",
+  measurementReport: "allowed",
+  measurementExport: "allowed",
+  usageSummary: "allowed",
+};
+
 export type RouteParams<Name extends RouteName> = Static<Routes[Name]["params"]>;
 export type RouteBody<Name extends RouteName> = Static<Routes[Name]["body"]>;
 export type RouteResponse<Name extends RouteName> = NonNullable<Routes[Name]["response"]> | null;

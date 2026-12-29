@@ -12,6 +12,7 @@ import type { AgentSettings } from "../agent/agent.js";
 import type { Credentials } from "../agent/credentials.js";
 import { VoiceGuard } from "./guard.js";
 import type { VoiceCharge } from "./usage.js";
+import { describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import { historyBody } from "../agent/output.js";
 import { contentOf } from "../gate/inputs.js";
@@ -126,7 +127,8 @@ export class VoiceService {
       },
     };
     this.#owners.set(connection.id, owner);
-    void this.#open(connection.id, owner, event).catch(() => {
+    void this.#open(connection.id, owner, event).catch((error: unknown) => {
+      this.#options.log(`a live voice session could not be opened: ${describeError(error)}`);
       this.#end(connection.id, owner, "connection");
     });
   }
@@ -274,8 +276,10 @@ export class VoiceService {
   #record(id: number, owner: Owner, usage: VoiceCharge) {
     const write = this.#options.library
       .recordUsage(usage, "voice", owner.sourceId)
-      .catch(() => {
-        this.#options.log("Could not record realtime voice usage");
+      .catch((error: unknown) => {
+        this.#options.log(
+          `usage of a live voice session was not recorded: ${describeError(error)}`,
+        );
         this.#end(id, owner, "metering");
       })
       .finally(() => {

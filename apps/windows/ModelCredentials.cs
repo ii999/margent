@@ -16,7 +16,7 @@ internal sealed record EndpointModel(string Id, int ContextWindow, int MaxTokens
 internal sealed record ModelEndpoint(string Id, string Name, string BaseUrl, EndpointModel[] Models)
 {
     public const int DefaultContextWindow = 128_000;
-    public const int DefaultMaxTokens = 8_192;
+    public const int DefaultMaxTokens = 16_384;
 
     private static readonly Regex ValidIdRegex = new(@"\Aendpoint-[0-9a-f]{12}\z", RegexOptions.Compiled);
 

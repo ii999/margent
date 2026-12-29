@@ -26,7 +26,7 @@ struct ModelEndpoint: Codable, Equatable, Identifiable, Sendable {
     }
 
     static let defaultContextWindow = 128_000
-    static let defaultMaxTokens = 8192
+    static let defaultMaxTokens = 16384
 
     static func newID() -> String {
         let digits = (0..<12).map { _ in String(Int.random(in: 0..<16), radix: 16) }

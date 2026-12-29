@@ -26,10 +26,26 @@ const interleaved = vi.hoisted(() => ({
     { path: string; skip: number; change: () => Promise<void> } | undefined,
 }));
 
+/** The syncs and renames that the storage makes, in order. */
+const disk = vi.hoisted(() => ({ steps: [] as { kind: "sync" | "rename"; path: string }[] }));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>();
   return {
     ...fs,
+    open: (async (path: string, flags?: string) => {
+      const handle = await fs.open(path, flags);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        disk.steps.push({ kind: "sync", path });
+      };
+      return handle;
+    }) as typeof fs.open,
+    rename: (async (from: string, to: string) => {
+      disk.steps.push({ kind: "rename", path: from });
+      await fs.rename(from, to);
+    }) as typeof fs.rename,
     lstat: (async (path: string) => {
       const pending = interleaved.missingLookup;
       if (pending?.path === path) {
@@ -86,6 +102,7 @@ let root: string;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "margent-publication-"));
+  disk.steps = [];
   interleaved.missingLookup = undefined;
   interleaved.beforePublishing = [];
   interleaved.beforeReadingHold = undefined;
@@ -114,6 +131,36 @@ async function restore(path: string, text: string): Promise<void> {
 
 const trust: SourceRecord = { kind: "trust", trust: "ownWriting", writer, time: 10, counter: 0 };
 const fiction: SourceRecord = { kind: "fiction", fiction: true, writer, time: 20, counter: 0 };
+
+it("makes every file of a version durable before the version appears", async () => {
+  const bytes = Buffer.from("content");
+  await new FileStorage(root, writer).writeVersion(sourceId, versionId, {
+    metadata: {
+      kind: "markdown",
+      title: "Note",
+      authors: [],
+      importedAt: 1,
+      origin: { kind: "path", path: "/note.md" },
+    },
+    document: { id: versionId, chapters: [] },
+    assets: [{ path: "image.png", bytes }],
+    originals: [{ path: "part/note.md", bytes }],
+  });
+  const published = disk.steps.findIndex(({ kind }) => kind === "rename");
+  const partial = disk.steps[published]?.path ?? "";
+  const synced = disk.steps.slice(0, published).map(({ path }) => path);
+  for (const path of [
+    "version.toml",
+    "document.json",
+    "assets/image.png",
+    "original/part/note.md",
+    "original/part",
+    "original",
+    "assets",
+    "",
+  ])
+    expect(synced).toContain(join(partial, path));
+});
 
 it("holds a file that appears at a missing path instead of replacing it", async () => {
   const path = join(root, "log.jsonl");

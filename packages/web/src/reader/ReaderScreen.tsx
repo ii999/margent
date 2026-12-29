@@ -18,18 +18,13 @@ import {
   type ConversationSeed,
   type ConversationSummary,
   type DocumentResponse,
-  type ReadingSearchHit,
   type Rule,
   type RuleParameters,
-  type SourcePosition,
 } from "@margent/protocol";
 import {
-  blockText,
   compose,
   createAnchor,
   indexLeafBlocks,
-  isLeafBlock,
-  matchQuote,
   toggleReadingPatch,
   rateExercise,
   type Anchor,
@@ -45,7 +40,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { call, isSourceRemoved, ServiceError } from "../api.js";
@@ -60,7 +54,6 @@ import { SettingsDialog } from "../library/SettingsDialog.js";
 import { measurements, type MeasurementSession } from "../measurement.js";
 import { mobileCache, OfflineError, reportCacheIssue } from "../mobile-cache.js";
 import { readingLibrary } from "../reading-library.js";
-import { readingPositions } from "./reading-positions.js";
 import { useReaderMemory } from "../reader-memory.js";
 import {
   margent,
@@ -72,7 +65,7 @@ import {
 import { resolveTypography } from "../typography.js";
 import { resolvePageTurnAnimation } from "../surface/page-transition.js";
 import type { TermMarker } from "../surface/explained-terms.js";
-import type { PatchView, PreviewState, RulePreviews } from "../surface/patches.js";
+import type { PatchView } from "../surface/patches.js";
 import { ViewSession } from "./views/session.js";
 import type { BlockedChip, RenderContext } from "../surface/render.js";
 import {
@@ -105,9 +98,23 @@ import { useReadingPlan } from "./useReadingPlan.js";
 import { readingOutline } from "./reading-outline.js";
 import { ChapterWindow, type WindowSource } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
-import { PassageExcerpt } from "./PassageExcerpt.js";
+import {
+  linkedPassage,
+  LocationPreview,
+  placePreview,
+  type OpenPreview,
+} from "./LocationPreview.js";
+import { PageControls, pageLabel } from "./PageControls.js";
+import {
+  canWheelTurnAt,
+  scrollsAlongAxis,
+  TrackpadPageTurn,
+  usePageTurnInput,
+} from "./page-turning.js";
+import { usePositionSaving } from "./usePositionSaving.js";
+import { useRulePreviews } from "./useRulePreviews.js";
 import { CommandPalette } from "./CommandPalette.js";
-import { Blocks, Conversation, useConversationList, type ChatReader } from "./Conversations.js";
+import { Conversation, useConversationList, type ChatReader } from "./Conversations.js";
 import { ExplanationCard } from "./ExplanationCard.js";
 import { FloatingChat } from "./FloatingChat.js";
 import { FolioDialog } from "./FolioDialog.js";
@@ -137,8 +144,6 @@ import {
   describeRuleError,
   hasKind,
   kindOptions,
-  ruleName,
-  ruleOf,
   RuleSession,
   projectGlosses,
   type KindOptions,
@@ -152,25 +157,8 @@ import {
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
 import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
-/** How long after the last scroll the position is stored. */
-const POSITION_DELAY_MS = 400;
 /** The shortest interval between two displays of streamed text. */
 const STREAM_FRAME_MS = 100;
-/** Minimum movement (CSS px) before a native trackpad gesture locks its primary axis. */
-const GESTURE_AXIS_LOCK_PX = 3;
-/** Minimum accumulated delta (CSS px) to commit a discrete turn when animation is `"none"`. */
-const NATIVE_TRACKPAD_THRESHOLD_PX = 30;
-
-interface NativeWheelGestureState {
-  axis: "x" | "y" | undefined;
-  ignored: boolean;
-  tracking: boolean;
-  accumX: number;
-  accumY: number;
-  beganTimestamp: number;
-  turned: boolean;
-}
-
 type LoadState = "loading" | "ready" | "notFound" | "failed";
 
 /** A new map would display the chapter again and drop an open preview, although nothing changed. */
@@ -266,18 +254,7 @@ export function ReaderScreen({
     .sort()
     .join(",");
   const visibleThreads = useMemo(() => new Set(threadIds?.split(",")), [threadIds]);
-  const [preview, setPreview] = useState<{
-    blockId: string;
-    origin?: HTMLElement;
-    pageSide?: "left" | "right" | "center";
-    conversationId?: string;
-    messageId?: string;
-    match?: ReadingSearchHit;
-    quote?: string;
-    quoteOffset?: number;
-    selector?: Anchor;
-    unitTitle?: string;
-  }>();
+  const [preview, setPreview] = useState<OpenPreview>();
   const [history, setHistory] = useState(() => historyFor(sourceId));
   const [revision, setRevision] = useState(0);
   const [operationRevision, setOperationRevision] = useState(0);
@@ -352,7 +329,6 @@ export function ReaderScreen({
   const hostRef = useRef<HTMLDivElement>(null);
   const { canSpread, fitsSpread, hingeGap } = useSpreadAvailable(canvasRef);
   const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
-  const pending = useRef<{ position: SourcePosition; timer: number } | undefined>(undefined);
   const versionRef = useRef<string | undefined>(undefined);
   const chapterRef = useRef<string | undefined>(undefined);
   const typography = useMemo(
@@ -370,7 +346,7 @@ export function ReaderScreen({
   const textSize = typography.textSize;
   const pageTurnAnimation = resolvePageTurnAnimation(app.preferences.pageTurnAnimation);
   const pageTurnAnimationRef = useRef(pageTurnAnimation);
-  const wheelGestureRef = useRef<NativeWheelGestureState | undefined>(undefined);
+  const trackpadRef = useRef(new TrackpadPageTurn());
   const sourceKind = document_?.source.kind;
   const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
   const fileSetSource = sourceKind === "markdownSet";
@@ -498,86 +474,13 @@ export function ReaderScreen({
   const reportRuleError = (error: unknown): void => {
     setRuleNotice(describeRuleError(t, error));
   };
-  const ruleActions = useRef<Omit<RulePreviews, "byBlock">>({
-    promote: () => undefined,
-    editWording: () => undefined,
-    discard: () => undefined,
-    retry: () => undefined,
+  const previews = useRulePreviews({
+    rules,
+    patches: session.layer.patches,
+    chapterOf: originalChapterOf,
+    onEditWording: setWordingRule,
+    onError: reportRuleError,
   });
-  ruleActions.current = {
-    promote: (id, scope) => {
-      const rule = ruleById(id);
-      if (rule?.scope.kind !== "block") return;
-      const chapter = originalChapterOf.get(rule.scope.blockId);
-      if (scope === "chapter" && chapter === undefined) return;
-      rules
-        .update(rule, {
-          scope:
-            scope === "chapter" && chapter !== undefined
-              ? { kind: "chapter", chapterId: chapter }
-              : { kind: "document" },
-        })
-        .catch(reportRuleError);
-    },
-    editWording: (id) => {
-      setWordingRule(id);
-    },
-    discard: (id) => {
-      rules.remove(id).catch(reportRuleError);
-    },
-    retry: (id) => {
-      rules.retry(id).catch(reportRuleError);
-    },
-  };
-
-  // What each previewed block shows. The surface displays the chapter again only when this
-  // changes, not with every message about the rules.
-  const previewList: [string, PreviewState][] = [];
-  for (const rule of rules.rules ?? []) {
-    if (rule.scope.kind !== "block") continue;
-    const blockId = rule.scope.blockId;
-    const result = rules.result(rule.id, blockId);
-    const modified = session.layer.patches.some((patch) => ruleOf(patch) === rule.id);
-    const status: PreviewState["status"] = rules.isApplying(rule.id, blockId)
-      ? "applying"
-      : result?.outcome === "failed"
-        ? "failed"
-        : !modified && result?.outcome === "unchanged"
-          ? "unchanged"
-          : "ready";
-    previewList.push([
-      blockId,
-      {
-        ruleId: rule.id,
-        name: ruleName(t, rule.parameters),
-        status,
-        ...(status === "failed" && result?.message !== undefined
-          ? { message: result.message }
-          : {}),
-      },
-    ]);
-  }
-  const previewKey = JSON.stringify(previewList);
-  const previews = useMemo((): RulePreviews => {
-    const byBlock = new Map<string, PreviewState[]>();
-    for (const [blockId, state] of JSON.parse(previewKey) as [string, PreviewState][])
-      byBlock.set(blockId, [...(byBlock.get(blockId) ?? []), state]);
-    return {
-      byBlock,
-      promote: (id, scope) => {
-        ruleActions.current.promote(id, scope);
-      },
-      editWording: (id) => {
-        ruleActions.current.editWording(id);
-      },
-      discard: (id) => {
-        ruleActions.current.discard(id);
-      },
-      retry: (id) => {
-        ruleActions.current.retry(id);
-      },
-    };
-  }, [previewKey]);
   const glosses = useMemo(
     () => ({
       observe: (patchId: string, block: Element) =>
@@ -807,20 +710,11 @@ export function ReaderScreen({
     };
   }, [app.connection, sourceId, tracker]);
 
-  const flushPosition = useCallback(async () => {
-    const waiting = pending.current;
-    const versionId = versionRef.current;
-    if (waiting === undefined || versionId === undefined || earlierVersion !== undefined) {
-      return;
-    }
-    window.clearTimeout(waiting.timer);
-    pending.current = undefined;
-    await readingPositions
-      .save(sourceId, { versionId, position: waiting.position })
-      .catch((error: unknown) => {
-        console.warn("Could not save the reading position", error);
-      });
-  }, [sourceId, earlierVersion]);
+  const { schedule: schedulePosition, flush: flushPosition } = usePositionSaving(
+    sourceId,
+    versionRef,
+    earlierVersion !== undefined,
+  );
 
   const reportPosition = useCallback(
     (position: ViewPosition) => {
@@ -834,20 +728,14 @@ export function ReaderScreen({
         if (!navigation.current) void windowRef.current?.focus(current);
       }
       setReadingBlock(position.blockId);
-      if (pending.current !== undefined) {
-        window.clearTimeout(pending.current.timer);
-      }
-      pending.current = {
-        position: {
-          chapterId: originalChapterOf.get(position.blockId) ?? current,
-          blockId: position.blockId,
-          offset: position.offset,
-          ...(position.arrangement && { arrangement: position.arrangement }),
-        },
-        timer: window.setTimeout(() => void flushPosition(), POSITION_DELAY_MS),
-      };
+      schedulePosition({
+        chapterId: originalChapterOf.get(position.blockId) ?? current,
+        blockId: position.blockId,
+        offset: position.offset,
+        ...(position.arrangement && { arrangement: position.arrangement }),
+      });
     },
-    [flushPosition, originalChapterOf],
+    [schedulePosition, originalChapterOf],
   );
 
   const renderedViewRef = useRef<typeof patchView>(undefined);
@@ -1040,59 +928,24 @@ export function ReaderScreen({
     return undefined;
   };
   const previewLink = (blockId: string, link: HTMLAnchorElement) => {
-    const quote = link.dataset["quote"] ?? /^“([\s\S]+)”$/u.exec(link.textContent)?.[1];
-    const offset = Number(link.dataset["offset"]);
-    const { prefix, suffix, unit } = link.dataset;
-    const reference = quote
-      ? {
-          quote,
-          ...(unit && { unitTitle: link.title }),
-          ...((prefix ?? suffix) && {
-            selector: { blockId, quote, ...(prefix && { prefix }), ...(suffix && { suffix }) },
-          }),
-          ...(Number.isSafeInteger(offset) && { quoteOffset: offset }),
-        }
-      : {};
+    const passage = linkedPassage(blockId, link);
     if (link.closest(".location-preview")) {
       setPreview(
         (current) =>
           current && {
-            blockId,
+            ...passage,
             ...(current.origin && { origin: current.origin }),
             ...(current.pageSide && { pageSide: current.pageSide }),
-            ...reference,
             ...(current.conversationId && { conversationId: current.conversationId }),
             ...(current.messageId && { messageId: current.messageId }),
           },
       );
       return;
     }
-    // Inserting a preview after a paginated block would push it past the page clip.
-    const page = link.closest('.doc[data-view="pages"]');
-    if (page && !link.closest(".patch-popover, .margin-note")) {
-      const bounds = page.getBoundingClientRect();
-      const pageSide = !page.hasAttribute("data-spread")
-        ? "center"
-        : link.getBoundingClientRect().left > bounds.left + bounds.width / 2
-          ? "right"
-          : "left";
-      tools.hide();
-      setPreview({ blockId, pageSide, ...reference });
-      return;
-    }
-    const host = document.createElement("div");
-    host.dataset["len"] = "0";
-    const owner =
-      link.closest(".chat-message, .answer-popover, .patch-popover, .margin-note") ??
-      link.closest("[data-leaf], [data-block]");
-    if (!owner) return;
-    if (owner.matches(".answer-popover,.patch-popover")) owner.append(host);
-    else
-      (owner.closest(".patch-row") && !owner.closest(".patch-margin")
-        ? owner.closest(".patch-row")
-        : owner
-      )?.after(host);
-    setPreview({ blockId, origin: host, ...reference });
+    const place = placePreview(link);
+    if (place === undefined) return;
+    if ("pageSide" in place) tools.hide();
+    setPreview({ ...passage, ...place });
   };
   const origin = preview?.origin;
   useEffect(
@@ -1272,13 +1125,13 @@ export function ReaderScreen({
   // A trackpad gesture can start as soon as the new appearance is painted.
   useLayoutEffect(() => {
     pageTurnAnimationRef.current = pageTurnAnimation;
-    wheelGestureRef.current = undefined;
+    trackpadRef.current.reset();
     surfaceRef.current?.setPageTurnAnimation(pageTurnAnimation);
   }, [pageTurnAnimation]);
 
   // Switch the document layout before the new navigation controls become visible.
   useLayoutEffect(() => {
-    wheelGestureRef.current = undefined;
+    trackpadRef.current.reset();
     surfaceRef.current?.setSpread(canSpread && fitsSpread && app.preferences.twoPage === true);
     surfaceRef.current?.setView(viewForm);
     if (viewForm === "scroll") {
@@ -1301,7 +1154,7 @@ export function ReaderScreen({
       if (surface === undefined) return options?.moved?.(false);
       setPreview((current) => (current?.pageSide ? undefined : current));
       const animate = options?.animate !== false;
-      if (animate) wheelGestureRef.current = undefined;
+      if (animate) trackpadRef.current.reset();
       const result = surface.turn(direction, options);
       if (result === "moved") return options?.moved?.(true);
       const from = pageRef.current;
@@ -1329,96 +1182,16 @@ export function ReaderScreen({
   const turnPageRef = useRef(turnPage);
   turnPageRef.current = turnPage;
 
-  // In the paginated form, the arrow, page, and space keys and the wheel turn whole pages.
-  useEffect(() => {
-    const container = containerRef.current;
-    if (viewForm !== "pages" || container === null) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isEditing())
-        return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest(
-          "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
-        ) !== null
-      )
-        return;
-      let direction: 1 | -1 | 0 = 0;
-      if (!event.shiftKey && (event.key === "ArrowRight" || event.key === "PageDown")) {
-        direction = 1;
-      } else if (!event.shiftKey && (event.key === "ArrowLeft" || event.key === "PageUp")) {
-        direction = -1;
-      } else if (event.key === " ") {
-        const interactive =
-          event.target instanceof Element &&
-          event.target.closest(
-            'a, button, summary, input, textarea, select, [role="button"], .patch-mark',
-          ) !== null;
-        if (!interactive) direction = event.shiftKey ? -1 : 1;
-      }
-      if (direction === 0) return;
-      event.preventDefault();
-      turnPage(direction);
-    };
-    let wheel = 0;
-    let quiet = 0;
-    let locked = false;
-    let lastDirection: 1 | -1 = 1;
-    let minAfterTurn = Infinity;
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey) return;
-      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-      const hit =
-        document.elementFromPoint(event.clientX, event.clientY) ??
-        (event.target instanceof Element ? event.target : null);
-      if (!canWheelTurnAt(hit, container, horizontal)) return;
-      event.preventDefault();
-      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-      const delta = (horizontal ? event.deltaX : event.deltaY) * scale;
-      const magnitude = Math.abs(delta);
-      if (locked) {
-        const reversed = delta !== 0 && Math.sign(delta) !== lastDirection && magnitude >= 12;
-        const freshGesture = minAfterTurn <= 4 && magnitude >= 14;
-        if (reversed || freshGesture) {
-          wheel = 0;
-          locked = false;
-        } else {
-          minAfterTurn = Math.min(minAfterTurn, magnitude);
-        }
-      }
-      window.clearTimeout(quiet);
-      quiet = window.setTimeout(() => {
-        wheel = 0;
-        locked = false;
-        minAfterTurn = Infinity;
-      }, 160);
-      if (locked) return;
-      wheel += delta;
-      if (Math.abs(wheel) < 40) return;
-      locked = true;
-      lastDirection = wheel > 0 ? 1 : -1;
-      minAfterTurn = magnitude;
-      turnPage(lastDirection);
-    };
-    const usesNativeWheel = shell.usesNativeWheel;
-    window.addEventListener("keydown", onKey);
-    if (!usesNativeWheel) {
-      window.addEventListener("wheel", onWheel, { passive: false });
-    }
-    return () => {
-      window.clearTimeout(quiet);
-      window.removeEventListener("keydown", onKey);
-      if (!usesNativeWheel) {
-        window.removeEventListener("wheel", onWheel);
-      }
-    };
-  }, [viewForm, turnPage]);
+  usePageTurnInput(containerRef, viewForm === "pages", turnPage);
 
   useEffect(() => {
     if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
   }, [terms, sourceId, memoryVersion]);
 
   const [removed, setRemoved] = useState(false);
+  const markRemoved = useCallback(() => {
+    setRemoved(true);
+  }, []);
   const titleRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     titleRef.current = document_?.source.title;
@@ -2084,154 +1857,17 @@ export function ReaderScreen({
           const container = containerRef.current;
           const surface = surfaceRef.current;
           if (viewForm !== "pages" || container === null || surface === undefined) {
-            wheelGestureRef.current = undefined;
+            trackpadRef.current.reset();
             break;
           }
-
-          if (action.phase === "began") {
-            const hit = document.elementFromPoint(action.x, action.y);
-            const blocked =
-              hit === null ||
-              !container.contains(hit) ||
-              hit.closest(
-                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
-              ) !== null;
-            const gesture: NativeWheelGestureState = {
-              axis: undefined,
-              ignored: blocked,
-              tracking: false,
-              accumX: 0,
-              accumY: 0,
-              beganTimestamp: action.timestamp,
-              turned: false,
-            };
-            wheelGestureRef.current = gesture;
-            if (blocked) break;
-
-            // Touching down while a release spring is settling catches the moving page immediately.
-            if (
-              pageTurnAnimationRef.current !== "none" &&
-              surface.isPageDragging &&
-              canWheelTurnAt(hit, container, true)
-            ) {
-              gesture.tracking = surface.beginPageDrag((dir) => {
-                turnPageRef.current(dir, { animate: false });
-              }, action.timestamp);
-            }
-            if (action.dx === 0 && action.dy === 0) break;
-          }
-
-          if (action.phase === "ended" || action.phase === "cancelled") {
-            const gesture = wheelGestureRef.current;
-            wheelGestureRef.current = undefined;
-            if (gesture === undefined || gesture.ignored) break;
-            if (action.phase === "ended" && (action.dx !== 0 || action.dy !== 0)) {
-              gesture.accumX += action.dx;
-              gesture.accumY += action.dy;
-              if (gesture.tracking && gesture.axis !== undefined) {
-                const delta = gesture.axis === "x" ? action.dx : action.dy;
-                if (delta !== 0) surface.updatePageDrag(delta, action.timestamp);
-              } else if (pageTurnAnimationRef.current === "none" && !gesture.turned) {
-                const horizontal =
-                  gesture.axis !== undefined
-                    ? gesture.axis === "x"
-                    : Math.abs(gesture.accumX) >= Math.abs(gesture.accumY);
-                const total = horizontal ? gesture.accumX : gesture.accumY;
-                if (
-                  Math.abs(total) >= NATIVE_TRACKPAD_THRESHOLD_PX &&
-                  canWheelTurnAt(
-                    document.elementFromPoint(action.x, action.y),
-                    container,
-                    horizontal,
-                  )
-                ) {
-                  gesture.turned = true;
-                  turnPageRef.current(total > 0 ? 1 : -1);
-                }
-              }
-            }
-            if (gesture.tracking) {
-              surface.endPageDrag(action.phase === "cancelled", action.timestamp);
-            }
-            break;
-          }
-
-          let gesture = wheelGestureRef.current;
-          if (gesture === undefined) {
-            const hit = document.elementFromPoint(action.x, action.y);
-            const blocked =
-              hit === null ||
-              !container.contains(hit) ||
-              hit.closest(
-                "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
-              ) !== null;
-            gesture = {
-              axis: undefined,
-              ignored: blocked,
-              tracking: false,
-              accumX: 0,
-              accumY: 0,
-              beganTimestamp: action.timestamp,
-              turned: false,
-            };
-            wheelGestureRef.current = gesture;
-          }
-          if (gesture.ignored) break;
-
-          gesture.accumX += action.dx;
-          gesture.accumY += action.dy;
-
-          if (gesture.axis === undefined) {
-            if (
-              Math.max(Math.abs(gesture.accumX), Math.abs(gesture.accumY)) < GESTURE_AXIS_LOCK_PX
-            ) {
-              break;
-            }
-            const horizontal = Math.abs(gesture.accumX) >= Math.abs(gesture.accumY);
-            const hit = document.elementFromPoint(action.x, action.y);
-            if (!canWheelTurnAt(hit, container, horizontal)) {
-              gesture.ignored = true;
-              if (gesture.tracking) {
-                gesture.tracking = false;
-                surface.endPageDrag(true, action.timestamp);
-              }
-              break;
-            }
-            gesture.axis = horizontal ? "x" : "y";
-            const initialDelta = horizontal ? gesture.accumX : gesture.accumY;
-            if (pageTurnAnimationRef.current === "none") {
-              if (!gesture.turned && Math.abs(initialDelta) >= NATIVE_TRACKPAD_THRESHOLD_PX) {
-                gesture.turned = true;
-                turnPageRef.current(initialDelta > 0 ? 1 : -1);
-              }
-              break;
-            }
-            if (!gesture.tracking) {
-              const seedTimestamp =
-                action.timestamp - gesture.beganTimestamp <= 80
-                  ? gesture.beganTimestamp
-                  : undefined;
-              gesture.tracking = surface.beginPageDrag((dir) => {
-                turnPageRef.current(dir, { animate: false });
-              }, seedTimestamp);
-            }
-            if (gesture.tracking) {
-              surface.updatePageDrag(initialDelta, action.timestamp);
-            }
-            break;
-          }
-
-          if (pageTurnAnimationRef.current === "none" || !gesture.tracking) {
-            const total = gesture.axis === "x" ? gesture.accumX : gesture.accumY;
-            if (!gesture.turned && Math.abs(total) >= NATIVE_TRACKPAD_THRESHOLD_PX) {
-              gesture.turned = true;
-              turnPageRef.current(total > 0 ? 1 : -1);
-            }
-            break;
-          }
-
-          const delta = gesture.axis === "x" ? action.dx : action.dy;
-          surface.updatePageDrag(delta, action.timestamp);
+          trackpadRef.current.handle(action, {
+            container,
+            surface,
+            animated: pageTurnAnimationRef.current !== "none",
+            turn: (direction, options) => {
+              turnPageRef.current(direction, options);
+            },
+          });
           break;
         }
         case "checkForUpdates":
@@ -2467,149 +2103,22 @@ export function ReaderScreen({
     },
   };
 
-  const localTarget = preview && locations.get(preview.blockId);
-  const [previewResult, setPreviewResult] = useState<{
-    blockId: string;
-    location?: NonNullable<typeof localTarget>;
-  }>();
-  const [previewAttempt, setPreviewAttempt] = useState(0);
-  const previewId = preview?.blockId;
-  useEffect(() => {
-    const reader = windowRef.current;
-    if (!previewId || localTarget || !reader) return;
-    const id = originalChapterOf.get(previewId);
-    if (!id) {
-      setPreviewResult({ blockId: previewId });
-      return;
-    }
-    let current = true;
-    void reader.read(id).then(
-      (chapter) => {
-        const location = indexLocations({ id: reader.outline.versionId, chapters: [chapter] }).get(
-          previewId,
-        );
-        if (current) setPreviewResult({ blockId: previewId, ...(location && { location }) });
-      },
-      (error: unknown) => {
-        if (!current) return;
-        if (isSourceRemoved(error)) setRemoved(true);
-        else {
-          console.warn("Could not read a passage preview", id, error);
-          setPreviewResult({ blockId: previewId });
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [previewId, localTarget, originalChapterOf, previewAttempt]);
-  const target =
-    localTarget ?? (previewResult?.blockId === previewId ? previewResult?.location : undefined);
-  // Blocks replaces its DOM when the slice changes. Replacing it during a scroll can clamp
-  // WebKit's scroll offset to the shorter document without the preview.
-  const previewBlocks = useMemo(() => {
-    if (!target) return [];
-    const { siblings, index } = target;
-    return fiction
-      ? siblings.slice(index, index + 1)
-      : siblings.slice(Math.max(0, index - 1), index + 2);
-  }, [target, fiction]);
-  const originalBlock = target?.siblings[target.index];
-  const leaf = originalBlock && isLeafBlock(originalBlock) ? originalBlock : undefined;
-  const originalText = leaf ? blockText(leaf) : undefined;
-  const quoted = preview?.match?.match ?? preview?.quote;
-  const selected =
-    preview?.selector && originalText !== undefined
-      ? matchQuote(originalText, preview.selector)
-      : undefined;
-  const quoteOffset =
-    preview?.match?.offset ??
-    preview?.quoteOffset ??
-    (selected
-      ? selected.kind === "found"
-        ? selected.range.start
-        : undefined
-      : quoted
-        ? originalText?.indexOf(quoted)
-        : undefined);
-  const excerpt =
-    leaf &&
-    originalText !== undefined &&
-    quoted &&
-    quoteOffset !== undefined &&
-    quoteOffset >= 0 &&
-    originalText.startsWith(quoted, quoteOffset)
-      ? {
-          block: leaf,
-          text: originalText,
-          selection: { start: quoteOffset, end: quoteOffset + quoted.length },
-        }
-      : undefined;
-  const card =
-    preview &&
-    (target ? (
-      <aside className="location-preview" aria-label={t("chat.preview")} data-len="0">
-        <strong className="mb-1 block text-[12.5px] font-semibold text-ink">
-          {preview.unitTitle ?? target.chapter.title}
-        </strong>
-        {excerpt ? (
-          <PassageExcerpt {...excerpt} />
-        ) : (
-          <Blocks blocks={previewBlocks} context={context} onLink={chatReader.onLink} />
-        )}
-        <div className="mt-2.5 flex gap-2">
-          {!preview.match && (
-            <Button
-              size="sm"
-              variant="prominent"
-              className="h-7 rounded-full px-3 text-[12px]"
-              onClick={() => {
-                jump(preview.blockId, excerpt?.selection.start ?? 0);
-              }}
-            >
-              {t("chat.go")}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 rounded-full px-2.5 text-[12px]"
-            onClick={() => {
-              setPreview(undefined);
-            }}
-          >
-            {t("action.close")}
-          </Button>
-        </div>
-      </aside>
-    ) : (
-      <aside className="location-preview" role="status" aria-label={t("chat.preview")}>
-        {previewResult?.blockId === preview.blockId ? (
-          <>
-            <span>{t("reader.previewFailed")}</span>
-            <Button
-              size="sm"
-              onClick={() => {
-                setPreviewResult(undefined);
-                setPreviewAttempt((value) => value + 1);
-              }}
-            >
-              {t("reader.retryChapter")}
-            </Button>
-          </>
-        ) : (
-          t("reader.loadingPassage")
-        )}
-        <Button
-          size="sm"
-          onClick={() => {
-            setPreview(undefined);
-          }}
-        >
-          {t("action.close")}
-        </Button>
-      </aside>
-    ));
+  const card = preview && (
+    <LocationPreview
+      passage={preview}
+      locations={locations}
+      chapters={windowRef}
+      chapterOf={originalChapterOf}
+      single={fiction}
+      context={context}
+      onLink={chatReader.onLink}
+      onJump={jump}
+      onClose={() => {
+        setPreview(undefined);
+      }}
+      onSourceRemoved={markRemoved}
+    />
+  );
 
   const conversation = (id: string, thread: boolean) => (
     <Conversation
@@ -3656,47 +3165,6 @@ export function ReaderScreen({
   );
 }
 
-/**
- * Whether a wheel or trackpad gesture targeting `target` should turn the page rather than scroll
- * an overlay or an independently scrollable element inside the page (such as a wide code listing).
- */
-function canWheelTurnAt(
-  target: Element | null,
-  container: HTMLElement,
-  horizontal: boolean,
-): boolean {
-  if (target === null || !container.contains(target)) return false;
-  if (
-    target.closest(
-      "[role='dialog'], [role='menu'], [role='listbox'], [popover], .chat-panel, .reading-view",
-    ) !== null
-  ) {
-    return false;
-  }
-  return !scrollsAlongAxis(target, container, horizontal);
-}
-
-/**
- * Whether an element between `target` and `container` can scroll along the given axis: it lets
- * its content overflow in that direction, and its content is larger than it.
- */
-function scrollsAlongAxis(target: Element, container: Element, horizontal: boolean): boolean {
-  for (
-    let element: Element | null = target;
-    element !== null && element !== container;
-    element = element.parentElement
-  ) {
-    const style = getComputedStyle(element);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    if (overflow !== "auto" && overflow !== "scroll") continue;
-    const extent = horizontal
-      ? element.scrollWidth - element.clientWidth
-      : element.scrollHeight - element.clientHeight;
-    if (extent > 1) return true;
-  }
-  return false;
-}
-
 function renderContext(
   sourceId: string,
   versionId: string,
@@ -3712,104 +3180,4 @@ function renderContext(
     blockedImageLabel: t("gate.blockedImage"),
     ...(language === undefined ? {} : { language }),
   };
-}
-
-function pageLabel(t: Translator, page: PageReport): string {
-  return page.span === 2
-    ? t("reader.spreadOf", { number: page.number, end: page.number + 1, count: page.count })
-    : t("reader.pageOf", { number: page.number, count: page.count });
-}
-
-/** The page edges preserve text selections across turns. */
-function PageControls({
-  page,
-  hasPrevious,
-  hasNext,
-  onTurn,
-  onEdge,
-}: {
-  onEdge: () => void;
-  page: PageReport | undefined;
-  hasPrevious: boolean;
-  hasNext: boolean;
-  onTurn: (direction: 1 | -1) => void;
-}) {
-  const t = useT();
-  const atDocumentStart = page?.first === true && !hasPrevious;
-  const atDocumentEnd = page?.last === true && !hasNext;
-  // Pressing an edge keeps the selection, so that it can be extended on the next page.
-  const keep = (event: ReactPointerEvent): void => {
-    event.preventDefault();
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className="page-edge left-0"
-        aria-label={t("reader.previousPage")}
-        disabled={atDocumentStart}
-        tabIndex={-1}
-        onPointerDown={keep}
-        onClick={() => {
-          onEdge();
-          onTurn(-1);
-        }}
-      />
-      <button
-        type="button"
-        className="page-edge right-0"
-        aria-label={t("reader.nextPage")}
-        disabled={atDocumentEnd}
-        tabIndex={-1}
-        onPointerDown={keep}
-        onClick={() => {
-          onEdge();
-          onTurn(1);
-        }}
-      />
-      {!shell.usesWindowsChrome && !shell.usesIOSChrome && (
-        <div className="page-foot">
-          <div className="page-foot-pill" data-page-foot-pill="">
-            <GlassPill className="gap-1 px-1.5 py-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 rounded-full text-ink"
-                aria-label={t("reader.previousPage")}
-                title={t("reader.previousPage")}
-                disabled={atDocumentStart}
-                onPointerDown={keep}
-                onClick={() => {
-                  onTurn(-1);
-                }}
-              >
-                <ChevronLeftIcon className="size-3.5" />
-              </Button>
-              <p
-                className="m-0 min-w-36 px-1 text-center text-xs text-ink2 tabular-nums"
-                aria-live="polite"
-              >
-                {page === undefined ? "" : pageLabel(t, page)}
-              </p>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 rounded-full text-ink"
-                aria-label={t("reader.nextPage")}
-                title={t("reader.nextPage")}
-                disabled={atDocumentEnd}
-                data-last={String(page?.last ?? false)}
-                onPointerDown={keep}
-                onClick={() => {
-                  onTurn(1);
-                }}
-              >
-                <ChevronRightIcon className="size-3.5" />
-              </Button>
-            </GlassPill>
-          </div>
-        </div>
-      )}
-    </>
-  );
 }

@@ -82,6 +82,11 @@ export function describeWarning(t: Translator, warning: ImportWarning): string {
   switch (warning.kind) {
     case "imageUnavailable":
       return t("importWarning.imageUnavailable", { src: warning.src, document: warning.document });
+    case "imageOnLocalNetwork":
+      return t("importWarning.imageOnLocalNetwork", {
+        src: warning.src,
+        document: warning.document,
+      });
     case "imageInTable":
       return t("importWarning.imageInTable", { src: warning.src, document: warning.document });
     case "unresolvedLink":
@@ -116,7 +121,7 @@ export function describeScanStatus(t: Translator, scan: ScanStatus): string | un
         ? t("scan.complete.clean")
         : t.plural("scan.complete.flagged", scan.flagged);
     case "failed":
-      return t("scan.failed");
+      return scan.flagged === 0 ? t("scan.failed") : t.plural("scan.failed.flagged", scan.flagged);
     case "notScanned":
       return t(`scan.notScanned.${scan.reason}`);
   }

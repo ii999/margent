@@ -12,11 +12,15 @@ import {
 } from "@margent/document";
 import type { SourcePosition } from "@margent/protocol";
 
-export function indexLocations(source: SourceVersion | undefined) {
-  const locations = new Map<
-    string,
-    { chapter: Chapter; siblings: readonly Block[]; index: number }
-  >();
+/** Where a block is in its chapter: its position among the blocks of the same container. */
+export interface BlockLocation {
+  readonly chapter: Chapter;
+  readonly siblings: readonly Block[];
+  readonly index: number;
+}
+
+export function indexLocations(source: SourceVersion | undefined): Map<string, BlockLocation> {
+  const locations = new Map<string, BlockLocation>();
   function visit(chapter: Chapter, siblings: readonly Block[]) {
     for (const [index, block] of siblings.entries()) {
       locations.set(block.id, { chapter, siblings, index });

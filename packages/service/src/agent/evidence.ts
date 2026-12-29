@@ -5,6 +5,7 @@ import {
   type LeafBlock,
   type SourceExcerpt,
 } from "@margent/document";
+import { readerText } from "./reader-text.js";
 import { element, textContent, type HtmlElement, type HtmlNode } from "../import/html/tree.js";
 
 export interface AnswerEvidence {
@@ -64,7 +65,6 @@ export function resolveEvidence(
   body: HtmlElement,
   evidence: AnswerEvidence,
 ): { body: HtmlElement; notice?: string } {
-  const chinese = /^zh(?:-|$)/iu.test(evidence.language ?? "");
   const checks = { matched: false, rejected: false };
   const verified = new WeakMap<HtmlNode, { id: string; quote: string }>();
   const quotedLink = (id: string, quote: string): HtmlElement => {
@@ -129,9 +129,7 @@ export function resolveEvidence(
       return element("em", {}, [
         {
           type: "text",
-          value: chinese
-            ? "〔引文未能与原文匹配〕"
-            : "[Quotation could not be matched to the source]",
+          value: readerText(evidence.language, "quoteUnmatched"),
         },
       ]);
     }
@@ -143,7 +141,7 @@ export function resolveEvidence(
         if (label === id)
           return {
             ...node,
-            children: [{ type: "text", value: chinese ? "原文段落" : "Source passage" }],
+            children: [{ type: "text", value: readerText(evidence.language, "sourcePassage") }],
           };
         // A verbatim local link also supplies evidence when the model used the navigation syntax.
         if (substantialQuotation(label) && evidence.sourceText(id)?.includes(label)) {
@@ -162,7 +160,7 @@ export function resolveEvidence(
       return element("aside", { class: "admonition" }, [
         element("p", {}, [
           element("strong", {}, [
-            { type: "text", value: chinese ? "补充背景" : "Outside context" },
+            { type: "text", value: readerText(evidence.language, "outsideContext") },
           ]),
         ]),
         ...children.map((child) => (child.type === "text" ? child : visit(child))),
@@ -181,8 +179,6 @@ export function resolveEvidence(
   if (!evidence.requireQuote || checks.matched || checks.rejected) return { body: resolved };
   return {
     body: resolved,
-    notice: chinese
-      ? "此回答未提供可核对的原文引句。"
-      : "This answer includes no source quotation to check.",
+    notice: readerText(evidence.language, "noQuotation"),
   };
 }

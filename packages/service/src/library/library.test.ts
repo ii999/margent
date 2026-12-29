@@ -499,6 +499,60 @@ describe("records dated beyond the clock's drift bound", () => {
   });
 });
 
+describe("a source with damaged files", () => {
+  async function damage(root: string, id: string, versionId: string): Promise<void> {
+    await writeFile(join(root, "sources", id, "versions", versionId, "version.toml"), "");
+  }
+
+  it("is reported apart from the others, which stay readable", async () => {
+    const lines: string[] = [];
+    const installation = await Installation.open(data);
+    const root = installation.settings.library;
+    const storage = new FileStorage(root, installation.writerId);
+    await storage.initialize();
+    const library = new Library({
+      storage,
+      installation,
+      clock: new HybridClock(),
+      log: (line) => lines.push(line),
+    });
+    const intact = await importFile(library, join(documents, "other.md"));
+    const damaged = await importFile(library, join(documents, "mine", "note.md"));
+    const versionId = (await library.summary(damaged))?.versionId ?? "";
+    await damage(root, damaged, versionId);
+
+    const listing = await library.listing();
+    expect(listing.sources.map(({ id }) => id)).toEqual([intact]);
+    expect(listing.unreadable).toEqual([{ id: damaged, title: "note.md" }]);
+    expect((await library.versions()).map(({ sourceId }) => sourceId)).toEqual([intact]);
+    await library.listing();
+    expect(lines.filter((line) => line.includes(damaged))).toHaveLength(1);
+  });
+
+  it("is not shown in an earlier version when its latest version is damaged", async () => {
+    const { library, root } = await openLibrary();
+    const id = await importFile(library, join(documents, "other.md"));
+    const versions = join(root, "sources", id, "versions");
+    await mkdir(join(versions, "aaaaaaaaaa"));
+    await writeFile(join(versions, "aaaaaaaaaa", "version.toml"), "title = ");
+
+    expect(await library.listing()).toEqual({
+      sources: [],
+      unreadable: [{ id, title: "Notes on reading" }],
+    });
+  });
+
+  it("can be removed", async () => {
+    const { library, root } = await openLibrary();
+    const id = await importFile(library, join(documents, "other.md"));
+    await damage(root, id, (await library.summary(id))?.versionId ?? "");
+
+    expect(await library.removeSource(id)).toBe(true);
+    expect(await library.listing()).toEqual({ sources: [], unreadable: [] });
+    expect(await readdir(join(root, "sources"))).toEqual([]);
+  });
+});
+
 describe("history records at the end of the clock's range", () => {
   const peer = "zzzzzzzzzz";
   const end = { time: Number.MAX_SAFE_INTEGER, counter: COUNTER_LIMIT - 1, writer: peer };

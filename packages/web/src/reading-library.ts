@@ -140,6 +140,8 @@ class ReadingLibrary {
       }
       this.#sources = [...result.sources, ...saved.filter((_, index) => keep[index])];
       void this.#saveShelf();
+      // A copy saved on this device stays readable while the computer cannot read its own.
+      const unreadable = result.unreadable?.filter(({ id }) => !this.#books.has(id)) ?? [];
       const recent = [...result.sources]
         .sort((a, b) => b.importedAt - a.importedAt)
         .slice(0, RECENT_BOOKS);
@@ -151,7 +153,7 @@ class ReadingLibrary {
       }
       for (const source of recent) this.#queue.set(source.id, source);
       void this.#warm();
-      return { sources: this.#sources };
+      return { sources: this.#sources, ...(unreadable.length === 0 ? {} : { unreadable }) };
     } catch (error) {
       if (!temporaryFailure(error) || !this.#sources.length) throw error;
       console.warn("Showing the saved library while the computer is unavailable", error);

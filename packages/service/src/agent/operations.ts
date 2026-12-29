@@ -37,7 +37,8 @@ import type { HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
-import { fetchedAssets, type Library } from "../library/library.js";
+import { fetchedAssets } from "../library/fetched-images.js";
+import type { Library } from "../library/library.js";
 import {
   explanationDependencies,
   type ExplanationDependencies,
@@ -889,7 +890,10 @@ export class Operations {
       if (!effectiveUntrusted) {
         try {
           effectiveUntrusted = await this.#hasUntrustedOrigin(operation.profileOriginSourceIds);
-        } catch {
+        } catch (error) {
+          this.#options.log(
+            `the trust of a profile's origin could not be read, so it counts as untrusted: ${describeError(error)}`,
+          );
           effectiveUntrusted = true;
         }
       }

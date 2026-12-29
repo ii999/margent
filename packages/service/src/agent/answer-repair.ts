@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { AnswerEvidence } from "./evidence.js";
 import { READING_VIEWS } from "./prompts.js";
+import { readerText } from "./reader-text.js";
 import { readingRepairPlan, type RepairIssue } from "./repair-plan.js";
 import type { CallUsage, CompletionOutcome, CompletionRequest } from "./runtime.js";
 
@@ -87,7 +88,6 @@ export async function repairReadingAnswer(
 ): Promise<string> {
   if (!/(?:#quote:|#blockId:|(?:`{3,}|~{3,})[ \t]*margent\b)/iu.test(original)) return original;
   const { signal, evidence, model } = options;
-  const chinese = /^zh(?:-|$)/iu.test(evidence.language ?? "");
   let plan = readingRepairPlan(original, evidence);
   let text = plan.apply({});
   if (text !== original) plan = readingRepairPlan(text, evidence);
@@ -105,10 +105,12 @@ export async function repairReadingAnswer(
     const input = correctionInput(issues, evidence, options.anchorId);
     if (!input.sources.length && input.errors.every((e) => e.key.startsWith("quote"))) break;
     const includesView = input.errors.some((e) => e.key.startsWith("view"));
-    const progress = chinese
-      ? `正在${includesView ? "修复交互内容" : "核对引文"}（${String(attempt)}/${String(MAX_REPAIR_ATTEMPTS)}）…`
-      : `${includesView ? "Repairing the interactive view" : "Checking quotations"} (attempt ${String(attempt)} of ${String(MAX_REPAIR_ATTEMPTS)})…`;
-    options.progress(progress);
+    options.progress(
+      readerText(evidence.language, includesView ? "repairingView" : "checkingQuotations", {
+        attempt,
+        limit: MAX_REPAIR_ATTEMPTS,
+      }),
+    );
     let response: CompletionOutcome;
     try {
       response = await options.complete({
@@ -178,8 +180,5 @@ export async function repairReadingAnswer(
   );
   const fallback = plan.apply({}, true);
   if (!failed) return fallback;
-  const notice = chinese
-    ? "自动修复未完成。已保留可用内容，请重试有问题的部分。"
-    : "Automatic correction did not finish. The usable content is still available. Retry the affected part.";
-  return "*" + notice + "*\n\n" + fallback;
+  return "*" + readerText(evidence.language, "repairUnfinished") + "*\n\n" + fallback;
 }

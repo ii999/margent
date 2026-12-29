@@ -145,7 +145,7 @@ export class ReaderMemory {
 
   async historyForContext(history: readonly HistoryEvent[]): Promise<readonly HistoryEvent[]> {
     if (history.length === 0) return history;
-    const sources = new Set((await this.#storage.listSources()).map(({ id }) => id));
+    const sources = new Set((await this.#storage.listSources()).sources.map(({ id }) => id));
     return history.filter(({ sourceId }) => sources.has(sourceId));
   }
 

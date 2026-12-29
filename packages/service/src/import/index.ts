@@ -16,6 +16,7 @@ import { extractEpubCoverFromBytes, importEpub } from "./epub.js";
 import { IdAllocator } from "./ids.js";
 import { extractKindleCoverFromBytes, importKindle, KINDLE_EXTENSIONS } from "./kindle/index.js";
 import { importMarkdownFile, importMarkdownSet, MARKDOWN_EXTENSIONS } from "./markdown-files.js";
+import { openedPageFetch, publicFetch } from "./public-fetch.js";
 import type { ReaderOutput } from "./reader.js";
 import { decodeText, plainTextBlocks, plainTextMetadata } from "./text.js";
 import type {
@@ -146,16 +147,16 @@ export async function importSource(
   input: ImportInput,
   options: ImportOptions,
 ): Promise<Result<ImportedSource, ImportError>> {
-  const environment = {
-    ids: new IdAllocator(options.versionId),
-    assets: new AssetStore(),
-    fetch: options.fetch ?? globalThis.fetch,
-  };
+  const environment = { ids: new IdAllocator(options.versionId), assets: new AssetStore() };
+  const trusted = options.trusted === true;
   let output: ReaderOutput;
   let origin: SourceOrigin;
   let trust: TrustLevel;
   if (input.kind === "address") {
-    const read = await importWebPage(input.url, environment);
+    const read = await importWebPage(input.url, {
+      ...environment,
+      fetch: options.fetch ?? (trusted ? globalThis.fetch : openedPageFetch()),
+    });
     if (!read.ok) {
       return read;
     }
@@ -164,13 +165,19 @@ export async function importSource(
     trust = "untrusted";
   } else {
     const file = path.resolve(input.path);
-    const read = await readPath(file, environment, options.folder);
+    trust = await trustOfPath(file, options.ownWriting);
+    // The reader's own notes may show images of a server at home or at work.
+    const own = trusted || trust === "ownWriting";
+    const read = await readPath(
+      file,
+      { ...environment, fetch: options.fetch ?? (own ? globalThis.fetch : publicFetch) },
+      options.folder,
+    );
     if (!read.ok) {
       return read;
     }
     output = read.value;
     origin = { kind: "path", path: file };
-    trust = await trustOfPath(file, options.ownWriting);
   }
   return {
     ok: true,

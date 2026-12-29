@@ -131,6 +131,9 @@ export class GateInputs {
     const conversations: PolicyMaterial[] = [];
     const sources = new Set<string>();
     const current = new Set<string>();
+    // The listing leaves out a source that cannot be read. Reading its summary fails, so nothing
+    // is allowed while private material that the context may hold cannot be compared.
+    for (const sourceId of inContext) await this.#library.summary(sourceId);
     for (const { sourceId, versionId } of await this.#library.versions()) {
       current.add(`${sourceId}/${versionId}`);
       const summary = await this.#library.summary(sourceId);

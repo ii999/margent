@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import type { Blocked, BlockedReason } from "@margent/document";
 import type { GatedKind } from "@margent/protocol";
 import type { AgentRuntime, CallUsage } from "../agent/runtime.js";
+import { describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Installation } from "../library/installation.js";
 import type { Library } from "../library/library.js";
@@ -172,9 +173,7 @@ export class Gate {
       inputs = await this.#inputs.inputs(run.inContext, run.memory);
     } catch (error) {
       run.signal.throwIfAborted();
-      this.#options.log(
-        `the gate's inputs could not be read: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.#options.log(`the gate's inputs could not be read: ${describeError(error)}`);
       for (const item of checked)
         verdicts.set(item.id, { allow: false, reason: { by: "reviewUnavailable" } });
       return verdicts;
@@ -199,7 +198,10 @@ export class Gate {
       model: run.model,
       signal: run.signal,
       onUsage: run.onUsage,
-    }).catch(() => ({ ok: false as const }));
+    }).catch((error: unknown) => {
+      this.#options.log(`the gate's reviewer failed: ${describeError(error)}`);
+      return { ok: false as const };
+    });
     for (const item of toReview) {
       const decision = outcome.ok ? outcome.decisions.get(item.id) : undefined;
       verdicts.set(

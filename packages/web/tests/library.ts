@@ -389,6 +389,8 @@ export async function library(
     readonly onVoice?: (message: VoiceClientMessage, reply: (event: VoiceEvent) => void) => void;
     /** A library without sources. */
     readonly emptyLibrary?: boolean;
+    /** Documents whose files the library cannot read. */
+    readonly unreadable?: readonly { readonly id: string; readonly title?: string }[];
     readonly measurementReport?: MeasurementReport;
     readonly usage?: UsageSummary;
     readonly conversations?: readonly (ConversationResponse & {
@@ -498,6 +500,7 @@ export async function library(
   const gateRequests: GateSettings[] = [];
   const scanRequests: string[] = [];
   const removeRequests: string[] = [];
+  let unreadable = options.unreadable ?? [];
   let removed = false;
   /** Whether the next read of the source answers that it is not available. */
   let missingOnce = false;
@@ -767,6 +770,10 @@ export async function library(
         return;
       }
       removeSource();
+      await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    } else if (method === "DELETE" && unreadable.some(({ id }) => path === `/api/sources/${id}`)) {
+      removeRequests.push(path.slice("/api/sources/".length));
+      unreadable = unreadable.filter(({ id }) => path !== `/api/sources/${id}`);
       await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
     } else if (path === "/api/lenses" && method === "GET") {
       await route.fulfill({ json: { lenses } });
@@ -1042,7 +1049,10 @@ export async function library(
       await route.fulfill({ status: 204 });
     } else if (path === "/api/library" && method === "GET") {
       await route.fulfill({
-        json: { sources: removed || options.emptyLibrary === true ? [] : [sourceSummary] },
+        json: {
+          sources: removed || options.emptyLibrary === true ? [] : [sourceSummary],
+          ...(unreadable.length === 0 ? {} : { unreadable }),
+        },
       });
     } else if (path === "/api/measurements" && method === "POST") {
       const body = route.request().postDataJSON() as MeasurementsRequest;

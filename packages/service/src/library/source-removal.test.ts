@@ -46,11 +46,14 @@ const faults = vi.hoisted(() => ({
   removalLogSync: false,
   /** Fails the next sync of the removals folder, after a removal log was renamed into place. */
   removalsFolderSync: false,
-  /** A path whose lookup fails with an I/O error. */
+  /** A folder whose listing fails with an I/O error. */
   unreadable: undefined as string | undefined,
   /** A file whose contents cannot be read but whose metadata remains accessible. */
   readDenied: undefined as string | undefined,
 }));
+
+/** Counts the lookups in the file system that the library's reads make. */
+const lookups = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof FileSystem>();
@@ -63,6 +66,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         );
       }
       return fs.readFile(...args);
+    },
+    lstat: (...args: Parameters<typeof fs.lstat>) => {
+      lookups.count += 1;
+      return fs.lstat(...args);
+    },
+    stat: (...args: Parameters<typeof fs.stat>) => {
+      lookups.count += 1;
+      return fs.stat(...args);
+    },
+    readdir: (...args: Parameters<typeof fs.readdir>) => {
+      lookups.count += 1;
+      if (args[0] === faults.unreadable) {
+        return Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }));
+      }
+      return fs.readdir(...args);
     },
   };
 });
@@ -85,10 +103,6 @@ vi.mock("./files.js", async (importOriginal) => {
         throw ioError();
       }
       await files.syncFolder(path);
-    },
-    entryExists: async (path: string) => {
-      if (path === faults.unreadable) throw ioError();
-      return files.entryExists(path);
     },
   } satisfies typeof Files;
 });
@@ -561,15 +575,38 @@ it("answers 410 to a removal that finds another writer's removal record first", 
   expect(await handlers.removeSource({ sourceId }, null)).toEqual(REMOVED);
 });
 
-it("observes a removal whose folder cannot be looked up, and opens the library", async () => {
+it("reads the library with as many lookups after many removals as after one", async () => {
+  const { sourceId } = await importNote("note.md");
+  const removals = new FileStorage(root, installation.writerId);
+  const lookupsOfOneRead = async (): Promise<number> => {
+    await library.summary(sourceId);
+    lookups.count = 0;
+    await library.summary(sourceId);
+    return lookups.count;
+  };
+  const remove = (index: number) =>
+    removals.appendRemoval({
+      kind: "sourceRemoved",
+      sourceId: `removed${String(index).padStart(3, "0")}`,
+      time: Date.now(),
+      counter: 0,
+      writer: installation.writerId,
+    });
+  await remove(0);
+  const afterOne = await lookupsOfOneRead();
+  for (let index = 1; index < 20; index += 1) await remove(index);
+  expect(await lookupsOfOneRead()).toBe(afterOne);
+});
+
+it("observes a removal while the sources cannot be listed, and opens the library", async () => {
   const { sourceId, versionId } = await importNote("note.md");
   const { conversationId, messageId, release } = await heldConversation(sourceId, versionId);
   const peer = await openPeer();
   expect(await peer.library.removeSource(sourceId)).toBe(true);
-  faults.unreadable = join(root, "sources", sourceId);
   const logged: string[] = [];
   const reopened = new FileStorage(root, installation.writerId);
   await reopened.initialize();
+  faults.unreadable = join(root, "sources");
   const observing = new Library({
     storage: reopened,
     installation,

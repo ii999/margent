@@ -77,6 +77,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- One book with damaged or missing files no longer keeps the whole library from opening. The library names the affected book, keeps the others available, and lets you try again or remove it.
+- A power failure soon after an import can no longer leave a book in the library with empty files.
+- Models of an OpenAI-compatible endpoint have room to think before they answer, so their explanations are no longer cut off. A model you add starts with a maximum output of 16,384 tokens. If answers from an endpoint you added earlier still stop early, raise its maximum output.
+- Images in imported documents and in agent answers can no longer make Margent send requests to your computer or local network. Your own writing, and pages of your network that you open by address, still show such images.
+- Opening the library and reading stay fast after you have removed many books.
+- When a scan for hidden instructions stops partway, the passages it had flagged stay marked. Starting the scan again continues from where it stopped.
+- On a Mac with an IPv6 address, phone access no longer starts a system process every two seconds.
 - Section summaries and arguments now follow the parent’s remaining text when a subsection moves independently. Restoring a different layout keeps its own cached results.
 - If a reading plan or restatement fails, you can edit the draft without retyping it. Editing a guide also restores its reading lens and respects a time limit you cleared.
 - Concept traces and arguments about a selection now check for evidence at the selected passage. Long summaries can drop redundant points while keeping the source links.

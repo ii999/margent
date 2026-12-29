@@ -226,9 +226,19 @@ export class AssetStore {
   }
 }
 
+/** The bytes of an image, or why they could not be loaded. */
+export type LoadedImage =
+  | { readonly ok: true; readonly value: Uint8Array }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** The address was refused because it leads to the reader's computer or local network. */
+      readonly localNetwork?: true;
+    };
+
 /** Where the bytes of an image source come from. */
 export type ImageLocation =
-  | { readonly kind: "bytes"; readonly load: () => Promise<Result<Uint8Array, string>> }
+  | { readonly kind: "bytes"; readonly load: () => Promise<LoadedImage> }
   | { readonly kind: "invalid"; readonly reason: string };
 
 /** Decodes a `data:` URI, or returns why it cannot be decoded. */
@@ -277,7 +287,11 @@ export async function loadImages(
       }
       const loaded = await location.load();
       if (!loaded.ok) {
-        outcomes.set(src, { ok: false, reason: loaded.error });
+        outcomes.set(src, {
+          ok: false,
+          reason: loaded.error,
+          ...(loaded.localNetwork === true ? { localNetwork: true } : {}),
+        });
         continue;
       }
       const stored = store.add(loaded.value);

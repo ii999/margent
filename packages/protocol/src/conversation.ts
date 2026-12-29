@@ -188,6 +188,8 @@ export const ConversationOutcome = Type.Union([
     reason: Type.Union([
       Type.Literal("noCredential"),
       Type.Literal("provider"),
+      /** The agent's annotation was refused repeatedly, so its turn was stopped. */
+      Type.Literal("annotationRejected"),
       Type.Literal("internal"),
     ]),
     message: Type.Optional(Type.String()),

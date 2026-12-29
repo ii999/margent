@@ -1,4 +1,5 @@
 import { XIcon, DownloadIcon, FileIcon, FolderIcon, GlobeIcon, KeyRoundIcon } from "lucide-react";
+import type { UnreadableDocument } from "@margent/protocol";
 import { useEffect, useState } from "react";
 import type { AppContext } from "../App.js";
 import { Button } from "../components/ui/button.js";
@@ -64,6 +65,70 @@ export function ReleaseNotice({ app }: { app: AppContext }) {
         </Button>
       </div>
     </GlassPill>
+  );
+}
+
+/**
+ * The documents that the library could not read, each with its removal. The files may still be
+ * arriving from a synced folder, so trying again comes first.
+ */
+export function UnreadableDocuments({
+  documents,
+  offline,
+  onRetry,
+  onRemove,
+}: {
+  documents: readonly UnreadableDocument[];
+  offline: boolean;
+  onRetry: () => void;
+  onRemove: (document: { readonly id: string; readonly title: string }) => void;
+}) {
+  const t = useT();
+  return (
+    <section
+      aria-labelledby="unreadable-documents"
+      className="mx-auto flex w-full max-w-[780px] flex-col gap-2 rounded-[14px] border border-line bg-surface px-4 py-3 text-[13px] text-ink shadow-[var(--card-shadow)]"
+    >
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-60">
+          <p id="unreadable-documents" role="status" className="m-0 font-medium">
+            {t.plural("library.unreadable", documents.length)}
+          </p>
+          <p className="m-0 mt-1 text-ink2">{t("library.unreadable.advice")}</p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="rounded-full pointer-coarse:min-h-11"
+          disabled={offline}
+          onClick={onRetry}
+        >
+          {t("find.retry")}
+        </Button>
+      </div>
+      <ul className="m-0 max-h-48 list-none divide-y divide-line overflow-y-auto border-t border-line p-0">
+        {documents.map(({ id, title: known }) => {
+          const title = known ?? t("library.unreadable.untitled");
+          return (
+            <li key={id} className="flex items-center gap-3 py-1.5 last:pb-0">
+              <span className="min-w-0 flex-1 break-words">{title}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="rounded-full pointer-coarse:min-h-11"
+                aria-label={t("library.unreadable.remove", { title })}
+                disabled={offline}
+                onClick={() => {
+                  onRemove({ id, title });
+                }}
+              >
+                {t("library.remove")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

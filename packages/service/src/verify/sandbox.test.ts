@@ -396,9 +396,11 @@ for (let depth = 0; depth < 40; depth += 1) {
   }, 30_000);
 
   it("ends a program at the output limit", async () => {
+    // process.stdout.write queues in memory once the pipe is full, so that on a busy machine the
+    // program could reach the memory bound first. writeSync waits for the pipe instead.
     const result = await verifier.verify({
       language: "js",
-      code: 'for (;;) process.stdout.write("y".repeat(1024));\n',
+      code: 'const fs = require("node:fs");\nfor (;;) fs.writeSync(1, "y".repeat(1024));\n',
       runnable: true,
     });
     expect(result.verification).toMatchObject({ state: "failed", level: "run" });

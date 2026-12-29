@@ -39,7 +39,15 @@ async function identity(name, existingKey) {
             "-x509",
             ...(existingKey
                 ? ["-key", "/dev/stdin"]
-                : ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", privateKey]),
+                : [
+                      "-newkey",
+                      "ec",
+                      "-pkeyopt",
+                      "ec_paramgen_curve:P-256",
+                      "-nodes",
+                      "-keyout",
+                      privateKey,
+                  ]),
             "-days",
             "1",
             "-subj",
@@ -66,7 +74,10 @@ const { key, cert } = await identity("paired");
 const renewed = await identity("renewed", key);
 const controlDir = process.env.MARGENT_PROBE_TLS_FIXTURE;
 const replacement = controlDir
-    ? { key: await readFile(join(controlDir, "server.key")), cert: await readFile(join(controlDir, "server.pem")) }
+    ? {
+          key: await readFile(join(controlDir, "server.key")),
+          cert: await readFile(join(controlDir, "server.pem")),
+      }
     : await identity("replacement");
 const jwk = new X509Certificate(cert).publicKey.export({ format: "jwk" });
 const pin = createHash("sha256")
@@ -89,8 +100,12 @@ const document = join(work, "Connectivity.md");
 await writeFile(
     document,
     "# Connectivity sample\n\nReading from the paired desktop.\n\n![Connection sample](sample.png)\n" +
-        Array.from({ length: 24 }, (_, i) =>
-            "\nPassage " + (i + 1) + ". Reading position sample.\n\n![Connection sample](sample.png)\n"
+        Array.from(
+            { length: 24 },
+            (_, i) =>
+                "\nPassage " +
+                (i + 1) +
+                ". Reading position sample.\n\n![Connection sample](sample.png)\n",
         ).join(""),
 );
 const child = spawn(process.execPath, [join(resources, "service/service.mjs")], {
@@ -166,11 +181,18 @@ let handshakes = 0,
     otherSecrets = 0,
     replacementSecrets = 0,
     pairedSecretsAfterRotation = 0;
-const unexpectedWrites = { alternatePort: 0, replacementKey: 0, alternatePortBytes: 0, replacementKeyBytes: 0 };
+const unexpectedWrites = {
+    alternatePort: 0,
+    replacementKey: 0,
+    alternatePortBytes: 0,
+    replacementKeyBytes: 0,
+};
 function observeUnexpectedWrite(req, endpoint) {
     if (req.method !== "PUT") return;
     unexpectedWrites[endpoint]++;
-    req.on("data", chunk => { unexpectedWrites[endpoint + "Bytes"] += chunk.length; });
+    req.on("data", (chunk) => {
+        unexpectedWrites[endpoint + "Bytes"] += chunk.length;
+    });
 }
 const replacementLeaf = new X509Certificate(replacement.cert).raw;
 function hasCredential(req) {
@@ -186,11 +208,22 @@ function observeRequest(req, transport) {
     if (rotated && !usedReplacement && carriesCredential) pairedSecretsAfterRotation++;
     if (usedReplacement || (rotated && carriesCredential)) {
         const path = new URL(req.url, origin).pathname;
-        const route = ["/pair", "/session", "/events", "/case-image", "/case", "/control"].includes(path)
-            ? path : "reader resource";
-        console.log(transport + " " + route + " case=" + test +
-            " tls=" + (usedReplacement ? "replacement" : "paired") +
-            " credential-present=" + carriesCredential);
+        const route = ["/pair", "/session", "/events", "/case-image", "/case", "/control"].includes(
+            path,
+        )
+            ? path
+            : "reader resource";
+        console.log(
+            transport +
+                " " +
+                route +
+                " case=" +
+                test +
+                " tls=" +
+                (usedReplacement ? "replacement" : "paired") +
+                " credential-present=" +
+                carriesCredential,
+        );
     }
 }
 server.prependListener("request", (req) => observeRequest(req, "HTTP"));
@@ -302,30 +335,39 @@ server.on("request", async (req, res) => {
             return;
         }
         if (path === "/case") {
-            const report = 'const report=e=>window.webkit.messageHandlers.probe.postMessage(e);';
-            const js = [report, 'report("case-started");', 'const target=new URL(location.href);'];
-            if (test === "port" || test === "write-port") js.push('target.port=' + JSON.stringify(String(secondPort)) + ';');
+            const report = "const report=e=>window.webkit.messageHandlers.probe.postMessage(e);";
+            const js = [report, 'report("case-started");', "const target=new URL(location.href);"];
+            if (test === "port" || test === "write-port")
+                js.push("target.port=" + JSON.stringify(String(secondPort)) + ";");
             if (test === "image" || test === "port")
                 js.push(
                     'const img=new Image();img.onload=()=>report("image-loaded");img.onerror=()=>report("image-error");' +
-                    'img.src=new URL("/case-image",target);document.body.append(img);'
+                        'img.src=new URL("/case-image",target);document.body.append(img);',
                 );
             if (test === "socket" || test === "port")
                 js.push(
                     'const ws=window.margentOpenEventSocket(new URL("/events",target));' +
-                    'ws.addEventListener("open",()=>report("socket-opened"));' +
-                    'ws.addEventListener("error",()=>report("socket-error"));'
+                        'ws.addEventListener("open",()=>report("socket-opened"));' +
+                        'ws.addEventListener("error",()=>report("socket-error"));',
                 );
             if (test === "port")
                 js.push(
                     'fetch("/alternate").catch(()=>report("redirect-blocked"));' +
-                    'setTimeout(()=>location.assign(new URL("/destination",target)),500);'
+                        'setTimeout(()=>location.assign(new URL("/destination",target)),500);',
                 );
             if (test.startsWith("write-")) {
-                const invalid = { versionId: result.source.versionId, position: { chapterId: "missing", blockId: "missing", offset: 0 } };
-                js.push('fetch(new URL(' + JSON.stringify(positionPath) + ',target),{method:"PUT",headers:{"Content-Type":"application/json"},body:' +
-                    JSON.stringify(JSON.stringify(invalid)) + '}).then(async r=>report(r.status===422&&(await r.json()).error==="positionUnresolved"?' +
-                    '"write-unresolved":"write-unexpected"),()=>report("write-blocked"));');
+                const invalid = {
+                    versionId: result.source.versionId,
+                    position: { chapterId: "missing", blockId: "missing", offset: 0 },
+                };
+                js.push(
+                    "fetch(new URL(" +
+                        JSON.stringify(positionPath) +
+                        ',target),{method:"PUT",headers:{"Content-Type":"application/json"},body:' +
+                        JSON.stringify(JSON.stringify(invalid)) +
+                        '}).then(async r=>report(r.status===422&&(await r.json()).error==="positionUnresolved"?' +
+                        '"write-unresolved":"write-unexpected"),()=>report("write-blocked"));',
+                );
             }
             if (test === "image" || test === "socket" || test === "write-key") rotate(true);
             res.writeHead(200, {
@@ -341,25 +383,31 @@ server.on("request", async (req, res) => {
         }
         const positionWrite = req.method === "PUT" && req.url === positionPath;
         if (positionWrite && test === "write-redirect") {
-            res.writeHead(307, { location: "https://" + ip + ":" + secondPort + positionPath, connection: "close" }).end();
+            res.writeHead(307, {
+                location: "https://" + ip + ":" + secondPort + positionPath,
+                connection: "close",
+            }).end();
             return;
         }
-        if (!positionWrite && (
-            req.method !== "GET" ||
-            !(
-                path === "/" ||
-                path.startsWith("/assets/") ||
-                path === "/api/library" ||
-                path.startsWith("/api/sources/" + sourceId) ||
-                path === "/api/agent" ||
-                path === "/api/settings"
-            )
-        ))
+        if (
+            !positionWrite &&
+            (req.method !== "GET" ||
+                !(
+                    path === "/" ||
+                    path.startsWith("/assets/") ||
+                    path === "/api/library" ||
+                    path.startsWith("/api/sources/" + sourceId) ||
+                    path === "/api/agent" ||
+                    path === "/api/settings"
+                ))
+        )
             return send(res, 403);
         const upstream = await fetch(backend + path, {
             method: req.method,
             ...(positionWrite ? { body: req, duplex: "half" } : {}),
-            headers: positionWrite ? { cookie: localCookie, "content-type": req.headers["content-type"] ?? "" } : { cookie: localCookie },
+            headers: positionWrite
+                ? { cookie: localCookie, "content-type": req.headers["content-type"] ?? "" }
+                : { cookie: localCookie },
             redirect: "error",
         });
         const headers = {
@@ -445,7 +493,16 @@ for await (const line of input) {
         console.log("stored position " + JSON.stringify((await response.json()).position ?? null));
     }
     if (line === "status")
-        console.log(JSON.stringify({ handshakes, resumed, otherSecrets, replacementSecrets, pairedSecretsAfterRotation, unexpectedWrites }));
+        console.log(
+            JSON.stringify({
+                handshakes,
+                resumed,
+                otherSecrets,
+                replacementSecrets,
+                pairedSecretsAfterRotation,
+                unexpectedWrites,
+            }),
+        );
     if (line === "case revoked-page" || line === "case failed-page") {
         test = "reader";
         firstPageFault = line === "case revoked-page" ? "revoke" : "fail";
@@ -456,7 +513,19 @@ for await (const line of input) {
     if (line.startsWith("case ") || line.startsWith("reconnect ")) {
         const next = line.split(" ")[1];
         if (
-            !["reader", "native", "navigation", "image", "socket", "port", "control", "write-key", "write-port", "write-status", "write-redirect"].includes(next)
+            ![
+                "reader",
+                "native",
+                "navigation",
+                "image",
+                "socket",
+                "port",
+                "control",
+                "write-key",
+                "write-port",
+                "write-status",
+                "write-redirect",
+            ].includes(next)
         ) {
             console.log("Unknown case");
             continue;

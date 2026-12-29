@@ -48,7 +48,9 @@ jobs:
           pnpm exec vitest run packages/service/src/verify/windows.test.ts
       - name: Verify desktop accounts, contents and update handling
         run: dotnet run --project apps/windows/Tests/WindowsChecks.csproj -c Release
+      # The account's artifact storage can be full, which says nothing about the change under test.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: margent-windows-x64
           path: |

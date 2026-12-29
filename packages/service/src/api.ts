@@ -167,7 +167,13 @@ export function createHandlers(parts: Parts): Handlers {
       }
       return result;
     },
-    library: async () => ({ status: 200, body: { sources: await library.list() } }),
+    library: async () => {
+      const { sources, unreadable } = await library.listing();
+      return {
+        status: 200,
+        body: { sources, ...(unreadable.length === 0 ? {} : { unreadable }) },
+      };
+    },
     searchReading: async (_params, body) => {
       const result = await readingSearch.find(body);
       if (body.sourceId !== undefined && library.isSourceRemoved(body.sourceId))
