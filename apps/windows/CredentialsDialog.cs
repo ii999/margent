@@ -24,11 +24,12 @@ internal sealed partial class CredentialsDialog
 
     private static readonly EndpointPreset[] Presets =
     [
-        new("DeepSeek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", 128_000, 8_192),
-        new("OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", 128_000, 8_192),
-        new("SiliconFlow", "SiliconFlow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3", 128_000, 8_192),
-        new("Ollama", "Ollama (Local)", "http://127.0.0.1:11434/v1", "qwen2.5:14b", 32_768, 4_096, "ollama"),
-        new("LM Studio", "LM Studio (Local)", "http://127.0.0.1:1234/v1", "local-model", 32_768, 4_096, "lm-studio"),
+        new("DeepSeek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
+        new("OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
+        new("SiliconFlow", "SiliconFlow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V4.1-Flash", ModelEndpoint.DefaultContextWindow, ModelEndpoint.DefaultMaxTokens),
+        // A quarter of the context leaves the rest for the text that the model reads.
+        new("Ollama", "Ollama (Local)", "http://127.0.0.1:11434/v1", "qwen2.5:14b", 32_768, 8_192, "ollama"),
+        new("LM Studio", "LM Studio (Local)", "http://127.0.0.1:1234/v1", "local-model", 32_768, 8_192, "lm-studio"),
     ];
 
     private readonly XamlRoot _xamlRoot;
@@ -619,7 +620,7 @@ internal sealed partial class CredentialsDialog
 
             var idBox = new TextBox
             {
-                PlaceholderText = "gpt-4.1 / deepseek-chat",
+                PlaceholderText = "gpt-4.1 / deepseek-flash",
                 Text = id,
                 CornerRadius = new CornerRadius(6),
             };
