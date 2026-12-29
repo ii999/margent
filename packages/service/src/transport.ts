@@ -18,9 +18,11 @@ import {
   ClientMessage,
   EVENTS_PATH,
   Id,
+  mobileAccess,
   routes,
   type ErrorResponse,
   type ConversationEvent,
+  type RouteBody,
   type RouteName,
   type ServerMessage,
   type SharedMessage,
@@ -303,10 +305,10 @@ export async function startTransport(options: TransportOptions): Promise<Transpo
         mobileReply(response, 401);
         return;
       }
+      const access = mobileAccess[route.name];
       if (
-        ["setOwnWriting", "setGate", "setSourceTrust"].includes(route.name) ||
-        (route.name === "importSource" &&
-          (body as { input: { kind: string } }).input.kind === "path")
+        access === "desktopOnly" ||
+        (access === "webAddress" && (body as RouteBody<"importSource">).input.kind !== "address")
       ) {
         mobileReply(response, 403);
         return;
