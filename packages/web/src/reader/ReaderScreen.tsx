@@ -6,32 +6,22 @@
  * The view shows one chapter at a time. The passage at the top of the view is sent to the service
  * shortly after scrolling stops, when the reader leaves the document, and when the shell asks
  * before it quits or restarts the service, so that the document opens at the same passage again.
+ *
+ * This component connects the parts of the reader, each of which has a module of its own: loading
+ * (`useReadingDocument`), composing (`useComposedDocument`), displaying (`useReaderSurface`),
+ * moving (`useChapterNavigation`), and the rules, conversations and annotations on the text.
  */
 
 import {
   assetPath,
   fetchedPath,
-  isRuleCandidate,
   selectionKind,
-  termKey,
   type Action,
   type ConversationSeed,
   type ConversationSummary,
-  type DocumentResponse,
-  type Rule,
   type RuleParameters,
 } from "@margent/protocol";
-import {
-  compose,
-  createAnchor,
-  indexLeafBlocks,
-  toggleReadingPatch,
-  rateExercise,
-  type Anchor,
-  type Patch,
-  type PatchOperation,
-} from "@margent/document";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { toggleReadingPatch, rateExercise, type Anchor } from "@margent/document";
 import {
   useCallback,
   useEffect,
@@ -42,47 +32,25 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { call, isSourceRemoved, ServiceError } from "../api.js";
+import { call } from "../api.js";
 import { navigate, TEXT_SIZES, type AppContext, type VersionUpdate } from "../App.js";
-import { ConnectionNotice } from "../ConnectionNotice.js";
 import { Button } from "../components/ui/button.js";
-import { GlassPill } from "../components/ui/glass.js";
 import { useT, type Translator } from "../i18n/i18n.js";
-import { cn } from "../lib/utils.js";
 import { checkForUpdate } from "../library/describe.js";
 import { SettingsDialog } from "../library/SettingsDialog.js";
-import { measurements, type MeasurementSession } from "../measurement.js";
-import { mobileCache, OfflineError, reportCacheIssue } from "../mobile-cache.js";
+import type { MeasurementSession } from "../measurement.js";
 import { readingLibrary } from "../reading-library.js";
-import { useReaderMemory } from "../reader-memory.js";
-import {
-  margent,
-  isEditing,
-  shell,
-  type ComputerSettingsSection,
-  type FolioTab,
-} from "../shell.js";
+import { shell, type ShellAction } from "../shell.js";
 import { resolveTypography } from "../typography.js";
 import { resolvePageTurnAnimation } from "../surface/page-transition.js";
-import type { TermMarker } from "../surface/explained-terms.js";
 import type { PatchView } from "../surface/patches.js";
 import { ViewSession } from "./views/session.js";
-import type { BlockedChip, RenderContext } from "../surface/render.js";
-import {
-  DocumentSurface,
-  type PageReport,
-  type ReadingView,
-  type ViewForm,
-  type ViewPosition,
-} from "../surface/surface.js";
+import type { RenderContext } from "../surface/render.js";
+import type { DocumentSurface, ViewForm } from "../surface/surface.js";
 import {
   AnswerPopover,
   BlockedActionCard,
-  describeAllowError,
-  OperationReport,
-  RunningOperations,
   selectionRect,
-  type ActiveBlockedItem,
   type AgentSelection,
 } from "./AgentControls.js";
 import { AppearancePopover } from "./AppearancePopover.js";
@@ -91,75 +59,55 @@ import { useReadingTools, useSpreadAvailable } from "./useReadingTools.js";
 import { LiveVoice, type VoiceMode } from "./voice/LiveVoice.js";
 import { ReadingHelp } from "./ReadingHelp.js";
 import { DetailGutter } from "./DetailMenu.js";
+import { FileNavigation } from "./FileNavigation.js";
 import { StudyPanel } from "./Study.js";
 import { NoteExport } from "./NoteExport.js";
 import { PlanPanel } from "./ReadingPlan.js";
-import { useReadingPlan } from "./useReadingPlan.js";
-import { readingOutline } from "./reading-outline.js";
-import { ChapterWindow, type WindowSource } from "./chapter-window.js";
 import { ReaderFind } from "./ReaderFind.js";
-import {
-  linkedPassage,
-  LocationPreview,
-  placePreview,
-  type OpenPreview,
-} from "./LocationPreview.js";
-import { PageControls, pageLabel } from "./PageControls.js";
-import {
-  canWheelTurnAt,
-  scrollsAlongAxis,
-  TrackpadPageTurn,
-  usePageTurnInput,
-} from "./page-turning.js";
-import { usePositionSaving } from "./usePositionSaving.js";
-import { useRulePreviews } from "./useRulePreviews.js";
+import { LocationPreview } from "./LocationPreview.js";
+import { PageControls } from "./PageControls.js";
+import { canWheelTurnAt, scrollsAlongAxis, usePageTurnInput } from "./page-turning.js";
 import { CommandPalette } from "./CommandPalette.js";
-import { Conversation, useConversationList, type ChatReader } from "./Conversations.js";
+import { Conversation, type ChatReader } from "./Conversations.js";
 import { ExplanationCard } from "./ExplanationCard.js";
 import { FloatingChat } from "./FloatingChat.js";
 import { FolioDialog } from "./FolioDialog.js";
-import { GlossTracker } from "./glosses.js";
 import { IndexPopover } from "./IndexPopover.js";
 import { languageName } from "./languages.js";
-import {
-  bookmarkPosition,
-  forgetBookmark,
-  historyFor,
-  indexLocations,
-  remember,
-} from "./locations.js";
 import { PROVISIONAL_PREFIX, type OperationTracker } from "./operations.js";
-import {
-  NoteEditorDialog,
-  paragraphs,
-  PatchInspectDialog,
-  PatchStatusToasts,
-  type NoteEditorState,
-} from "./PatchControls.js";
+import { NoteEditorDialog, PatchInspectDialog, PatchStatusToasts } from "./PatchControls.js";
 import { usePauseReport } from "./pauses.js";
+import { ReaderBanners } from "./ReaderBanners.js";
 import { ReaderChrome } from "./ReaderChrome.js";
+import { ReaderStatus } from "./ReaderStatus.js";
 import { ReadingScrubber } from "./ReadingScrubber.js";
 import { MakeRulePanel, WordingDialog } from "./RuleControls.js";
-import {
-  describeRuleError,
-  hasKind,
-  kindOptions,
-  RuleSession,
-  projectGlosses,
-  type KindOptions,
-} from "./rules.js";
-import {
-  currentSelectionBox,
-  SelectionPill,
-  type QuestionDraft,
-  type AnchorBox,
-} from "./SelectionPill.js";
+import { hasKind, kindOptions, projectGlosses } from "./rules.js";
+import { SelectionPill } from "./SelectionPill.js";
+import { useBlockedItem } from "./useBlockedItem.js";
+import { useChapterNavigation } from "./useChapterNavigation.js";
+import { useComposedDocument } from "./useComposedDocument.js";
+import { useExplainedTerms } from "./useExplainedTerms.js";
+import { useLayerSession } from "./useLayerSession.js";
+import { usePassagePreview } from "./usePassagePreview.js";
+import { usePositionSaving } from "./usePositionSaving.js";
+import { useReaderAnnotations } from "./useReaderAnnotations.js";
+import { useReaderChat } from "./useReaderChat.js";
+import { useReaderPanels } from "./useReaderPanels.js";
+import { useReaderRules } from "./useReaderRules.js";
+import { useReaderSelection } from "./useReaderSelection.js";
+import { usePublishedChrome, useShellActions, useWindowRequests } from "./useReaderShell.js";
+import { useReaderShortcuts } from "./useReaderShortcuts.js";
+import { useReaderSurface, type SurfaceHandlers } from "./useReaderSurface.js";
+import { useReadingDocument } from "./useReadingDocument.js";
+import { useReadingPlace } from "./useReadingPlace.js";
+import { useReadingPlan } from "./useReadingPlan.js";
+import { useRulePreviews } from "./useRulePreviews.js";
 import { EarlierVersionBar, UpdateNotice } from "./VersionControls.js";
 import { isBookKind, isSingleChapterScroll, resolveViewForm } from "./view-mode.js";
 
 /** The shortest interval between two displays of streamed text. */
 const STREAM_FRAME_MS = 100;
-type LoadState = "loading" | "ready" | "notFound" | "failed";
 
 /** A new map would display the chapter again and drop an open preview, although nothing changed. */
 const NO_INSERTIONS: PatchView["streaming"] = new Map();
@@ -190,23 +138,25 @@ export function ReaderScreen({
   onDismissUpdate: () => void;
 }) {
   const t = useT();
-  const { offline } = app;
+  const { offline, connection } = app;
   const readOnly = earlier !== undefined || offline;
+  const earlierVersion = earlier?.versionId;
   useEffect(() => {
     readingLibrary.setActive(sourceId);
     return () => {
       readingLibrary.setActive(undefined);
     };
   }, [sourceId]);
-  const earlierVersion = earlier?.versionId;
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
+  const { canSpread, fitsSpread, hingeGap } = useSpreadAvailable(canvasRef);
+
   const [checkNotice, setCheckNotice] = useState<string>();
-  const [studySelection, setStudySelection] = useState<Anchor>();
-  const [folioTab, setFolioTab] = useState<FolioTab | undefined>();
-  const [requestedRoute, setRequestedRoute] = useState<string>();
-  const [tocOpen, setTocOpen] = useState(false);
-  const [tocAnchor, setTocAnchor] = useState<"left" | "center">("left");
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [inspected, setInspected] = useState<string | undefined>();
   const [voice, setVoice] = useState<VoiceMode>("closed");
   const voiceActive = voice === "active" || voice === "opening";
   const [voiceAnchor, setVoiceAnchor] = useState<Anchor>();
@@ -214,123 +164,88 @@ export function ReaderScreen({
     setVoiceAnchor(undefined);
     setVoice((current) => (current === "active" || current === "opening" ? "closed" : "opening"));
   }, []);
+  const stopVoice = () => {
+    setVoice("closed");
+    setVoiceAnchor(undefined);
+  };
 
-  const session = useMemo(() => app.connection.createLayer(sourceId), [app.connection, sourceId]);
-  const [threadHosts, setThreadHosts] = useState(new Map<string, HTMLElement>());
-  const hostsRef = useRef(threadHosts);
-  const [threadToOpen, setThreadToOpen] = useState<string>();
-  useEffect(() => {
-    const details = threadToOpen && threadHosts.get(threadToOpen)?.closest("details");
-    if (details) {
-      details.open = true;
-      details.scrollIntoView({ block: "nearest" });
-      setThreadToOpen(undefined);
-    }
-  }, [threadToOpen, threadHosts]);
+  // The document: its layer, its text, and the place of the window in it.
+  const { session, revision } = useLayerSession(sourceId, connection, earlierVersion);
+  const chat = useReaderChat({ sourceId, connection, readOnly });
+  const place = useReadingPlace();
+  const { chapterId, chapterRef, versionRef } = place;
+  const { schedule: schedulePosition, flush: flushPosition } = usePositionSaving(
+    sourceId,
+    versionRef,
+    earlierVersion !== undefined,
+  );
+  const {
+    document: document_,
+    source,
+    state,
+    chapterFailures,
+    windowRef,
+    markRemoved,
+  } = useReadingDocument({
+    sourceId,
+    earlier,
+    connection,
+    session,
+    offline,
+    place,
+    surfaceRef,
+    onUpdated: (next, active) => {
+      const top = surfaceRef.current?.topPosition();
+      if (top !== undefined) navigation.reportPosition(top);
+      void flushPosition().then(() => {
+        if (active()) onUpdated(next);
+      });
+    },
+    onRemoved: (title) => {
+      app.setNotice(
+        title === undefined ? t("library.removedUntitled") : t("library.removed", { title }),
+      );
+      navigate({ screen: "library" });
+    },
+  });
+  const fiction = document_?.source.fiction ?? false;
 
-  const [draft, setDraft] = useState<QuestionDraft>();
-  const [chatOpen, setChatOpen] = useState(false);
-  const [activeChat, setActiveChat] = useState<string>();
-  const [newChat, setNewChat] = useState(false);
-  const chats = useConversationList(sourceId, app.connection);
-  const removeChat = chats.remove;
+  const { preview, setPreview, closeWithin, previewLink } = usePassagePreview();
+  const closePreview = useCallback(() => {
+    setPreview(undefined);
+  }, [setPreview]);
+  const closePagePreview = useCallback(() => {
+    setPreview((current) => (current?.pageSide ? undefined : current));
+  }, [setPreview]);
+  const closeCardPreview = useCallback(() => {
+    closeWithin(".explanation-card");
+  }, [closeWithin]);
+  const terms = useExplainedTerms({
+    connection,
+    sourceId,
+    versionId: source?.id,
+    offline,
+    onClose: closeCardPreview,
+  });
+  const [readingBlock, setReadingBlock] = useState<string>();
+  usePauseReport(connection, sourceId, source?.id, readingBlock);
+
+  const selected = useReaderSelection();
+  const { selection, clear: clearSelection } = selected;
+  const annotations = useReaderAnnotations(session, clearSelection);
+  const blocked = useBlockedItem({ sourceId, versionId: source?.id, session, tracker, t });
+  const { forget: forgetChat } = chat;
+  const { forgetConversation: forgetBlocked } = blocked;
   const closeConversation = useCallback(
     (id: string) => {
-      setActiveChat((current) => (current === id ? undefined : current));
-      setThreadToOpen((current) => (current === id ? undefined : current));
       setPreview((current) => (current?.conversationId === id ? undefined : current));
-      setActiveBlocked((current) =>
-        current?.target.kind === "conversation" && current.target.conversationId === id
-          ? undefined
-          : current,
-      );
-      removeChat(id);
+      forgetBlocked(id);
+      forgetChat(id);
     },
-    [removeChat],
+    [setPreview, forgetBlocked, forgetChat],
   );
-  const threadIds = chats.entries
-    ?.filter((entry) => entry.scope === "passage" && (readOnly || !entry.passageUnavailable))
-    .map(({ id }) => id)
-    .sort()
-    .join(",");
-  const visibleThreads = useMemo(() => new Set(threadIds?.split(",")), [threadIds]);
-  const [preview, setPreview] = useState<OpenPreview>();
-  const [history, setHistory] = useState(() => historyFor(sourceId));
-  const [revision, setRevision] = useState(0);
-  const [operationRevision, setOperationRevision] = useState(0);
-  const [source, setSource] = useState<WindowSource | undefined>();
-  const memoryVersion = source?.id;
-  const readTerms = useCallback(
-    async () =>
-      memoryVersion
-        ? await call("explainedTerms", { sourceId, versionId: memoryVersion }, null)
-        : undefined,
-    [sourceId, memoryVersion],
-  );
-  const { value: historyMarkers } = useReaderMemory(app.connection, "history", readTerms, !offline);
-  const terms = historyMarkers?.terms;
-  const [selectedMarker, setSelectedMarker] = useState<TermMarker>();
-  const [openMarker, setOpenMarker] = useState<TermMarker>();
-  const closeMarker = useCallback(() => {
-    setOpenMarker(undefined);
-    setPreview((current) => (current?.origin?.closest(".explanation-card") ? undefined : current));
-  }, []);
-  const openTerm = openMarker && terms?.find((entry) => termKey(entry.term) === openMarker.term);
-  useEffect(() => {
-    if (
-      openMarker &&
-      (!openTerm ||
-        openTerm.explanations.some(
-          (item) =>
-            item.sourceId === sourceId &&
-            item.versionId === memoryVersion &&
-            item.blockId === openMarker.blockId,
-        ))
-    )
-      closeMarker();
-  }, [openMarker, openTerm, sourceId, memoryVersion, closeMarker]);
 
-  const [readingBlock, setReadingBlock] = useState<string>();
-  usePauseReport(app.connection, sourceId, memoryVersion, readingBlock);
-  const locations = useMemo(() => indexLocations(source), [source]);
-  const [selection, setSelection] = useState<AgentSelection | undefined>();
-  const [selectionBox, setSelectionBox] = useState<AnchorBox | undefined>();
-  const [inspected, setInspected] = useState<string | undefined>();
-  const [noteEditor, setNoteEditor] = useState<NoteEditorState | undefined>();
-  const [noteSaving, setNoteSaving] = useState(false);
-  const [reanchoring, setReanchoring] = useState<Patch | undefined>();
-  const [deletedPatch, setDeletedPatch] = useState<Patch | undefined>();
-  const [activeBlocked, setActiveBlocked] = useState<ActiveBlockedItem | undefined>();
-  const [allowError, setAllowError] = useState<string | undefined>();
-  const [allowing, setAllowing] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<ComputerSettingsSection>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [document_, setDocument] = useState<DocumentResponse | undefined>();
-  const [state, setState] = useState<LoadState>("loading");
-  const windowRef = useRef<ChapterWindow | undefined>(undefined);
-  const [loadingChapter, setLoadingChapter] = useState<string>();
-  const [chapterFailures, setChapterFailures] = useState<ReadonlySet<string>>(new Set());
-  const navigation = useRef<
-    | {
-        id: string;
-        position?: ViewPosition;
-        flash: boolean;
-        restorePassage?: boolean;
-        startOfBook?: boolean;
-        after?: () => void;
-        turnDirection?: 1 | -1;
-      }
-    | undefined
-  >(undefined);
-  const [chapterId, setChapterId] = useState<string | undefined>();
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const toolbarRef = useRef<HTMLElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const hostRef = useRef<HTMLDivElement>(null);
-  const { canSpread, fitsSpread, hingeGap } = useSpreadAvailable(canvasRef);
-  const surfaceRef = useRef<DocumentSurface | undefined>(undefined);
-  const versionRef = useRef<string | undefined>(undefined);
-  const chapterRef = useRef<string | undefined>(undefined);
+  // The appearance and the form of the view.
   const typography = useMemo(
     () => resolveTypography(app.preferences, shell),
     [
@@ -345,8 +260,6 @@ export function ReaderScreen({
   );
   const textSize = typography.textSize;
   const pageTurnAnimation = resolvePageTurnAnimation(app.preferences.pageTurnAnimation);
-  const pageTurnAnimationRef = useRef(pageTurnAnimation);
-  const trackpadRef = useRef(new TrackpadPageTurn());
   const sourceKind = document_?.source.kind;
   const bookSource = sourceKind !== undefined && isBookKind(sourceKind);
   const fileSetSource = sourceKind === "markdownSet";
@@ -357,139 +270,63 @@ export function ReaderScreen({
     sourceKind === undefined
       ? "scroll"
       : resolveViewForm(sourceKind, app.preferences.view, documentViewOverride);
-  const changeViewForm = useCallback(
-    (next: ViewForm) => {
-      if (bookSource) {
-        app.setPreferences({ view: next });
-      } else {
-        setDocumentViewOverride(next);
-      }
-    },
-    [bookSource, app],
-  );
-  const [page, setPage] = useState<PageReport | undefined>();
-  const pageRef = useRef<PageReport | undefined>(undefined);
+  const changeViewForm = (next: ViewForm) => {
+    if (bookSource) app.setPreferences({ view: next });
+    else setDocumentViewOverride(next);
+  };
+  const stepTextSize = (direction: 1 | -1): void => {
+    const sizes: readonly number[] = TEXT_SIZES;
+    const current = sizes.indexOf(textSize);
+    const target =
+      sizes[Math.min(sizes.length - 1, Math.max(0, (current === -1 ? 2 : current) + direction))];
+    if (target !== undefined) app.setPreferences({ textSize: target });
+  };
 
-  const rules = useMemo(() => new RuleSession(sourceId), [sourceId]);
+  const rules = useReaderRules({
+    sourceId,
+    connection,
+    readOnly,
+    readingSession: measurement?.id,
+    shownVersion: source?.id,
+    versionRef,
+    surfaceRef,
+    containerRef,
+    t,
+  });
+  const { readingView } = rules;
+  const modelAvailable = app.agent.status && app.agent.status.model !== null;
+  const panels = useReaderPanels(rules.holdView);
+
+  // Streamed text is displayed at most once per frame interval.
+  const [operationRevision, setOperationRevision] = useState(0);
+  useEffect(() => {
+    let timer = 0;
+    let shown = 0;
+    const show = (): void => {
+      timer = 0;
+      shown = performance.now();
+      setOperationRevision((value) => value + 1);
+    };
+    const unsubscribe = tracker.onChange(() => {
+      if (timer !== 0) return;
+      timer = window.setTimeout(show, Math.max(0, STREAM_FRAME_MS - (performance.now() - shown)));
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [tracker]);
   // The layer of the view: the session's layer with a provisional patch for each operation that
   // is streaming into the document. An earlier version shows its stored layer alone.
   const viewLayer = useMemo(
     () =>
       readOnly
         ? session.layer
-        : projectGlosses(tracker.provisional(session.layer, session.versionId), rules.glosses),
-    [tracker, session, readOnly, revision, operationRevision, rules.glosses],
-  );
-  const [revealed, setRevealed] = useState<string>();
-  const [localDetails, setLocalDetails] = useState<ReadonlyMap<string, boolean>>();
-  useEffect(() => {
-    setLocalDetails(undefined);
-    setRevealed(undefined);
-  }, [readOnly, source?.id]);
-  const composed = useMemo(() => {
-    if (!source) return;
-    const view = compose(source, viewLayer, {
-      ...(document_ && { outline: document_.chapters }),
-      ...(revealed && { reveal: revealed }),
-      ...(readOnly && localDetails && { enabled: localDetails }),
-    });
-    if (!source.visibleIds && !view.dependencies?.size) return view;
-    const loaded = new Set(source.chapters.map((c) => c.id));
-    return {
-      ...view,
-      chapters: view.chapters.filter(
-        ({ id }) =>
-          (!source.visibleIds || source.visibleIds.has(id)) &&
-          (view.dependencies?.get(id) ?? []).every((key) => loaded.has(key)),
-      ),
-    };
-  }, [source, viewLayer, document_?.chapters, revealed, readOnly, localDetails]);
-  const chapters = useMemo(
-    () => readingOutline(document_?.chapters ?? [], composed),
-    [document_?.chapters, composed],
-  );
-  useLayoutEffect(() => {
-    if (!composed) return;
-    surfaceRef.current?.setOutline(chapters);
-    windowRef.current?.arrange(composed.chapterOrder, composed.dependencies);
-  }, [composed, chapters]);
-  const leafIndex = useMemo(
-    () => (source === undefined ? undefined : indexLeafBlocks(source)),
-    [source],
-  );
-  const chapterOf = useMemo(
-    () =>
-      new Map(
-        chapters.flatMap((chapter) => chapter.blockIds.map((id) => [id, chapter.id] as const)),
-      ),
-    [chapters],
-  );
-  const originalChapterOf = useMemo(
-    () =>
-      new Map(
-        document_?.chapters.flatMap((chapter) =>
-          chapter.blockIds.map((id) => [id, chapter.id] as const),
-        ) ?? [],
-      ),
-    [document_?.chapters],
-  );
-  const displayOwners = useRef(chapterOf);
-  displayOwners.current = chapterOf;
-  const detached = useMemo(() => {
-    const loaded = new Set(source?.chapters.map((chapter) => chapter.id));
-    return new Set(
-      viewLayer.patches
-        .filter((patch) => {
-          if (composed?.patches.get(patch.id)?.status !== "detached") return false;
-          const owner = originalChapterOf.get(patch.anchor.blockId);
-          return owner === undefined || loaded.has(owner);
-        })
-        .map((patch) => patch.id),
-    );
-  }, [composed, viewLayer, source, originalChapterOf]);
-  const documentBlockIds = useMemo(() => [...chapterOf.keys()], [chapterOf]);
-  const documentOptions = useMemo((): KindOptions => {
-    const chapters = document_?.chapters ?? [];
-    const gloss = chapters.some((chapter) => chapter.gloss);
-    return {
-      substitution: chapters.some((chapter) => chapter.substitution),
-      gloss,
-      alongside: gloss,
-      codeTranslation: [...new Set(chapters.flatMap((chapter) => chapter.codeTranslation))],
-    };
-  }, [document_?.chapters]);
-  useEffect(() => {
-    rules.readingSession = measurement?.id;
-  }, [rules, measurement]);
-  const [ruleRevision, setRuleRevision] = useState(0);
-  const modelAvailable = app.agent.status && app.agent.status.model !== null;
-  const [ruleDraft, setRuleDraft] = useState<{ blockId: string; options: KindOptions }>();
-  const [wordingRule, setWordingRule] = useState<string>();
-  const [ruleNotice, setRuleNotice] = useState<string>();
-  /** The reading view when the Folio opened, for restricting a rule to a block in view. */
-  const [listView, setListView] = useState<ReadingView>();
-  const readingView = useRef<ReadingView | undefined>(undefined);
-  const glossRef = useRef<GlossTracker | undefined>(undefined);
-  const ruleById = (id: string): Rule | undefined => rules.rules?.find((rule) => rule.id === id);
-  const reportRuleError = (error: unknown): void => {
-    setRuleNotice(describeRuleError(t, error));
-  };
-  const previews = useRulePreviews({
-    rules,
-    patches: session.layer.patches,
-    chapterOf: originalChapterOf,
-    onEditWording: setWordingRule,
-    onError: reportRuleError,
-  });
-  const glosses = useMemo(
-    () => ({
-      observe: (patchId: string, block: Element) =>
-        glossRef.current?.observe(patchId, block) ?? (() => undefined),
-      opened: (patchId: string) => {
-        glossRef.current?.opened(patchId);
-      },
-    }),
-    [],
+        : projectGlosses(
+            tracker.provisional(session.layer, session.versionId),
+            rules.session.glosses,
+          ),
+    [tracker, session, readOnly, revision, operationRevision, rules.session.glosses],
   );
   // Operation changes are shown at a limited rate, so a commit can reach the layer first. Reading
   // both in one render keeps the operation's end from displaying the chapter a second time.
@@ -503,26 +340,39 @@ export function ReaderScreen({
       );
     return insertions.length > 0 ? new Map(insertions) : NO_INSERTIONS;
   }, [tracker, session, readOnly, revision, operationRevision]);
+
+  const reading = useComposedDocument({ document: document_, source, layer: viewLayer, readOnly });
+  const { composed, chapters, leafIndex, chapterOf, originalChapterOf, detached } = reading;
+  const { localDetails, setLocalDetails } = reading;
+  useLayoutEffect(() => {
+    if (!composed) return;
+    surfaceRef.current?.setOutline(chapters);
+    windowRef.current?.arrange(composed.chapterOrder, composed.dependencies);
+  }, [composed, chapters, windowRef]);
+
+  const previews = useRulePreviews({
+    rules: rules.session,
+    patches: session.layer.patches,
+    chapterOf: originalChapterOf,
+    onEditWording: rules.editWording,
+    onError: rules.reportError,
+  });
   const context = useMemo(
     () => renderContext(sourceId, source?.id ?? "", document_?.source.language, t),
     [sourceId, source?.id, document_?.source.language, t],
   );
-  const showStep = useRef<((patch: Patch, point: number) => void) | undefined>(undefined);
-  const startReading = useRef<((reference: Anchor) => void) | undefined>(undefined);
+  const { show: showChat, setDraft, setThreadHosts, threadHost, visibleThreads } = chat;
+  const { clearBox } = selected;
+  const { openRoute } = panels;
   const traceHistory = useMemo(() => {
     if (readOnly || !viewLayer.patches.some((p) => p.operation === "trace" && p.enabled)) return;
-    return {
-      entries: chats.entries ?? [],
-      visits: historyMarkers?.visits ?? [],
-      open: (id: string) => {
-        setNewChat(false);
-        setActiveChat(id);
-        setChatOpen(true);
-      },
-    };
-  }, [viewLayer, readOnly, chats.entries, historyMarkers]);
+    return { entries: chat.entries ?? [], visits: terms.visits ?? [], open: showChat };
+  }, [viewLayer, readOnly, chat.entries, terms.visits, showChat]);
+  /** The moves that a patch in the view asks for, which the navigation below supplies. */
+  const moves =
+    useRef<Pick<ReturnType<typeof useChapterNavigation>, "jump" | "showStep">>(undefined);
   const patchView = useMemo(
-    () =>
+    (): PatchView | undefined =>
       source === undefined || composed === undefined
         ? undefined
         : {
@@ -535,36 +385,30 @@ export function ReaderScreen({
             streaming,
             ...(traceHistory && { traceHistory }),
             visibleThreads,
-            threadHost: (id: string) => hostsRef.current.get(id),
-            threads: (hosts: Map<string, HTMLElement>) => {
-              hostsRef.current = hosts;
-              setThreadHosts(hosts);
-            },
-            follow: (patch: Patch) => {
+            threadHost,
+            threads: setThreadHosts,
+            follow: (patch) => {
               measurement?.opened(patch.id, "follow");
-              setSelectionBox(undefined);
+              clearBox();
               setDraft({ anchor: patch.anchor, seed: { kind: "patch", patchId: patch.id } });
             },
             t,
-            startReading: (reference: Anchor) => startReading.current?.(reference),
-            showStep: (patch: Patch, point: number) => showStep.current?.(patch, point),
-            inspectRoute: (id: string) => {
-              setRequestedRoute(id);
-              setFolioTab("plan");
-            },
-            inspect: (patch: Patch) => {
+            startReading: (reference) => moves.current?.jump(reference.blockId, 0, reference),
+            showStep: (patch, point) => moves.current?.showStep(patch, point),
+            inspectRoute: openRoute,
+            inspect: (patch) => {
               measurement?.opened(patch.id, "inspect");
               setInspected(patch.id);
             },
-            measure: (patch: Patch, how: "peek" | "compare" | "open") => {
+            measure: (patch, how) => {
               if (how === "open") measurement?.opened(patch.id, how);
               else measurement?.inspected(patch, how);
             },
-            rate: (patch: Patch, remembered: boolean) => {
+            rate: (patch, remembered) => {
               if (patch.operation === "exercise")
                 void session.change(rateExercise(patch, remembered, Date.now()));
             },
-            toggle: (patch: Patch) => {
+            toggle: (patch) => {
               if (readOnly) {
                 if (patch.operation === "detail")
                   setLocalDetails((previous) => new Map(previous).set(patch.id, false));
@@ -572,18 +416,18 @@ export function ReaderScreen({
               }
               void session.change(toggleReadingPatch(session.layer, patch));
             },
-            pin: (patch: Patch) => {
+            pin: (patch) => {
               void session.change({
                 operations: [{ type: "setPinned", patchId: patch.id, pinned: !patch.pinned }],
               });
             },
-            dismiss: (patch: Patch) => {
+            dismiss: (patch) => {
               void session.change({
                 operations: [{ type: "remove", patchId: patch.id, expected: patch }],
               });
             },
             ...(readOnly ? {} : { previews }),
-            glosses,
+            glosses: rules.glosses,
           },
     [
       source,
@@ -595,1093 +439,139 @@ export function ReaderScreen({
       streaming,
       traceHistory,
       visibleThreads,
+      threadHost,
+      setThreadHosts,
+      setDraft,
+      clearBox,
+      openRoute,
+      setLocalDetails,
       session,
       t,
       previews,
-      glosses,
+      rules.glosses,
       measurement,
     ],
   );
-  const currentView = useRef(patchView);
-  currentView.current = patchView;
 
-  useEffect(() => {
-    const unsubscribe = session.onChange(() => {
-      setRevision((value) => value + 1);
-    });
-    if (earlierVersion !== undefined) {
-      // An earlier version's layer is read once; no client changes it.
-      void readingLibrary.earlierLayer(sourceId, earlierVersion).then(
-        (layer) => {
-          if (layer)
-            session.receive({
-              type: "layerSnapshot",
-              snapshot: {
-                sourceId,
-                versionId: earlierVersion,
-                epoch: "earlier",
-                sequence: 0,
-                layer,
-              },
-            });
-        },
-        () => undefined,
-      );
-      return unsubscribe;
-    }
-    app.connection.subscribeLayer(sourceId, session);
-    return () => {
-      unsubscribe();
-      app.connection.closeLayer(sourceId);
-    };
-  }, [app.connection, session, sourceId, earlierVersion]);
-
-  useEffect(() => {
-    if (readOnly) return;
-    const unsubscribe = rules.onChange(() => {
-      setRuleRevision((value) => value + 1);
-    });
-    const unlisten = app.connection.onMessage((message) => {
-      rules.receive(message);
-      // The service's reading session of a new connection starts without a reading view.
-      const view = readingView.current;
-      if (message.type === "hello" && view !== undefined) callbacks.current.reportView(view);
-    });
-    void rules.load();
-    if (app.connection.mobileHost && readingView.current)
-      callbacks.current.reportView(readingView.current);
-    return () => {
-      unsubscribe();
-      unlisten();
-    };
-  }, [app.connection, rules, readOnly]);
-
-  useEffect(() => {
-    surfaceRef.current?.setApplying(rules.applyingBlocks);
-  }, [rules, ruleRevision]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (container === null) return;
-    const tracker = new GlossTracker(sourceId, container);
-    glossRef.current = tracker;
-    const unfollow = tracker.follow(app.connection);
-    return () => {
-      unfollow();
-      tracker.destroy();
-      glossRef.current = undefined;
-    };
-  }, [app.connection, sourceId]);
-
-  useEffect(() => {
-    glossRef.current?.setVersion(source?.id);
-  }, [app.connection, sourceId, source?.id]);
-
-  // Streamed text is displayed at most once per frame interval.
-  useEffect(() => {
-    let timer = 0;
-    let shown = 0;
-    const show = (): void => {
-      timer = 0;
-      shown = performance.now();
-      setOperationRevision((value) => value + 1);
-    };
-    const unsubscribe = tracker.onChange(() => {
-      if (timer !== 0) return;
-      timer = window.setTimeout(show, Math.max(0, STREAM_FRAME_MS - (performance.now() - shown)));
-    });
-    const unlisten = app.connection.onMessage((message) => {
-      if (message.type === "navigate" && message.sourceId === sourceId) {
-        if (message.kind === "jump") callbacks.current.jump(message.target.blockId);
-        else {
-          callbacks.current.revealChat(message.conversationId);
-          setPreview({
-            blockId: message.target.blockId,
-            conversationId: message.conversationId,
-            messageId: message.messageId,
-          });
-        }
-      }
-    });
-    return () => {
-      window.clearTimeout(timer);
-      unsubscribe();
-      unlisten();
-    };
-  }, [app.connection, sourceId, tracker]);
-
-  const { schedule: schedulePosition, flush: flushPosition } = usePositionSaving(
-    sourceId,
-    versionRef,
-    earlierVersion !== undefined,
-  );
-
-  const reportPosition = useCallback(
-    (position: ViewPosition) => {
-      const current = position.chapterId ?? chapterRef.current;
-      if (current === undefined) {
-        return;
-      }
-      if (chapterRef.current !== current) {
-        chapterRef.current = current;
-        setChapterId(current);
-        if (!navigation.current) void windowRef.current?.focus(current);
-      }
-      setReadingBlock(position.blockId);
-      schedulePosition({
-        chapterId: originalChapterOf.get(position.blockId) ?? current,
-        blockId: position.blockId,
-        offset: position.offset,
-        ...(position.arrangement && { arrangement: position.arrangement }),
-      });
-    },
-    [schedulePosition, originalChapterOf],
-  );
-
-  const renderedViewRef = useRef<typeof patchView>(undefined);
-  const revealedOperationsRef = useRef(new Set<string>());
-
-  /** Opens a chapter or scrolls to it in continuous scrolling mode. */
-  const showChapter = useCallback(
-    (id: string, position?: ViewPosition, flash = false, restorePassage = false) => {
-      const surface = surfaceRef.current;
-      if (surface === undefined) {
-        return;
-      }
-      const view = currentView.current;
-      if (view === undefined) {
-        return;
-      }
-      if (
-        surface.form === "scroll" &&
-        surface.hasDocument &&
-        renderedViewRef.current === view &&
-        (!surface.singleChapterScroll || chapterRef.current === id)
-      ) {
-        chapterRef.current = id;
-        setChapterId(id);
-        closeMarker();
-        if (position !== undefined) {
-          surface.scrollTo(position, { flash, restorePassage });
-        } else {
-          surface.scrollToChapter(id);
-        }
-        return;
-      }
-      if (
-        renderedViewRef.current === view &&
-        chapterRef.current === id &&
-        surface.contains(position?.blockId ?? "")
-      ) {
-        if (position !== undefined) {
-          surface.scrollTo(position, { flash, restorePassage });
-        }
-        return;
-      }
-      const chapter = view.composed.chapters.find((entry) => entry.id === id);
-      if (chapter === undefined) {
-        return;
-      }
-      versionRef.current = view.source.id;
-      chapterRef.current = id;
-      setReadingBlock(undefined);
-      closeMarker();
-      setChapterId(id);
-      renderedViewRef.current = view;
-      surface.show(view.composed.chapters, id, context, surface.typography, view);
-      if (position !== undefined) {
-        surface.scrollTo(position, { flash, restorePassage });
-      } else if (
-        surface.form === "scroll" &&
-        !surface.singleChapterScroll &&
-        id !== view.composed.chapterOrder[0]
-      ) {
-        surface.scrollToChapter(id);
-      } else {
-        const top = surface.topPosition();
-        if (top !== undefined) {
-          reportPosition(top);
-        }
-      }
-    },
-    [context, reportPosition, closeMarker],
-  );
-
-  const openChapter = useCallback(
-    (
-      id: string,
-      position?: ViewPosition,
-      flash = false,
-      after?: () => void,
-      turnDirection?: 1 | -1,
-    ) => {
-      const view = currentView.current;
-      setLoadingChapter(undefined);
-      if (position) {
-        id = displayOwners.current.get(position.blockId) ?? id;
-        if (position.chapterId && position.chapterId !== id)
-          position = { ...position, chapterId: id };
-      }
-      const reveal = flash ? position?.blockId : undefined;
-      const updateProjection =
-        reveal !== revealed &&
-        view?.layer.patches.some(
-          (patch) => patch.operation === "detail" && patch.level === "summary" && patch.enabled,
-        );
-      if (updateProjection) setRevealed(reveal);
-      if (!updateProjection && view?.composed.chapters.some((chapter) => chapter.id === id)) {
-        navigation.current = undefined;
-        const apply = (): void => {
-          showChapter(id, position, flash);
-          after?.();
-        };
-        if (turnDirection !== undefined && surfaceRef.current !== undefined) {
-          surfaceRef.current.animateTurn(turnDirection, apply);
-        } else {
-          apply();
-        }
-      } else {
-        setLoadingChapter(id);
-        navigation.current = {
-          id,
-          ...(position && { position }),
-          flash,
-          ...(after && { after }),
-          ...(turnDirection !== undefined && { turnDirection }),
-        };
-      }
-      void windowRef.current?.focus(id);
-    },
-    [showChapter, revealed],
-  );
-
-  const followLink = useCallback(
-    async (blockId: string) => {
-      const chapterId = windowRef.current?.outline.chapters.find((entry) =>
-        entry.blockIds.includes(blockId),
-      )?.id;
-      if (chapterId) {
-        openChapter(chapterId, { blockId, offset: 0 }, true);
-        return;
-      }
-      const located = await call("locate", { sourceId, blockId }, null).catch(() => null);
-      if (located !== null) {
-        openChapter(located.chapterId, { blockId, offset: 0 }, true);
-      }
-    },
-    [sourceId, openChapter],
-  );
-
-  const position = () => {
-    const top = surfaceRef.current?.topPosition();
-    return top && chapterRef.current ? { chapterId: chapterRef.current, ...top } : undefined;
-  };
-  const positionRef = useRef(() => surfaceRef.current?.topPosition());
-  positionRef.current = () => surfaceRef.current?.topPosition();
-  const reportPositionRef = useRef(reportPosition);
-  reportPositionRef.current = reportPosition;
-  const flushPositionRef = useRef(flushPosition);
-  flushPositionRef.current = flushPosition;
-  const onUpdatedRef = useRef(onUpdated);
-  onUpdatedRef.current = onUpdated;
-
-  showStep.current = (patch, point) => {
-    const blockId = patch.anchor.blockId;
-    const chapter = chapterOf.get(blockId);
-    if (chapter)
-      openChapter(
-        chapter,
-        { blockId, offset: 0, arrangement: { patchId: patch.id, point, offset: 0 } },
-        true,
-        captureReturn(),
-      );
-  };
-  startReading.current = (reference) => {
-    jump(reference.blockId, 0, reference);
-  };
-  const jump = (blockId: string, offset = 0, citation?: Anchor) => {
-    const chapter = chapterOf.get(blockId);
-    if (!chapter || !source) return;
-    const capture = captureReturn();
-    setPreview(undefined);
-    openChapter(chapter, { blockId, offset, ...(citation && { citation }) }, true, capture);
-  };
-  const captureReturn = () => {
-    const current = position();
-    if (current && source) {
-      const location = locations.get(current.blockId);
-      const screenOffset = surfaceRef.current?.screenOffset(current);
-      const layer = session.layer;
-      return () => {
-        setHistory(
-          remember(
-            sourceId,
-            current,
-            screenOffset,
-            source,
-            layer,
-            location?.siblings[location.index],
-          ),
-        );
-      };
-    }
-    return undefined;
-  };
-  const previewLink = (blockId: string, link: HTMLAnchorElement) => {
-    const passage = linkedPassage(blockId, link);
-    if (link.closest(".location-preview")) {
-      setPreview(
-        (current) =>
-          current && {
-            ...passage,
-            ...(current.origin && { origin: current.origin }),
-            ...(current.pageSide && { pageSide: current.pageSide }),
-            ...(current.conversationId && { conversationId: current.conversationId }),
-            ...(current.messageId && { messageId: current.messageId }),
-          },
-      );
-      return;
-    }
-    const place = placePreview(link);
-    if (place === undefined) return;
-    if ("pageSide" in place) tools.hide();
-    setPreview({ ...passage, ...place });
-  };
-  const origin = preview?.origin;
-  useEffect(
-    () => () => {
-      origin?.remove();
-    },
-    [origin],
-  );
-  useEffect(() => {
-    if (!preview) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPreview(undefined);
-    };
-    window.addEventListener("keydown", close);
-    return () => {
-      window.removeEventListener("keydown", close);
-    };
-  }, [preview]);
-
-  const openBlocked = useCallback((chip: BlockedChip, operationId?: string) => {
-    const patchId = chip.patchId;
-    if (operationId === undefined && patchId === undefined) return;
-    const rect = chip.element.getBoundingClientRect();
-    // A popover in the top layer would cover the card, which is an ordinary fixed element.
-    chip.element.closest<HTMLElement>("[popover]")?.hidePopover();
-    setAllowError(undefined);
-    setActiveBlocked({
-      kind: chip.kind,
-      itemId: chip.itemId,
-      address: chip.address,
-      reason: chip.reason,
-      target:
-        operationId !== undefined
-          ? { kind: "popover", operationId }
-          : { kind: "patch", patchId: patchId ?? "" },
-      rect: { left: rect.left, top: rect.top, bottom: rect.bottom },
-    });
-  }, []);
-
-  const fiction = document_?.source.fiction ?? false;
-  const revealChat = (id: string) => {
-    const thread = hostsRef.current.get(id)?.closest("details");
-    if (thread) {
-      thread.open = true;
-    } else {
-      setChatOpen(true);
-      setActiveChat(id);
-      setNewChat(false);
-    }
-  };
-  const reportShown = (patchIds: readonly string[]): void => {
-    const shown = currentView.current?.layer.patches;
-    if (measurement === undefined || shown === undefined || patchIds.length === 0) return;
-    const inView = new Set(patchIds);
-    measurement.displayed(
-      shown.filter((patch) => inView.has(patch.id) && !patch.id.startsWith(PROVISIONAL_PREFIX)),
-    );
-  };
-  const reportView = (view: ReadingView): void => {
-    readingView.current = view;
-    const versionId = versionRef.current;
-    if (versionId === undefined || readOnly) return;
-    rules.viewing(versionId);
-    app.connection.send({
-      type: "readingWindow",
-      sourceId,
-      versionId,
-      view: { first: view.first, last: view.last },
-      ahead: view.ahead,
-    });
-  };
-  const callbacks = useRef({
-    reportPosition,
-    followLink,
-    openBlocked,
-    fiction,
-    previewLink,
-    jump,
-    revealChat,
-    reportView,
-    reportShown,
-  });
-  callbacks.current = {
-    reportPosition,
-    followLink,
-    openBlocked,
-    fiction,
-    previewLink,
-    jump,
-    revealChat,
-    reportView,
-    reportShown,
-  };
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    const host = hostRef.current;
-    if (container === null || host === null) {
-      return;
-    }
-    const surface = new DocumentSurface({
-      toolbar: () =>
-        toolbarRef.current?.closest('[data-tools="visible"]') ? toolbarRef.current : null,
-      container,
-      host,
-      onPosition: (position) => {
-        callbacks.current.reportPosition(position);
-      },
-      onChapterNeeded: (id) => {
-        if (!navigation.current) void windowRef.current?.focus(id);
-      },
-      onPreview: (id, link) => {
-        callbacks.current.previewLink(id, link);
-      },
-      onNavigate: (blockId) => void callbacks.current.followLink(blockId),
-      openExternal: (url) => {
-        shell.openExternal(url);
-      },
-      onBlocked: (blocked) => {
-        callbacks.current.openBlocked(blocked);
-      },
-      onMarker: (marker) => {
-        if (marker) setOpenMarker(marker);
-        else closeMarker();
-      },
-      onReadingView: (view) => {
-        callbacks.current.reportView(view);
-      },
-      onPatchesShown: (patchIds) => {
-        callbacks.current.reportShown(patchIds);
-      },
-      onPage: (report) => {
-        pageRef.current = report;
-        setPage(report);
-      },
-      onSelection: (selected, marker) => {
-        // WebKit can collapse the document selection as keyboard focus enters its actions.
-        if (
-          !selected &&
-          !marker &&
-          document.activeElement?.closest('[role="toolbar"].selection-actions, .explanation-card')
-        )
-          return;
-        setSelectedMarker(marker);
-        const view = currentView.current;
-        if (view === undefined || selected === undefined) {
-          setSelection(undefined);
-          setSelectionBox(undefined);
-          return;
-        }
-        const created = createAnchor(view.source, view.layer, selected);
-        if (!created.ok || created.value.anchor.transformId?.startsWith(PROVISIONAL_PREFIX)) {
-          setSelection(undefined);
-          setSelectionBox(undefined);
-          return;
-        }
-        const anchor = created.value.anchor;
-        setSelectionBox(currentSelectionBox());
-        setSelection({
-          anchor,
-          text: anchor.quote,
-          kind: selectionKind(view.source, view.layer, anchor, callbacks.current.fiction),
-        });
-      },
-    });
-    surfaceRef.current = surface;
-    return () => {
-      surface.destroy();
-      surfaceRef.current = undefined;
-    };
-  }, [closeMarker]);
-
-  useEffect(() => {
-    surfaceRef.current?.setTypography(typography);
-  }, [typography]);
-
-  // A trackpad gesture can start as soon as the new appearance is painted.
-  useLayoutEffect(() => {
-    pageTurnAnimationRef.current = pageTurnAnimation;
-    trackpadRef.current.reset();
-    surfaceRef.current?.setPageTurnAnimation(pageTurnAnimation);
-  }, [pageTurnAnimation]);
-
-  // Switch the document layout before the new navigation controls become visible.
-  useLayoutEffect(() => {
-    trackpadRef.current.reset();
-    surfaceRef.current?.setSpread(canSpread && fitsSpread && app.preferences.twoPage === true);
-    surfaceRef.current?.setView(viewForm);
-    if (viewForm === "scroll") {
-      pageRef.current = undefined;
-      setPage(undefined);
-    }
-  }, [viewForm, canSpread, fitsSpread, app.preferences.twoPage]);
-
-  useEffect(() => {
-    if (composed !== undefined) surfaceRef.current?.setChapters(composed.chapters);
-  }, [composed]);
-
-  /** Turns the page, and past the end or the start of a chapter opens the next or previous one. */
-  const turnPage = useCallback(
-    (
-      direction: 1 | -1,
-      options?: { readonly animate?: boolean; readonly moved?: (success: boolean) => void },
-    ) => {
-      const surface = surfaceRef.current;
-      if (surface === undefined) return options?.moved?.(false);
-      setPreview((current) => (current?.pageSide ? undefined : current));
-      const animate = options?.animate !== false;
-      if (animate) trackpadRef.current.reset();
-      const result = surface.turn(direction, options);
-      if (result === "moved") return options?.moved?.(true);
-      const from = pageRef.current;
-      const order = currentView.current?.composed.chapterOrder ?? [];
-      const index = order.findIndex((id) => id === chapterRef.current);
-      const target = order[index + direction];
-      if (index === -1 || target === undefined) return options?.moved?.(false);
-      openChapter(
-        target,
-        undefined,
-        false,
-        () => {
-          if (result === "chapterStart") surface.goToEnd();
-          if (from !== undefined)
-            surface.setPageNumber(
-              from.number + (direction === 1 ? from.span : -(pageRef.current?.span ?? 1)),
-            );
-          options?.moved?.(chapterRef.current === target);
-        },
-        animate ? direction : undefined,
-      );
-    },
-    [openChapter],
-  );
-  const turnPageRef = useRef(turnPage);
-  turnPageRef.current = turnPage;
-
-  usePageTurnInput(containerRef, viewForm === "pages", turnPage);
-
-  useEffect(() => {
-    if (memoryVersion) surfaceRef.current?.setExplainedTerms(terms ?? [], sourceId, memoryVersion);
-  }, [terms, sourceId, memoryVersion]);
-
-  const [removed, setRemoved] = useState(false);
-  const markRemoved = useCallback(() => {
-    setRemoved(true);
-  }, []);
-  const titleRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    titleRef.current = document_?.source.title;
-  }, [document_]);
-  const { setNotice } = app;
-  useEffect(() => {
-    if (!removed) return;
-    const title = titleRef.current;
-    setNotice(title === undefined ? t("library.removedUntitled") : t("library.removed", { title }));
-    navigate({ screen: "library" });
-  }, [removed, setNotice, t]);
-
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
-  const { connection } = app;
-
-  const refreshDocument = useCallback(() => {
-    void readingLibrary.document(sourceId, earlierVersion).then(
-      (response) => {
-        if (!response) return;
-        if (windowRef.current && windowRef.current.outline.versionId !== response.versionId) {
-          setLoadAttempt((attempt) => attempt + 1);
-          return;
-        }
-        setDocument(response);
-      },
-      (error: unknown) => {
-        if (isSourceRemoved(error)) setRemoved(true);
-      },
-    );
-  }, [sourceId, earlierVersion]);
-
-  // Load the document and open it at the stored position.
-  useEffect(() => {
-    const request = { cancelled: false };
-    const cancelled = (): boolean => request.cancelled;
-    const reconnections = connection.reconnections;
-    const reconnected = (): boolean => connection.reconnections !== reconnections;
-    const fail = (error: unknown, failure: LoadState): void => {
-      if (isSourceRemoved(error)) {
-        setRemoved(true);
-        return;
-      }
-      if (cancelled()) return;
-      if (reconnected()) setLoadAttempt((attempt) => attempt + 1);
-      else setState(failure);
-    };
-    readingLibrary.document(sourceId, earlierVersion).then(
-      (response) => {
-        if (cancelled()) return;
-        if (response === null) {
-          fail(undefined, "notFound");
-          return;
-        }
-        titleRef.current = response.source.title;
-        if (mobileCache && !earlierVersion && !session.snapshot) {
-          void readingLibrary.layer(sourceId, response.versionId).then((layer) => {
-            if (!cancelled() && layer) session.restore(response.versionId, layer);
-          });
-        }
-        const first = response.position?.chapterId ?? response.chapters[0]?.id;
-        const target =
-          earlier?.blockId === undefined
-            ? first
-            : (response.chapters.find((chapter) => chapter.blockIds.includes(earlier.blockId ?? ""))
-                ?.id ?? first);
-        if (!target) {
-          fail(undefined, "failed");
-          return;
-        }
-        surfaceRef.current?.setSingleChapterScroll(isSingleChapterScroll(response.source.kind));
-        surfaceRef.current?.setOutline(response.chapters);
-        setDocument(response);
-        setChapterFailures(new Set());
-        const reader = new ChapterWindow(
-          response,
-          earlierVersion !== undefined,
-          (version) => {
-            if (cancelled()) return;
-            setSource(version);
-            setState("ready");
-          },
-          (id, error) => {
-            if (isSourceRemoved(error)) {
-              setRemoved(true);
-              return;
-            }
-            if (cancelled()) return;
-            if (error instanceof OfflineError && chapterRef.current) {
-              navigation.current = undefined;
-              setLoadingChapter(undefined);
-              reportCacheIssue("chapter");
-              return;
-            }
-            if (id === target && !chapterRef.current) {
-              if (reconnected()) {
-                setLoadAttempt((attempt) => attempt + 1);
-                return;
-              }
-              setState("failed");
-            }
-            console.warn("Could not load a reading chapter", id, error);
-            setChapterFailures((previous) => new Set([...previous, id]));
-          },
-          (id) => {
-            setChapterFailures((previous) => {
-              if (!previous.has(id)) return previous;
-              const next = new Set(previous);
-              next.delete(id);
-              return next;
-            });
-          },
-        );
-        windowRef.current = reader;
-        const position =
-          earlier?.blockId !== undefined
-            ? { blockId: earlier.blockId, offset: 0 }
-            : response.position;
-        navigation.current = {
-          id: target,
-          ...(position && { position }),
-          flash: earlier?.blockId !== undefined,
-          restorePassage: earlier?.blockId === undefined && response.position !== undefined,
-          startOfBook: !earlier && !position,
-        };
-        setLoadingChapter(target);
-        void reader.focus(target);
-        reader.prefetch(target);
-        window.document.title = response.source.title;
-        if (reconnected()) refreshDocument();
-      },
-      (error: unknown) => {
-        fail(error, error instanceof ServiceError && error.status === 404 ? "notFound" : "failed");
-      },
-    );
-    return () => {
-      request.cancelled = true;
-      windowRef.current?.close();
-      windowRef.current = undefined;
-    };
-  }, [
-    sourceId,
-    loadAttempt,
-    connection,
-    refreshDocument,
-    earlierVersion,
-    earlier?.blockId,
-    session,
-  ]);
-
-  useEffect(() => {
-    if (offline || !chapterRef.current) return;
-    windowRef.current?.prefetch(chapterRef.current);
-  }, [offline]);
-
-  useEffect(() => {
-    let active = true;
-    const unlisten = connection.onMessage((message) => {
-      if (message.type === "sourceRemoved" && message.sourceId === sourceId) {
-        setRemoved(true);
-      } else if (
-        message.type === "sourceUpdated" &&
-        message.sourceId === sourceId &&
-        earlierVersion === undefined
-      ) {
-        const top = positionRef.current();
-        if (top !== undefined) reportPositionRef.current(top);
-        void flushPositionRef.current().then(() => {
-          if (!active) return;
-          onUpdatedRef.current({
-            sourceId,
-            reanchored: message.reanchored,
-            detached: message.detached,
-            rulesLeft: message.rulesLeft,
-          });
-        });
-      } else if (
-        message.type === "hello" &&
-        (stateRef.current === "failed" || stateRef.current === "notFound")
-      ) {
-        setLoadAttempt((attempt) => attempt + 1);
-      } else if (
-        message.type === "libraryChanged" ||
-        (message.type === "hello" && titleRef.current !== undefined)
-      ) {
-        refreshDocument();
-      }
-    });
-    return () => {
-      active = false;
-      unlisten();
-    };
-  }, [connection, sourceId, refreshDocument, earlierVersion]);
-
-  useLayoutEffect(() => {
-    if (!patchView || !composed) return;
-    const move = navigation.current;
-    if (move?.position) {
-      const destination = chapterOf.get(move.position.blockId);
-      if (destination && destination !== move.id) {
-        move.id = destination;
-        move.position = { ...move.position, chapterId: destination };
-        setLoadingChapter(destination);
-        void windowRef.current?.focus(destination);
-      }
-    }
-    const start = composed.chapterOrder[0];
-    if (move?.startOfBook && start && start !== move.id && !readOnly) {
-      move.id = start;
-      move.startOfBook = false;
-      setLoadingChapter(start);
-      void windowRef.current?.focus(start);
-      if (!composed.chapters.some((chapter) => chapter.id === start)) return;
-    }
-    if (move && composed.chapters.some((chapter) => chapter.id === move.id)) {
-      navigation.current = undefined;
-      setLoadingChapter(undefined);
-      const apply = (): void => {
-        surfaceRef.current?.setTypography(typography);
-        showChapter(move.id, move.position, move.flash, move.restorePassage);
-        move.after?.();
-      };
-      if (move.turnDirection !== undefined && surfaceRef.current !== undefined) {
-        surfaceRef.current.animateTurn(move.turnDirection, apply);
-      } else {
-        apply();
-      }
-    } else if (chapterRef.current !== undefined && renderedViewRef.current !== patchView) {
-      if (renderedViewRef.current?.layer !== patchView.layer) {
-        closeMarker();
-        // A transfer, undo or restored order can move the passage under the reader.
-        const here = surfaceRef.current?.topPosition();
-        const destination = here && chapterOf.get(here.blockId);
-        if (
-          !move &&
-          here &&
-          destination &&
-          destination !== chapterRef.current &&
-          (!here.chapterId || here.chapterId === chapterRef.current)
-        ) {
-          openChapter(destination, { ...here, chapterId: destination });
-          return;
-        }
-      }
-      // Wait for the bodies of incoming sections only while this window still owns
-      // the chapter. A scroll to an unloaded placeholder replaces the whole window.
-      const current = chapterRef.current;
-      if (
-        composed.dependencies?.has(current) &&
-        (patchView.source.visibleIds?.has(current) ??
-          patchView.source.chapters.some(({ id }) => id === current)) &&
-        !composed.chapters.some(({ id }) => id === current)
-      )
-        return;
-      renderedViewRef.current = patchView;
-      surfaceRef.current?.update(composed.chapters, context, patchView);
-    }
-    if (!readOnly) {
-      for (const operation of tracker.runningOn(session.versionId)) {
-        if (
-          operation.mine &&
-          operation.form === "insertBlocks" &&
-          !revealedOperationsRef.current.has(operation.id)
-        ) {
-          revealedOperationsRef.current.add(operation.id);
-          surfaceRef.current?.revealBlock(
-            `${PROVISIONAL_PREFIX}${operation.id}`,
-            operation.anchor.blockId,
-          );
-        }
-      }
-    }
-  }, [
-    source,
-    patchView,
-    composed,
-    chapterOf,
-    openChapter,
-    context,
-    closeMarker,
-    showChapter,
+  // The surface and the moves on it.
+  const surfaceHandlers = useRef<SurfaceHandlers>(undefined);
+  const { page, pageRef, trackpadRef } = useReaderSurface({
+    surfaceRef,
+    containerRef,
+    hostRef,
+    toolbarRef,
+    handlers: surfaceHandlers,
+    chapters: composed?.chapters,
     typography,
-    readOnly,
+    pageTurnAnimation,
+    viewForm,
+    spread: canSpread && fitsSpread && app.preferences.twoPage === true,
+    hingeGap,
+  });
+  const navigation = useChapterNavigation({
+    sourceId,
+    source,
+    session,
     tracker,
-    session.versionId,
-  ]);
-
+    readOnly,
+    reading,
+    view: patchView,
+    context,
+    typography,
+    place,
+    surfaceRef,
+    windowRef,
+    pageRef,
+    trackpadRef,
+    schedulePosition,
+    onReadingBlock: setReadingBlock,
+    closePreview,
+    closePagePreview,
+    closeTerm: terms.close,
+  });
+  const { openChapter, position, captureReturn, jump, turnPage } = navigation;
+  moves.current = navigation;
+  usePageTurnInput(containerRef, viewForm === "pages", turnPage);
+  useEffect(() => {
+    if (source?.id) surfaceRef.current?.setExplainedTerms(terms.terms ?? [], sourceId, source.id);
+  }, [terms.terms, sourceId, source?.id]);
   useEffect(() => {
     if (chapterId) windowRef.current?.prefetch(chapterId);
-  }, [chapterId, source?.id]);
+  }, [chapterId, source?.id, windowRef]);
 
-  const stepTextSize = useCallback(
-    (direction: 1 | -1): void => {
-      const sizes: readonly number[] = TEXT_SIZES;
-      const current = sizes.indexOf(textSize);
-      const target =
-        sizes[Math.min(sizes.length - 1, Math.max(0, (current === -1 ? 2 : current) + direction))];
-      if (target !== undefined) {
-        app.setPreferences({ textSize: target });
-      }
-    },
-    [textSize, app],
-  );
-
-  const toggleToc = useCallback(
-    (anchor: "left" | "center" = "left") => {
-      setAppearanceOpen(false);
-      if (tocOpen && tocAnchor !== anchor) {
-        setTocAnchor(anchor);
-      } else {
-        setTocAnchor(anchor);
-        setTocOpen((open) => !open);
-      }
-    },
-    [tocOpen, tocAnchor],
-  );
-
-  const openFolio = useCallback((tab: FolioTab) => {
-    setRequestedRoute(undefined);
-    setTocOpen(false);
-    setAppearanceOpen(false);
-    if (tab === "rules") setListView(readingView.current);
-    setFolioTab(tab);
-  }, []);
-
-  const goBackHistory = useCallback(() => {
-    surfaceRef.current?.clearMatch();
-    const last = history.at(-1);
-    if (!last || !source) return;
-    const targetPos = bookmarkPosition(last, source, session.layer);
-    setPreview(undefined);
-    openChapter(targetPos.chapterId, targetPos, false, () => {
-      if (last.screenOffset !== undefined)
-        surfaceRef.current?.restoreOffset(targetPos, last.screenOffset);
-      setHistory(forgetBookmark(last));
-    });
-  }, [history, source, session.layer, openChapter]);
-
-  // Global keyboard shortcuts (undo/redo, Cmd+K palette, Cmd+Shift+O contents, Cmd+J chat).
-  useEffect(() => {
-    const onHidden = (): void => {
-      if (window.document.visibilityState === "hidden") {
-        void flushPosition();
-        void measurements.flush();
-      }
-    };
-    window.document.addEventListener("visibilitychange", onHidden);
-    margent.prepareToClose = async () => {
-      setVoice("closed");
-      setVoiceAnchor(undefined);
-      await Promise.all([flushPosition(), measurement?.close()]);
-    };
-    margent.undo = async () => (isEditing() || readOnly ? false : session.undo());
-    margent.redo = async () => (isEditing() || readOnly ? false : session.redo());
-    return () => {
-      window.document.removeEventListener("visibilitychange", onHidden);
-      margent.prepareToClose = () => measurements.flush();
-      margent.undo = () => Promise.resolve(false);
-      margent.redo = () => Promise.resolve(false);
-      void flushPosition();
-    };
-  }, [flushPosition, session, readOnly, measurement]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return;
-      if (
-        shell.usesWindowsChrome &&
-        !isEditing() &&
-        !document.querySelector('[aria-modal="true"], dialog:modal')
-      ) {
-        const key = event.key.toLowerCase();
-        if (event.altKey && !event.ctrlKey && !event.shiftKey && key === "arrowleft") {
-          event.preventDefault();
-          if (!event.repeat) {
-            if (history.length > 0) goBackHistory();
-            else navigate({ screen: "library" });
-          }
+  const navigateTo = useRef({ jump, revealChat: chat.reveal });
+  navigateTo.current = { jump, revealChat: chat.reveal };
+  useEffect(
+    () =>
+      connection.onMessage((message) => {
+        if (message.type !== "navigate" || message.sourceId !== sourceId) return;
+        const { blockId } = message.target;
+        if (message.kind === "jump") {
+          navigateTo.current.jump(blockId);
           return;
         }
-        if (event.ctrlKey && !event.altKey) {
-          if (key === "+" || key === "=" || key === "-") {
-            event.preventDefault();
-            stepTextSize(key === "-" ? -1 : 1);
-            return;
-          }
-          if (!event.shiftKey && (key === "/" || key === "y")) {
-            event.preventDefault();
-            if (key === "y") void margent.redo();
-            else if (!event.repeat) openFolio("patches");
-            return;
-          }
-        }
-      }
-      const mod = event.metaKey || event.ctrlKey;
-      if (!mod || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key === "z" && !isEditing()) {
-        event.preventDefault();
-        void (event.shiftKey ? margent.redo() : margent.undo());
-      } else if (key === "k" && !event.shiftKey) {
-        event.preventDefault();
-        if (event.repeat) return;
-        setTocOpen(false);
-        setAppearanceOpen(false);
-        setCommandsOpen((open) => !open);
-      } else if (key === "o" && event.shiftKey && !isEditing() && !shell.usesNativeChrome) {
-        event.preventDefault();
-        if (event.repeat) return;
-        if (shell.usesWindowsChrome) {
-          shell.toggleWindowsContents();
-          return;
-        }
-        setAppearanceOpen(false);
-        setTocAnchor("left");
-        setTocOpen((open) => !open);
-      } else if (key === "j" && !event.shiftKey && !isEditing() && !readOnly) {
-        event.preventDefault();
-        if (event.repeat) return;
-        setChatOpen((open) => !open);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [readOnly, history.length, goBackHistory, stepTextSize, openFolio]);
+        const { conversationId, messageId } = message;
+        navigateTo.current.revealChat(conversationId);
+        setPreview({ blockId, conversationId, messageId });
+      }),
+    [connection, sourceId, setPreview],
+  );
 
+  // What covers the document, and the tools around it.
   const windowsChrome = shell.usesWindowsChrome;
   const iosChrome = shell.usesIOSChrome;
   const [mobileToolsVisible, setMobileToolsVisible] = useState(false);
-
-  useEffect(() => shell.onBarsReservedChange(() => surfaceRef.current?.surroundingsChanged()), []);
-  useLayoutEffect(() => {
-    surfaceRef.current?.surroundingsChanged();
-  }, [hingeGap]);
-
-  // Publish document navigation state to the desktop or native mobile shell.
-  const ruleCount = rules.rules?.length ?? 0;
-  const hostReaderState = windowsChrome || iosChrome ? state : undefined;
-  const hostPage = windowsChrome || iosChrome ? page : undefined;
-  const iosPreferences = iosChrome ? app.preferences : undefined;
   const selectionOverlayOpen =
-    (!readOnly && (selection !== undefined || selectedMarker !== undefined)) ||
+    (!readOnly && (selection !== undefined || selected.marker !== undefined)) ||
     (offline && shell.usesAndroidChrome && selection !== undefined);
-  const answerPopoverOpen =
-    !readOnly && tracker.popover !== undefined && tracker.popover.versionId === session.versionId;
+  const popover =
+    !readOnly && tracker.popover?.versionId === session.versionId ? tracker.popover : undefined;
   const blockingOverlayOpen =
     app.findOpen ||
     voice === "prompt" ||
-    settingsOpen ||
-    folioTab !== undefined ||
-    commandsOpen ||
+    panels.settingsOpen ||
+    panels.folioTab !== undefined ||
+    panels.commandsOpen ||
     (windowsChrome &&
       (selectionOverlayOpen ||
-        draft !== undefined ||
-        openMarker !== undefined ||
-        answerPopoverOpen)) ||
+        chat.draft !== undefined ||
+        terms.marker !== undefined ||
+        popover !== undefined)) ||
     (iosChrome &&
-      ((chatOpen && !earlier) ||
-        draft !== undefined ||
-        reanchoring !== undefined ||
-        openMarker !== undefined ||
-        answerPopoverOpen)) ||
+      ((chat.open && !earlier) ||
+        chat.draft !== undefined ||
+        annotations.reanchoring !== undefined ||
+        terms.marker !== undefined ||
+        popover !== undefined)) ||
     inspected !== undefined ||
-    noteEditor !== undefined ||
-    wordingRule !== undefined ||
-    ruleDraft !== undefined ||
-    activeBlocked !== undefined;
+    annotations.editor !== undefined ||
+    rules.editing ||
+    rules.draft !== undefined ||
+    blocked.item !== undefined;
   const hostOverlayOpen = blockingOverlayOpen || (iosChrome && selectionOverlayOpen);
   const overlayOpen =
     hostOverlayOpen ||
-    appearanceOpen ||
-    tocOpen ||
-    chatOpen ||
+    panels.appearanceOpen ||
+    panels.tocOpen ||
+    chat.open ||
     selectionOverlayOpen ||
     preview?.pageSide !== undefined;
   const tools = useReadingTools(overlayOpen, () => {
     setCheckNotice(t("reader.fullscreenFailed"));
   });
   const toolsVisible =
-    tools.visible || tocOpen || appearanceOpen || state === "failed" || state === "notFound";
+    tools.visible ||
+    panels.tocOpen ||
+    panels.appearanceOpen ||
+    state === "failed" ||
+    state === "notFound";
   useLayoutEffect(() => {
     if (toolsVisible && document.activeElement?.classList.contains("reader-tools-toggle")) {
       toolbarRef.current?.querySelector("button")?.focus({ preventScroll: true });
     }
   }, [toolsVisible]);
+  const turnPageRef = useRef(turnPage);
+  turnPageRef.current = turnPage;
   useEffect(() => {
     const container = containerRef.current;
     if (container === null || overlayOpen) return;
@@ -1698,335 +588,185 @@ export function ReaderScreen({
       canSwipe: (target) => !scrollsAlongAxis(target, container, true),
     });
   }, [viewForm, pageTurnAnimation, overlayOpen, tools.toggle, tools.hide, tools.edgeHover]);
-  useEffect(() => {
-    const chrome = {
-      screen: "reader" as const,
-      title: document_?.source.title ?? "",
-      authors: document_?.source.authors ?? [],
-      chapters: chapters.map((chapter, index) => ({
-        id: chapter.id,
-        title: chapter.title || t("reader.untitledChapter", { number: index + 1 }),
-        ...(chapter.path === undefined ? {} : { path: chapter.path }),
-        headings: chapter.headings.filter((heading) => heading.level <= 3),
-      })),
-      chapterId,
-      readOnly: earlierVersion !== undefined,
-      canGoBack: history.length > 0,
-      detachedCount: detached.size,
-      ruleCount,
-      patchCount: session.layer.patches.length,
-      chatOpen,
-      view: viewForm,
-      toolsVisible,
-      canSpread,
-      twoPage: app.preferences.twoPage === true,
-      isBook: bookSource,
-      isFileSet: fileSetSource,
-    };
-    if (windowsChrome) {
-      const current = chapters.findIndex((chapter) => chapter.id === chapterId);
-      shell.updateWindowsChrome({
-        ...chrome,
-        voiceActive,
-        ready: hostReaderState === "ready",
-        overlayOpen: hostOverlayOpen,
-        ...(viewForm !== "pages" || hostPage === undefined || current < 0
-          ? {}
-          : {
-              page: {
-                label: pageLabel(t, hostPage),
-                canTurnBack: !hostPage.first || current > 0,
-                canTurnForward: !hostPage.last || current < chapters.length - 1,
-              },
-            }),
-      });
-    } else if (iosChrome) {
-      const current = chapters.findIndex((chapter) => chapter.id === chapterId);
-      shell.updateIOSChrome({
-        ...chrome,
-        ready: hostReaderState === "ready",
-        overlayOpen: hostOverlayOpen,
-        preferences: iosPreferences ?? {},
-        ...(viewForm !== "pages" || hostPage === undefined || current < 0
-          ? {}
-          : {
-              page: {
-                number: hostPage.number,
-                count: hostPage.count,
-                label: pageLabel(t, hostPage),
-                canTurnBack: !hostPage.first || current > 0,
-                canTurnForward: !hostPage.last || current < chapters.length - 1,
-              },
-            }),
-      });
-    } else {
-      shell.updateChromeState(chrome);
-    }
-  }, [
-    document_?.source.title,
-    document_?.source.authors,
+
+  surfaceHandlers.current = {
+    onPosition: navigation.reportPosition,
+    onChapterNeeded: (id) => {
+      if (!place.moveRef.current) void windowRef.current?.focus(id);
+    },
+    onPreview: (blockId, link) => {
+      previewLink(blockId, link, tools.hide);
+    },
+    onNavigate: (blockId) => void navigation.followLink(blockId),
+    onBlocked: blocked.openInDocument,
+    onMarker: (marker) => {
+      if (marker) terms.open(marker);
+      else terms.close();
+    },
+    onReadingView: rules.reportView,
+    onPatchesShown: (patchIds) => {
+      const shown = navigation.viewRef.current?.layer.patches;
+      if (measurement === undefined || shown === undefined || patchIds.length === 0) return;
+      const inView = new Set(patchIds);
+      measurement.displayed(
+        shown.filter((patch) => inView.has(patch.id) && !patch.id.startsWith(PROVISIONAL_PREFIX)),
+      );
+    },
+    onSelection: (range, marker) => {
+      selected.select(range, marker, navigation.viewRef.current, fiction);
+    },
+  };
+
+  const goBackToLibrary = () => {
+    navigate({ screen: "library" });
+  };
+  const toggleChat = () => {
+    chat.setOpen((open) => !open);
+  };
+  const ruleCount = rules.session.rules?.length ?? 0;
+  const patchCount = session.layer.patches.length;
+  usePublishedChrome({
+    source: document_?.source,
     chapters,
     chapterId,
-    earlierVersion,
-    history.length,
-    detached.size,
-    ruleCount,
-    session.layer.patches.length,
-    chatOpen,
-    viewForm,
-    bookSource,
-    canSpread,
-    app.preferences.twoPage,
-    toolsVisible,
+    page,
+    ready: state === "ready",
+    overlayOpen: hostOverlayOpen,
     voiceActive,
-    fileSetSource,
-    windowsChrome,
-    iosChrome,
-    hostReaderState,
-    hostOverlayOpen,
-    hostPage,
-    iosPreferences,
-    t,
-  ]);
-
-  // Handle commands dispatched by native macOS toolbar items, popovers, or menu items.
-  useEffect(() => {
-    return shell.onAction((action) => {
-      switch (action.type) {
-        case "readerToolsVisibility":
-          setMobileToolsVisible(action.visible);
-          break;
-        case "toggleReaderTools":
-          tools.toggle();
-          break;
-        case "toggleSpread":
-          if (canSpread && viewForm === "pages")
-            app.setPreferences({ twoPage: !app.preferences.twoPage });
-          break;
-        case "toggleVoice":
-          openVoice();
-          break;
-        case "stopVoice":
-          setVoice("closed");
-          setVoiceAnchor(undefined);
-          break;
-        case "navigateLibrary":
-          navigate({ screen: "library" });
-          break;
-        case "openChapter":
-          openChapter(
-            action.chapterId,
-            action.blockId === undefined ? undefined : { blockId: action.blockId, offset: 0 },
-            action.blockId !== undefined,
-          );
-          break;
-        case "goBack":
-          goBackHistory();
-          break;
-        case "openFolio":
-          if (!offline || (action.tab !== "versions" && action.tab !== "rules"))
-            openFolio(action.tab);
-          break;
-        case "toggleChat":
-          if (!readOnly) setChatOpen((open) => !open);
-          break;
-        case "openCommandPalette":
-          setCommandsOpen((open) => !open);
-          break;
-        case "openLibrarySettings":
-          setSettingsSection(action.section);
-          setSettingsOpen(true);
-          break;
-        case "stepTextSize":
-          stepTextSize(action.direction);
-          break;
-        case "setView":
-          changeViewForm(action.view);
-          break;
-        case "turnPage": {
-          const container = containerRef.current;
-          if (viewForm !== "pages" || container === null) break;
-          if (action.x !== undefined && action.y !== undefined) {
-            const hit = document.elementFromPoint(action.x, action.y);
-            if (!canWheelTurnAt(hit, container, action.axis === "x")) break;
-          }
-          turnPage(action.direction);
-          break;
-        }
-        case "pageTurnGesture": {
-          const container = containerRef.current;
-          const surface = surfaceRef.current;
-          if (viewForm !== "pages" || container === null || surface === undefined) {
-            trackpadRef.current.reset();
-            break;
-          }
-          trackpadRef.current.handle(action, {
-            container,
-            surface,
-            animated: pageTurnAnimationRef.current !== "none",
-            turn: (direction, options) => {
-              turnPageRef.current(direction, options);
-            },
-          });
-          break;
-        }
-        case "checkForUpdates":
-          if (!offline && document_?.source !== undefined) {
-            void checkForUpdate(t, document_.source).then(setCheckNotice);
-          }
-          break;
-        case "setLibraryFilter":
-        case "setLibrarySearch":
-        case "import":
-          break;
-      }
-    });
-  }, [
-    openChapter,
-    goBackHistory,
-    openFolio,
-    offline,
-    readOnly,
-    stepTextSize,
-    changeViewForm,
+    preferences: app.preferences,
+    readOnly: earlierVersion !== undefined,
+    canGoBack: navigation.canGoBack,
+    detachedCount: detached.size,
+    ruleCount,
+    patchCount,
+    chatOpen: chat.open,
+    view: viewForm,
+    toolsVisible,
     canSpread,
-    app.preferences.twoPage,
-    tools.toggle,
-    openVoice,
-    viewForm,
-    turnPage,
-    document_?.source,
-    t,
-  ]);
-
-  const allowBlocked = async (): Promise<void> => {
-    if (activeBlocked === undefined) return;
-    setAllowing(true);
-    setAllowError(undefined);
-    try {
-      if (activeBlocked.target.kind === "patch") {
-        const versionId = session.versionId ?? source?.id;
-        if (versionId === undefined) return;
-        const transactionId = crypto.randomUUID();
-        session.expect(transactionId);
-        await call(
-          "allowPatchItem",
-          { sourceId, patchId: activeBlocked.target.patchId },
-          { versionId, transactionId, itemId: activeBlocked.itemId },
-        );
-      } else if (activeBlocked.target.kind === "conversation") {
-        const { conversationId, messageId } = activeBlocked.target;
-        await call(
-          "allowConversationItem",
-          { sourceId, conversationId, messageId },
-          { itemId: activeBlocked.itemId },
-        );
-      } else {
-        const response = await call(
-          "allowPopoverItem",
-          { operationId: activeBlocked.target.operationId },
-          { itemId: activeBlocked.itemId },
-        );
-        if (response !== null) {
-          tracker.setPopoverBody(activeBlocked.target.operationId, response.body);
+    twoPage: app.preferences.twoPage === true,
+    isBook: bookSource,
+    isFileSet: fileSetSource,
+  });
+  useWindowRequests({
+    session,
+    readOnly,
+    flushPosition,
+    closeMeasurement: () => measurement?.close(),
+    stopVoice,
+  });
+  useReaderShortcuts({
+    goBack: navigation.canGoBack ? navigation.goBack : goBackToLibrary,
+    stepTextSize,
+    openPatches: () => {
+      panels.openFolio("patches");
+    },
+    toggleCommands: () => {
+      panels.closeToolbarPanels();
+      panels.toggleCommands();
+    },
+    toggleContents: () => {
+      if (windowsChrome) shell.toggleWindowsContents();
+      else panels.toggleContents();
+    },
+    toggleChat: readOnly ? undefined : toggleChat,
+  });
+  const openPassage = (chapter: string, blockId: string | undefined) => {
+    openChapter(
+      chapter,
+      blockId === undefined ? undefined : { blockId, offset: 0 },
+      blockId !== undefined,
+    );
+  };
+  useShellActions((action: ShellAction) => {
+    switch (action.type) {
+      case "readerToolsVisibility":
+        setMobileToolsVisible(action.visible);
+        break;
+      case "toggleReaderTools":
+        tools.toggle();
+        break;
+      case "toggleSpread":
+        if (canSpread && viewForm === "pages")
+          app.setPreferences({ twoPage: !app.preferences.twoPage });
+        break;
+      case "toggleVoice":
+        openVoice();
+        break;
+      case "stopVoice":
+        stopVoice();
+        break;
+      case "navigateLibrary":
+        goBackToLibrary();
+        break;
+      case "openChapter":
+        openPassage(action.chapterId, action.blockId);
+        break;
+      case "goBack":
+        navigation.goBack();
+        break;
+      case "openFolio":
+        if (!offline || (action.tab !== "versions" && action.tab !== "rules"))
+          panels.openFolio(action.tab);
+        break;
+      case "toggleChat":
+        if (!readOnly) toggleChat();
+        break;
+      case "openCommandPalette":
+        panels.toggleCommands();
+        break;
+      case "openLibrarySettings":
+        panels.openSettings(action.section);
+        break;
+      case "stepTextSize":
+        stepTextSize(action.direction);
+        break;
+      case "setView":
+        changeViewForm(action.view);
+        break;
+      case "turnPage": {
+        const container = containerRef.current;
+        if (viewForm !== "pages" || container === null) break;
+        if (action.x !== undefined && action.y !== undefined) {
+          const hit = document.elementFromPoint(action.x, action.y);
+          if (!canWheelTurnAt(hit, container, action.axis === "x")) break;
         }
+        turnPage(action.direction);
+        break;
       }
-      setActiveBlocked(undefined);
-    } catch (error) {
-      setAllowError(describeAllowError(t, error));
-    } finally {
-      setAllowing(false);
-    }
-  };
-
-  const clearSelection = useCallback((): void => {
-    window.getSelection()?.removeAllRanges();
-    setSelectedMarker(undefined);
-    setSelection(undefined);
-    setSelectionBox(undefined);
-  }, []);
-
-  const addReaderPatch = async (anchor: Anchor, note?: string): Promise<boolean> => {
-    const header = {
-      id: crypto.randomUUID(),
-      anchor,
-      author: "reader" as const,
-      trigger: { kind: "readerAction" as const },
-      enabled: true,
-      pinned: false,
-      createdAt: Date.now(),
-      kind: "annotation" as const,
-    };
-    return session.change({
-      operations: [
-        {
-          type: "add",
-          patch:
-            note === undefined
-              ? { ...header, operation: "highlight" }
-              : { ...header, operation: "marginNote", note: paragraphs(note) },
-        },
-      ],
-    });
-  };
-
-  const saveNote = async (): Promise<void> => {
-    if (noteEditor === undefined || noteEditor.text.trim() === "") return;
-    setNoteSaving(true);
-    const expected = noteEditor.expected;
-    const success =
-      expected?.operation === "marginNote"
-        ? await session.change({
-            operations: [
-              {
-                type: "replace",
-                expected,
-                patch: { ...expected, note: paragraphs(noteEditor.text) },
-              },
-            ],
-          })
-        : await addReaderPatch(noteEditor.anchor, noteEditor.text);
-    setNoteSaving(false);
-    if (success) {
-      setNoteEditor(undefined);
-      clearSelection();
-    }
-  };
-
-  const reanchorPatch = async (patch: Patch, anchor: Anchor): Promise<void> => {
-    const current = session.layer.patches.find((entry) => entry.id === patch.id) ?? patch;
-    const operations: PatchOperation[] = [
-      { type: "replace", expected: current, patch: { ...current, anchor } },
-    ];
-    // Moving a detached transform to another block also moves the patches that depend on it,
-    // keeping their transform chain and quotations intact in the same undoable transaction.
-    if (current.kind === "transform" && current.anchor.blockId !== anchor.blockId) {
-      const moved = new Set<string>([current.id]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const entry of session.layer.patches) {
-          if (moved.has(entry.id)) continue;
-          if (entry.anchor.transformId !== undefined && moved.has(entry.anchor.transformId)) {
-            moved.add(entry.id);
-            grew = true;
-            operations.push({
-              type: "replace",
-              expected: entry,
-              patch: { ...entry, anchor: { ...entry.anchor, blockId: anchor.blockId } },
-            });
-          }
+      case "pageTurnGesture": {
+        const container = containerRef.current;
+        const surface = surfaceRef.current;
+        if (viewForm !== "pages" || container === null || surface === undefined) {
+          trackpadRef.current.reset();
+          break;
         }
+        trackpadRef.current.handle(action, {
+          container,
+          surface,
+          animated: pageTurnAnimation !== "none",
+          turn: (direction, options) => {
+            turnPageRef.current(direction, options);
+          },
+        });
+        break;
       }
+      case "checkForUpdates":
+        if (!offline && document_?.source !== undefined) {
+          void checkForUpdate(t, document_.source).then(setCheckNotice);
+        }
+        break;
+      case "setLibraryFilter":
+      case "setLibrarySearch":
+      case "import":
+        break;
     }
-    const success = await session.change({ operations });
-    if (success) {
-      setReanchoring(undefined);
-      clearSelection();
-    }
-  };
+  });
 
-  const startOperation = (action: Action, language?: string, target = selection): void => {
+  const startOperation = (
+    action: Action,
+    language?: string,
+    target: AgentSelection | undefined = selection,
+  ): void => {
     const versionId = session.versionId;
     if (target === undefined || versionId === undefined) return;
     const top = surfaceRef.current?.topPosition();
@@ -2076,46 +816,36 @@ export function ReaderScreen({
       if (passage.seed?.kind === "operation") tracker.dismissPopover();
       setDraft(undefined);
       clearSelection();
-      setThreadToOpen(response.conversationId);
+      chat.openThread(response.conversationId);
     } else {
-      setActiveChat(response.conversationId);
-      setNewChat(false);
+      chat.select(response.conversationId);
     }
   };
 
+  const followLink = (link: HTMLAnchorElement) => surfaceRef.current?.followLink(link);
   const chatReader: ChatReader = {
     sourceId,
     versionId: source?.id ?? "",
-    connection: app.connection,
+    connection,
     context,
     position,
     readingSession: measurement?.id,
     hasLocation: (blockId) => chapterOf.has(blockId),
-    onLink: (link) => surfaceRef.current?.followLink(link),
-    onBlocked: (chip, conversationId, messageId) => {
-      const { left, top, bottom } = chip.element.getBoundingClientRect();
-      setAllowError(undefined);
-      setActiveBlocked({
-        ...chip,
-        target: { kind: "conversation", conversationId, messageId },
-        rect: { left, top, bottom },
-      });
-    },
+    onLink: followLink,
+    onBlocked: blocked.openInConversation,
   };
 
   const card = preview && (
     <LocationPreview
       passage={preview}
-      locations={locations}
+      locations={reading.locations}
       chapters={windowRef}
       chapterOf={originalChapterOf}
       single={fiction}
       context={context}
-      onLink={chatReader.onLink}
+      onLink={followLink}
       onJump={jump}
-      onClose={() => {
-        setPreview(undefined);
-      }}
+      onClose={closePreview}
       onSourceRemoved={markRemoved}
     />
   );
@@ -2128,7 +858,7 @@ export function ReaderScreen({
       thread={thread}
       readOnly={earlierVersion !== undefined}
       replyDisabled={
-        offline || chats.entries?.find((entry) => entry.id === id)?.passagePending === true
+        offline || chat.entries?.find((entry) => entry.id === id)?.passagePending === true
       }
       onClose={closeConversation}
       preview={
@@ -2154,7 +884,7 @@ export function ReaderScreen({
       entry.scope === "passage" && (!chapter || status === "collapsed" || detached.has(patch.id));
     if (!patch || unavailable) {
       if (entry.patchId !== undefined) measurement?.opened(entry.patchId, "open");
-      setActiveChat(entry.id);
+      chat.setActive(entry.id);
       return;
     }
     if (
@@ -2166,14 +896,14 @@ export function ReaderScreen({
       return;
     }
     if (chapter) openChapter(chapter, { blockId: patch.anchor.blockId, offset: 0 }, true);
-    setChatOpen(false);
-    setThreadToOpen(entry.id);
+    chat.setOpen(false);
+    chat.openThread(entry.id);
     measurement?.opened(patch.id, "open");
   };
 
   const plan = useReadingPlan({
     session,
-    connection: app.connection,
+    connection,
     sourceId,
     source,
     readingSession: measurement?.id,
@@ -2186,18 +916,17 @@ export function ReaderScreen({
     chapterOf,
     originalChapterOf,
     chapterId,
-    reopen: (selection) => {
-      setStudySelection(selection);
-      openFolio(selection ? "study" : "plan");
+    reopen: (anchor) => {
+      panels.setStudySelection(anchor);
+      panels.openFolio(anchor ? "study" : "plan");
     },
     composed,
     resetReveal: () => {
-      setRevealed(undefined);
+      reading.setRevealed(undefined);
     },
     close: () => {
       tools.hide();
-      setStudySelection(undefined);
-      setFolioTab(undefined);
+      panels.closeFolio();
       clearSelection();
     },
     readOnly,
@@ -2208,31 +937,23 @@ export function ReaderScreen({
   const selectedOptions = selectedBlock === undefined ? undefined : kindOptions([selectedBlock]);
   const selectionRuleOptions =
     selectedOptions !== undefined && hasKind(selectedOptions) ? selectedOptions : undefined;
-  const blockInView = (rule: Rule): string | undefined => {
-    if (listView === undefined || leafIndex === undefined) return undefined;
-    let inside = false;
-    for (const [id, entry] of leafIndex) {
-      if (id === listView.first) inside = true;
-      if (inside && isRuleCandidate(entry.block, rule.parameters)) return id;
-      if (id === listView.last) break;
-    }
-    return undefined;
-  };
   const createPreview = async (parameters: RuleParameters, wording: string): Promise<void> => {
     const versionId = session.versionId ?? source?.id;
-    if (ruleDraft === undefined || versionId === undefined) return;
-    await rules.create({
+    if (rules.draft === undefined || versionId === undefined) return;
+    await rules.session.create({
       versionId,
       parameters,
       wording,
-      scope: { kind: "block", blockId: ruleDraft.blockId },
+      scope: { kind: "block", blockId: rules.draft.blockId },
     });
-    setRuleDraft(undefined);
+    rules.setDraft(undefined);
     clearSelection();
   };
 
   const index = chapters.findIndex((chapter) => chapter.id === chapterId);
-  const currentOutlineChapter = index >= 0 ? chapters[index] : undefined;
+  const currentChapter = index >= 0 ? chapters[index] : undefined;
+  const previous = index > 0 ? chapters[index - 1] : undefined;
+  const next = index >= 0 ? chapters[index + 1] : undefined;
   const chapterTitle = (id: string): string => {
     const pos = chapters.findIndex((chapter) => chapter.id === id);
     const title = chapters[pos]?.title;
@@ -2240,13 +961,17 @@ export function ReaderScreen({
       ? title
       : t("reader.untitledChapter", { number: Math.max(pos, 0) + 1 });
   };
-  const currentChapterTitle = chapterId === undefined ? undefined : chapterTitle(chapterId);
-  const previous = index > 0 ? chapters[index - 1] : undefined;
-  const next = index >= 0 ? chapters[index + 1] : undefined;
+  const retryChapter = (id: string) => {
+    const shown = chapterRef.current;
+    const indexOf = (key: string) => chapters.findIndex((chapter) => chapter.id === key);
+    if (place.moveRef.current?.id === id || !shown) void windowRef.current?.focus(id);
+    else if (Math.abs(indexOf(shown) - indexOf(id)) <= 1) windowRef.current?.prefetch(shown);
+    else openChapter(id);
+  };
 
   const scrubberBlockIds = useMemo(
-    () => (singleChapterScroll ? (currentOutlineChapter?.blockIds ?? []) : documentBlockIds),
-    [singleChapterScroll, currentOutlineChapter, documentBlockIds],
+    () => (singleChapterScroll ? (currentChapter?.blockIds ?? []) : reading.blockIds),
+    [singleChapterScroll, currentChapter, reading.blockIds],
   );
   const scrubberChapters = useMemo(
     () =>
@@ -2260,17 +985,9 @@ export function ReaderScreen({
   );
 
   const inspectedPatch =
-    noteEditor === undefined
+    annotations.editor === undefined
       ? session.layer.patches.find((entry) => entry.id === inspected)
       : undefined;
-
-  const hasTopBanner =
-    earlierVersion !== undefined ||
-    update !== undefined ||
-    checkNotice !== undefined ||
-    (!app.connection.mobileHost && app.connectionState !== "connected") ||
-    session.error !== undefined ||
-    chapterFailures.size > 0;
 
   return (
     <div
@@ -2338,44 +1055,35 @@ export function ReaderScreen({
         toolbarRef={toolbarRef}
         title={document_?.source.title}
         authors={document_?.source.authors ?? []}
-        chapterTitle={currentChapterTitle}
-        chapterPath={currentOutlineChapter?.path}
+        chapterTitle={chapterId === undefined ? undefined : chapterTitle(chapterId)}
+        chapterPath={currentChapter?.path}
         chapterIndex={index}
         chapterCount={chapters.length}
         isFileSet={fileSetSource}
         readOnly={earlierVersion !== undefined}
-        canGoBack={history.length > 0}
-        tocOpen={tocOpen}
-        appearanceOpen={appearanceOpen}
-        chatOpen={chatOpen}
+        canGoBack={navigation.canGoBack}
+        tocOpen={panels.tocOpen}
+        appearanceOpen={panels.appearanceOpen}
+        chatOpen={chat.open}
         fullscreen={tools.fullscreen}
         onFullscreen={tools.toggleFullscreen}
         onVoice={openVoice}
         voiceActive={voiceActive}
-        patchCount={session.layer.patches.length}
+        patchCount={patchCount}
         detachedCount={detached.size}
         ruleCount={ruleCount}
-        onBackToLibrary={() => {
-          navigate({ screen: "library" });
-        }}
-        onGoBack={goBackHistory}
-        onToggleToc={toggleToc}
-        onToggleAppearance={() => {
-          setTocOpen(false);
-          setAppearanceOpen((open) => !open);
-        }}
-        onOpenFolio={openFolio}
-        onToggleChat={() => {
-          setChatOpen((open) => !open);
-        }}
+        onBackToLibrary={goBackToLibrary}
+        onGoBack={navigation.goBack}
+        onToggleToc={panels.toggleToc}
+        onToggleAppearance={panels.toggleAppearance}
+        onOpenFolio={panels.openFolio}
+        onToggleChat={toggleChat}
         onOpenCommands={() => {
-          setTocOpen(false);
-          setAppearanceOpen(false);
-          setCommandsOpen(true);
+          panels.closeToolbarPanels();
+          panels.setCommandsOpen(true);
         }}
         onOpenFind={() => {
-          setTocOpen(false);
-          setAppearanceOpen(false);
+          panels.closeToolbarPanels();
           app.openFind();
         }}
       />
@@ -2383,24 +1091,18 @@ export function ReaderScreen({
       {!shell.usesNativeChrome && !windowsChrome && (
         <>
           <IndexPopover
-            open={tocOpen}
-            anchor={tocAnchor}
+            open={panels.tocOpen}
+            anchor={panels.tocAnchor}
             isFileSet={fileSetSource}
             chapters={chapters}
             current={chapterId}
-            onSelect={(chapter, blockId) => {
-              openChapter(
-                chapter,
-                blockId === undefined ? undefined : { blockId, offset: 0 },
-                blockId !== undefined,
-              );
-            }}
+            onSelect={openPassage}
             onClose={() => {
-              setTocOpen(false);
+              panels.setTocOpen(false);
             }}
           />
           <AppearancePopover
-            open={appearanceOpen}
+            open={panels.appearanceOpen}
             canSpread={canSpread}
             textSize={textSize}
             view={viewForm}
@@ -2409,85 +1111,42 @@ export function ReaderScreen({
             onSetView={changeViewForm}
             onSetPreferences={app.setPreferences}
             onClose={() => {
-              setAppearanceOpen(false);
+              panels.setAppearanceOpen(false);
             }}
           />
         </>
       )}
 
-      {hasTopBanner && (
-        <div
-          className={cn(
-            "relative z-20 grid shrink-0 gap-2 px-4 pb-1.5",
-            windowsChrome ? "pt-3" : "pt-[60px]",
-          )}
-        >
-          {earlierVersion !== undefined && (
-            <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
-          )}
-          {update !== undefined && (
-            <UpdateNotice
-              update={update}
-              detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
-              onShowDetached={() => {
-                openFolio("detached");
-              }}
-              onDismiss={onDismissUpdate}
-            />
-          )}
-          {checkNotice !== undefined && (
-            <GlassPill className="mx-auto max-w-[min(740px,100%)] px-3.5 py-1.5">
-              <div role="status" className="flex w-full flex-wrap items-center gap-3 text-[13px]">
-                <span className="min-w-0 flex-1 text-ink">{checkNotice}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 rounded-full px-2.5 text-[12px]"
-                  onClick={() => {
-                    setCheckNotice(undefined);
+      <ReaderBanners
+        version={
+          (earlierVersion !== undefined || update !== undefined) && (
+            <>
+              {earlierVersion !== undefined && (
+                <EarlierVersionBar sourceId={sourceId} versionId={earlierVersion} />
+              )}
+              {update !== undefined && (
+                <UpdateNotice
+                  update={update}
+                  detachedNow={composed !== undefined && session.ready ? detached.size : undefined}
+                  onShowDetached={() => {
+                    panels.openFolio("detached");
                   }}
-                >
-                  {t("action.dismiss")}
-                </Button>
-              </div>
-            </GlassPill>
-          )}
-          {[...chapterFailures].map((id) => {
-            const index = chapters.findIndex((chapter) => chapter.id === id);
-            const title = chapterTitle(id);
-            return (
-              <div key={id} className="mx-auto flex items-center gap-3 text-sm" role="alert">
-                <span>{t("reader.chapterFailed", { chapter: title })}</span>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    if (navigation.current?.id === id || !chapterRef.current)
-                      void windowRef.current?.focus(id);
-                    else if (
-                      Math.abs(
-                        chapters.findIndex((chapter) => chapter.id === chapterRef.current) - index,
-                      ) <= 1
-                    )
-                      windowRef.current?.prefetch(chapterRef.current);
-                    else openChapter(id);
-                  }}
-                >
-                  {t("reader.retryChapter")}
-                </Button>
-              </div>
-            );
-          })}
-          {!app.connection.mobileHost && <ConnectionNotice state={app.connectionState} />}
-          {session.error !== undefined && (
-            <p
-              role="alert"
-              className="mx-auto m-0 w-full max-w-[740px] rounded-[12px] border border-warn/25 bg-warn-tint px-4 py-2 text-[13px] text-warn"
-            >
-              {t(`patch.error.${session.error}`)}
-            </p>
-          )}
-        </div>
-      )}
+                  onDismiss={onDismissUpdate}
+                />
+              )}
+            </>
+          )
+        }
+        notice={checkNotice}
+        onDismissNotice={() => {
+          setCheckNotice(undefined);
+        }}
+        failedChapters={chapterFailures}
+        titleOf={chapterTitle}
+        onRetryChapter={retryChapter}
+        connection={connection.mobileHost ? undefined : app.connectionState}
+        layerError={session.error}
+      />
 
       <div ref={containerRef} className="reader-scroll relative min-h-0 flex-1">
         {state === "notFound" && (
@@ -2507,66 +1166,13 @@ export function ReaderScreen({
             viewForm === "scroll" &&
             singleChapterScroll &&
             (previous !== undefined || next !== undefined) && (
-              <nav
-                aria-label={t("reader.fileNavigation")}
-                className="mx-auto mt-14 grid w-full grid-cols-1 gap-3 border-t border-line pt-6 sm:grid-cols-2"
-                style={{ maxWidth: `${String(typography.contentWidthPx)}px` }}
-              >
-                {previous !== undefined ? (
-                  <button
-                    type="button"
-                    className="group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    onClick={() => {
-                      openChapter(previous.id);
-                    }}
-                  >
-                    <ChevronLeftIcon
-                      className="size-4 shrink-0 text-ink3 transition-transform group-hover:-translate-x-0.5 group-hover:text-ink"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-medium text-ink3">
-                        {t("reader.previousFile")}
-                      </span>
-                      <span className="block truncate text-[13.5px] font-medium text-ink">
-                        {chapterTitle(previous.id)}
-                      </span>
-                      {previous.path !== undefined && (
-                        <span className="block truncate text-[11.5px] text-ink3">
-                          {previous.path}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="hidden sm:block" aria-hidden="true" />
-                )}
-                {next !== undefined && (
-                  <button
-                    type="button"
-                    className="group flex min-w-0 cursor-pointer items-center justify-end gap-2.5 rounded-[12px] px-3 py-2.5 text-right transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    onClick={() => {
-                      openChapter(next.id);
-                    }}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-medium text-ink3">
-                        {t("reader.nextFile")}
-                      </span>
-                      <span className="block truncate text-[13.5px] font-medium text-ink">
-                        {chapterTitle(next.id)}
-                      </span>
-                      {next.path !== undefined && (
-                        <span className="block truncate text-[11.5px] text-ink3">{next.path}</span>
-                      )}
-                    </span>
-                    <ChevronRightIcon
-                      className="size-4 shrink-0 text-ink3 transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
-                      aria-hidden="true"
-                    />
-                  </button>
-                )}
-              </nav>
+              <FileNavigation
+                previous={previous}
+                next={next}
+                width={typography.contentWidthPx}
+                titleOf={chapterTitle}
+                onOpen={openChapter}
+              />
             )}
         </div>
         {state === "ready" && viewForm === "pages" && (
@@ -2589,15 +1195,12 @@ export function ReaderScreen({
         mode={voice}
         app={app}
         onSettings={() => {
-          if (!shell.openSettings("models")) {
-            setSettingsSection("models");
-            setSettingsOpen(true);
-          }
+          if (!shell.openSettings("models")) panels.openSettings("models");
         }}
         reader={{
           sourceId,
           versionId: state === "ready" ? session.versionId : undefined,
-          connection: app.connection,
+          connection,
           readerLanguage: t.language,
           ...(measurement && { readingSession: measurement.id }),
           context: () => {
@@ -2610,7 +1213,7 @@ export function ReaderScreen({
           },
           turn: (direction, signal) =>
             new Promise<boolean>((resolve) => {
-              if (signal.aborted || viewForm !== "pages" || navigation.current) {
+              if (signal.aborted || viewForm !== "pages" || place.moveRef.current) {
                 resolve(false);
                 return;
               }
@@ -2657,7 +1260,7 @@ export function ReaderScreen({
           versionId={source.id}
           index={leafIndex}
           session={session}
-          connection={app.connection}
+          connection={connection}
           host={hostRef}
           first={readingBlock ?? readingView.current?.first}
           selection={selection?.anchor}
@@ -2666,10 +1269,10 @@ export function ReaderScreen({
             blockingOverlayOpen ||
             voiceActive ||
             !!plan.pending ||
-            appearanceOpen ||
-            tocOpen ||
-            chatOpen ||
-            answerPopoverOpen ||
+            panels.appearanceOpen ||
+            panels.tocOpen ||
+            chat.open ||
+            popover !== undefined ||
             tracker.runningOn(session.versionId).length > 0
           }
           explain={({ anchor }) => {
@@ -2691,9 +1294,9 @@ export function ReaderScreen({
           );
         }}
         onStudy={(anchor) => {
-          setStudySelection(anchor);
+          panels.setStudySelection(anchor);
           clearSelection();
-          openFolio("study");
+          panels.openFolio("study");
         }}
         detail={
           selectedBlock &&
@@ -2709,21 +1312,21 @@ export function ReaderScreen({
             : undefined
         }
         readOnly={readOnly}
-        reanchoring={reanchoring !== undefined}
-        selection={ruleDraft !== undefined ? undefined : selection}
-        anchorBox={selectionBox}
-        draft={draft}
+        reanchoring={annotations.reanchoring !== undefined}
+        selection={rules.draft !== undefined ? undefined : selection}
+        anchorBox={selected.box}
+        draft={chat.draft}
         hasRuleOption={selectionRuleOptions !== undefined}
         firstSelectionAction={
-          selectedMarker &&
-          !draft &&
-          !ruleDraft && (
+          selected.marker &&
+          !chat.draft &&
+          !rules.draft && (
             <Button
               variant="inset"
               size="sm"
               className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-agent"
               onClick={() => {
-                setOpenMarker(selectedMarker);
+                terms.open(selected.marker);
               }}
             >
               {t("memory.before")}
@@ -2731,15 +1334,13 @@ export function ReaderScreen({
           )
         }
         onAnchorHere={(anchor) => {
-          if (reanchoring !== undefined) void reanchorPatch(reanchoring, anchor);
+          void annotations.reanchorTo(anchor);
         }}
         onHighlight={(anchor) => {
-          void addReaderPatch(anchor).then((success) => {
-            if (success) clearSelection();
-          });
+          void annotations.highlight(anchor);
         }}
         onAddNote={(anchor) => {
-          setNoteEditor({ anchor, text: "" });
+          annotations.setEditor({ anchor, text: "" });
         }}
         voiceActive={voiceActive}
         onVoice={(anchor) => {
@@ -2753,44 +1354,43 @@ export function ReaderScreen({
         }}
         onOpenRule={(blockId) => {
           if (selectionRuleOptions !== undefined) {
-            setRuleDraft({ blockId, options: selectionRuleOptions });
+            rules.setDraft({ blockId, options: selectionRuleOptions });
           }
         }}
-        onSendAsk={(message) => startChat(message, draft)}
+        onSendAsk={(message) => startChat(message, chat.draft)}
         onCloseAsk={() => {
           setDraft(undefined);
         }}
         onClearSelection={clearSelection}
       />
 
-      {ruleDraft && (
+      {rules.draft && (
         <MakeRulePanel
-          key={ruleDraft.blockId}
-          options={ruleDraft.options}
+          key={rules.draft.blockId}
+          options={rules.draft.options}
           onSubmit={createPreview}
           onClose={() => {
-            setRuleDraft(undefined);
+            rules.setDraft(undefined);
           }}
         />
       )}
 
       <FolioDialog
-        tab={folioTab}
+        tab={panels.folioTab}
         study={
           chapterId && (
             <StudyPanel
               plan={plan}
               chapterId={
-                studySelection ? (chapterOf.get(studySelection.blockId) ?? chapterId) : chapterId
+                (panels.studySelection && chapterOf.get(panels.studySelection.blockId)) ?? chapterId
               }
-              selection={studySelection}
+              selection={panels.studySelection}
               clear={() => {
-                setStudySelection(undefined);
+                panels.setStudySelection(undefined);
               }}
               detached={detached}
               jump={(id) => {
-                setFolioTab(undefined);
-                setStudySelection(undefined);
+                panels.closeFolio();
                 jump(id);
               }}
             />
@@ -2801,12 +1401,12 @@ export function ReaderScreen({
           activeChapter && (
             <PlanPanel
               key={activeChapter.id}
-              requestedRoute={requestedRoute}
+              requestedRoute={panels.requestedRoute}
               plan={plan}
               chapter={activeChapter}
               sources={source?.chapters ?? []}
               chapters={chapters}
-              rules={rules.rules ?? []}
+              rules={rules.session.rules ?? []}
               readChapter={async (id) => {
                 const reader = windowRef.current;
                 if (!reader) throw new Error("The active reading window has closed.");
@@ -2814,7 +1414,7 @@ export function ReaderScreen({
               }}
               onNavigate={(id, blockId) => {
                 tools.hide();
-                setFolioTab(undefined);
+                panels.setFolioTab(undefined);
                 openChapter(
                   id,
                   blockId ? { blockId, offset: 0 } : undefined,
@@ -2825,14 +1425,8 @@ export function ReaderScreen({
             />
           )
         }
-        onTabChange={(nextTab) => {
-          if (nextTab === "rules") setListView(readingView.current);
-          setFolioTab(nextTab);
-        }}
-        onClose={() => {
-          setStudySelection(undefined);
-          setFolioTab(undefined);
-        }}
+        onTabChange={panels.showTab}
+        onClose={panels.closeFolio}
         sourceId={sourceId}
         source={document_?.source}
         shownVersion={earlierVersion ?? document_?.versionId}
@@ -2842,18 +1436,18 @@ export function ReaderScreen({
         composed={composed}
         context={context}
         ruleProps={{
-          session: rules,
+          session: rules.session,
           versionId: session.versionId ?? source?.id,
           layer: session.layer,
           composed,
           chapterOf,
           chapterId,
           chapterTitle,
-          documentOptions,
-          blockInView,
+          documentOptions: reading.ruleOptions,
+          blockInView: (rule) => rules.blockInView(rule, leafIndex),
           modelAvailable,
           onEditWording: (rule) => {
-            setWordingRule(rule.id);
+            rules.editWording(rule.id);
           },
         }}
         onInspectPatch={(id) => {
@@ -2861,19 +1455,15 @@ export function ReaderScreen({
           setInspected(id);
         }}
         onStartReanchor={(patch) => {
-          setReanchoring(patch);
+          annotations.setReanchoring(patch);
           clearSelection();
         }}
-        onDeleteDetached={(patch) => {
-          setDeletedPatch(patch);
-        }}
+        onDeleteDetached={annotations.setDeleted}
         submit={(transaction) => session.change(transaction)}
         onLink={(link) => {
           surfaceRef.current?.followLink(link, false);
         }}
-        onBlocked={(blocked) => {
-          openBlocked(blocked);
-        }}
+        onBlocked={blocked.openInDocument}
         onVersionChecked={setCheckNotice}
       />
 
@@ -2885,92 +1475,79 @@ export function ReaderScreen({
         onClose={() => {
           setInspected(undefined);
         }}
-        onEditNote={setNoteEditor}
+        onEditNote={annotations.setEditor}
         submit={(transaction) => session.change(transaction)}
         onLink={(link) => {
           surfaceRef.current?.followLink(link, false);
         }}
-        onBlocked={(blocked) => {
-          openBlocked(blocked);
-        }}
+        onBlocked={blocked.openInDocument}
       />
 
       <NoteEditorDialog
-        editor={noteEditor}
-        saving={noteSaving || offline}
+        editor={annotations.editor}
+        saving={annotations.saving || offline}
         onChange={(text) => {
-          setNoteEditor((current) => (current === undefined ? undefined : { ...current, text }));
+          annotations.setEditor((current) => current && { ...current, text });
         }}
         onSave={() => {
-          void saveNote();
+          void annotations.saveNote();
         }}
         onClose={() => {
-          setNoteEditor(undefined);
+          annotations.setEditor(undefined);
         }}
       />
 
       <PatchStatusToasts
         abovePageFoot={viewForm === "pages"}
-        reanchoring={reanchoring}
+        reanchoring={annotations.reanchoring}
         deleted={
-          offline || session.layer.patches.some((entry) => entry.id === deletedPatch?.id)
+          offline || session.layer.patches.some((entry) => entry.id === annotations.deleted?.id)
             ? undefined
-            : deletedPatch
+            : annotations.deleted
         }
         onCancelReanchor={() => {
-          setReanchoring(undefined);
+          annotations.setReanchoring(undefined);
         }}
-        onUndoDelete={() => {
-          if (deletedPatch === undefined) return;
-          const patch = deletedPatch;
-          setDeletedPatch(undefined);
-          void session.change({ operations: [{ type: "add", patch }] });
-        }}
+        onUndoDelete={annotations.undoDelete}
         onDismissDeleted={() => {
-          setDeletedPatch(undefined);
+          annotations.setDeleted(undefined);
         }}
       />
 
       <WordingDialog
-        rule={wordingRule === undefined ? undefined : ruleById(wordingRule)}
+        rule={rules.edited}
         onClose={() => {
-          setWordingRule(undefined);
+          rules.editWording(undefined);
         }}
         onSave={async (rule, wording) => {
-          await rules.update(rule, { wording });
-          setWordingRule(undefined);
+          await rules.session.update(rule, { wording });
+          rules.editWording(undefined);
         }}
       />
 
       <FloatingChat
-        open={chatOpen && earlier === undefined}
+        open={chat.open && earlier === undefined}
         abovePageFoot={viewForm === "pages" && !iosChrome}
-        newChat={newChat}
-        activeChat={activeChat}
-        entries={chats.entries}
-        error={chats.error}
+        newChat={chat.composing}
+        activeChat={chat.active}
+        entries={chat.entries}
+        error={chat.error}
         layer={session.layer}
         composed={composed}
         chapterOf={chapterOf}
         detached={detached}
         renderConversation={(id) => conversation(id, false)}
-        onNewChat={() => {
-          setNewChat(true);
-          setActiveChat(undefined);
-        }}
-        onShowList={() => {
-          setNewChat(false);
-          setActiveChat(undefined);
-        }}
+        onNewChat={chat.compose}
+        onShowList={chat.showList}
         onClose={() => {
-          setChatOpen(false);
+          chat.setOpen(false);
         }}
         onStartGlobalChat={(message) => startChat(message)}
         onOpenEntry={openChatEntry}
       />
 
       <CommandPalette
-        open={commandsOpen}
+        open={panels.commandsOpen}
         onVoice={openVoice}
         voiceActive={voiceActive}
         canSpread={canSpread}
@@ -2982,27 +1559,19 @@ export function ReaderScreen({
         view={viewForm}
         preferences={app.preferences}
         onClose={() => {
-          setCommandsOpen(false);
+          panels.setCommandsOpen(false);
         }}
-        onSelectChapter={(chapter, blockId) => {
-          openChapter(
-            chapter,
-            blockId === undefined ? undefined : { blockId, offset: 0 },
-            blockId !== undefined,
-          );
-        }}
+        onSelectChapter={openPassage}
         onSetView={changeViewForm}
         onSetPreferences={app.setPreferences}
-        onOpenFolio={openFolio}
+        onOpenFolio={panels.openFolio}
         onToggleChat={() => {
-          if (!readOnly) setChatOpen((open) => !open);
+          if (!readOnly) toggleChat();
         }}
         onToggleContents={() => {
-          toggleToc("left");
+          panels.toggleToc("left");
         }}
-        onBackToLibrary={() => {
-          navigate({ screen: "library" });
-        }}
+        onBackToLibrary={goBackToLibrary}
       />
 
       {preview?.origin && createPortal(card, preview.origin)}
@@ -3016,150 +1585,90 @@ export function ReaderScreen({
           {card}
         </div>
       )}
-      {openMarker && openTerm && memoryVersion && (
+      {terms.marker && terms.entry && source && (
         <ExplanationCard
-          entry={openTerm}
-          range={openMarker.range}
+          entry={terms.entry}
+          range={terms.marker.range}
           sourceId={sourceId}
-          versionId={memoryVersion}
+          versionId={source.id}
           context={context}
-          onLink={chatReader.onLink}
-          close={closeMarker}
+          onLink={followLink}
+          close={terms.close}
         />
       )}
-      {[...threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
+      {[...chat.threadHosts].map(([id, host]) => createPortal(conversation(id, true), host, id))}
 
-      {/* Over the document rather than above it, so that it never moves the text. */}
-      <div
-        data-reader-status-stack=""
-        className={cn(
-          "pointer-events-none fixed left-1/2 z-30 grid w-max max-w-[min(640px,calc(100vw-32px))] -translate-x-1/2 justify-items-center gap-2",
-          viewForm === "pages" ? "bottom-16" : "bottom-4",
-        )}
-      >
-        {loadingChapter && !chapterFailures.has(loadingChapter) && (
-          <div
-            role="status"
-            className="w-max max-w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink2"
-          >
-            {t("reader.loadingChapter", { chapter: chapterTitle(loadingChapter) })}
-          </div>
-        )}
-        {readOnly && !!localDetails?.size && (
-          <GlassPill interactive className="pointer-events-auto px-2 py-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
+      <ReaderStatus
+        abovePageFoot={viewForm === "pages"}
+        loadingChapter={
+          place.loadingChapter && !chapterFailures.has(place.loadingChapter)
+            ? chapterTitle(place.loadingChapter)
+            : undefined
+        }
+        onRestoreDetails={
+          readOnly && localDetails?.size
+            ? () => {
                 setLocalDetails(undefined);
-              }}
-            >
-              {t("reading.restoreDetails")}
-            </Button>
-          </GlassPill>
-        )}
-        {!readOnly && plan.report}
-        {!readOnly && <RunningOperations tracker={tracker} />}
-        {ruleNotice !== undefined && (
-          <div
-            role="alert"
-            className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-[16px] border border-warn/30 bg-warn-tint px-4 py-2 text-[13px] text-warn shadow-[var(--shadow)]"
-          >
-            <span className="min-w-0 flex-1">{ruleNotice}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 rounded-full"
-              onClick={() => {
-                setRuleNotice(undefined);
-              }}
-            >
-              {t("action.dismiss")}
-            </Button>
-          </div>
-        )}
-        {tracker.report !== undefined && (
-          <OperationReport
-            report={tracker.report}
-            onRetry={
-              !readOnly &&
-              tracker.report.kind === "noCredential" &&
-              tracker.report.options.request.versionId === session.versionId
-                ? () => {
-                    const report = tracker.report;
-                    if (report?.kind === "noCredential") void tracker.start(report.options);
-                  }
-                : undefined
-            }
-            onDismiss={() => {
-              tracker.dismissReport();
-            }}
-          />
-        )}
-      </div>
+              }
+            : undefined
+        }
+        planReport={plan.report}
+        tracker={tracker}
+        versionId={session.versionId}
+        readOnly={readOnly}
+        ruleNotice={rules.notice}
+        onDismissRuleNotice={() => {
+          rules.setNotice(undefined);
+        }}
+      />
 
       {/* A popover belongs to the version it explains; an earlier version shows none. */}
-      {tracker.popover !== undefined &&
-        !readOnly &&
-        tracker.popover.versionId === session.versionId && (
-          <AnswerPopover
-            popover={tracker.popover}
-            context={context}
-            onFollow={() => {
-              const answer = tracker.popover;
-              if (answer) {
-                setSelectionBox(undefined);
-                setDraft({
-                  anchor: answer.anchor,
-                  seed: { kind: "operation", operationId: answer.operationId },
-                });
-              }
-            }}
-            onPin={() => {
-              void tracker.pin((transactionId) => {
-                session.expect(transactionId);
-              });
-            }}
-            onDismiss={() => {
-              tracker.dismissPopover();
-            }}
-            onBlocked={(blocked, operationId) => {
-              openBlocked(blocked, operationId);
-            }}
-            onLink={(link) => {
-              surfaceRef.current?.followLink(link);
-            }}
-          />
-        )}
-
-      {activeBlocked !== undefined && (
-        <BlockedActionCard
-          item={activeBlocked}
-          readOnly={readOnly}
-          error={allowError}
-          allowing={allowing}
-          onAllow={() => {
-            void allowBlocked();
+      {popover && (
+        <AnswerPopover
+          popover={popover}
+          context={context}
+          onFollow={() => {
+            selected.clearBox();
+            setDraft({
+              anchor: popover.anchor,
+              seed: { kind: "operation", operationId: popover.operationId },
+            });
           }}
-          onOpenSettings={() => {
-            setActiveBlocked(undefined);
-            if (!shell.openSettings("safety")) {
-              setSettingsSection(undefined);
-              setSettingsOpen(true);
-            }
+          onPin={() => {
+            void tracker.pin((transactionId) => {
+              session.expect(transactionId);
+            });
           }}
           onDismiss={() => {
-            setActiveBlocked(undefined);
-            setAllowError(undefined);
+            tracker.dismissPopover();
           }}
+          onBlocked={blocked.openInDocument}
+          onLink={followLink}
+        />
+      )}
+
+      {blocked.item !== undefined && (
+        <BlockedActionCard
+          item={blocked.item}
+          readOnly={readOnly}
+          error={blocked.error}
+          allowing={blocked.allowing}
+          onAllow={() => {
+            void blocked.allow();
+          }}
+          onOpenSettings={() => {
+            blocked.close();
+            if (!shell.openSettings("safety")) panels.openSettings(undefined);
+          }}
+          onDismiss={blocked.close}
         />
       )}
 
       <SettingsDialog
         app={app}
-        open={settingsOpen}
-        section={settingsSection}
-        onOpenChange={setSettingsOpen}
+        open={panels.settingsOpen}
+        section={panels.settingsSection}
+        onOpenChange={panels.setSettingsOpen}
       />
     </div>
   );

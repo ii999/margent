@@ -8,7 +8,7 @@ The web core is the interface that every client hosts: the library, the settings
 | --- | --- |
 | `src/App.tsx` | The device's preferences, the events connection, and the two screens. The screen follows the address fragment, `#/` for the library and `#/read/<source>` for a document, so that the shell can reload the web core after a restart of the service and return to the same document. |
 | `src/library/` | The library, import, the mark for the reader's own writing, and the settings. |
-| `src/reader/` | The reader: the table of contents, chapter navigation, text size, theme, and the reading position. |
+| `src/reader/` | The reader. `ReaderScreen.tsx` connects its parts. Each `use…` module owns one concern, such as the selection, the chat, the reader's own annotations, navigation between chapters, or the state that the native shell shows. |
 | `src/surface/` | The document surface, which renders blocks and manages its part of the DOM itself. |
 | `src/i18n/` | Interface copy in English and Simplified Chinese. |
 | `src/shell.ts` | The native shell's services: file and folder selection, the device's preferences, and opening outside addresses. |
