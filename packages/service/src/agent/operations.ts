@@ -82,6 +82,8 @@ const ENDED_KEPT = 100;
 interface RunningOperation {
   readonly id: string;
   readonly sourceId: string;
+  /** The phone that asked for the operation, or the desktop. */
+  readonly deviceId: string;
   /** How the gate applies to the result. */
   readonly gate: Omit<GateRun, "signal">;
   readonly versionId: string;
@@ -156,6 +158,8 @@ export class Operations {
     { readonly sourceId: string; readonly result: ReadingResult }
   >();
   readonly #running = new Map<string, RunningOperation>();
+  /** The phones revoked since the service started, whose operations still in preparation must not run. */
+  readonly #revoked = new Set<string>();
   readonly #popovers = new Map<string, KeptPopover>();
   /** The recent outcomes of ended operations, other than popovers, in the order they ended. */
   readonly #ended = new Map<
@@ -295,6 +299,7 @@ export class Operations {
   async start(
     sourceId: string,
     request: OperationRequest,
+    deviceId = DESKTOP_DEVICE,
   ): Promise<HandlerResult<"startOperation">> {
     const { library, documents, settings } = this.#options;
     const model = settings.model();
@@ -421,6 +426,7 @@ export class Operations {
     const operation: RunningOperation = {
       id: randomUUID(),
       sourceId,
+      deviceId,
       gate: {
         sourceId,
         inContext: new Set([sourceId]),
@@ -468,8 +474,10 @@ export class Operations {
       cancellable: true,
       text: "",
     };
-    // The source may have been removed while the operation was prepared.
-    if (library.isSourceRemoved(sourceId)) return { status: 404, body: { error: "notFound" } };
+    // The source may have been removed, or the phone revoked, while the operation was prepared.
+    if (library.isSourceRemoved(sourceId) || this.#revoked.has(deviceId)) {
+      return { status: 404, body: { error: "notFound" } };
+    }
     this.#running.set(operation.id, operation);
     this.#options.broadcast(startedMessage(operation));
 
@@ -700,9 +708,16 @@ export class Operations {
     );
   }
 
-  /** Cancels the reading tasks that a phone started, when its enrollment is revoked. */
+  /**
+   * Cancels the reading tasks and operations that a phone started, when its enrollment is revoked.
+   * An operation whose result is already being saved finishes.
+   */
   cancelDevice(deviceId: string): void {
+    this.#revoked.add(deviceId);
     this.#cancelReading((task) => task.deviceId === deviceId);
+    for (const operation of this.#running.values()) {
+      if (operation.deviceId === deviceId && operation.cancellable) operation.controller.abort();
+    }
   }
 
   /** Cancels every running operation, when the service shuts down. */

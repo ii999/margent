@@ -158,6 +158,7 @@ export function createHandlers(parts: Parts): Handlers {
     },
     revokeDevice: (deviceId) => {
       operations.cancelDevice(deviceId);
+      conversations.cancelDevice(deviceId);
     },
     readingWindow: (message, connection) => {
       rules.readingWindow(message, connection);
@@ -230,7 +231,8 @@ export function createHandlers(parts: Parts): Handlers {
       operations.read(sourceId, body, rules, deviceId),
     cancelReadingTask: ({ sourceId, transactionId }) =>
       Promise.resolve(operations.cancelReading(sourceId, transactionId)),
-    startOperation: (params, body) => operations.start(params.sourceId, body),
+    startOperation: ({ sourceId }, body, _clientId, deviceId) =>
+      operations.start(sourceId, body, deviceId),
     cancelOperation: (params) => Promise.resolve(operations.cancel(params.operationId)),
     pinPopover: (params, body) => operations.pin(params.operationId, body.transactionId),
     dismissPopover: (params) => operations.dismiss(params.operationId),

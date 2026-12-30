@@ -346,6 +346,47 @@ describe("operations on a selection", () => {
     expect(parts.operations.cancel(operationId).status).toBe(404);
   });
 
+  it("cancels the operations of a revoked phone, one still in preparation included, and no others", async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const answer = async () => {
+      await released;
+      return fauxAssistantMessage(fauxText("Investors sought higher yields."));
+    };
+    agent.script([answer, answer]);
+    const handlers = createHandlers(parts);
+    const start = (transactionId: string, deviceId?: string) =>
+      handlers.startOperation({ sourceId }, request({ transactionId }), undefined, deviceId);
+    const outcome = async (started: ReturnType<typeof start>) => {
+      const result = await started;
+      const operationId = result.status === 200 ? result.body?.operationId : undefined;
+      const event = messages.find(
+        (message) => message.type === "operationEnded" && message.operationId === operationId,
+      );
+      return event?.type === "operationEnded" ? event.outcome.kind : undefined;
+    };
+    try {
+      const phone = start("phone", "revoked-phone");
+      const desktop = start("desktop");
+      expect((await phone).status).toBe(200);
+      expect((await desktop).status).toBe(200);
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(2);
+      });
+      const preparing = start("preparing", "revoked-phone");
+      handlers.revokeDevice("revoked-phone");
+      expect((await preparing).status).toBe(404);
+      release();
+      await parts.operations.settled();
+      expect(await outcome(phone)).toBe("cancelled");
+      expect(await outcome(desktop)).toBe("committed");
+      expect(agent.calls()).toBe(2);
+      expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
   it("reports a provider's error without the credential and commits nothing", async () => {
     agent.script([
       fauxAssistantMessage([], {

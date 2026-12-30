@@ -1023,6 +1023,73 @@ it("queues one reply, refuses a second waiting reply, and keeps the cancelled re
   });
 });
 
+it.each(["waiting", "answering", "preparing"] as const)(
+  "cancels the turn of a revoked phone that is %s and answers the desktop's turn",
+  async (state) => {
+    const held = hold();
+    agent.script([
+      async () => {
+        await held.promise;
+        return fauxAssistantMessage("First answer.");
+      },
+      fauxAssistantMessage("Second answer."),
+    ]);
+    const handlers = createHandlers(parts);
+    const phone = "revoked-phone";
+    const reply = (conversationId: string, message: string, deviceId?: string) =>
+      handlers.sendConversationMessage(
+        { sourceId, conversationId },
+        { versionId, message },
+        undefined,
+        deviceId,
+      );
+    try {
+      const started = await handlers.startConversation(
+        { sourceId },
+        { versionId, scope: global, message: "First question." },
+        undefined,
+        state === "answering" ? phone : undefined,
+      );
+      if (started.status !== 200 || started.body === null) throw new Error("Expected an answer.");
+      const { conversationId, messageId } = started.body;
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(1);
+      });
+      const second = reply(
+        conversationId,
+        "Second question.",
+        state === "answering" ? undefined : phone,
+      );
+      if (state !== "preparing") expect((await second).status).toBe(200);
+      handlers.revokeDevice(phone);
+      const queued = await second;
+      if (state === "waiting") {
+        // The cancelled reply no longer keeps the desktop from adding its own.
+        expect((await reply(conversationId, "Desktop question.")).status).toBe(200);
+      }
+      held.resolve();
+      await parts.conversations.settled();
+
+      if (state === "preparing") {
+        expect(queued.status).toBe(404);
+        expect(ended(messageId)).toMatchObject({ kind: "answered" });
+        expect(agent.calls()).toBe(1);
+        return;
+      }
+      if (queued.status !== 200 || queued.body === null) throw new Error("Expected a reply.");
+      const [cancelled, answered] =
+        state === "answering"
+          ? [messageId, queued.body.messageId]
+          : [queued.body.messageId, messageId];
+      expect(ended(cancelled)).toEqual({ kind: "cancelled" });
+      expect(ended(answered)).toMatchObject({ kind: "answered" });
+      expect(agent.calls()).toBe(2);
+    } finally {
+      held.resolve();
+    }
+  },
+);
+
 it("stores a queued reply before acknowledging it and restores it unanswered", async () => {
   const held = hold();
   agent.script([
