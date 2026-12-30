@@ -1,0 +1,194 @@
+[
+  {
+    "screen": "library",
+    "filter": "all",
+    "search": "",
+    "totalCount": 128,
+    "overlayOpen": true,
+    "preferences": {
+      "theme": "sepia",
+      "textSize": 20,
+      "view": "pages"
+    },
+    "settingsSections": true
+  },
+  {
+    "screen": "library",
+    "filter": "books",
+    "search": "Montaigne",
+    "totalCount": 1,
+    "overlayOpen": false,
+    "preferences": {}
+  },
+  {
+    "screen": "library",
+    "filter": "docs",
+    "search": "中文 notes",
+    "totalCount": 0,
+    "overlayOpen": true,
+    "preferences": {}
+  },
+  {
+    "screen": "library",
+    "filter": "own",
+    "search": "draft",
+    "totalCount": 7,
+    "overlayOpen": false,
+    "preferences": {}
+  },
+  {
+    "screen": "reader",
+    "title": "Essays",
+    "authors": ["Michel de Montaigne", "Charles Cotton"],
+    "chapters": [
+      {
+        "id": "chapter-1",
+        "title": "Of Idleness",
+        "headings": [
+          {
+            "blockId": "b12",
+            "level": 1,
+            "text": "Of Idleness"
+          },
+          {
+            "blockId": "b19",
+            "level": 2,
+            "text": "The unsettled mind"
+          },
+          {
+            "blockId": "b27",
+            "level": 3,
+            "text": "论闲散"
+          }
+        ]
+      },
+      {
+        "id": "chapter-2",
+        "title": "Of Liars",
+        "headings": []
+      }
+    ],
+    "chapterId": "chapter-2",
+    "readOnly": false,
+    "canGoBack": true,
+    "detachedCount": 2,
+    "ruleCount": 3,
+    "patchCount": 5,
+    "chatOpen": true,
+    "view": "pages",
+    "toolsVisible": true,
+    "canSpread": true,
+    "twoPage": true,
+    "isBook": true,
+    "isFileSet": false,
+    "ready": true,
+    "overlayOpen": false,
+    "preferences": {
+      "theme": "sepia",
+      "textSize": 20,
+      "view": "pages"
+    },
+    "settingsSections": true,
+    "page": {
+      "number": 3,
+      "count": 12,
+      "label": "Page 3 of 12",
+      "canTurnBack": true,
+      "canTurnForward": false
+    }
+  },
+  {
+    "screen": "reader",
+    "title": "Essays",
+    "authors": ["Michel de Montaigne", "Charles Cotton"],
+    "chapters": [
+      {
+        "id": "chapter-1",
+        "title": "Of Idleness",
+        "headings": [
+          {
+            "blockId": "b12",
+            "level": 1,
+            "text": "Of Idleness"
+          },
+          {
+            "blockId": "b19",
+            "level": 2,
+            "text": "The unsettled mind"
+          },
+          {
+            "blockId": "b27",
+            "level": 3,
+            "text": "论闲散"
+          }
+        ]
+      },
+      {
+        "id": "chapter-2",
+        "title": "Of Liars",
+        "headings": []
+      }
+    ],
+    "chapterId": "chapter-1",
+    "readOnly": false,
+    "canGoBack": true,
+    "detachedCount": 2,
+    "ruleCount": 3,
+    "patchCount": 5,
+    "chatOpen": true,
+    "view": "pages",
+    "toolsVisible": true,
+    "canSpread": true,
+    "twoPage": true,
+    "isBook": true,
+    "isFileSet": false,
+    "ready": true,
+    "overlayOpen": false,
+    "preferences": {
+      "theme": "sepia",
+      "textSize": 20,
+      "view": "pages"
+    },
+    "page": {
+      "number": 1,
+      "count": 4,
+      "label": "第 1 页，共 4 页",
+      "canTurnBack": false,
+      "canTurnForward": true
+    }
+  },
+  {
+    "screen": "reader",
+    "title": "Field guide",
+    "authors": [],
+    "chapters": [
+      {
+        "id": "guide/setup.md",
+        "title": "Setup",
+        "path": "guide/setup.md",
+        "headings": [
+          {
+            "blockId": "h1",
+            "level": 2,
+            "text": "Install"
+          }
+        ]
+      }
+    ],
+    "readOnly": true,
+    "canGoBack": false,
+    "detachedCount": 0,
+    "ruleCount": 0,
+    "patchCount": 0,
+    "chatOpen": false,
+    "view": "scroll",
+    "toolsVisible": false,
+    "canSpread": false,
+    "twoPage": false,
+    "isBook": false,
+    "isFileSet": true,
+    "ready": false,
+    "overlayOpen": true,
+    "preferences": {}
+  }
+]

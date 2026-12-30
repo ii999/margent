@@ -11,7 +11,7 @@ The web core is the interface that every client hosts: the library, the settings
 | `src/reader/` | The reader. `ReaderScreen.tsx` connects its parts. Each `use…` module owns one concern, such as the selection, the chat, the reader's own annotations, navigation between chapters, or the state that the native shell shows. |
 | `src/surface/` | The document surface, which renders blocks and manages its part of the DOM itself. |
 | `src/i18n/` | Interface copy in English and Simplified Chinese. |
-| `src/shell.ts` | The native shell's services: file and folder selection, the device's preferences, and opening outside addresses. |
+| `src/shell.ts` | The native shell's services: file and folder selection, the device's preferences, and opening outside addresses. The [protocol package](../protocol/src/shell.ts) defines its messages. |
 | `src/components/ui/` | Controls in the manner of shadcn/ui, built on Radix and styled with Tailwind CSS. |
 
 React renders everything around the document. The document surface does not use React, because placeholders with predicted heights and a passage held in place need direct control over the elements of each block.

@@ -44,6 +44,9 @@ android {
     }
   }
 
+  // The messages between the web core and the native chrome, which every application decodes.
+  sourceSets.getByName("test").resources.srcDir("../../../packages/protocol/fixtures")
+
   testOptions {
     unitTests.isReturnDefaultValues = true
   }

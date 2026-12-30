@@ -8,8 +8,9 @@ try
     await CheckSubscriptions(profile.FullName);
     CheckEndpoints(profile.FullName);
     CheckOutline();
+    ShellMessagesCheck.Run();
     await CheckUpdates();
-    Console.WriteLine("Windows account, endpoint, contents and release checks passed.");
+    Console.WriteLine("Windows account, endpoint, contents, message and release checks passed.");
 }
 finally
 {

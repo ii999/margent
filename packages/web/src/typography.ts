@@ -9,7 +9,7 @@ import type {
 } from "./shell.js";
 
 export const DEFAULT_TEXT_SIZE = 18;
-export const TEXT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32] as const;
+export { TEXT_SIZES } from "@margent/protocol";
 export const MIN_TEXT_SIZE = 14;
 export const MAX_TEXT_SIZE = 32;
 

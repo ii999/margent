@@ -9,14 +9,14 @@ import {
   isEditing,
   margent,
   shell,
-  type ChromeState,
+  type MacChromeState,
   type Preferences,
   type ShellAction,
 } from "../shell.js";
 import type { PageReport } from "../surface/surface.js";
 import { pageLabel } from "./PageControls.js";
 
-type ReaderChromeState = Extract<ChromeState, { screen: "reader" }>;
+type ReaderChromeState = Extract<MacChromeState, { screen: "reader" }>;
 
 /** Publishes the document's navigation state to the desktop or native mobile shell. */
 export function usePublishedChrome({
@@ -40,9 +40,10 @@ export function usePublishedChrome({
   twoPage,
   isBook,
   isFileSet,
-}: Omit<ReaderChromeState, "screen" | "title" | "authors" | "chapters"> & {
+}: Omit<ReaderChromeState, "screen" | "title" | "authors" | "chapters" | "chapterId"> & {
   source: DocumentResponse["source"] | undefined;
   chapters: readonly OutlineChapter[];
+  chapterId: string | undefined;
   page: PageReport | undefined;
   ready: boolean;
   /** Whether something covers the document, so that the shell sets its own controls aside. */
@@ -71,9 +72,11 @@ export function usePublishedChrome({
         id: chapter.id,
         title: chapter.title || t("reader.untitledChapter", { number: index + 1 }),
         ...(chapter.path === undefined ? {} : { path: chapter.path }),
-        headings: chapter.headings.filter((heading) => heading.level <= 3),
+        headings: chapter.headings
+          .filter((heading) => heading.level <= 3)
+          .map(({ blockId, level, text }) => ({ blockId, level, text })),
       })),
-      chapterId,
+      ...(chapterId !== undefined && { chapterId }),
       readOnly,
       canGoBack,
       detachedCount,

@@ -556,3 +556,9 @@ Each client is a native shell, written for its platform, that hosts the shared w
 While the library has no source or the service has no model, the library shows a welcome panel until the reader closes it. It leads to adding a model provider, in the shell's window with its notice, and to importing a first document, and marks each step done when it holds.
 
 A browser extension that modified a site's DOM in place would conflict with the site's own front-end framework, which may re-render and discard injected nodes. Web pages are therefore always reduced to their main content and shown in the product's own view.
+
+### Messages between the web core and the shells
+
+The web core tells the shell what the current screen shows, and the shell draws its toolbars, menus and sheets from that state. The shell sends back the action the reader chose, and both sides exchange the device's preferences. [shell.ts](../packages/protocol/src/shell.ts) in the protocol package defines these messages. The web core reads every action through it, ignores one it does not know, and leaves out an optional field with an unusable value.
+
+Swift, Kotlin and C# decode the states with types of their own. The [samples](../packages/protocol/fixtures/shell) keep those types in step with the schemas: a test in the protocol package requires the samples to show every field and every choice, and the checks of each application decode the same files and compare every field. A field or a choice added to the contract therefore fails the checks of each shell that receives it until that shell reads it. The same protocol test finds the actions written in the native sources and compares their names, fields and literal values with the contract.

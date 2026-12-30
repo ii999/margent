@@ -1,6 +1,12 @@
 import type { Chapter } from "@margent/document";
-import type { MeasurementReport, SourceSummary, UsageSummary } from "@margent/protocol";
+import {
+  MobileChromeState,
+  type MeasurementReport,
+  type SourceSummary,
+  type UsageSummary,
+} from "@margent/protocol";
 import { expect, test, type Page } from "@playwright/test";
+import { Check } from "typebox/value";
 import { showReaderTools, library, sourceId, versionId } from "./library.js";
 
 async function stubMobileClient(page: Page) {
@@ -876,6 +882,13 @@ test("Android __margentMobileChrome bridge synchronizes state, applies --safe-ar
   );
   expect(copied).toHaveLength(2);
   expect(copied[1]).toBe(copied[0]);
+
+  const states = await page.evaluate(
+    () => (window as unknown as { __margentMobileStates: object[] }).__margentMobileStates,
+  );
+  expect(states.filter((state) => !("event" in state) && !Check(MobileChromeState, state))).toEqual(
+    [],
+  );
 });
 
 test("Android library recovers from empty filters and carries the query into full text search", async ({

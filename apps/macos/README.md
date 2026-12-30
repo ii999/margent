@@ -99,6 +99,19 @@ xcrun swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
 apps/macos/build/credential-check
 ```
 
+### Checking the messages shared with the web core
+
+The [message check](Tests/ShellMessagesCheck.swift) decodes the [samples](../../docs/architecture.md#messages-between-the-web-core-and-the-shells) that every native application reads. It keeps its preferences apart from the application's and removes them when it ends.
+
+```sh
+mkdir -p apps/macos/build
+xcrun swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
+  -target "$(uname -m)-apple-macosx15.0" apps/macos/Margent/ChromeModels.swift \
+  apps/macos/Margent/DevicePreferences.swift apps/macos/Tests/ShellMessagesCheck.swift \
+  -o apps/macos/build/shell-check
+apps/macos/build/shell-check
+```
+
 ## What the build does
 
 The Xcode project has one target, `Margent`. Its Swift sources are the files in `Margent/`, which the project includes as a synchronized folder, and its build settings are in `BuildSupport/Margent.xcconfig`. After compiling the sources, the target runs `BuildSupport/bundle-service.sh`, which:

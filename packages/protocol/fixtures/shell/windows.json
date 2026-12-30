@@ -1,0 +1,251 @@
+[
+  {
+    "screen": "library",
+    "filter": "all",
+    "search": "",
+    "showSetup": true,
+    "showWebDialog": false,
+    "settingsOpen": false,
+    "layout": "grid",
+    "size": "small",
+    "sort": "recent",
+    "rows": [
+      {
+        "id": "source-1",
+        "title": "Essays",
+        "detail": "Michel de Montaigne · Book",
+        "kindLabel": "Book",
+        "coverColor": "#7a4b2f",
+        "coverPath": "/api/sources/source-1/versions/v1/assets/cover.jpg"
+      },
+      {
+        "id": "source-2",
+        "title": "Field guide",
+        "detail": "Folder",
+        "kindLabel": "Folder",
+        "coverColor": "#2f5a7a"
+      }
+    ],
+    "message": "",
+    "emptyLibrary": false,
+    "canRetry": false,
+    "notices": [
+      {
+        "id": 0,
+        "text": "Imported Essays",
+        "canDismiss": true
+      },
+      {
+        "id": 4,
+        "text": "Importing Field guide",
+        "canDismiss": false
+      }
+    ]
+  },
+  {
+    "screen": "library",
+    "filter": "books",
+    "search": "Montaigne",
+    "showSetup": false,
+    "showWebDialog": true,
+    "settingsOpen": true,
+    "layout": "list",
+    "size": "medium",
+    "sort": "title",
+    "rows": [
+      {
+        "id": "source-1",
+        "title": "Essays",
+        "detail": "Michel de Montaigne · Book",
+        "kindLabel": "Book",
+        "coverColor": "#7a4b2f",
+        "coverPath": "/api/sources/source-1/versions/v1/assets/cover.jpg"
+      },
+      {
+        "id": "source-2",
+        "title": "Field guide",
+        "detail": "Folder",
+        "kindLabel": "Folder",
+        "coverColor": "#2f5a7a"
+      }
+    ],
+    "message": "",
+    "emptyLibrary": false,
+    "canRetry": false,
+    "notices": []
+  },
+  {
+    "screen": "library",
+    "filter": "docs",
+    "search": "中文 notes",
+    "showSetup": true,
+    "showWebDialog": false,
+    "settingsOpen": false,
+    "layout": "grid",
+    "size": "large",
+    "sort": "author",
+    "rows": [],
+    "message": "No matches",
+    "emptyLibrary": true,
+    "canRetry": false,
+    "notices": []
+  },
+  {
+    "screen": "library",
+    "filter": "own",
+    "search": "draft",
+    "showSetup": false,
+    "showWebDialog": true,
+    "settingsOpen": true,
+    "layout": "list",
+    "size": "small",
+    "sort": "recent",
+    "rows": [],
+    "message": "No matches",
+    "emptyLibrary": false,
+    "canRetry": true,
+    "notices": []
+  },
+  {
+    "screen": "reader",
+    "title": "Essays",
+    "authors": ["Michel de Montaigne", "Charles Cotton"],
+    "chapters": [
+      {
+        "id": "chapter-1",
+        "title": "Of Idleness",
+        "headings": [
+          {
+            "blockId": "b12",
+            "level": 1,
+            "text": "Of Idleness"
+          },
+          {
+            "blockId": "b19",
+            "level": 2,
+            "text": "The unsettled mind"
+          },
+          {
+            "blockId": "b27",
+            "level": 3,
+            "text": "论闲散"
+          }
+        ]
+      },
+      {
+        "id": "chapter-2",
+        "title": "Of Liars",
+        "headings": []
+      }
+    ],
+    "chapterId": "chapter-2",
+    "readOnly": false,
+    "canGoBack": true,
+    "detachedCount": 2,
+    "ruleCount": 3,
+    "patchCount": 5,
+    "chatOpen": true,
+    "view": "pages",
+    "toolsVisible": true,
+    "canSpread": true,
+    "twoPage": true,
+    "isBook": true,
+    "isFileSet": false,
+    "voiceActive": true,
+    "ready": true,
+    "overlayOpen": false,
+    "page": {
+      "label": "Page 3 of 12",
+      "canTurnBack": true,
+      "canTurnForward": false
+    }
+  },
+  {
+    "screen": "reader",
+    "title": "Essays",
+    "authors": ["Michel de Montaigne", "Charles Cotton"],
+    "chapters": [
+      {
+        "id": "chapter-1",
+        "title": "Of Idleness",
+        "headings": [
+          {
+            "blockId": "b12",
+            "level": 1,
+            "text": "Of Idleness"
+          },
+          {
+            "blockId": "b19",
+            "level": 2,
+            "text": "The unsettled mind"
+          },
+          {
+            "blockId": "b27",
+            "level": 3,
+            "text": "论闲散"
+          }
+        ]
+      },
+      {
+        "id": "chapter-2",
+        "title": "Of Liars",
+        "headings": []
+      }
+    ],
+    "chapterId": "chapter-1",
+    "readOnly": false,
+    "canGoBack": true,
+    "detachedCount": 2,
+    "ruleCount": 3,
+    "patchCount": 5,
+    "chatOpen": true,
+    "view": "pages",
+    "toolsVisible": true,
+    "canSpread": true,
+    "twoPage": true,
+    "isBook": true,
+    "isFileSet": false,
+    "voiceActive": false,
+    "ready": true,
+    "overlayOpen": false,
+    "page": {
+      "label": "第 1 页，共 4 页",
+      "canTurnBack": false,
+      "canTurnForward": true
+    }
+  },
+  {
+    "screen": "reader",
+    "title": "Field guide",
+    "authors": [],
+    "chapters": [
+      {
+        "id": "guide/setup.md",
+        "title": "Setup",
+        "path": "guide/setup.md",
+        "headings": [
+          {
+            "blockId": "h1",
+            "level": 2,
+            "text": "Install"
+          }
+        ]
+      }
+    ],
+    "readOnly": true,
+    "canGoBack": false,
+    "detachedCount": 0,
+    "ruleCount": 0,
+    "patchCount": 0,
+    "chatOpen": false,
+    "view": "scroll",
+    "toolsVisible": false,
+    "canSpread": false,
+    "twoPage": false,
+    "isBook": false,
+    "isFileSet": true,
+    "voiceActive": false,
+    "ready": false,
+    "overlayOpen": true
+  }
+]

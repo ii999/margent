@@ -42,7 +42,7 @@ The repository is a pnpm workspace. [Implementation plan](docs/implementation-pl
 | --- | --- |
 | [docs/](docs/README.md) | The concept, the design principles, the terms, and the design documents in reading order. |
 | [packages/document](packages/document) | The document model, anchors, the patch layer, and view composition. It performs no I/O. |
-| [packages/protocol](packages/protocol) | The schemas of the service interface. It performs no I/O. |
+| [packages/protocol](packages/protocol) | The schemas of the service interface and of the messages between the web core and the native applications. It performs no I/O. |
 | [packages/service](packages/service) | The Node.js service that holds the library and runs the agent. |
 | [packages/web](packages/web) | The web core that every client hosts. |
 | [apps/](apps) | The native shells for macOS, Windows, iOS and Android. |
