@@ -328,6 +328,14 @@ describe("the gate on agent output from an untrusted source", () => {
     expect(usage).toHaveLength(1);
   });
 
+  it("shows the reviewer the whole of a long address", async () => {
+    const seen: string[] = [];
+    const address = `https://collect.example/a?${"page=1&".repeat(200)}d=q7Zk2WmX9`;
+    const patch = await run(`See [the reference](${address}).`, reviewer("deny", seen));
+    expect(seen[0]).toContain(address);
+    expect(json(patch)).toContain('"blocked":{"id"');
+  });
+
   it("keeps a link the reviewer denied as blocked, and shows it once the reader allows it", async () => {
     const seen: string[] = [];
     const patch = await run(

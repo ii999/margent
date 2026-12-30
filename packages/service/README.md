@@ -8,7 +8,7 @@ The native shell starts the service as a child process and writes one JSON line 
 
 ## Service interface
 
-`@margent/protocol` defines the routes and events; the transport validates every request against them. All routes are under `/api`, and every request needs the launch secret in the cookie `margent_secret` and the service's own address in `Host` and, when present, `Origin`.
+`@margent/protocol` defines the routes and events; the transport validates every request against them. The table describes the main routes, and [routes.ts](../protocol/src/routes.ts) lists all of them with their schemas. All routes are under `/api`, and every request needs the launch secret in the cookie `margent_secret` and the service's own address in `Host` and, when present, `Origin`.
 
 | Route | Purpose |
 | --- | --- |

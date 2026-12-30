@@ -81,6 +81,9 @@ All notable changes to this project are documented in this file. The format foll
 
 - On iOS and Android, chapter summaries, guides, argument analysis, recall questions and other reading requests that take longer than eight seconds no longer fail. They keep running on the computer when the phone loses its connection, and the result appears when it reconnects.
 - Revoking a phone now also stops the explanations and conversation answers it asked for. Until now they kept running and could still change the book.
+- When no passage contains the words the agent searches for, its search now finds the passages closest to them, so answers in a conversation can cite parts of a book that word an idea differently.
+- The check of links and images in answers about untrusted documents now examines the whole of a long address. Until now its end went unchecked.
+- The measurements of kept and reused annotations include explanations that you pin and reading help that you keep.
 - On a Mac, code listings are verified again after the computer was briefly too busy to start the sandbox. Until now they stayed unverified until Margent restarted.
 - One book with damaged or missing files no longer keeps the whole library from opening. The library names the affected book, keeps the others available, and lets you try again or remove it.
 - A power failure soon after an import can no longer leave a book in the library with empty files.

@@ -305,18 +305,28 @@ export function createReadingTools(context: ToolContext): ReadingTool[] {
     tool(
       "search",
       "Search",
-      "Find blocks whose text contains a phrase, ignoring case. Long blocks are shown as focused excerpts around the match; call read_blocks for full text. Cite the returned words with [exact words](#quote:blockId). Check the surrounding argument and distinguish the author’s view from an objection.",
+      "Find blocks whose text contains a phrase, ignoring case. When no block contains the whole phrase, the blocks that share the most of its distinctive words are returned instead, best first. Long blocks are shown as focused excerpts around the match; call read_blocks for full text. Cite the returned words with [exact words](#quote:blockId). Check the surrounding argument and distinguish the author’s view from an objection.",
       Type.Object({ phrase: Type.String({ minLength: 1 }) }),
       ({ phrase }) => {
         const needle = phrase.toLocaleLowerCase();
-        const found = order()
-          .filter((id) => leaves.get(id)?.text.toLocaleLowerCase().includes(needle) === true)
-          .slice(0, searchLimits.maxResults);
+        const ids = order();
+        const found = ids.flatMap((id): SearchMatch[] => {
+          const at = leaves.get(id)?.text.toLocaleLowerCase().indexOf(needle) ?? -1;
+          return at === -1 ? [] : [{ id, at, length: needle.length }];
+        });
+        if (found.length > 0)
+          return Promise.resolve({ text: renderBoundedSearch(found, leaves, searchLimits) });
+        const missing = `No block contains "${truncateToTokens(phrase, 80)}".`;
+        const related = wordMatches(phrase, ids, leaves);
+        if (related.length === 0) return Promise.resolve({ text: missing });
+        const intro = `${missing} These blocks contain some of its words, the closest first:\n`;
         return Promise.resolve({
           text:
-            found.length === 0
-              ? `No block contains "${truncateToTokens(phrase, 80)}".`
-              : renderBoundedSearch(found, leaves, needle, searchLimits),
+            intro +
+            renderBoundedSearch(related, leaves, {
+              ...searchLimits,
+              maxTokens: searchLimits.maxTokens - estimateTokens(intro),
+            }),
         });
       },
     ),
@@ -697,27 +707,92 @@ function renderBoundedRead(
   return parts.join("\n");
 }
 
+/** A block that a search found, and where in its text the match lies. */
+interface SearchMatch {
+  readonly id: string;
+  readonly at: number;
+  readonly length: number;
+}
+
+/** The most blocks returned for a phrase that no block contains as a whole. */
+const MAX_WORD_MATCHES = 10;
+/** The most words of a phrase that are compared. */
+const MAX_SEARCH_WORDS = 32;
+/** The shortest word that also matches the longer words that begin with it. */
+const MIN_WORD_STEM = 4;
+/** A word in more blocks than this, and in over a quarter of them, does not tell blocks apart. */
+const COMMON_WORD_BLOCKS = 10;
+
+/**
+ * The blocks that share words with a phrase, the best match first. A word counts more the fewer
+ * blocks contain it, one found all over the document counts nothing, and blocks that score less
+ * than half of the best one are left out. All but the shortest words
+ * also match longer words that begin with them. Chinese, Japanese and Korean words match anywhere,
+ * since their text does not separate words.
+ */
+function wordMatches(
+  phrase: string,
+  ids: readonly string[],
+  leaves: ReadonlyMap<string, IndexedBlock>,
+): SearchMatch[] {
+  const words = new Set<string>();
+  for (const part of new Intl.Segmenter(undefined, { granularity: "word" }).segment(
+    truncateToTokens(phrase, 400).toLocaleLowerCase(),
+  )) {
+    if (part.isWordLike === true) words.add(part.segment);
+    if (words.size === MAX_SEARCH_WORDS) break;
+  }
+  if (words.size < 2) return [];
+  const texts = ids.map((id) => leaves.get(id)?.text.toLocaleLowerCase() ?? "");
+  const scores = new Map<number, { score: number; rarest: number; at: number; length: number }>();
+  for (const word of words) {
+    const escaped = word.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
+    const pattern = new RegExp(
+      /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(word)
+        ? escaped
+        : `(?<![\\p{L}\\p{N}])${escaped}${word.length < MIN_WORD_STEM ? "(?![\\p{L}\\p{N}])" : ""}`,
+      "u",
+    );
+    const hits = texts.flatMap((text, index) => {
+      const at = text.search(pattern);
+      return at === -1 ? [] : [{ index, at }];
+    });
+    if (hits.length > Math.max(COMMON_WORD_BLOCKS, ids.length / 4)) continue;
+    const weight = Math.log(1 + ids.length / Math.max(1, hits.length));
+    for (const { index, at } of hits) {
+      const entry = scores.get(index) ?? { score: 0, rarest: 0, at, length: word.length };
+      entry.score += weight;
+      if (weight > entry.rarest) Object.assign(entry, { rarest: weight, at, length: word.length });
+      scores.set(index, entry);
+    }
+  }
+  const ranked = [...scores].sort(([a, x], [b, y]) => y.score - x.score || a - b);
+  const least = (ranked[0]?.[1].score ?? 0) / 2;
+  return ranked
+    .filter(([, { score }]) => score >= least)
+    .slice(0, MAX_WORD_MATCHES)
+    .map(([index, { at, length }]) => ({ id: ids[index] ?? "", at, length }));
+}
+
 function searchOmittedFooter(omitted: number): string {
   return `\n\n[${String(omitted)} more matching blocks omitted at token budget; narrow the search phrase or call read_blocks.]`;
 }
 
 function renderBoundedSearch(
-  ids: readonly string[],
+  matches: readonly SearchMatch[],
   leaves: ReadonlyMap<string, IndexedBlock>,
-  needle: string,
   limits: {
     readonly maxTokens: number;
+    readonly maxResults: number;
     readonly excerptBlockTokens: number;
     readonly snippetRadius: number;
   },
 ): string {
   const { maxTokens: maxSearchTokens, excerptBlockTokens, snippetRadius } = limits;
   const parts: string[] = [];
-  let omitted = 0;
-  for (let index = 0; index < ids.length; index += 1) {
-    const id = ids[index];
-    if (id === undefined) continue;
-    const leaf = leaves.get(id);
+  let omitted = Math.max(0, matches.length - limits.maxResults);
+  for (const [index, match] of matches.slice(0, limits.maxResults).entries()) {
+    const leaf = leaves.get(match.id);
     if (leaf === undefined) continue;
     const full = renderLeaf(leaf.block);
     let entry = full;
@@ -728,15 +803,16 @@ function renderBoundedSearch(
         1,
         excerptBlockTokens - estimateTokens(`${prefixTag}${suffixTag}`) - 2,
       );
-      const matchAt = leaf.text.toLocaleLowerCase().indexOf(needle);
-      const pos = matchAt === -1 ? 0 : matchAt;
-      const start = Math.max(0, pos - snippetRadius);
-      const end = Math.min(leaf.text.length, pos + Math.min(needle.length, 200) + snippetRadius);
+      const start = Math.max(0, match.at - snippetRadius);
+      const end = Math.min(
+        leaf.text.length,
+        match.at + Math.min(match.length, 200) + snippetRadius,
+      );
       const rawExcerpt = `${start > 0 ? "…" : ""}${leaf.text.slice(start, end)}${end < leaf.text.length ? "…" : ""}`;
       const boundedExcerpt = truncateToTokens(rawExcerpt, innerCap);
       entry = `${prefixTag}${boundedExcerpt}${suffixTag}`;
     }
-    const remainingAfter = ids.length - index - 1;
+    const remainingAfter = matches.length - index - 1;
     const futureFooter = remainingAfter > 0 ? searchOmittedFooter(remainingAfter) : "";
     if (parts.length === 0) {
       if (estimateTokens(`${entry}${futureFooter}`) > maxSearchTokens) {
@@ -750,7 +826,7 @@ function renderBoundedSearch(
     }
     const candidate = `${parts.join("\n")}\n${entry}`;
     if (estimateTokens(`${candidate}${futureFooter}`) > maxSearchTokens) {
-      omitted = ids.length - index;
+      omitted = matches.length - index;
       break;
     }
     parts.push(entry);
