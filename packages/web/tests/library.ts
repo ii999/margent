@@ -32,6 +32,8 @@ import type {
   MeasurementsRequest,
   SourcePosition,
   Period,
+  ReadingRequest,
+  ReadingResult,
   ReadingWindow,
   Rule,
   RuleMessage,
@@ -530,8 +532,24 @@ export async function library(
   >();
   /** The outcomes of ended operations other than popovers, which a replay repeats. */
   const ended: Extract<ServerMessage, { type: "operationsReplayed" }>["ended"][number][] = [];
+  /** Running reading tasks and the results of ended ones, which a replay repeats. */
+  const readingTasks = new Set<string>();
+  const readingEnded: { transactionId: string; result: ReadingResult }[] = [];
+  const cancelledReading: string[] = [];
   const broadcast = (message: ServerMessage) => {
     for (const socket of eventSockets) socket.send(JSON.stringify(message));
+  };
+  const endReading = (transactionId: string, result: ReadingResult) => {
+    readingTasks.delete(transactionId);
+    readingEnded.push({ transactionId, result });
+    broadcast({ type: "readingEnded", sourceId, transactionId, result });
+  };
+  /** Accepts the request of a reading task, which runs until `endReading`. */
+  const acceptReading = async (route: Route) => {
+    const { transactionId } = route.request().postDataJSON() as ReadingRequest;
+    readingTasks.add(transactionId);
+    await route.fulfill({ status: 202 });
+    return transactionId;
   };
   /** Removes the source and tells every window, as the service does. */
   const removeSource = () => {
@@ -609,6 +627,14 @@ export async function library(
                   text: chat.running.text,
                 }),
               );
+          socket.send(
+            JSON.stringify({
+              type: "readingTasksReplayed",
+              sourceId,
+              running: [...readingTasks],
+              ended: readingEnded,
+            } satisfies ServerMessage),
+          );
           for (const [operationId, operation] of running) {
             socket.send(JSON.stringify(operation.started));
             if (operation.text !== "")
@@ -1106,6 +1132,12 @@ export async function library(
           refusedEndpoints: [],
         },
       });
+    } else if (path.includes("/reading/") && path.endsWith("/cancel")) {
+      const transactionId = path.split("/").at(-2) ?? "";
+      cancelledReading.push(transactionId);
+      if (readingTasks.has(transactionId))
+        endReading(transactionId, { kind: "failed", reason: "cancelled" });
+      await route.fulfill({ status: 204 });
     } else if (path.endsWith("/scan") && method === "POST") {
       scanRequests.push(sourceId);
       if (scanRejection !== undefined) {
@@ -1281,6 +1313,13 @@ export async function library(
   });
   return {
     apply,
+    acceptReading,
+    endReading,
+    /** Accepts a reading task and ends it with `result`. */
+    async answerReading(route: Route, result: ReadingResult) {
+      endReading(await acceptReading(route), result);
+    },
+    cancelledReading,
     pauses,
     measurementEvents,
     measurementPeriods,

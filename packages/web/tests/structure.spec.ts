@@ -80,7 +80,11 @@ test("the gutter summarizes a paragraph in place and reuses the result after ret
     requests.push(request);
     if (request.intent.kind !== "detail") throw new Error("Expected a detail request.");
     peer.apply(chooseDetail({ patches: [] }, request.intent, summary), request.transactionId);
-    await route.fulfill({ json: { kind: "applied", patchId: summary.id, anchor: summary.anchor } });
+    await peer.answerReading(route, {
+      kind: "applied",
+      patchId: summary.id,
+      anchor: summary.anchor,
+    });
   });
   await open(page);
   const subject = page.locator('.doc [data-block="subject"]');
@@ -175,8 +179,10 @@ test("in a paginated book a goal and its evidence can be dismissed and undone to
       },
     ];
     peer.apply({ operations: patches.map((patch) => ({ type: "add", patch })) }, transactionId);
-    await route.fulfill({
-      json: { kind: "applied", patchId: "guide", anchor: patches[0]?.anchor },
+    await peer.answerReading(route, {
+      kind: "applied",
+      patchId: "guide",
+      anchor: { blockId: "introduction", quote: "Introduction" },
     });
   });
   await open(page);
@@ -436,13 +442,11 @@ test("assistance stays out of the document until kept, and turning it off surviv
   await page.route("**/api/sources/*/reading", async (route) => {
     const request = route.request().postDataJSON() as ReadingRequest;
     requests.push(request);
-    await route.fulfill({
-      json: {
-        kind: "suggestion",
-        offer: {
-          anchor: points[0]?.reference,
-          explanation: "Mill considers the boundary of social power.",
-        },
+    await peer.answerReading(route, {
+      kind: "suggestion",
+      offer: {
+        anchor: points[0]?.reference ?? summary.anchor,
+        explanation: "Mill considers the boundary of social power.",
       },
     });
   });
@@ -641,11 +645,9 @@ test("the reader can keep a prepared explanation beside a word and undo it witho
   const requests: ReadingRequest[] = [];
   await page.route("**/api/sources/*/reading", async (route) => {
     requests.push(route.request().postDataJSON() as ReadingRequest);
-    await route.fulfill({
-      json: {
-        kind: "suggestion",
-        offer: { anchor: { blockId: "subject", quote: word }, explanation },
-      },
+    await peer.answerReading(route, {
+      kind: "suggestion",
+      offer: { anchor: { blockId: "subject", quote: word }, explanation },
     });
   });
   await page.clock.install();
@@ -783,11 +785,11 @@ test("a failed restatement reopens with the same selection and editable text", a
   page,
   context,
 }) => {
-  await library(context, [], { chapter, kind: "markdown" });
+  const peer = await library(context, [], { chapter, kind: "markdown" });
   const requests: ReadingRequest[] = [];
   await page.route("**/api/sources/*/reading", async (route) => {
     requests.push(route.request().postDataJSON() as ReadingRequest);
-    await route.fulfill({ json: { kind: "failed", reason: "provider" } });
+    await peer.answerReading(route, { kind: "failed", reason: "provider" });
   });
   await open(page);
   await selectSubject(page);

@@ -356,7 +356,7 @@ test("a section argument links directly to an inference, its source and the prec
     const request = route.request().postDataJSON() as ReadingRequest;
     expect(request.intent).toEqual({ kind: "argument", scope: "section", blockId: "part1" });
     peer.apply({ operations: [{ type: "add", patch }] }, request.transactionId);
-    await route.fulfill({ json: { kind: "applied", patchId: patch.id, anchor: patch.anchor } });
+    await peer.answerReading(route, { kind: "applied", patchId: patch.id, anchor: patch.anchor });
   });
   await open(page);
   const panel = await plan(page);

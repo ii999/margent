@@ -8,6 +8,7 @@ import { ConversationEvent } from "./conversation.js";
 import { LayerMessage, SubscribeLayer, UnsubscribeLayer } from "./layer.js";
 import { Id } from "./library.js";
 import { ReaderMemoryEvent } from "./memory.js";
+import { ReadingTaskMessage } from "./reading-task.js";
 import { ReadingWindow, RuleMessage } from "./rules.js";
 import { VoiceClientMessage, VoiceServerMessage } from "./voice.js";
 
@@ -44,15 +45,7 @@ export const ServerMessage = Type.Union([
   Type.Object({ type: Type.Literal("agentChanged") }),
   ...LayerMessage.anyOf,
   ...OperationMessage.anyOf,
-  /** Counts validated source batches. No draft or personal goal leaves the requesting operation. */
-  Type.Object({
-    type: Type.Literal("readingProgress"),
-    sourceId: Id,
-    versionId: Id,
-    transactionId: Type.String(),
-    completed: Type.Integer({ minimum: 0 }),
-    total: Type.Integer({ minimum: 1 }),
-  }),
+  ...ReadingTaskMessage.anyOf,
   ...ConversationEvent.anyOf,
   /** The reader profile or the reading history changed. */
   ReaderMemoryEvent,

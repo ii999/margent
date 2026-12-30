@@ -7,6 +7,7 @@ import { request as https } from "node:https";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { createWebSocketStream, WebSocket } from "ws";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
@@ -31,7 +32,13 @@ import { Installation } from "./library/installation.js";
 import { FileStorage } from "./library/file-storage.js";
 import { HybridClock } from "./library/clock.js";
 import { Library } from "./library/library.js";
-import { createParts, createScriptedAgent } from "./testing/agent.js";
+import {
+  SCRIPTED_KEY,
+  SCRIPTED_PROVIDER,
+  createParts,
+  createScriptedAgent,
+  type ScriptedAgent,
+} from "./testing/agent.js";
 import { PairingFailures } from "./mobile-host.js";
 import { startTransport, type SendToWindow, type Transport } from "./transport.js";
 
@@ -41,6 +48,7 @@ let key: string;
 const desktopSecret = "a5".repeat(32);
 let local: string;
 let transport: Transport;
+let agent: ScriptedAgent;
 let enabled = ["127.0.0.1", "::1"];
 const publish = vi.fn<(service?: { address: string; port: number; name: string }) => void>();
 let origin: string;
@@ -67,7 +75,7 @@ async function start() {
   const storage = new FileStorage(installation.settings.library, installation.writerId);
   await storage.initialize();
   const library = new Library({ storage, installation, clock: new HybridClock() });
-  const agent = await createScriptedAgent({ withCredential: false });
+  agent = await createScriptedAgent({ withCredential: false });
   transport = await startTransport({
     secret: desktopSecret,
     webRoot: join(dir, "web"),
@@ -171,7 +179,7 @@ function nextEvent(socket: WebSocket, type: ServerMessage["type"]): Promise<Serv
     socket.on("message", receive);
   });
 }
-async function subscribe(device?: MobileEnrollment) {
+async function subscribe(device?: MobileEnrollment, events: ServerMessage[] = []) {
   const base = device ? origin : local;
   const ws = new WebSocket(base.replace(/^http/u, "ws") + "/events?clientId=same", {
     ca: cert,
@@ -180,6 +188,7 @@ async function subscribe(device?: MobileEnrollment) {
   const [hello] = (await once(ws, "message")) as [Buffer];
   expect(JSON.parse(String(hello))).toMatchObject({ type: "hello" });
   const snapshot = once(ws, "message");
+  ws.on("message", (data: Buffer) => events.push(JSON.parse(data.toString()) as ServerMessage));
   ws.send(JSON.stringify({ type: "subscribeLayer", sourceId }));
   expect(JSON.parse(String((await snapshot)[0]))).toMatchObject({ type: "layerSnapshot" });
   return ws;
@@ -618,6 +627,90 @@ it("resumes the enrolled phone's subscription when the selected address returns"
     resumed.terminate();
   }
 }, 20000);
+
+it("answers a phone's reading task before the model does, keeps its result through an outage and cancels it on revocation", async () => {
+  const selected = { address: "127.0.0.1", port: await unusedPort() };
+  enabled = [selected.address, "::1"];
+  expect((await call(local, MOBILE_ADMIN_PATH, "PUT", selected)).status).toBe(204);
+  origin = mobileOrigin(selected);
+  const phone = await enroll("Reading phone");
+  agent.credentials.replace({
+    keys: { [SCRIPTED_PROVIDER]: SCRIPTED_KEY },
+    agreed: [SCRIPTED_PROVIDER],
+    endpoints: [],
+    refused: [],
+  });
+  /** Holds the next model call until it is released, and tells whether it was cancelled. */
+  const hold = () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const complete = agent.runtime.complete.bind(agent.runtime);
+    const entered = new Promise<AbortSignal | undefined>((resolve) => {
+      vi.spyOn(agent.runtime, "complete").mockImplementationOnce(async (request) => {
+        resolve(request.signal);
+        await released;
+        return complete(request);
+      });
+    });
+    return { entered, release };
+  };
+  const read = (transactionId: string) =>
+    call(
+      origin,
+      "/api/sources/" + sourceId + "/reading",
+      "POST",
+      {
+        versionId,
+        transactionId,
+        readerLanguage: "en",
+        intent: { kind: "detail", scope: "paragraph", level: "summary", blockId: blocks[1] },
+      },
+      auth(phone),
+    );
+  agent.script([
+    fauxAssistantMessage(
+      JSON.stringify({ points: [{ text: "A start.", blockId: blocks[1], quote: "First" }] }),
+    ),
+  ]);
+  const first = await subscribe(phone);
+  const slow = hold();
+  try {
+    expect((await read("through-an-outage")).status).toBe(202);
+    expect((await slow.entered)?.aborted).toBe(false);
+    first.terminate();
+  } finally {
+    slow.release();
+  }
+  await expect
+    .poll(
+      async () =>
+        (await call(local, "/api/sources/" + sourceId + "/versions/" + versionId + "/layer")).text,
+    )
+    .toContain("A start.");
+  const events: ServerMessage[] = [];
+  const second = await subscribe(phone, events);
+  await expect
+    .poll(() => events.find((event) => event.type === "readingTasksReplayed"))
+    .toMatchObject({
+      sourceId,
+      running: [],
+      ended: [{ transactionId: "through-an-outage", result: { kind: "applied" } }],
+    });
+
+  const revoked = hold();
+  try {
+    expect((await read("revoked")).status).toBe(202);
+    const signal = await revoked.entered;
+    const closed = once(second, "close");
+    expect(
+      (await call(local, MOBILE_ADMIN_PATH + "/devices/" + phone.deviceId, "DELETE")).status,
+    ).toBe(204);
+    expect((await closed)[0]).toBe(4001);
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    revoked.release();
+  }
+}, 10000);
 
 it("moves a published listener without changing the enrolled identity or taking the domain offline", async () => {
   const port = await unusedPort();

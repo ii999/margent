@@ -30,10 +30,11 @@ import {
   type OperationOutcome,
   type OperationRequest,
   type ReadingRequest,
+  type ReadingResult,
   type PreviewView,
   type SharedMessage,
 } from "@margent/protocol";
-import type { HandlerResult } from "../api.js";
+import { DESKTOP_DEVICE, type HandlerResult } from "../api.js";
 import { DiagnosticError, describeError } from "../diagnostics.js";
 import type { Documents } from "../documents.js";
 import type { Gate, GateRun } from "../gate/gate.js";
@@ -66,7 +67,7 @@ import {
 } from "./policy.js";
 import type { AgentRuntime, CallUsage } from "./runtime.js";
 import type { Rules } from "../rules/rules.js";
-import { runReadingTask } from "./reading-task.js";
+import { readingSubject, runReadingTask } from "./reading-task.js";
 import { startMeasurement } from "../measurement/measurement.js";
 
 /** The popovers kept for the reader to pin or dismiss. The oldest is discarded beyond this. */
@@ -109,6 +110,16 @@ interface RunningOperation {
   views?: PreviewView[];
 }
 
+interface RunningReading {
+  readonly sourceId: string;
+  /** The phone that asked for the task, or the desktop. */
+  readonly deviceId: string;
+  /** Whether the task prepares a suggestion that the reader did not ask for. */
+  readonly proactive: boolean;
+  readonly controller: AbortController;
+  progress?: Extract<SharedMessage, { type: "readingProgress" }>;
+}
+
 interface KeptPopover {
   readonly sourceId: string;
   readonly versionId: string;
@@ -134,7 +145,16 @@ export interface OperationsOptions {
 
 export class Operations {
   readonly #options: OperationsOptions;
-  readonly #reading = new Map<AbortController, { id: string; proactive: boolean }>();
+  /** The running reading tasks, by the transaction ID that names each. */
+  readonly #reading = new Map<string, RunningReading>();
+  /**
+   * The latest results of reading tasks, in the order they ended. They are small, and a phone can
+   * come back to a task long after it ended, so only their number is limited.
+   */
+  readonly #readingEnded = new Map<
+    string,
+    { readonly sourceId: string; readonly result: ReadingResult }
+  >();
   readonly #running = new Map<string, RunningOperation>();
   readonly #popovers = new Map<string, KeptPopover>();
   /** The recent outcomes of ended operations, other than popovers, in the order they ended. */
@@ -176,7 +196,10 @@ export class Operations {
    * outcomes of its ended operations.
    */
   #forget(sourceId: string): void {
-    for (const [controller, { id }] of this.#reading) if (id === sourceId) controller.abort();
+    this.#cancelReading((task) => task.sourceId === sourceId);
+    for (const [transactionId, ended] of this.#readingEnded) {
+      if (ended.sourceId === sourceId) this.#readingEnded.delete(transactionId);
+    }
     for (const [operationId, ended] of this.#ended) {
       if (ended.sourceId === sourceId) this.#ended.delete(operationId);
     }
@@ -189,30 +212,84 @@ export class Operations {
     this.#cleanupAfterLanding.delete(sourceId);
   }
 
-  read(
+  /**
+   * Starts a reading task and answers without waiting for the model. The result is broadcast, and
+   * kept for a window that subscribes again.
+   */
+  async read(
     sourceId: string,
     request: ReadingRequest,
     rules: Rules,
-    signal?: AbortSignal,
+    deviceId = DESKTOP_DEVICE,
   ): Promise<HandlerResult<"readingTask">> {
-    const controller = new AbortController();
-    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-    this.#reading.set(controller, { id: sourceId, proactive: request.intent.kind === "assist" });
-    const run = runReadingTask(this.#options, sourceId, request, rules, combined)
-      .catch((error: unknown): HandlerResult<"readingTask"> => {
-        if (combined.aborted) return { status: 200, body: { kind: "failed", reason: "cancelled" } };
-        throw error;
-      })
-      .finally(() => this.#reading.delete(controller));
+    const { transactionId, intent } = request;
+    if (this.#reading.has(transactionId)) return { status: 409, body: { error: "rejected" } };
+    const task: RunningReading = {
+      sourceId,
+      deviceId,
+      proactive: intent.kind === "assist",
+      controller: new AbortController(),
+    };
+    // Registered before the first wait, so that a cancellation meanwhile reaches the task.
+    this.#reading.set(transactionId, task);
+    let subject: Awaited<ReturnType<typeof readingSubject>>;
+    try {
+      subject = await readingSubject(this.#options, sourceId, request);
+    } catch (error) {
+      this.#reading.delete(transactionId);
+      throw error;
+    }
+    if ("status" in subject) {
+      this.#reading.delete(transactionId);
+      return subject;
+    }
+    this.#readingEnded.delete(transactionId);
+    const { signal } = task.controller;
     this.#track(
-      run.then(
-        () => undefined,
-        (error: unknown) => {
-          this.#options.log("Reading task failed: " + describeError(error));
+      runReadingTask(
+        this.#options,
+        sourceId,
+        request,
+        subject,
+        rules,
+        signal,
+        (completed, total) => {
+          task.progress = {
+            type: "readingProgress",
+            sourceId,
+            versionId: request.versionId,
+            transactionId,
+            completed,
+            total,
+          };
+          this.#options.broadcast(task.progress);
         },
-      ),
+      )
+        .catch((error: unknown): ReadingResult => {
+          if (signal.aborted) return { kind: "failed", reason: "cancelled" };
+          this.#options.log("Reading task failed: " + describeError(error));
+          return { kind: "failed", reason: "internal" };
+        })
+        .then((result) => {
+          this.#reading.delete(transactionId);
+          if (!this.#options.library.isSourceRemoved(sourceId)) {
+            this.#readingEnded.set(transactionId, { sourceId, result });
+            for (const oldest of this.#readingEnded.keys()) {
+              if (this.#readingEnded.size <= ENDED_KEPT) break;
+              this.#readingEnded.delete(oldest);
+            }
+          }
+          this.#options.broadcast({ type: "readingEnded", sourceId, transactionId, result });
+        }),
     );
-    return run;
+    return { status: 202 };
+  }
+
+  cancelReading(sourceId: string, transactionId: string): HandlerResult<"cancelReadingTask"> {
+    const task = this.#reading.get(transactionId);
+    if (task?.sourceId !== sourceId) return { status: 404, body: { error: "notFound" } };
+    task.controller.abort();
+    return { status: 204 };
   }
 
   async start(
@@ -612,13 +689,25 @@ export class Operations {
     void work.finally(() => this.#settled.delete(work));
   }
 
-  cancelSuggestions(): void {
-    for (const [controller, { proactive }] of this.#reading) if (proactive) controller.abort();
+  #cancelReading(matches: (task: RunningReading) => boolean): void {
+    for (const task of this.#reading.values()) if (matches(task)) task.controller.abort();
+  }
+
+  /** Cancels the suggestions being prepared, for one source or for all. */
+  cancelSuggestions(sourceId?: string): void {
+    this.#cancelReading(
+      (task) => task.proactive && (sourceId === undefined || task.sourceId === sourceId),
+    );
+  }
+
+  /** Cancels the reading tasks that a phone started, when its enrollment is revoked. */
+  cancelDevice(deviceId: string): void {
+    this.#cancelReading((task) => task.deviceId === deviceId);
   }
 
   /** Cancels every running operation, when the service shuts down. */
   cancelAll(): void {
-    for (const controller of this.#reading.keys()) controller.abort();
+    this.#cancelReading(() => true);
     for (const operation of this.#running.values()) operation.controller.abort();
   }
 
@@ -975,7 +1064,8 @@ export class Operations {
 
   /**
    * Sends a subscriber the operations of the source that are still running, with their text so
-   * far, and then the popovers kept for the source, which end the replay.
+   * far, the state of its reading tasks, and then the popovers kept for the source, which end the
+   * replay.
    */
   #replay(sourceId: string, deliver: (message: SharedMessage) => void): void {
     for (const operation of this.#running.values()) {
@@ -992,6 +1082,16 @@ export class Operations {
         });
       }
     }
+    const running = [...this.#reading].filter(([, task]) => task.sourceId === sourceId);
+    for (const [, { progress }] of running) if (progress) deliver(progress);
+    deliver({
+      type: "readingTasksReplayed",
+      sourceId,
+      running: running.map(([transactionId]) => transactionId),
+      ended: [...this.#readingEnded]
+        .filter(([, entry]) => entry.sourceId === sourceId)
+        .map(([transactionId, { result }]) => ({ transactionId, result })),
+    });
     const popovers: { operationId: string; body: Block[] }[] = [];
     for (const [operationId, popover] of this.#popovers) {
       if (popover.sourceId === sourceId) popovers.push({ operationId, body: [...popover.body] });

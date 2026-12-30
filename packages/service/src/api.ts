@@ -58,6 +58,8 @@ export type Handlers = {
   readonly unsubscribeLayer: (sourceId: string, connection: EventsConnection) => void;
   /** Called when no connection subscribes to the layer of `sourceId` any longer. */
   readonly releaseLayer: (sourceId: string) => void;
+  /** The enrollment of a phone was revoked. */
+  readonly revokeDevice: (deviceId: string) => void;
   /** A window reported its view of a source it subscribes to. */
   readonly readingWindow: (message: ReadingWindow, connection: EventsConnection) => void;
 } & {
@@ -66,7 +68,6 @@ export type Handlers = {
     body: RouteBody<Name>,
     clientId?: string,
     deviceId?: string,
-    signal?: AbortSignal,
   ) => Promise<HandlerResult<Name>>;
 };
 
@@ -153,6 +154,10 @@ export function createHandlers(parts: Parts): Handlers {
     },
     releaseLayer: (sourceId) => {
       documents.release(sourceId);
+      operations.cancelSuggestions(sourceId);
+    },
+    revokeDevice: (deviceId) => {
+      operations.cancelDevice(deviceId);
     },
     readingWindow: (message, connection) => {
       rules.readingWindow(message, connection);
@@ -221,8 +226,10 @@ export function createHandlers(parts: Parts): Handlers {
     saveLens: async (_params, body) => ({ status: 200, body: await library.saveLens(body) }),
     deleteLens: async ({ lensId }) =>
       (await library.deleteLens(lensId)) ? { status: 204 } : NOT_FOUND,
-    readingTask: ({ sourceId }, body, _clientId, _deviceId, signal) =>
-      operations.read(sourceId, body, rules, signal),
+    readingTask: ({ sourceId }, body, _clientId, deviceId) =>
+      operations.read(sourceId, body, rules, deviceId),
+    cancelReadingTask: ({ sourceId, transactionId }) =>
+      Promise.resolve(operations.cancelReading(sourceId, transactionId)),
     startOperation: (params, body) => operations.start(params.sourceId, body),
     cancelOperation: (params) => Promise.resolve(operations.cancel(params.operationId)),
     pinPopover: (params, body) => operations.pin(params.operationId, body.transactionId),
@@ -442,14 +449,12 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       body: unknown,
       clientId?: string,
       deviceId?: string,
-      signal?: AbortSignal,
     ) => Promise<HandlerResult<RouteName>>;
     answering[name] = async (
       params: unknown,
       body: unknown,
       clientId?: string,
       deviceId?: string,
-      signal?: AbortSignal,
     ): Promise<HandlerResult<RouteName>> => {
       const sourceId =
         typeof params === "object" &&
@@ -459,13 +464,12 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
           ? params.sourceId
           : undefined;
       const operation = typeof params === "object" && params !== null && "operationId" in params;
-      if (sourceId === undefined && !operation)
-        return handler(params, body, clientId, deviceId, signal);
+      if (sourceId === undefined && !operation) return handler(params, body, clientId, deviceId);
       if (sourceId === undefined) {
         // A route that names an operation acts on that operation's one source, whose removal
         // storage may know before the library does.
         try {
-          return await handler(params, body, clientId, deviceId, signal);
+          return await handler(params, body, clientId, deviceId);
         } catch (error) {
           if (error instanceof SourceRemovedError) return SOURCE_REMOVED;
           throw error;
@@ -474,7 +478,7 @@ function answeringRemovedSources(library: Library, handlers: Handlers): Handlers
       if (library.isSourceRemoved(sourceId)) return SOURCE_REMOVED;
       let result: HandlerResult<RouteName>;
       try {
-        result = await handler(params, body, clientId, deviceId, signal);
+        result = await handler(params, body, clientId, deviceId);
       } catch (error) {
         // A request whose reads failed because the source's files were erased meanwhile, or whose
         // write storage refused for the removal of this source, which it knows before the library

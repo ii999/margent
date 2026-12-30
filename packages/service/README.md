@@ -32,7 +32,7 @@ The native shell starts the service as a child process and writes one JSON line 
 | `POST /api/operations/:operationId/pin`, `POST /api/operations/:operationId/dismiss` | Keeps an ended popover as a pinned patch under the client's transaction ID, or discards it. |
 | `GET /api/agent`, `PUT /api/settings/model` | The model providers with whether each has a key and the reader's agreement, the models available, and the chosen and effective model; and the choice of model. |
 
-The events connection at `/events` sends `libraryChanged`, `settingsChanged`, and `agentChanged`, so that every open window shows the current library and model providers. To a connection that subscribes to a source's layer, it also sends `operationStarted`, `operationOutput` with the text's offset, and `operationEnded` with the outcome for every operation on that source; a connection that subscribes while an operation runs receives its text from the beginning.
+The events connection at `/events` sends `libraryChanged`, `settingsChanged`, and `agentChanged`, so that every open window shows the current library and model providers. To a connection that subscribes to a source's layer, it also sends `operationStarted`, `operationOutput` with the text's offset, and `operationEnded` with the outcome for every operation on that source; a connection that subscribes while an operation runs receives its text from the beginning. Reading tasks, such as chapter summaries and guides, report `readingProgress` and `readingEnded` the same way, and `readingTasksReplayed` tells a new subscriber which tasks run and how the latest ones ended.
 
 ## Library
 

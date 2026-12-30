@@ -1,4 +1,4 @@
-import type { Chapter } from "@margent/document";
+import type { Chapter, DetailPatch } from "@margent/document";
 import { outlineOf, type PositionRequest, type SourceSummary } from "@margent/protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { showReaderTools, inserted, library, sourceId, versionId } from "./library.js";
@@ -441,4 +441,83 @@ test("the shelf saves recent books plus an older title opened by the reader", as
   await expect(page.locator('[data-block="section0-0"]')).toBeInViewport();
   expect(device.offlineRequests).toEqual([]);
   expect(device.errors).toEqual([]);
+});
+
+/** Opens the reading plan and asks for a summary of the first chapter. */
+async function summarize(page: Page) {
+  await showReaderTools(page);
+  await page.getByRole("button", { name: "More tools" }).click();
+  await page.getByRole("menuitem", { name: "Reading plan" }).click();
+  await page.locator(".plan-detail").first().getByRole("radio", { name: "Summary" }).click();
+}
+
+test("a summary requested before an outage appears after it, and the reader can undo it", async ({
+  context,
+  page,
+}) => {
+  const peer = await library(context, [], book);
+  const device = await phone(page);
+  const requests: string[] = [];
+  await page.route("**/api/sources/*/reading", async (route) => {
+    requests.push(await peer.acceptReading(route));
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await summarize(page);
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await device.drop();
+  await peer.disconnect();
+  await expect(page.locator("html")).toHaveAttribute("data-state", "offline");
+  const anchor = { blockId: "section0-0", quote: "Passage 0.0." };
+  const patch: DetailPatch = {
+    id: "summary",
+    author: "agent",
+    trigger: { kind: "readerAction" },
+    pinned: false,
+    enabled: true,
+    createdAt: 1,
+    kind: "arrangement",
+    operation: "detail",
+    scope: "chapter",
+    level: "summary",
+    anchor,
+    points: [{ text: "The pier disappears under the water.", reference: anchor }],
+  };
+  const [transactionId = ""] = requests;
+  peer.apply({ operations: [{ type: "add", patch }] }, transactionId);
+  peer.endReading(transactionId, { kind: "applied", patchId: patch.id, anchor });
+  await device.restore();
+  await expect(page.locator('.doc [data-block="arrangement:summary"]')).toContainText(
+    "The pier disappears under the water.",
+  );
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+  expect(peer.cancelledReading).toEqual([]);
+  expect(await page.evaluate(() => window.margent?.undo())).toBe(true);
+  await expect(page.locator('.doc [data-block="arrangement:summary"]')).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(device.errors).toEqual([]);
+});
+
+test("leaving the book during an outage cancels its reading task after the connection returns", async ({
+  context,
+  page,
+}) => {
+  const peer = await library(context, [], book);
+  const device = await phone(page);
+  const requests: string[] = [];
+  await page.route("**/api/sources/*/reading", async (route) => {
+    requests.push(await peer.acceptReading(route));
+  });
+  await page.goto(`/#/read/${sourceId}`);
+  await summarize(page);
+  await expect.poll(() => requests).toHaveLength(1);
+  await device.drop();
+  await peer.disconnect();
+  await expect(page.locator("html")).toHaveAttribute("data-state", "offline");
+  await page.evaluate(() => {
+    window.location.hash = "#/";
+  });
+  await expect(page.getByRole("link", { name: "A fixed chapter" })).toBeVisible();
+  expect(peer.cancelledReading).toEqual([]);
+  await device.restore();
+  await expect.poll(() => peer.cancelledReading).toEqual(requests);
 });
