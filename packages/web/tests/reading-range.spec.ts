@@ -86,7 +86,7 @@ test("a narrow reader can refine an interval, read an overview and reopen its ex
     const request = route.request().postDataJSON() as ReadingRequest;
     requests.push(request);
     peer.apply({ operations: [{ type: "add", patch }] }, request.transactionId);
-    await route.fulfill({ json: { kind: "applied", patchId: patch.id, anchor: a } });
+    await peer.answerReading(route, { kind: "applied", patchId: patch.id, anchor: a });
   });
   await page.goto(`/#/read/${sourceId}`);
   const panel = await openPlan(page);
@@ -145,7 +145,7 @@ test("a saved group supplies the guide and time budget, with editing from anothe
     const request = route.request().postDataJSON() as ReadingRequest;
     requests.push(request);
     peer.apply({ operations: [{ type: "add", patch }] }, request.transactionId);
-    await route.fulfill({ json: { kind: "applied", patchId: patch.id, anchor: a } });
+    await peer.answerReading(route, { kind: "applied", patchId: patch.id, anchor: a });
   });
   await page.goto(`/#/read/${sourceId}`);
   const panel = await openPlan(page);
@@ -213,7 +213,7 @@ test("a chapter with newly moved material requests a fresh summary", async ({ pa
       blockId: "source",
     });
     peer.apply({ operations: [{ type: "add", patch: updated }] }, request.transactionId);
-    await route.fulfill({ json: { kind: "applied", patchId: updated.id, anchor: a } });
+    await peer.answerReading(route, { kind: "applied", patchId: updated.id, anchor: a });
   });
   await page.goto(`/#/read/${sourceId}`);
   const panel = await openPlan(page);
@@ -236,11 +236,14 @@ test("filtering a long outline changes only matching chapters and a failed guide
     title: (i < 2 ? "Study" : "Survey") + " " + String(i),
     blocks: [paragraph("extra-p" + String(i), "An independent observation.")],
   }));
-  await library(context, [], { ...options, otherChapters: [...chapters.slice(1), ...extra] });
+  const peer = await library(context, [], {
+    ...options,
+    otherChapters: [...chapters.slice(1), ...extra],
+  });
   const requests: ReadingRequest[] = [];
   await page.route("**/api/sources/*/reading", async (route) => {
     requests.push(route.request().postDataJSON() as ReadingRequest);
-    await route.fulfill({ json: { kind: "failed", reason: "provider" } });
+    await peer.answerReading(route, { kind: "failed", reason: "provider" });
   });
   await page.goto(`/#/read/${sourceId}`);
   const panel = await openPlan(page);

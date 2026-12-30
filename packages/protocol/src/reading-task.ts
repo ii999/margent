@@ -1,4 +1,4 @@
-import type { Anchor, DetailLevel } from "@margent/document";
+import type { DetailLevel } from "@margent/document";
 import { Type, type Static } from "typebox";
 import { AnchorSchema } from "./layer.js";
 import { Id, SessionId } from "./library.js";
@@ -73,6 +73,7 @@ export const SuggestionIntent = Type.Object({
 export type SuggestionIntent = Static<typeof SuggestionIntent>;
 export const ReadingRequest = Type.Object({
   versionId: Id,
+  /** Chosen by the client. It names the task, and the transaction that commits its result. */
   transactionId: target,
   intent: Type.Union([ReadingIntent, SuggestionIntent]),
   readerLanguage: Type.String({ minLength: 2, maxLength: 35 }),
@@ -81,25 +82,64 @@ export const ReadingRequest = Type.Object({
 });
 export type ReadingRequest = Static<typeof ReadingRequest>;
 
-export interface Suggestion {
-  readonly anchor: Anchor;
-  readonly explanation?: string;
-}
-export type ReadingResult =
-  | { readonly kind: "suggestion"; readonly offer?: Suggestion }
-  | { readonly kind: "applied"; readonly patchId: string; readonly anchor: Anchor }
-  | {
-      readonly kind: "failed";
-      readonly reason:
-        | "provider"
-        | "cutOff"
-        | "invalidAnswer"
-        | "noEvidence"
-        | "scope"
-        | "context"
-        | "cancelled"
-        | "conflict"
-        | "limit";
-    };
+export const Suggestion = Type.Object({
+  anchor: AnchorSchema,
+  explanation: Type.Optional(Type.String()),
+});
+export type Suggestion = Static<typeof Suggestion>;
+
+export const ReadingResult = Type.Union([
+  Type.Object({ kind: Type.Literal("suggestion"), offer: Type.Optional(Suggestion) }),
+  Type.Object({ kind: Type.Literal("applied"), patchId: Type.String(), anchor: AnchorSchema }),
+  Type.Object({
+    kind: Type.Literal("failed"),
+    reason: Type.Union([
+      Type.Literal("provider"),
+      Type.Literal("cutOff"),
+      Type.Literal("invalidAnswer"),
+      Type.Literal("noEvidence"),
+      Type.Literal("scope"),
+      Type.Literal("context"),
+      Type.Literal("cancelled"),
+      Type.Literal("conflict"),
+      Type.Literal("limit"),
+      /** The service failed. Its log has the details. */
+      Type.Literal("internal"),
+    ]),
+  }),
+]);
+export type ReadingResult = Static<typeof ReadingResult>;
+
+/** The messages about reading tasks, sent to the windows that subscribe to the source. */
+export const ReadingTaskMessage = Type.Union([
+  /** Counts validated source batches. No draft or personal goal leaves the requesting operation. */
+  Type.Object({
+    type: Type.Literal("readingProgress"),
+    sourceId: Id,
+    versionId: Id,
+    transactionId: Type.String(),
+    completed: Type.Integer({ minimum: 0 }),
+    total: Type.Integer({ minimum: 1 }),
+  }),
+  /** A reading task ended. A change it committed precedes this message. */
+  Type.Object({
+    type: Type.Literal("readingEnded"),
+    sourceId: Id,
+    transactionId: Type.String(),
+    result: ReadingResult,
+  }),
+  /**
+   * Sent after the service answers a subscription to the layer, and after the last progress of
+   * each running task: the tasks still running and the results of tasks that ended recently. A
+   * task in neither list is unknown to the service, as after a restart, and will not end.
+   */
+  Type.Object({
+    type: Type.Literal("readingTasksReplayed"),
+    sourceId: Id,
+    running: Type.Array(Type.String()),
+    ended: Type.Array(Type.Object({ transactionId: Type.String(), result: ReadingResult })),
+  }),
+]);
+export type ReadingTaskMessage = Static<typeof ReadingTaskMessage>;
 
 export type DetailChoice = DetailLevel | "original";

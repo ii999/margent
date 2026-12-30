@@ -39,6 +39,7 @@ import {
   SCRIPTED_KEY,
   type ScriptedAgent,
 } from "../testing/agent.js";
+import { finishReading } from "../testing/reading.js";
 import { CLIENT_ID_HEADER, CLIENT_ID_QUERY, startTransport } from "../transport.js";
 
 const sourceId = "source0001";
@@ -1021,6 +1022,73 @@ it("queues one reply, refuses a second waiting reply, and keeps the cancelled re
     },
   });
 });
+
+it.each(["waiting", "answering", "preparing"] as const)(
+  "cancels the turn of a revoked phone that is %s and answers the desktop's turn",
+  async (state) => {
+    const held = hold();
+    agent.script([
+      async () => {
+        await held.promise;
+        return fauxAssistantMessage("First answer.");
+      },
+      fauxAssistantMessage("Second answer."),
+    ]);
+    const handlers = createHandlers(parts);
+    const phone = "revoked-phone";
+    const reply = (conversationId: string, message: string, deviceId?: string) =>
+      handlers.sendConversationMessage(
+        { sourceId, conversationId },
+        { versionId, message },
+        undefined,
+        deviceId,
+      );
+    try {
+      const started = await handlers.startConversation(
+        { sourceId },
+        { versionId, scope: global, message: "First question." },
+        undefined,
+        state === "answering" ? phone : undefined,
+      );
+      if (started.status !== 200 || started.body === null) throw new Error("Expected an answer.");
+      const { conversationId, messageId } = started.body;
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(1);
+      });
+      const second = reply(
+        conversationId,
+        "Second question.",
+        state === "answering" ? undefined : phone,
+      );
+      if (state !== "preparing") expect((await second).status).toBe(200);
+      handlers.revokeDevice(phone);
+      const queued = await second;
+      if (state === "waiting") {
+        // The cancelled reply no longer keeps the desktop from adding its own.
+        expect((await reply(conversationId, "Desktop question.")).status).toBe(200);
+      }
+      held.resolve();
+      await parts.conversations.settled();
+
+      if (state === "preparing") {
+        expect(queued.status).toBe(404);
+        expect(ended(messageId)).toMatchObject({ kind: "answered" });
+        expect(agent.calls()).toBe(1);
+        return;
+      }
+      if (queued.status !== 200 || queued.body === null) throw new Error("Expected a reply.");
+      const [cancelled, answered] =
+        state === "answering"
+          ? [messageId, queued.body.messageId]
+          : [queued.body.messageId, messageId];
+      expect(ended(cancelled)).toEqual({ kind: "cancelled" });
+      expect(ended(answered)).toMatchObject({ kind: "answered" });
+      expect(agent.calls()).toBe(2);
+    } finally {
+      held.resolve();
+    }
+  },
+);
 
 it("stores a queued reply before acknowledging it and restores it unanswered", async () => {
   const held = hold();
@@ -3001,8 +3069,8 @@ it("keeps chapter actions and practice inside the fiction boundary", async () =>
     { kind: "assist", blockId: "spoiler", reason: "pause" },
     { kind: "practice", chapterId: "later" },
   ] as const) {
-    const reply = await parts.operations.read(sourceId, { ...request, intent }, parts.rules);
-    expect(reply).toMatchObject({ body: { kind: "failed", reason: "scope" } });
+    const reply = await finishReading(parts, events, sourceId, { ...request, intent });
+    expect(reply).toMatchObject({ kind: "failed", reason: "scope" });
   }
   expect(agent.calls()).toBe(0);
   const prompts: string[] = [];
@@ -3021,20 +3089,16 @@ it("keeps chapter actions and practice inside the fiction boundary", async () =>
       );
     },
   ]);
-  const answer = await parts.operations.read(
-    sourceId,
-    {
-      ...request,
-      intent: {
-        kind: "guide",
-        scope: "document",
-        chapterId: "earlier",
-        goal: "Explain the terms so far.",
-      },
+  const answer = await finishReading(parts, events, sourceId, {
+    ...request,
+    intent: {
+      kind: "guide",
+      scope: "document",
+      chapterId: "earlier",
+      goal: "Explain the terms so far.",
     },
-    parts.rules,
-  );
-  expect(answer).toMatchObject({ body: { kind: "applied" } });
+  });
+  expect(answer).toMatchObject({ kind: "applied" });
   expect(prompts[0]).not.toContain("room temperature");
   expect(prompts[0]).not.toContain("Applications");
   expect(prompts[0]).not.toContain("Mira leaves the city");
@@ -3067,12 +3131,12 @@ it("applies a lens only to the selected passages and refuses future chapters bef
     { kind: "argument", scope: "chapters", chapterIds },
   ] as const) {
     expect(
-      await parts.operations.read(
-        sourceId,
-        { ...request, intent: action, transactionId: "future-" + action.kind },
-        parts.rules,
-      ),
-    ).toMatchObject({ body: { kind: "failed", reason: "scope" } });
+      await finishReading(parts, events, sourceId, {
+        ...request,
+        intent: action,
+        transactionId: "future-" + action.kind,
+      }),
+    ).toMatchObject({ kind: "failed", reason: "scope" });
   }
   expect(agent.calls()).toBe(0);
   await library.setFiction(sourceId, false);
@@ -3088,12 +3152,12 @@ it("applies a lens only to the selected passages and refuses future chapters bef
       JSON.stringify({ texts: [{ number: 1, text: "Mercurial is a related adjective." }] }),
     ),
   ]);
-  const answer = await parts.operations.read(
-    sourceId,
-    { ...request, intent, transactionId: "chosen" },
-    parts.rules,
-  );
-  expect(answer).toMatchObject({ body: { kind: "applied" } });
+  const answer = await finishReading(parts, events, sourceId, {
+    ...request,
+    intent,
+    transactionId: "chosen",
+  });
+  expect(answer).toMatchObject({ kind: "applied" });
   expect(prompts[0]).toContain("Mira leaves the city");
   expect(prompts[0]).toContain("Mercurial is a related adjective");
   expect(prompts[0]).not.toContain("thermometers");
@@ -3153,17 +3217,13 @@ it("rejects a late overview after a reader revises an order in place", async () 
     fauxAssistantMessage(JSON.stringify({ points: [{ source: 4, text }] })),
     fauxAssistantMessage(JSON.stringify({ texts: [{ number: 1, text }] })),
   ]);
-  const reply = await parts.operations.read(
-    sourceId,
-    {
-      versionId,
-      transactionId: "late",
-      readerLanguage: "en",
-      intent: { kind: "overview", chapterIds: ["earlier", "current"] },
-    },
-    parts.rules,
-  );
-  expect(reply).toMatchObject({ body: { kind: "failed", reason: "conflict" } });
+  const reply = await finishReading(parts, events, sourceId, {
+    versionId,
+    transactionId: "late",
+    readerLanguage: "en",
+    intent: { kind: "overview", chapterIds: ["earlier", "current"] },
+  });
+  expect(reply).toMatchObject({ kind: "failed", reason: "conflict" });
   expect((await library.loadLayer(sourceId, versionId)).patches.map((p) => p.id)).toEqual([
     "order",
   ]);

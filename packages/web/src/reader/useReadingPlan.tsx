@@ -15,12 +15,13 @@ import {
 import type { DetailChoice, ReadingIntent, SourcePosition } from "@margent/protocol";
 import { ArrowLeftIcon, ArrowRightIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, ServiceError } from "../api.js";
+import { ServiceError } from "../api.js";
 import { Button } from "../components/ui/button.js";
 import { GlassPill } from "../components/ui/glass.js";
 import { useT } from "../i18n/i18n.js";
 import type { Connection } from "../connection.js";
 import type { LayerSession } from "../layer-session.js";
+import { runReadingTask } from "./reading-task.js";
 import { routeProgress } from "./route-progress.js";
 import type { ViewPosition } from "../surface/surface.js";
 
@@ -127,7 +128,14 @@ export function useReadingPlan({
       current.current?.abort();
       current.current = undefined;
     };
-  }, [source?.id, session, readOnly]);
+  }, [source?.id, session]);
+  // A running task continues on the service while the window is offline.
+  useEffect(() => {
+    if (!readOnly) return;
+    setDestination(undefined);
+    setPathPosition(undefined);
+    setError(undefined);
+  }, [readOnly]);
   useEffect(() => {
     if (!destination) return;
     const location = composed?.patches.get(destination.id);
@@ -178,15 +186,6 @@ export function useReadingPlan({
     const transactionId = crypto.randomUUID();
     current.current = controller;
     setProgress(undefined);
-    const stop = connection.onMessage((event) => {
-      if (
-        event.type === "readingProgress" &&
-        event.sourceId === sourceId &&
-        event.transactionId === transactionId &&
-        current.current === controller
-      )
-        setProgress({ completed: event.completed, total: event.total });
-    });
     setError(undefined);
     setPending(intent);
     close();
@@ -194,9 +193,9 @@ export function useReadingPlan({
     const here = position();
     session.expect(transactionId);
     try {
-      const response = await call(
-        "readingTask",
-        { sourceId },
+      const result = await runReadingTask(
+        connection,
+        sourceId,
         {
           versionId: source.id,
           transactionId,
@@ -206,19 +205,19 @@ export function useReadingPlan({
           ...(readingSession && { readingSession }),
         },
         controller.signal,
+        setProgress,
       );
-      if (controller.signal.aborted) return false;
-      if (response?.kind === "suggestion") throw new Error("Expected a reading change.");
-      if (!response || response.kind === "failed") {
+      if (result.kind === "suggestion") throw new Error("Expected a reading change.");
+      if (result.kind === "failed") {
         session.forget(transactionId);
-        const reason = response?.reason ?? "failed";
+        const { reason } = result;
         if (reason !== "cancelled")
           setError({
             message:
               reason === "noEvidence" &&
               (intent.kind === "trace" || intent.kind === "argument" || intent.kind === "overview")
                 ? t(`${intent.kind}.noEvidence`)
-                : t(`reading.error.${reason}`),
+                : t(`reading.error.${reason === "internal" ? "failed" : reason}`),
             retry: submission,
           });
         return false;
@@ -237,10 +236,11 @@ export function useReadingPlan({
       )
         drafts.plans.delete(origin);
       if (intent.kind === "restate" && drafts.study === study) drafts.study = undefined;
-      setDestination({ id: response.patchId, blockId: response.anchor.blockId });
+      setDestination({ id: result.patchId, blockId: result.anchor.blockId });
       return true;
     } catch (cause) {
-      session.forget(transactionId);
+      // Without the service's refusal, the change may still arrive and must stay undoable.
+      if (cause instanceof ServiceError) session.forget(transactionId);
       if (!controller.signal.aborted)
         setError({
           message:
@@ -263,7 +263,6 @@ export function useReadingPlan({
         });
       return false;
     } finally {
-      stop();
       if (current.current === controller) {
         current.current = undefined;
         setPending(undefined);

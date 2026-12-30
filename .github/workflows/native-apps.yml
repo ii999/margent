@@ -52,6 +52,13 @@ jobs:
             apps/macos/Margent/DataFolder.swift apps/macos/Tests/CredentialVaultCheck.swift \
             -o apps/macos/build/credential-check
           apps/macos/build/credential-check
+      - name: Check the messages shared with the web core
+        run: |
+          xcrun swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
+            -target "$(uname -m)-apple-macosx15.0" apps/macos/Margent/ChromeModels.swift \
+            apps/macos/Margent/DevicePreferences.swift apps/macos/Tests/ShellMessagesCheck.swift \
+            -o apps/macos/build/shell-check
+          apps/macos/build/shell-check
 
   ios:
     name: iOS

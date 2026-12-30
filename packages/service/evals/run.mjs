@@ -42,6 +42,19 @@ const cases = [
         action: "paraphrase",
     },
     {
+        id: "M5",
+        source: mill,
+        selection:
+            "utility in the largest sense, grounded on the permanent interests of man as a progressive being",
+        action: "explain",
+    },
+    {
+        id: "M6",
+        source: mill,
+        selection: "It is so, on the Calvinistic theory.",
+        action: "background",
+    },
+    {
         id: "R1",
         source: ripgrep,
         selection: "Hidden files and directories.",
@@ -67,6 +80,13 @@ const cases = [
         source: vite,
         language: "zh-Hans",
         question: "这篇指南报告了多少起生产环境中因 VITE_ 前缀而泄露数据库密码的事故？",
+    },
+    {
+        id: "V3",
+        source: vite,
+        language: "zh-Hans",
+        selection: "statically replaced at build time to make tree-shaking effective",
+        action: "explain",
     },
 ];
 
@@ -175,6 +195,7 @@ try {
         headers: { Cookie: "margent_secret=" + secret },
     });
     const popovers = [];
+    const outcomes = new Map();
     let socketError;
     socket.on("error", (error) => {
         socketError = error;
@@ -183,6 +204,7 @@ try {
         const event = JSON.parse(data.toString());
         if (event.type === "conversationPopover")
             popovers.push({ anchor: event.anchor, body: event.body });
+        if (event.type === "operationEnded") outcomes.set(event.operationId, event.outcome);
     });
     await once(socket, "open", { signal: AbortSignal.timeout(10_000) });
     async function request(path, method = "GET", body) {
@@ -258,23 +280,24 @@ try {
             (await request(layerPath)).layer.patches.map((patch) => patch.id),
         );
         let delivered;
+        let outcome;
         if (test.action) {
-            await request(url + "/operations", "POST", {
+            const { operationId } = await request(url + "/operations", "POST", {
                 ...base,
                 action: test.action,
                 transactionId: randomUUID(),
                 selection: { kind: "prose", anchor, text: test.selection },
             });
-            while (Date.now() < deadline && delivered === undefined) {
-                await wait(500);
-                const { layer } = await request(url + "/versions/" + source.versionId + "/layer");
-                delivered = layer.patches.find(
-                    (p) =>
-                        !previousPatches.has(p.id) &&
-                        p.operation === "rewrite" &&
-                        p.anchor.blockId === anchor.blockId,
-                )?.replacement;
+            while (Date.now() < deadline && !outcomes.has(operationId)) {
+                if (socketError) throw socketError;
+                await wait(100);
             }
+            outcome = outcomes.get(operationId);
+            // A rewrite replaces the selection. An explanation or background is a note after it.
+            const patch = (await request(layerPath)).layer.patches.find(
+                (p) => !previousPatches.has(p.id) && p.anchor.blockId === anchor.blockId,
+            );
+            delivered = patch?.replacement ?? patch?.blocks;
         } else {
             const turn = await request(url + "/conversations", "POST", {
                 ...base,
@@ -295,7 +318,14 @@ try {
         const patches = (await request(layerPath)).layer.patches.filter(
             (patch) => patch.author === "agent" && !previousPatches.has(patch.id),
         );
-        const record = { ...test, model, delivered: delivered ?? null, popovers, patches };
+        const record = {
+            ...test,
+            model,
+            delivered: delivered ?? null,
+            ...(outcome && { outcome }),
+            popovers,
+            patches,
+        };
         await report.write(JSON.stringify(record) + "\n");
         if (delivered === undefined)
             throw new Error(

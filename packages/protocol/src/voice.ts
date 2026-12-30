@@ -17,14 +17,14 @@ export type VoiceContext = Static<typeof VoiceContext>;
 
 const direction = Type.Union([Type.Literal(-1), Type.Literal(1)]);
 const route = { type: Type.Literal("voice"), sourceId: Id, sessionId: SessionId };
-const modelId = Type.Union([
+export const VoiceModelId = Type.Union([
   Type.Literal("gpt-live-1.2"),
   Type.Literal("gemini-live-1"),
   Type.Literal("gemini-live-duplex-1"),
   Type.Literal("gpt-realtime-2.1"),
 ]);
-export type VoiceModel = Static<typeof modelId>;
-export const VOICE_MODELS = modelId.anyOf.map((item) => item.const);
+export type VoiceModel = Static<typeof VoiceModelId>;
+export const VOICE_MODELS = VoiceModelId.anyOf.map((item) => item.const);
 export function voiceProvider(model: VoiceModel) {
   return model === "gemini-live-1" || model === "gemini-live-duplex-1" ? "google" : "openai";
 }
@@ -33,7 +33,7 @@ const VoiceStart = object({
   versionId: Id,
   readerLanguage: LanguageTag,
   readingSession: Type.Optional(SessionId),
-  model: modelId,
+  model: VoiceModelId,
   consent: Type.Union([Type.Literal("openai"), Type.Literal("google")]),
   speaker: Type.Boolean(),
   context: VoiceContext,

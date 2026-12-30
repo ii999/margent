@@ -80,7 +80,7 @@ import {
 } from "./gate.js";
 import { BudgetSettings, GateSettings, OwnWritingRequest, Settings } from "./settings.js";
 import { LensInput, type ReadingLens } from "./lenses.js";
-import { ReadingRequest, type ReadingResult } from "./reading-task.js";
+import { ReadingRequest } from "./reading-task.js";
 import { ReadingSearchRequest, ReadingSearchResponse } from "./search.js";
 
 type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -115,6 +115,10 @@ const ChapterParams = Type.Object({ sourceId: Id, chapterId: Type.String({ minLe
 const BlockParams = Type.Object({ sourceId: Id, blockId: Type.String({ minLength: 1 }) });
 const OperationParams = Type.Object({ operationId: Type.String({ minLength: 1, maxLength: 100 }) });
 const PinRequest = Type.Object({ transactionId: Type.String({ minLength: 1, maxLength: 200 }) });
+const ReadingTaskParams = Type.Object({
+  sourceId: Id,
+  transactionId: Type.String({ minLength: 1, maxLength: 200 }),
+});
 const PatchParams = Type.Object({
   sourceId: Id,
   patchId: Type.String({ minLength: 1, maxLength: 200 }),
@@ -160,11 +164,25 @@ export const routes = {
     LensParams,
     NoBody,
   ),
-  readingTask: route<"POST", typeof SourceParams, typeof ReadingRequest, ReadingResult>(
+  /**
+   * Starts a reading task and answers with status 202 without waiting for the model. The result
+   * follows as `readingEnded`. An `OperationRejection` answers a task that cannot start.
+   */
+  readingTask: route<"POST", typeof SourceParams, typeof ReadingRequest, null>(
     "POST",
     "/api/sources/:sourceId/reading",
     SourceParams,
     ReadingRequest,
+  ),
+  /**
+   * Cancels a running reading task. A change that is already being saved still lands. Answered
+   * with status 404 when no such task runs.
+   */
+  cancelReadingTask: route<"POST", typeof ReadingTaskParams, typeof NoBody, null>(
+    "POST",
+    "/api/sources/:sourceId/reading/:transactionId/cancel",
+    ReadingTaskParams,
+    NoBody,
   ),
   searchReading: route<"POST", typeof NoParams, typeof ReadingSearchRequest, ReadingSearchResponse>(
     "POST",
@@ -580,6 +598,7 @@ export const mobileAccess: Readonly<Record<RouteName, MobileAccess>> = {
   saveLens: "allowed",
   deleteLens: "allowed",
   readingTask: "allowed",
+  cancelReadingTask: "allowed",
   searchReading: "allowed",
   library: "allowed",
   importSource: "webAddress",

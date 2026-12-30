@@ -43,7 +43,7 @@ The first phrasing of an instruction rarely anticipates every case in a long doc
 
 A reader who already knows which rule they want creates it in the rule list, by choosing one of the kinds available for the document and its scope. Such a rule skips the preview and takes effect at once. Deleting it reverts all of its patches, as for a promoted rule.
 
-A rule is applied lazily. Only the screens ahead of the reading position are processed, and results are cached per block. Two problems need handling:
+A rule is applied lazily. The screens at and ahead of the reading position are processed first, and results are cached per block. In the high-budget mode the rule then continues through the rest of its scope while the document is open. In the low-budget mode it stops at those screens unless the reader switches on application further ahead ([budget mode](#budget-mode)). Two problems need handling:
 
 - **Consistency.** Blocks rewritten independently may translate the same term differently. A glossary and a record of earlier decisions are shared across the whole document.
 - **Accuracy.** Errors accumulate over a full-document rewrite, so the original is always [one action away](#inspecting-the-original). Rewritten code is verified in the background by a syntax check, a compiler pass, or a sandbox run. A verified listing displays a check mark. A listing that fails either falls back to the source or shows the diagnostic beside the rewrite. This verification is an advantage of technical documentation as a content type.

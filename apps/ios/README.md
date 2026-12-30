@@ -29,7 +29,7 @@ To pair without a camera, open **Settings › Mobile** on the computer and show 
 
 ## Tests
 
-The tests in [`Tests`](Tests) cover pairing codes, the pinned connection, the Keychain items, the offline cache and the transport between the reader and the computer. They run inside the application on a simulator and talk to an HTTPS server that the tests start on the loopback interface, so they need no Margent desktop:
+The tests in [`Tests`](Tests) cover pairing codes, the pinned connection, the Keychain items, the offline cache, the [messages shared with the web core](../../docs/architecture.md#messages-between-the-web-core-and-the-shells) and the transport between the reader and the computer. They run inside the application on a simulator and talk to an HTTPS server that the tests start on the loopback interface, so they need no Margent desktop:
 
 ```sh
 xcodebuild -project apps/ios/Margent.xcodeproj -scheme Margent -configuration Debug \

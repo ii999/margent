@@ -86,9 +86,12 @@ export class Measurement {
 /**
  * The measurements of a committed transaction: the patches the agent wrote and passage
  * conversations, for a transaction of the service, and for a transaction of a client the agent
- * patches it reverted. A client's operations apply in order, so a patch counts by its state before
- * and after the whole transaction: one that is gone afterwards was removed, and one that was on
- * before and is off afterwards was switched off. Each patch counts at most once.
+ * patches it saved or reverted. A client saves an agent patch when the reader pins a popover or
+ * keeps a suggestion. A client's operations apply in order, so a patch counts by its state before
+ * and after the whole transaction: one that is there only afterwards was saved, one that is gone
+ * afterwards was removed, and one that was on before and is off afterwards was switched off. Each
+ * patch counts at most once. Undoing a removal saves the patch again, and the report counts a patch
+ * from the first time it was saved.
  */
 export function transactionMeasurements(
   sourceId: string,
@@ -105,7 +108,7 @@ export function transactionMeasurements(
   }
   const before = new Map(previous.patches.map((patch) => [patch.id, patch]));
   // The state of each patch the transaction touches, after its operations in order.
-  const after = new Map<string, { present: boolean; enabled: boolean }>();
+  const after = new Map<string, { present: boolean; enabled: boolean; patch?: Patch }>();
   for (const operation of transaction.operations) {
     const patchId =
       operation.type === "add" || operation.type === "replace"
@@ -116,7 +119,11 @@ export function transactionMeasurements(
       enabled: before.get(patchId)?.enabled ?? false,
     };
     if (operation.type === "add" || operation.type === "replace")
-      after.set(patchId, { present: true, enabled: operation.patch.enabled });
+      after.set(patchId, {
+        present: true,
+        enabled: operation.patch.enabled,
+        patch: operation.patch,
+      });
     else if (operation.type === "remove") after.set(patchId, { ...state, present: false });
     else if (operation.type === "setEnabled")
       after.set(patchId, { ...state, enabled: operation.enabled });
@@ -125,6 +132,8 @@ export function transactionMeasurements(
   const measurements: ServiceMeasurement[] = [];
   for (const [patchId, state] of after) {
     const patch = before.get(patchId);
+    if (patch === undefined && state.present && state.patch?.author === "agent")
+      measurements.push(created(sourceId, state.patch));
     if (patch?.author !== "agent") continue;
     const how = !state.present
       ? "removed"

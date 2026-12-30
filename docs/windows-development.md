@@ -47,7 +47,7 @@ pnpm exec vitest run packages/service/src/verify/windows.test.ts
 Remove-Item Env:MARGENT_TEST_RUNTIME
 ```
 
-The desktop checks cover disposable encrypted accounts, refresh and cancellation, endpoint changes, the hierarchical outline and release notices. The reading checks start the built service and a Chromium reader with a Windows bridge fixture. A pointer selection in Rust RFC 2094 drives **Explain** and **Background**, with no typed question. A loopback fixture returns one interactive explanation and one short note. The checks verify the anchor, prompt context, quote, undo, redo and persistence. The optional directory argument saves screenshots. Use the [native checks](windows-parity-baseline.md#drive) to exercise WebView2 and WinUI together.
+The desktop checks cover disposable encrypted accounts, refresh and cancellation, endpoint changes, the hierarchical outline, the [messages shared with the web core](architecture.md#messages-between-the-web-core-and-the-shells) and release notices. The reading checks start the built service and a Chromium reader with a Windows bridge fixture. A pointer selection in Rust RFC 2094 drives **Explain** and **Background**, with no typed question. A loopback fixture returns one interactive explanation and one short note. The checks verify the anchor, prompt context, quote, undo, redo and persistence. The optional directory argument saves screenshots. Use the [native checks](windows-parity-baseline.md#drive) to exercise WebView2 and WinUI together.
 
 ### Checking code listings
 

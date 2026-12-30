@@ -440,6 +440,36 @@ describe("recording measurements", () => {
       expect(text).not.toContain(secret);
   });
 
+  it("counts an agent patch that a client's transaction saves, such as a pinned popover", () => {
+    const popover = { ...agentPatch, id: "pinned" };
+    const own = { ...agentPatch, id: "own", author: "reader" as const };
+    const passing = { ...agentPatch, id: "passing" };
+    expect(
+      transactionMeasurements(
+        sourceId,
+        { patches: [agentPatch] },
+        {
+          operations: [
+            { type: "add", patch: popover },
+            { type: "add", patch: own },
+            { type: "add", patch: passing },
+            { type: "remove", patchId: passing.id },
+            { type: "replace", patch: { ...agentPatch, createdAt: 2 }, expected: agentPatch },
+          ],
+        },
+        true,
+      ),
+    ).toEqual([
+      {
+        kind: "patchCreated",
+        sourceId,
+        patch: measurementKey(sourceId, popover.id),
+        operation: popover.operation,
+        listing: false,
+      },
+    ]);
+  });
+
   it("counts a patch that a client's transaction reverts once, by its state after the transaction", () => {
     const off = { ...agentPatch, id: "off", enabled: false };
     const layer = { patches: [agentPatch, off] };

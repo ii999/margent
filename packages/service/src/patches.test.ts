@@ -327,6 +327,7 @@ it("delivers committed HTTP transactions only to subscribers and stops after uns
     expect(await second.next()).toMatchObject({ type: "hello" });
     first.socket.send(JSON.stringify({ type: "subscribeLayer", sourceId }));
     expect(await first.next()).toMatchObject({ type: "layerSnapshot", snapshot: { sequence: 0 } });
+    expect(await first.next()).toMatchObject({ type: "readingTasksReplayed" });
     expect(await first.next()).toEqual({
       type: "operationsReplayed",
       sourceId,

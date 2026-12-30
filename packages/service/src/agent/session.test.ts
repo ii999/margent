@@ -436,4 +436,58 @@ describe("the reader's selection in the reading tools", () => {
     const missSearch = (await runNear("search", { phrase: "missing ".repeat(2_000) })).text;
     expect(estimateTokens(missSearch)).toBeLessThanOrEqual(120);
   });
+
+  it("offers the blocks closest to a phrase that no block contains", async () => {
+    const texts = [
+      ...Array.from({ length: 12 }, (_, index) => `The ledger of the year ${String(index)}.`),
+      "The harbour was busy.",
+      "The dues of the harbour were lowered by the committee.",
+      "Dues (c++) are described elsewhere.",
+      "社会对个人的强制只有一个正当理由。",
+      "个人的喜好与此无关。",
+    ];
+    const [search] = createReadingTools({
+      source: {
+        id: "search",
+        chapters: [
+          {
+            id: "c1",
+            title: "Search",
+            blocks: texts.map((text, index) => ({
+              type: "paragraph",
+              id: `b${String(index)}`,
+              content: [{ type: "text", text }],
+            })),
+          },
+        ],
+      },
+      layer: () => Promise.resolve({ patches: [] }),
+      visible: (id) => id !== "b14",
+      view: () => ({}),
+      commit: () => Promise.resolve({ ok: true }),
+      showPopover: () => false,
+      gate: (content) => Promise.resolve(content),
+      now: () => 1,
+    }).filter((tool) => tool.name === "search");
+    const found = async (phrase: string) => {
+      const { text } = (await search?.execute({ phrase }, undefined)) ?? { text: "" };
+      return {
+        blocks: [...text.matchAll(/^\[(b\d+)\]/gmu)].map((match) => match[1]),
+        missing: text.startsWith("No block contains"),
+      };
+    };
+    // A block that contains the phrase is found as before, in document order.
+    expect(await found("THE HARBOUR")).toEqual({ blocks: ["b12", "b13"], missing: false });
+    // The closest block comes first, and a word of every block decides nothing.
+    expect(await found("the committee lowered harbour dues")).toEqual({
+      blocks: ["b13"],
+      missing: true,
+    });
+    expect(await found("the harbour, unusually")).toEqual({
+      blocks: ["b12", "b13"],
+      missing: true,
+    });
+    expect(await found("the unmentioned (c++)")).toEqual({ blocks: [], missing: true });
+    expect(await found("强制个人的理由")).toEqual({ blocks: ["b15"], missing: true });
+  });
 });

@@ -1,18 +1,13 @@
 import type { Chapter } from "@margent/document";
 import { expect, test } from "@playwright/test";
-import type { ChromeState, WindowsLibraryState } from "../src/shell.js";
+import { WindowsChromeState } from "@margent/protocol";
+import { Check } from "typebox/value";
 import { showReaderTools, library, sourceId } from "./library.js";
-
-type WindowsSnapshot =
-  | WindowsLibraryState
-  | (Extract<ChromeState, { screen: "reader" }> & {
-      ready: boolean;
-      page?: { label: string; canTurnBack: boolean; canTurnForward: boolean };
-    });
 
 declare global {
   interface Window {
-    testWindowsChrome?: WindowsSnapshot;
+    testWindowsChrome?: WindowsChromeState;
+    testWindowsStates?: WindowsChromeState[];
     testWindowsCredentialCalls?: (string | null)[];
     testWindowCommands?: string[];
     testReveals?: unknown[];
@@ -49,9 +44,13 @@ test("Windows native library and reader receive snapshots and drive the shared r
   });
   await page.addInitScript(() => {
     window.testWindowsCredentialCalls = [];
+    window.testWindowsStates = [];
     window.__margentWindows = {
       postMessage(message) {
-        if (message.command === "updateWindowsChrome") window.testWindowsChrome = message.state;
+        if (message.command === "updateWindowsChrome") {
+          window.testWindowsChrome = message.state;
+          window.testWindowsStates?.push(message.state);
+        }
         if (message.command === "openCredentials") {
           window.testWindowsCredentialCalls?.push(message.provider ?? null);
         }
@@ -313,6 +312,10 @@ test("Windows native library and reader receive snapshots and drive the shared r
   });
   await readerSettings.getByRole("button", { name: "Close" }).click();
   await expect.poll(snapshot).toMatchObject({ overlayOpen: false });
+
+  const states = await page.evaluate(() => window.testWindowsStates ?? []);
+  expect(new Set(states.map((state) => state.screen))).toEqual(new Set(["library", "reader"]));
+  expect(states.filter((state) => !Check(WindowsChromeState, state))).toEqual([]);
 });
 
 test("non-prose scrollbars hide at rest, reveal slim on scroll, widen while dragging, and leave ReadingScrubber untouched", async ({

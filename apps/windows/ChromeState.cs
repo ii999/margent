@@ -1,10 +1,9 @@
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
 namespace Margent;
 
-public sealed record LibraryRow(string Id, string Title, string Detail, string KindLabel, string CoverColor, string? CoverPath)
+public sealed partial record LibraryRow
 {
     internal string Size { get; init; } = "medium";
     public double CoverWidth => Size switch { "small" => 104, "large" => 160, _ => 132 };
@@ -20,26 +19,13 @@ public sealed record LibraryRow(string Id, string Title, string Detail, string K
     public SolidColorBrush CoverFill => new(WindowsPalette.ParseHex(CoverColor));
 }
 
-public sealed record LibraryNotice(int Id, string Text, bool CanDismiss)
+public sealed partial record LibraryNotice
 {
     public string DismissLabel { get; init; } = "";
     public string ActionLabel { get; init; } = "";
     public Visibility ActionVisibility => ActionLabel.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility DismissVisibility => CanDismiss ? Visibility.Visible : Visibility.Collapsed;
 }
-
-internal sealed record LibraryChrome(
-    bool ShowWebDialog, bool SettingsOpen, string Filter, string Search, string Layout, string Size, string Sort,
-    LibraryRow[] Rows, string Message, bool CanRetry, bool EmptyLibrary, LibraryNotice[] Notices, bool ShowSetup = false);
-
-internal sealed record ReadingChrome(
-    string Title, string[] Authors, string? ChapterId, bool Ready, bool ReadOnly,
-    bool CanGoBack, bool ChatOpen, string View, JsonElement Chapters, ReadingPage? Page,
-    int PatchCount = 0, int RuleCount = 0, int DetachedCount = 0, bool IsBook = false,
-    bool IsFileSet = false, bool OverlayOpen = false, bool ToolsVisible = false,
-    bool TwoPage = false, bool CanSpread = false, bool VoiceActive = false);
-
-internal sealed record ReadingPage(string Label, bool CanTurnBack, bool CanTurnForward);
 
 public sealed partial record OutlineEntry
 {

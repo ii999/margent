@@ -202,6 +202,8 @@ export class Conversations {
   readonly #tainted = new Set<string>();
   readonly #settled = new Set<Promise<void>>();
   readonly #usage = new Set<Promise<void>>();
+  /** The phones revoked since the service started, whose turns still in preparation must not run. */
+  readonly #revoked = new Set<string>();
   #stopping = false;
 
   constructor(options: ConversationOptions) {
@@ -361,7 +363,7 @@ export class Conversations {
           return UNRESOLVED;
       }
       const id = randomUUID();
-      if (spoken?.controller.signal.aborted) return NOT_FOUND;
+      if (spoken?.controller.signal.aborted || this.#revoked.has(deviceId)) return NOT_FOUND;
       const turn = newTurn(request, clientId, deviceId, spoken);
       const patch: ConversationPatch | undefined =
         anchor === undefined
@@ -500,7 +502,7 @@ export class Conversations {
       const prepared = await this.#prepare(sourceId, request, anchor, current, deviceId);
       if (library.isConversationDeleted(sourceId, id)) return NOT_FOUND;
       if ("status" in prepared) return prepared;
-      if (spoken?.controller.signal.aborted) return NOT_FOUND;
+      if (spoken?.controller.signal.aborted || this.#revoked.has(deviceId)) return NOT_FOUND;
       const turn = newTurn(request, clientId, deviceId, spoken);
       if (!(await library.recordConversation(sourceId, id, [readerRecord(turn)]))) {
         if (!library.isConversationDeleted(sourceId, id)) {
@@ -513,6 +515,8 @@ export class Conversations {
       this.#changed(sourceId, id);
       if (active !== undefined) {
         active.waiting = turn;
+        // The phone may have been revoked while its message was saved.
+        if (this.#revoked.has(deviceId)) this.#cancelWaiting(active);
       } else {
         this.#launch(sourceId, id, turn, prepared, stored.history, stored.tainted);
       }
@@ -579,6 +583,19 @@ export class Conversations {
     });
   }
 
+  /**
+   * Cancels the answers that a revoked phone asked for, and its replies that wait for another
+   * answer. An answer that is already being saved finishes, and other devices' turns continue.
+   */
+  cancelDevice(deviceId: string): void {
+    this.#revoked.add(deviceId);
+    for (const active of this.#active.values()) {
+      if (active.waiting?.deviceId === deviceId) this.#cancelWaiting(active);
+      if (active.turn.deviceId === deviceId && active.turn.cancellable)
+        active.turn.controller.abort();
+    }
+  }
+
   cancelAll(): void {
     this.#stopping = true;
     for (const active of this.#active.values()) active.turn.controller.abort();
@@ -609,14 +626,18 @@ export class Conversations {
       active.deleted = true;
       active.turn.controller.abort();
       this.#ended(active, { kind: "cancelled" });
-      if (active.waiting !== undefined) {
-        active.waiting.controller.abort();
-        this.#ended(active, { kind: "cancelled" }, active.waiting);
-        delete active.waiting;
-      }
+      this.#cancelWaiting(active);
     }
     if (this.#sessions.get(id)?.state.active.sourceId === sourceId) this.#dispose(id);
     this.#tainted.delete(id);
+  }
+
+  #cancelWaiting(active: Active): void {
+    const { waiting } = active;
+    if (waiting === undefined) return;
+    waiting.controller.abort();
+    this.#ended(active, { kind: "cancelled" }, waiting);
+    delete active.waiting;
   }
 
   #changed(sourceId: string, conversationId: string): void {
@@ -772,9 +793,9 @@ export class Conversations {
     history: StoredConversation["history"],
     storedTainted: boolean,
   ): void {
-    // The source may have been removed while the turn was prepared.
+    // The source may have been removed, or the phone revoked, while the turn was prepared.
     const removed = this.#options.library.isSourceRemoved(sourceId);
-    if (removed) turn.controller.abort();
+    if (removed || this.#revoked.has(turn.deviceId)) turn.controller.abort();
     const active: Active = { sourceId, id, turn, deleted: removed };
     this.#active.set(id, active);
     const work = this.#drive(active, prepared, history, storedTainted)

@@ -9,6 +9,6 @@
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.1" />
     <Compile Include="../AppPaths.cs;../ModelCredentials.cs;../SubscriptionAccounts.cs;../SubscriptionLogin.cs" />
-    <Compile Include="../ReadingOutline.cs;../UpdateCheck.cs" />
+    <Compile Include="../ChromeMessages.cs;../ReadingOutline.cs;../UpdateCheck.cs" />
   </ItemGroup>
 </Project>

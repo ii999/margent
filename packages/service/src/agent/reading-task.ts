@@ -12,13 +12,19 @@ import {
 } from "@margent/document";
 import { Compile } from "typebox/compile";
 import { Type } from "typebox";
-import type { ReadingRequest, ReadingResult, ReadingIntent } from "@margent/protocol";
+import type {
+  ReadingRequest,
+  ReadingResult,
+  ReadingIntent,
+  SourceSummary,
+} from "@margent/protocol";
 import type { HandlerResult } from "../api.js";
 import { describeError } from "../diagnostics.js";
 import type { CommitGuard } from "../documents.js";
 import type { Rules } from "../rules/rules.js";
 import { startMeasurement } from "../measurement/measurement.js";
 import { estimateTokens, readableBlocks } from "./context.js";
+import type { AgentSettings } from "./agent.js";
 import type { OperationsOptions } from "./operations.js";
 import { contextBudget, conversationMemoryPolicy } from "./policy.js";
 import { readerMemoryPrompt } from "./prompts.js";
@@ -46,30 +52,24 @@ const suggestionSchema = Compile(
     }),
   ]),
 );
-type Outcome = HandlerResult<"readingTask">;
 type Failure = Extract<ReadingResult, { kind: "failed" }>;
-function failed(reason: Extract<ReadingResult, { kind: "failed" }>["reason"]): Outcome {
-  return { status: 200, body: { kind: "failed", reason } };
+function failed(reason: Failure["reason"]): Failure {
+  return { kind: "failed", reason };
 }
 
-/** Source text and memory are data. Only resolved local evidence can enter an arrangement. */
-export async function runReadingTask(
-  options: OperationsOptions,
+/** What a task reads, resolved when the service accepts its request. */
+interface ReadingSubject {
+  readonly model: NonNullable<ReturnType<AgentSettings["model"]>>;
+  readonly layer: PatchLayer;
+  readonly summary: SourceSummary;
+}
+
+/** Resolves the model and the version of a request, or answers why the task cannot start. */
+export async function readingSubject(
+  { library, settings, documents }: OperationsOptions,
   sourceId: string,
-  request: ReadingRequest,
-  rules: Rules,
-  signal: AbortSignal,
-): Promise<Outcome> {
-  const { library, settings, runtime, documents } = options;
-  const { versionId, transactionId, readerLanguage } = request;
-  const suggestion = request.intent.kind === "assist" ? request.intent : undefined;
-  const level = settings.assistance();
-  const quiet: Outcome = { status: 200, body: { kind: "suggestion" } };
-  if (suggestion && level === "off") return quiet;
-  const intent: ReadingIntent =
-    request.intent.kind === "assist"
-      ? { kind: "detail", scope: "paragraph", level: "expanded", blockId: request.intent.blockId }
-      : request.intent;
+  { versionId }: ReadingRequest,
+): Promise<ReadingSubject | Exclude<HandlerResult<"readingTask">, { status: 200 | 202 | 204 }>> {
   const model = settings.model();
   if (!model) return { status: 409, body: { error: "noCredential" } };
   const current = await documents.current(sourceId);
@@ -78,16 +78,39 @@ export async function runReadingTask(
     return { status: 409, body: { error: "versionMismatch", versionId: current.versionId } };
   const summary = await library.summary(sourceId, versionId);
   if (!summary) return { status: 404, body: { error: "notFound" } };
+  return { model, layer: current.layer, summary };
+}
+
+/** Source text and memory are data. Only resolved local evidence can enter an arrangement. */
+export async function runReadingTask(
+  options: OperationsOptions,
+  sourceId: string,
+  request: ReadingRequest,
+  { model, layer, summary }: ReadingSubject,
+  rules: Rules,
+  signal: AbortSignal,
+  progress: (completed: number, total: number) => void,
+): Promise<ReadingResult> {
+  const { library, settings, runtime, documents } = options;
+  const { versionId, transactionId, readerLanguage } = request;
+  const suggestion = request.intent.kind === "assist" ? request.intent : undefined;
+  const level = settings.assistance();
+  const quiet: ReadingResult = { kind: "suggestion" };
+  if (suggestion && level === "off") return quiet;
+  const intent: ReadingIntent =
+    request.intent.kind === "assist"
+      ? { kind: "detail", scope: "paragraph", level: "expanded", blockId: request.intent.blockId }
+      : request.intent;
   const source = await library.source(sourceId, versionId);
   const leaves = indexLeafBlocks(source);
   const selection = "selection" in intent ? intent.selection : undefined;
-  if (selection && !resolveAnchor(source, current.layer, selection).ok) return failed("conflict");
+  if (selection && !resolveAnchor(source, layer, selection).ok) return failed("conflict");
   const selected = suggestion?.selection;
   if (
     selected &&
     (selected.transformId !== undefined ||
       selected.blockId !== suggestion.blockId ||
-      !resolveAnchor(source, current.layer, selected).ok)
+      !resolveAnchor(source, layer, selected).ok)
   )
     return quiet;
   let readable = readableBlocks(
@@ -98,8 +121,8 @@ export async function runReadingTask(
   );
   if (intent.kind === "practice" && !selection) {
     // The position can be at a summary, whose source is hidden. Practice still covers visible text.
-    const order = unfoldedReadingOrder(source, current.layer, leaves);
-    const visible = new Set(visibleReadingOrder(source, current.layer, leaves));
+    const order = unfoldedReadingOrder(source, layer, leaves);
+    const visible = new Set(visibleReadingOrder(source, layer, leaves));
     const last = request.position ? order.indexOf(request.position.blockId) : -1;
     if (last < 0) return failed("scope");
     readable = new Set(
@@ -109,7 +132,7 @@ export async function runReadingTask(
   const flagged = new Set(
     (await library.flagged(sourceId, versionId)).map(({ blockId }) => blockId),
   );
-  const scope = readingScope(source, intent, readable, flagged, current.layer);
+  const scope = readingScope(source, intent, readable, flagged, layer);
   if (!scope) return failed("scope");
   const lensId = intent.kind === "guide" ? intent.lensId : undefined;
   const lens = lensId ? (await library.lenses()).find((item) => item.id === lensId) : undefined;
@@ -128,7 +151,7 @@ export async function runReadingTask(
       profileIds:
         intent.kind === "guide"
           ? lens?.profileIds
-          : guideProfile(current.layer, leaves, scope.chapter.id, source),
+          : guideProfile(layer, leaves, scope.chapter.id, source),
     },
     conversationMemoryPolicy(
       intent.kind === "guide" && intent.scope === "document" ? "global" : "passage",
@@ -180,20 +203,10 @@ export async function runReadingTask(
     if (completion.cutOff) return { kind: "failed", reason: "cutOff" };
     return completion.text;
   };
-  const progress = (completed: number, total: number) => {
-    options.broadcast({
-      type: "readingProgress",
-      sourceId,
-      versionId,
-      transactionId,
-      completed,
-      total,
-    });
-  };
   if (structural) {
     const result = await readStructure({
       source,
-      layer: current.layer,
+      layer,
       intent,
       scope,
       language: readerLanguage,
@@ -242,11 +255,8 @@ export async function runReadingTask(
         });
         if (!point || (level === "prepared" && !explanation)) return failed("invalidAnswer");
         return {
-          status: 200,
-          body: {
-            kind: "suggestion",
-            offer: { anchor: point.reference, ...(explanation && { explanation }) },
-          },
+          kind: "suggestion",
+          offer: { anchor: point.reference, ...(explanation && { explanation }) },
         };
       }
       let parsed = parsePlan(answer);
@@ -291,7 +301,7 @@ export async function runReadingTask(
   signal.throwIfAborted();
   const plan = planChange(
     source,
-    current.layer,
+    layer,
     intent,
     scope,
     draft,
@@ -305,8 +315,8 @@ export async function runReadingTask(
   // layout or a different arrangement of these passages needs a fresh request.
   const original = (id: string) => leaves.get(id)?.chapterId;
   const selectedChapters = new Set(scope.chapters.map((c) => c.id));
-  const relevant = (layer: PatchLayer) =>
-    layer.patches.filter((patch) => {
+  const relevant = ({ patches }: PatchLayer) =>
+    patches.filter((patch) => {
       if (patch.kind !== "arrangement" || !patch.enabled || intent.kind === "trace") return false;
       if (patch.operation === "layout" || (intent.kind === "guide" && intent.scope === "document"))
         return true;
@@ -320,16 +330,16 @@ export async function runReadingTask(
         (patch.operation === "reorder" && patch.following.some((a) => affected(a.blockId)))
       );
     });
-  const started = relevant(current.layer);
+  const started = relevant(layer);
   const guard: CommitGuard = {
     signal,
     startPersistence: () => {
       signal.throwIfAborted();
     },
-    conflict: (layer) => {
-      if (layer === current.layer) return;
-      if (selection && !resolveAnchor(source, layer, selection).ok) return plan.patch.id;
-      if (!isDeepStrictEqual(started, relevant(layer))) return plan.patch.id;
+    conflict: (latest) => {
+      if (latest === layer) return;
+      if (selection && !resolveAnchor(source, latest, selection).ok) return plan.patch.id;
+      if (!isDeepStrictEqual(started, relevant(latest))) return plan.patch.id;
       if (intent.kind === "trace" || intent.kind === "argument" || intent.kind === "overview") {
         const matches = (entry: Patch) =>
           entry.enabled &&
@@ -337,9 +347,7 @@ export async function runReadingTask(
           ("range" in entry
             ? sameRange(entry.range, scope.range)
             : entry.anchor.blockId === plan.patch.anchor.blockId);
-        if (
-          !isDeepStrictEqual(current.layer.patches.filter(matches), layer.patches.filter(matches))
-        )
+        if (!isDeepStrictEqual(layer.patches.filter(matches), latest.patches.filter(matches)))
           return plan.patch.id;
       }
       return;
@@ -364,8 +372,5 @@ export async function runReadingTask(
     const committed = await documents.commit(sourceId, change, guard);
     if (committed.status !== 200) return failed("conflict");
   }
-  return {
-    status: 200,
-    body: { kind: "applied", patchId: plan.patch.id, anchor: plan.patch.anchor },
-  };
+  return { kind: "applied", patchId: plan.patch.id, anchor: plan.patch.anchor };
 }

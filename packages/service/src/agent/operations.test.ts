@@ -17,6 +17,8 @@ import {
   SCRIPTED_KEY,
   type ScriptedAgent,
 } from "../testing/agent.js";
+import { createHandlers } from "../api.js";
+import { finishReading } from "../testing/reading.js";
 
 let folder: string;
 let library: Library;
@@ -52,6 +54,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await parts.operations.settled();
+  await library.measurementsWritten();
   await rm(folder, { recursive: true, force: true });
 });
 
@@ -145,7 +148,8 @@ describe("operations on a selection", () => {
     expect(replayed[1]).toMatchObject({ type: "operationOutput", offset: 0 });
     const replayedText = replayed[1]?.type === "operationOutput" ? replayed[1].text : "";
     expect(answer.startsWith(replayedText)).toBe(true);
-    expect(replayed[2]).toEqual({ type: "operationsReplayed", sourceId, popovers: [], ended: [] });
+    expect(replayed[2]).toMatchObject({ type: "readingTasksReplayed", running: [], ended: [] });
+    expect(replayed[3]).toEqual({ type: "operationsReplayed", sourceId, popovers: [], ended: [] });
   });
 
   it("replays the outcome of an operation that ended to a window that subscribes afterwards", async () => {
@@ -177,8 +181,12 @@ describe("operations on a selection", () => {
     await parts.documents.subscribe({ type: "subscribeLayer", sourceId }, (message) =>
       late.push(message),
     );
-    expect(late.map((message) => message.type)).toEqual(["layerSnapshot", "operationsReplayed"]);
-    expect(late[1]).toMatchObject({
+    expect(late.map((message) => message.type)).toEqual([
+      "layerSnapshot",
+      "readingTasksReplayed",
+      "operationsReplayed",
+    ]);
+    expect(late.at(-1)).toMatchObject({
       type: "operationsReplayed",
       popovers: [
         {
@@ -336,6 +344,47 @@ describe("operations on a selection", () => {
     expect(ended()).toMatchObject({ outcome: { kind: "cancelled" } });
     expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
     expect(parts.operations.cancel(operationId).status).toBe(404);
+  });
+
+  it("cancels the operations of a revoked phone, one still in preparation included, and no others", async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const answer = async () => {
+      await released;
+      return fauxAssistantMessage(fauxText("Investors sought higher yields."));
+    };
+    agent.script([answer, answer]);
+    const handlers = createHandlers(parts);
+    const start = (transactionId: string, deviceId?: string) =>
+      handlers.startOperation({ sourceId }, request({ transactionId }), undefined, deviceId);
+    const outcome = async (started: ReturnType<typeof start>) => {
+      const result = await started;
+      const operationId = result.status === 200 ? result.body?.operationId : undefined;
+      const event = messages.find(
+        (message) => message.type === "operationEnded" && message.operationId === operationId,
+      );
+      return event?.type === "operationEnded" ? event.outcome.kind : undefined;
+    };
+    try {
+      const phone = start("phone", "revoked-phone");
+      const desktop = start("desktop");
+      expect((await phone).status).toBe(200);
+      expect((await desktop).status).toBe(200);
+      await vi.waitFor(() => {
+        expect(agent.calls()).toBe(2);
+      });
+      const preparing = start("preparing", "revoked-phone");
+      handlers.revokeDevice("revoked-phone");
+      expect((await preparing).status).toBe(404);
+      release();
+      await parts.operations.settled();
+      expect(await outcome(phone)).toBe("cancelled");
+      expect(await outcome(desktop)).toBe("committed");
+      expect(agent.calls()).toBe(2);
+      expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
+    } finally {
+      release();
+    }
   });
 
   it("reports a provider's error without the credential and commits nothing", async () => {
@@ -899,12 +948,13 @@ describe("reading a paragraph, section or chapter", () => {
         ),
       ),
     ]);
-    const reply = await parts.operations.read(
-      id,
-      { versionId: version, transactionId: "organize", readerLanguage: "en", intent },
-      parts.rules,
-    );
-    expect(reply).toMatchObject({ status: 200, body: { kind: "applied" } });
+    const reply = await finishReading(parts, messages, id, {
+      versionId: version,
+      transactionId: "organize",
+      readerLanguage: "en",
+      intent,
+    });
+    expect(reply).toMatchObject({ kind: "applied" });
     const stored = await library.loadLayer(id, version);
     expect(stored.patches.map(({ operation }) => operation).sort()).toEqual([
       "detail",
@@ -940,22 +990,24 @@ describe("reading a paragraph, section or chapter", () => {
         fauxText(JSON.stringify({ points: [{ text: "The books balanced.", blockId, quote }] })),
       );
     agent.script([draft("ledger was balanced"), draft("ledger ran a deficit")]);
-    expect(await parts.operations.read(sourceId, base, parts.rules)).toMatchObject({
-      status: 200,
-      body: { kind: "applied" },
-    });
+    expect(await finishReading(parts, messages, sourceId, base)).toMatchObject({ kind: "applied" });
     const before = await library.loadLayer(sourceId, versionId);
     const next = {
       ...base,
       transactionId: "expand",
       intent: { ...base.intent, level: "expanded" as const },
     };
-    expect(await parts.operations.read(sourceId, next, parts.rules)).toMatchObject({
-      body: { kind: "failed", reason: "invalidAnswer" },
+    expect(await finishReading(parts, messages, sourceId, next)).toMatchObject({
+      kind: "failed",
+      reason: "invalidAnswer",
     });
-    expect(
-      await parts.operations.read(sourceId, next, parts.rules, AbortSignal.abort()),
-    ).toMatchObject({ body: { kind: "failed", reason: "cancelled" } });
+    const cancelled = finishReading(parts, messages, sourceId, {
+      ...next,
+      transactionId: "cancelled",
+    });
+    expect(parts.operations.cancelReading(sourceId, "cancelled")).toEqual({ status: 204 });
+    expect(await cancelled).toEqual({ kind: "failed", reason: "cancelled" });
+    expect(agent.calls()).toBe(2);
     expect(await library.loadLayer(sourceId, versionId)).toEqual(before);
     expect(before.patches[0]).toMatchObject({
       operation: "detail",
@@ -1004,23 +1056,19 @@ it("stores reusable instructions without copying profile text, publishes rules w
         );
       },
     ]);
-    const result = await parts.operations.read(
-      sourceId,
-      {
-        versionId,
-        readerLanguage: "en",
-        transactionId,
-        intent: {
-          kind: "guide",
-          scope: "document",
-          chapterId: book.chapters[0]?.id ?? "",
-          goal: lens.goal,
-          lensId: lens.id,
-        },
+    const result = await finishReading(parts, messages, sourceId, {
+      versionId,
+      readerLanguage: "en",
+      transactionId,
+      intent: {
+        kind: "guide",
+        scope: "document",
+        chapterId: book.chapters[0]?.id ?? "",
+        goal: lens.goal,
+        lensId: lens.id,
       },
-      parts.rules,
-    );
-    expect(result).toMatchObject({ status: 200, body: { kind: "applied" } });
+    });
+    expect(result).toMatchObject({ kind: "applied" });
     await library.readerMemory.deleteEntry(topic.entry.id);
   }
   expect(prompt[0]).toContain("Understands ledgers.");
@@ -1060,23 +1108,19 @@ it("checks a restatement beside the selection and limits chapter recall to mater
     fauxAssistantMessage(fauxText(JSON.stringify({ points: [point] }))),
   ]);
   const base = { versionId, position: { chapterId, blockId, offset: 0 }, readerLanguage: "en" };
-  const exercise = await parts.operations.read(
-    sourceId,
-    { ...base, transactionId: "quiz", intent: { kind: "practice", chapterId } },
-    parts.rules,
-  );
-  expect(exercise).toMatchObject({ body: { kind: "applied" } });
+  const exercise = await finishReading(parts, messages, sourceId, {
+    ...base,
+    transactionId: "quiz",
+    intent: { kind: "practice", chapterId },
+  });
+  expect(exercise).toMatchObject({ kind: "applied" });
   expect(calls[0]).not.toContain("Capital moved abroad");
-  const checked = await parts.operations.read(
-    sourceId,
-    {
-      ...base,
-      transactionId: "check",
-      intent: { kind: "restate", selection, chapterId, text: "The accounts were even." },
-    },
-    parts.rules,
-  );
-  expect(checked).toMatchObject({ body: { kind: "applied" } });
+  const checked = await finishReading(parts, messages, sourceId, {
+    ...base,
+    transactionId: "check",
+    intent: { kind: "restate", selection, chapterId, text: "The accounts were even." },
+  });
+  expect(checked).toMatchObject({ kind: "applied" });
   const result = await library.loadLayer(sourceId, versionId);
   expect(result.patches).toEqual(
     expect.arrayContaining([
@@ -1131,35 +1175,27 @@ it("limits practice to visible text already read when the reader is at a collaps
       );
     },
   ]);
-  const result = await parts.operations.read(
-    sourceId,
-    {
-      versionId,
-      transactionId: "practice",
-      readerLanguage: "en",
-      position: { chapterId, blockId: folded, offset: 0 },
-      intent: { kind: "practice", chapterId },
-    },
-    parts.rules,
-  );
-  expect(result).toMatchObject({ body: { kind: "applied" } });
+  const result = await finishReading(parts, messages, sourceId, {
+    versionId,
+    transactionId: "practice",
+    readerLanguage: "en",
+    position: { chapterId, blockId: folded, offset: 0 },
+    intent: { kind: "practice", chapterId },
+  });
+  expect(result).toMatchObject({ kind: "applied" });
   expect(calls[0]).not.toContain("Capital moved abroad");
 });
 it("keeps offers out of the layer and honors persisted assistance settings without another model call when off", async () => {
   const blockId = blockIds[0] ?? "";
   const chapterId = (await library.source(sourceId, versionId)).chapters[0]?.id ?? "";
   const ask = () =>
-    parts.operations.read(
-      sourceId,
-      {
-        versionId,
-        readerLanguage: "en",
-        transactionId: "offer",
-        position: { chapterId, blockId, offset: 0 },
-        intent: { kind: "assist", reason: "reread", blockId },
-      },
-      parts.rules,
-    );
+    finishReading(parts, messages, sourceId, {
+      versionId,
+      readerLanguage: "en",
+      transactionId: "offer",
+      position: { chapterId, blockId, offset: 0 },
+      intent: { kind: "assist", reason: "reread", blockId },
+    });
   const explanation = "Debits and credits matched.";
   const anchor = { blockId, quote: "ledger was balanced" };
   const prompts: string[] = [];
@@ -1171,21 +1207,17 @@ it("keeps offers out of the layer and honors persisted assistance settings witho
       );
     }),
   );
-  expect(await ask()).toMatchObject({
-    body: { kind: "suggestion", offer: { anchor, explanation } },
-  });
+  expect(await ask()).toMatchObject({ kind: "suggestion", offer: { anchor, explanation } });
   const low = { mode: "low", lowBudget: { importScan: false, rulesAhead: false } } as const;
   await installation.setBudget(low);
   const marker = await ask();
-  expect(marker).toMatchObject({ body: { kind: "suggestion", offer: { anchor } } });
-  expect(marker).not.toHaveProperty("body.offer.explanation");
+  expect(marker).toMatchObject({ kind: "suggestion", offer: { anchor } });
+  expect(marker).not.toHaveProperty("offer.explanation");
   expect(prompts[1]).not.toContain("a short, precise clarification");
   await installation.setBudget({ ...low, lowBudget: { ...low.lowBudget, prepared: true } });
-  expect(await ask()).toMatchObject({
-    body: { kind: "suggestion", offer: { anchor, explanation } },
-  });
+  expect(await ask()).toMatchObject({ kind: "suggestion", offer: { anchor, explanation } });
   await installation.setBudget({ ...low, proactive: false });
-  expect(await ask()).toEqual({ status: 200, body: { kind: "suggestion" } });
+  expect(await ask()).toEqual({ kind: "suggestion" });
   expect(agent.calls()).toBe(3);
   expect((await library.loadLayer(sourceId, versionId)).patches).toEqual([]);
   expect((await Installation.open(folder)).settings.budget).toMatchObject({
@@ -1197,6 +1229,30 @@ it("keeps offers out of the layer and honors persisted assistance settings witho
     "assist",
     "assist",
   ]);
+});
+
+it("stops preparing a suggestion when the last window leaves the book", async () => {
+  const blockId = blockIds[0] ?? "";
+  let entered = false;
+  vi.spyOn(agent.runtime, "complete").mockImplementationOnce(({ signal }) => {
+    entered = true;
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => {
+        resolve({ kind: "cancelled" });
+      });
+    });
+  });
+  const result = finishReading(parts, messages, sourceId, {
+    versionId,
+    readerLanguage: "en",
+    transactionId: "left",
+    intent: { kind: "assist", reason: "pause", blockId },
+  });
+  await vi.waitFor(() => {
+    expect(entered).toBe(true);
+  });
+  createHandlers(parts).releaseLayer(sourceId);
+  expect(await result).toEqual({ kind: "failed", reason: "cancelled" });
 });
 
 it("synthesizes a long chapter from verified batches and commits nothing if the last step fails", async () => {
@@ -1219,21 +1275,17 @@ it("synthesizes a long chapter from verified batches and commits nothing if the 
     fauxAssistantMessage(fauxText(JSON.stringify({ passages: [n] }))),
   );
   const make = (transactionId: string) =>
-    parts.operations.read(
-      id,
-      {
-        versionId: version,
-        transactionId,
-        readerLanguage: "en",
-        intent: {
-          kind: "detail",
-          scope: "chapter",
-          level: "summary",
-          blockId: ids[0] ?? "",
-        },
+    finishReading(parts, messages, id, {
+      versionId: version,
+      transactionId,
+      readerLanguage: "en",
+      intent: {
+        kind: "detail",
+        scope: "chapter",
+        level: "summary",
+        blockId: ids[0] ?? "",
       },
-      parts.rules,
-    );
+    });
   const synthesis = (n: number) =>
     fauxAssistantMessage(
       fauxText(
@@ -1247,7 +1299,7 @@ it("synthesizes a long chapter from verified batches and commits nothing if the 
     );
   // Sentence 2 is real, but it was never selected for the final answer.
   agent.script([...drafts, synthesis(2)]);
-  expect(await make("bad")).toMatchObject({ body: { kind: "failed", reason: "invalidAnswer" } });
+  expect(await make("bad")).toMatchObject({ kind: "failed", reason: "invalidAnswer" });
   expect((await library.loadLayer(id, version)).patches).toHaveLength(0);
   agent.script([
     ...drafts,
@@ -1256,7 +1308,7 @@ it("synthesizes a long chapter from verified batches and commits nothing if the 
       return synthesis(numbers[2] ?? 0);
     },
   ]);
-  expect(await make("good")).toMatchObject({ body: { kind: "applied" } });
+  expect(await make("good")).toMatchObject({ kind: "applied" });
   expect(calls[0]).toContain("The partners invested.");
   const patch = (await library.loadLayer(id, version)).patches[0];
   if (patch?.operation !== "detail") throw new Error("The chapter summary is missing.");
@@ -1275,16 +1327,12 @@ it("synthesizes a long chapter from verified batches and commits nothing if the 
 it("repairs malformed JSON once, never accepts a quote from a neighboring paragraph and records the actual usage", async () => {
   const blockId = blockIds[0] ?? "";
   const ask = (transactionId: string) =>
-    parts.operations.read(
-      sourceId,
-      {
-        versionId,
-        transactionId,
-        readerLanguage: "en",
-        intent: { kind: "detail", scope: "paragraph", level: "expanded", blockId },
-      },
-      parts.rules,
-    );
+    finishReading(parts, messages, sourceId, {
+      versionId,
+      transactionId,
+      readerLanguage: "en",
+      intent: { kind: "detail", scope: "paragraph", level: "expanded", blockId },
+    });
   const invalid = fauxAssistantMessage("Invalid JSON");
   const outOfScope = fauxAssistantMessage(
     JSON.stringify({
@@ -1297,11 +1345,9 @@ it("repairs malformed JSON once, never accepts a quote from a neighboring paragr
     }),
   );
   agent.script([invalid, outOfScope, invalid, good]);
-  expect(await ask("unrelated")).toMatchObject({
-    body: { kind: "failed", reason: "invalidAnswer" },
-  });
+  expect(await ask("unrelated")).toMatchObject({ kind: "failed", reason: "invalidAnswer" });
   expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(0);
-  expect(await ask("repaired")).toMatchObject({ body: { kind: "applied" } });
+  expect(await ask("repaired")).toMatchObject({ kind: "applied" });
   expect((await library.loadLayer(sourceId, versionId)).patches).toHaveLength(1);
   expect(await usageRecords()).toHaveLength(4);
 });
@@ -1335,23 +1381,23 @@ it("prevents a slow chapter answer from replacing a newer reading choice in anot
       JSON.stringify({ points: [{ text, blockId, quote: "The ledger was balanced." }] }),
     );
   agent.script([draft("Credits matched debits."), draft("The ledger balanced.")]);
-  const slow = parts.operations.read(
-    sourceId,
-    { ...base, transactionId: "older", intent: { ...detail, level: "summary" } },
-    parts.rules,
-  );
+  const slow = finishReading(parts, messages, sourceId, {
+    ...base,
+    transactionId: "older",
+    intent: { ...detail, level: "summary" },
+  });
   await entered.promise;
   try {
-    const latest = await parts.operations.read(
-      sourceId,
-      { ...base, transactionId: "newer", intent: { ...detail, level: "expanded" } },
-      parts.rules,
-    );
-    expect(latest).toMatchObject({ body: { kind: "applied" } });
+    const latest = await finishReading(parts, messages, sourceId, {
+      ...base,
+      transactionId: "newer",
+      intent: { ...detail, level: "expanded" },
+    });
+    expect(latest).toMatchObject({ kind: "applied" });
   } finally {
     release.resolve();
   }
-  expect(await slow).toMatchObject({ body: { kind: "failed", reason: "conflict" } });
+  expect(await slow).toMatchObject({ kind: "failed", reason: "conflict" });
   expect((await library.loadLayer(sourceId, versionId)).patches).toMatchObject([
     { operation: "detail", level: "expanded", enabled: true },
   ]);

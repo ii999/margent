@@ -52,7 +52,8 @@ export function reviewPrompt(request: ReaderRequest, items: readonly ReviewItem[
     actions: items.map((item) => ({
       id: item.id,
       action: item.kind === "link" ? "show a link" : "fetch and show an image",
-      address: clip(item.address, MAX_ITEM_TEXT),
+      // Whole, since the end of a long address can carry data as well as its beginning.
+      address: item.address,
       text: clip(item.text, MAX_ITEM_TEXT),
     })),
   });

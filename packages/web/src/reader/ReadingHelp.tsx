@@ -14,6 +14,7 @@ import type { Connection } from "../connection.js";
 import { useT } from "../i18n/i18n.js";
 import type { LayerSession } from "../layer-session.js";
 import { paragraphs } from "./PatchControls.js";
+import { runReadingTask } from "./reading-task.js";
 
 type Cause = SuggestionIntent["reason"];
 
@@ -165,9 +166,9 @@ export function ReadingHelp({
       const controller = new AbortController();
       request = controller;
       try {
-        const result = await call(
-          "readingTask",
-          { sourceId },
+        const result = await runReadingTask(
+          connection,
+          sourceId,
           {
             versionId,
             transactionId: crypto.randomUUID(),
@@ -177,11 +178,10 @@ export function ReadingHelp({
           },
           controller.signal,
         );
-        if (controller.signal.aborted) return;
-        if (result?.kind === "suggestion") {
+        if (result.kind === "suggestion") {
           setOpen(false);
           setOffer(result.offer);
-        } else if (result?.kind === "failed" && result.reason !== "cancelled") {
+        } else if (result.kind === "failed" && result.reason !== "cancelled") {
           console.warn("Reading suggestion unavailable.", result.reason);
           setFailed("request");
         }
@@ -209,7 +209,7 @@ export function ReadingHelp({
       window.removeEventListener("focus", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [level, sourceId, versionId, session, host, first, selection, paused, failed, t]);
+  }, [level, sourceId, versionId, session, connection, host, first, selection, paused, failed, t]);
 
   useLayoutEffect(() => {
     if (!offer) {
